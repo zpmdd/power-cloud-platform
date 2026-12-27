@@ -9,7 +9,7 @@ import { timestamp } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { currentPlan, type RemovedPlan } from "../plans/plan-data";
-import { Issued, PlanDiff, StandardDiff } from "./changes";
+import { Issued, PlanDiff, StandardDiff, StoppedReferences } from "./changes";
 import { type EditorActions, Items, Picker, type PlanImpact, type Revision, SaveDialog, type Standard } from "./shared";
 
 export type PreviewTarget = { id: string; name: string; kind: "standard" | "plan"; history: boolean };
@@ -33,8 +33,21 @@ function StandardSection({ standard, index }: { standard: Standard; index?: numb
   );
 }
 
+// 空框架仍能对比内容，停止版只在原绑定说明中展示。
+export function referenceUpdates({ plan, updates, stoppedReferences }: PlanImpact) {
+  if (!currentPlan(plan)) return [];
+  return updates.filter(
+    (row) =>
+      row.stationId === plan.stationId &&
+      !row.referenceStopped &&
+      !stoppedReferences?.some((ref) => ref.id === row.id) &&
+      plan.bindings.some((ref) => ref.id === row.id && ref.version < row.version),
+  );
+}
+
 function UpdateDialog({ impact, ...actions }: EditorActions & { impact: PlanImpact }) {
-  const { plan, updates } = impact;
+  const { plan } = impact;
+  const updates = referenceUpdates(impact);
   const [chosen, setChosen] = useState<string[]>([]);
   const bindings = updates
     .filter((row) => chosen.includes(row.id) && row.items.length)
@@ -55,6 +68,7 @@ function UpdateDialog({ impact, ...actions }: EditorActions & { impact: PlanImpa
       submitLabel={`确认更新 ${bindings.length} 项引用`}
     >
       <Issued impact={impact} />
+      <StoppedReferences impact={impact} />
       {updates.map((latest) => {
         const current = plan.standards.find((row) => row.id === latest.id);
         if (!current) return null;
@@ -89,7 +103,9 @@ function UpdateDialog({ impact, ...actions }: EditorActions & { impact: PlanImpa
 
 function PlanContents({ impact, historical, update }: { impact: PlanImpact; historical: boolean; update: () => void }) {
   const { role } = useStation();
-  const { plan, previous, updates } = impact;
+  const { plan, previous } = impact;
+  const updates = referenceUpdates(impact);
+  const available = updates.filter((row) => row.items.length > 0).length;
   const names = new Map([...(previous?.standards ?? []), ...plan.standards].map((row) => [row.id, row.name]));
   return (
     <div className="min-w-0 space-y-4">
@@ -105,13 +121,15 @@ function PlanContents({ impact, historical, update }: { impact: PlanImpact; hist
         </span>
       </div>
       <Issued impact={impact} />
+      <StoppedReferences impact={impact} />
       {!historical && plan.standards.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-muted-foreground text-sm">
-            {updates.length ? `${updates.length} 项标准有新版，尚未更新引用。` : "全部引用均为最新版。"}
-            {!plan.enabled && "方案已停用，更新引用不会重新启用。"}
+            {available ? `${available} 项标准可更新引用。` : "暂无可更新的引用。"}
+            {updates.length > available && `${updates.length - available} 项新版为空框架，仅可对比。`}
+            {!plan.enabled && available > 0 && "方案已停用，更新引用不会重新启用。"}
           </span>
-          {role === "operator" && updates.some((row) => row.items.length > 0) && (
+          {role === "operator" && available > 0 && (
             <Button type="button" size="sm" onClick={update}>
               更新至最新版
             </Button>
@@ -181,7 +199,6 @@ export function Preview({
   const history = useResource<(PlanRevision | Standard)[]>(role, target.history ? `${path}/history` : null);
   const latest = history.data?.[0];
   const mismatch =
-    isPlan &&
     !!history.data &&
     (history.data.some((row) => row.stationId !== sid || row.id !== target.id) ||
       (!!removed && (!latest || !("removed" in latest) || !latest.removed || latest.version !== removed.version)));
@@ -233,7 +250,7 @@ export function Preview({
           </DialogDescription>
         </DialogHeader>
         {target.history && !history.data && <Pending {...history} />}
-        {(mismatch || wrongPlan) && <Pending error="方案目录或版本已变化，请刷新核对。" reload={refresh} />}
+        {(mismatch || wrongPlan) && <Pending error="目录或版本已变化，请刷新核对。" reload={refresh} />}
         {!mismatch && target.history && history.data?.length === 0 && <Empty>暂无配置历史</Empty>}
         {selected && history.data && (
           <div className="min-w-0 space-y-2">
@@ -253,6 +270,14 @@ export function Preview({
         )}
         {!isPlan && selected && "items" in selected && (
           <>
+            <p className="text-sm">
+              当版{selected.referenceStopped ? "已停止新引用" : "未停止新引用"}
+              {latest &&
+                "items" in latest &&
+                latest.referenceStopped &&
+                latest.version !== selected.version &&
+                ` · 当前已于 V${latest.version} 停止新引用`}
+            </p>
             {previous && "items" in previous && <StandardDiff before={previous} after={selected} />}
             <StandardSection standard={selected} />
           </>

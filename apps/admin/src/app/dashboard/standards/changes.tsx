@@ -63,6 +63,10 @@ function fields(item: CheckItem) {
 
 export function StandardDiff({ before, after }: { before: Standard; after: Standard }) {
   const rows: Change[] = [];
+  if (!!before.referenceStopped !== !!after.referenceStopped) {
+    const status = (row: Standard) => (row.referenceStopped ? "已停止新引用" : "未停止新引用");
+    rows.push(["引用状态", status(before), status(after)]);
+  }
   for (const [key, label] of [
     ["name", "标准名称"],
     ["groupName", "标准分组"],
@@ -132,6 +136,29 @@ export function PlanDiff({
     if (previous !== current) rows.push([names.get(id) ?? id, previous, current]);
   }
   return <Differences rows={rows} before={`方案 V${before.version}`} after={`方案 V${after.version}`} />;
+}
+
+export function StoppedReferences({ impact, enabling = false }: { impact: PlanImpact; enabling?: boolean }) {
+  const { plan, stoppedReferences } = impact;
+  if (!stoppedReferences?.length) return null;
+  return (
+    <section className="space-y-1 rounded-lg border p-3 text-sm wrap-anywhere">
+      <h3 className="font-medium">已停止新引用的标准</h3>
+      {stoppedReferences.map(({ id, version, stoppedVersion, currentBinding }) => {
+        const original = plan.standards.find(
+          (s) => s.stationId === plan.stationId && s.id === id && s.version === version,
+        );
+        if (!original || !plan.bindings.some((ref) => ref.id === id && ref.version === version)) return null;
+        const retained = currentBinding && !plan.removed;
+        return (
+          <p key={id}>
+            {original.name} · {id} · V{stoppedVersion} 停止新引用 · {retained && enabling && "启用后"}
+            {retained ? "仍沿用" : "仅历史引用"} V{version}
+          </p>
+        );
+      })}
+    </section>
+  );
 }
 
 export function Issued({ impact }: { impact: PlanImpact }) {

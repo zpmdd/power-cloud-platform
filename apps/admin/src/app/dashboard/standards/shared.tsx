@@ -43,6 +43,7 @@ export type Reference = { id: string; version: number };
 export type Revision = Reference & { role: "seed" | "operator"; reason: string; at: string };
 type Framework = Revision & {
   stationId: string;
+  referenceStopped?: boolean;
   name: string;
   inspectionType: string;
   inspectionAreas?: string[];
@@ -67,6 +68,7 @@ export type PlanImpact = DispatchCounts & {
   plan: PlanDetail;
   previous: PlanDetail | null;
   updates: Standard[];
+  stoppedReferences?: (Reference & { stoppedVersion: number; currentBinding: boolean })[];
   versionTaskCount: number;
   unversionedTaskCount: number;
   referenceCounts: (Reference & { taskCount: number })[];
@@ -75,8 +77,19 @@ export type Catalog = {
   stationId: string;
   deviceTypes: string[];
   plans: Configuration[];
-  items: (Framework & { itemCount: number })[];
+  items: (Framework & { itemCount: number; canReference?: boolean })[];
 };
+
+export function canReference(row: Catalog["items"][number]) {
+  // 旧目录没有可选标记，沿用有项目的标准。
+  return !row.referenceStopped && row.itemCount > 0 && row.canReference !== false;
+}
+
+export function referenceStatus(row: Catalog["items"][number]) {
+  if (row.referenceStopped) return "已停止新引用 · 原号只读";
+  if (!row.itemCount) return "空框架 · 暂不可引用";
+  return canReference(row) ? "可新引用" : "暂不可新引用";
+}
 
 export function Picker({
   label,
@@ -237,7 +250,7 @@ export function FillType({ item }: { item: CheckItem }) {
 }
 
 export function Items({ standard }: { standard: Standard }) {
-  if (!standard.items.length) return <Empty>当前版本只有标准框架，添加巡视项目后即可在方案中引用。</Empty>;
+  if (!standard.items.length) return <Empty>此版仅有标准框架，未登记巡视项目。</Empty>;
   return (
     <div className="min-w-0 overflow-x-auto">
       <table className="data-table min-w-[42rem] table-fixed" aria-label={`${standard.name}巡视项目`}>
@@ -360,7 +373,12 @@ export function SaveDialog({
     } catch (error) {
       if (error instanceof SyntaxError) throw new ApiError(unconfirmed, 409);
       // 新建没有待更新的方案版本。同站重名允许直接改名，编辑冲突仍须重新加载。
-      if (createPlan && error instanceof ApiError && error.status === 409) {
+      if (
+        createPlan &&
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.message === "本站已存在同名巡检方案"
+      ) {
         setTakenName(String(payload.name));
         return;
       }

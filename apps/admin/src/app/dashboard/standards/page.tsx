@@ -19,7 +19,7 @@ import { currentPlan } from "../plans/plan-data";
 import { CatalogTools } from "./catalog-tools";
 import { PlanList } from "./plans";
 import { Preview, type PreviewTarget } from "./preview";
-import { type Catalog, Picker, type Standard } from "./shared";
+import { type Catalog, Picker, referenceStatus, type Standard } from "./shared";
 import { type ProjectFocus, type StandardEdit, StandardEditor } from "./standard-editor";
 import { ProjectTable, StandardTree } from "./standard-tables";
 
@@ -62,7 +62,9 @@ function Library() {
   const catalog = useResource<Catalog>(role, stationPath(station.id, `standards?${filters}`));
   const wrongSite =
     catalog.data &&
-    (catalog.data.stationId !== station.id || catalog.data.items.some((row) => row.stationId !== station.id));
+    (catalog.data.stationId !== station.id ||
+      catalog.data.items.some((row) => row.stationId !== station.id) ||
+      catalog.data.plans.some((row) => row.stationId !== station.id));
   const data = wrongSite ? undefined : catalog.data;
   const plans = data?.plans.filter(currentPlan);
   const options = planChoices(plans, plan);
@@ -73,10 +75,14 @@ function Library() {
   );
   const mismatch =
     detail.data &&
-    (detail.data.stationId !== station.id || detail.data.id !== summary?.id || detail.data.version !== summary.version);
+    (detail.data.stationId !== station.id ||
+      detail.data.id !== summary?.id ||
+      detail.data.version !== summary.version ||
+      !!detail.data.referenceStopped !== !!summary.referenceStopped);
   const current = mismatch ? undefined : detail.data;
   const linked = plans?.filter((row) => row.bindings.some((ref) => ref.id === summary?.id)) ?? [];
   const writable = role === "operator";
+  const maintainable = writable && !current?.referenceStopped;
 
   function select(id: string) {
     setEditing(undefined);
@@ -96,7 +102,13 @@ function Library() {
   // 维护或复制未选中的标准时，等该行指定版本返回后再打开。
   let edit: StandardEdit | undefined;
   if (editing?.mode === "new") edit = editing;
-  else if (editing && current && editing.id === current.id && editing.version === current.version) {
+  else if (
+    editing &&
+    current &&
+    editing.id === current.id &&
+    editing.version === current.version &&
+    (editing.mode === "copy" || maintainable)
+  ) {
     edit = { ...editing, source: current };
   }
 
@@ -208,7 +220,7 @@ function Library() {
       <section className="panel overflow-hidden">
         <div className="flex min-h-14 items-center justify-between gap-2 border-b px-4 py-3">
           <h2 className="panel-title">巡检项目{current && ` · ${current.items.length}`}</h2>
-          {writable && current && (
+          {maintainable && current && (
             <Button size="sm" disabled={current.items.length >= 30} onClick={() => editStandard(current, "add")}>
               <Plus />
               新增项目
@@ -217,8 +229,8 @@ function Library() {
         </div>
         {summary && !current ? (
           <Pending
-            error={mismatch ? "标准与当前站点、编号或版本不符，请重新加载。" : detail.error}
-            reload={detail.reload}
+            error={mismatch ? "标准与当前站点、编号、版本或引用状态不符，请重新加载。" : detail.error}
+            reload={mismatch ? reload : detail.reload}
           />
         ) : (
           <>
@@ -229,6 +241,7 @@ function Library() {
                     <h3 className="font-medium">
                       {current.name} <span className="text-(--series-primary)">V{current.version}</span>
                     </h3>
+                    {summary && <p className="text-sm">{referenceStatus(summary)}</p>}
                     <p className="text-muted-foreground text-xs">
                       {current.groupName && `${current.groupName} · `}
                       {current.deviceType} · {current.inspectionType} · 排序 {current.sortOrder}
@@ -257,16 +270,18 @@ function Library() {
                           <Copy />
                           复制为草稿
                         </Button>
-                        <Button size="sm" variant="outline" onClick={() => editStandard(current)}>
-                          <PencilLine />
-                          维护标准
-                        </Button>
+                        {maintainable && (
+                          <Button size="sm" variant="outline" onClick={() => editStandard(current)}>
+                            <PencilLine />
+                            维护标准
+                          </Button>
+                        )}
                       </>
                     )}
                   </div>
                 </div>
                 <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                  <span>现行关联方案</span>
+                  <span>现行关联方案（{linked.length}）</span>
                   {!linked.length && <span>暂无现行引用</span>}
                   {linked.map((row) => {
                     const bound = row.bindings.find((ref) => ref.id === current.id);
@@ -278,8 +293,12 @@ function Library() {
                         className="h-auto max-w-full px-0 text-left whitespace-normal text-(--series-primary)"
                         onClick={() => setPreview({ id: row.id, name: row.name, kind: "plan", history: false })}
                       >
-                        {row.name} · 引用 V{bound?.version}
-                        {bound && bound.version < current.version && ` → 最新 V${current.version}`}
+                        {row.name} · {row.id} · 方案 V{row.version}（{row.enabled ? "启用" : "停用"}） ·
+                        {current.referenceStopped ? "沿用" : "引用"}标准 V{bound?.version}
+                        {!current.referenceStopped &&
+                          bound &&
+                          bound.version < current.version &&
+                          ` → 最新 V${current.version}`}
                       </Button>
                     );
                   })}
@@ -288,7 +307,7 @@ function Library() {
             )}
             <ProjectTable
               standard={current}
-              edit={writable && current ? (focus) => editStandard(current, focus) : undefined}
+              edit={maintainable && current ? (focus) => editStandard(current, focus) : undefined}
             />
             {current && (
               <div className="text-muted-foreground flex flex-wrap justify-between gap-2 border-t px-4 py-3 text-xs">

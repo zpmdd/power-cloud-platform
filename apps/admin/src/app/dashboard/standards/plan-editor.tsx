@@ -11,21 +11,34 @@ import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
-import { configurationProblem } from "../plans/plan-data";
+import { configurationProblem, currentPlan } from "../plans/plan-data";
 import { Issued, PlanDiff } from "./changes";
 import {
   type Catalog,
+  canReference,
   type EditorActions,
   Items,
   OrderButtons,
   Picker,
+  type PlanDetail,
   type PlanImpact,
+  type Reference,
   SaveDialog,
   type Standard,
 } from "./shared";
 
 export const planStates = { true: "启用", false: "停用" };
 export const cycles = ["每日", "每周", "每月", "每季", "每年"];
+
+export function referenceChoices(catalog: Catalog, selected: Reference[], plan?: PlanDetail) {
+  const chosen = new Set(selected.map((row) => row.id));
+  // 草稿中移除的绑定只能恢复原版，不能借“添加标准”更换版本。
+  const original = plan && currentPlan(plan) ? plan : undefined;
+  const pinned = new Map(original?.bindings.map((row) => [row.id, row.version]));
+  const candidates = catalog.items.filter((row) => canReference(row) && !chosen.has(row.id) && !pinned.has(row.id));
+  const restore = original?.standards.filter((row) => !chosen.has(row.id) && pinned.get(row.id) === row.version) ?? [];
+  return { candidates, restore };
+}
 
 function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: PlanImpact; catalog: Catalog }) {
   const { station, role } = useStation();
@@ -39,11 +52,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
   const [standards, setStandards] = useState(plan?.standards ?? []);
   const { busy, failure, execute } = useOperation();
   const bindings = standards.map(({ id, version }) => ({ id, version }));
-  const candidates = catalog.items.filter(
-    (row) =>
-      (row.itemCount > 0 || plan?.bindings.some((ref) => ref.id === row.id)) &&
-      !bindings.some((ref) => ref.id === row.id),
-  );
+  const { candidates, restore } = referenceChoices(catalog, bindings, plan);
   const duplicate = !plan && catalog.plans.some((row) => row.name.toLowerCase() === name.trim().toLowerCase());
   const plannedExecutionCount = count.trim() ? Number(count) : null;
   const validCount =
@@ -70,14 +79,13 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
   function addStandard(id: string) {
     const source = candidates.find((row) => row.id === id);
     if (!source || busy) return;
-    const pinned = plan?.standards.find((row) => row.id === id);
     void execute(
       async (signal) => {
-        if (pinned) return pinned;
         const path = stationPath(station.id, `standards/${encodeURIComponent(id)}?version=${source.version}`);
         const item = await jsonRequest<Standard>(role, path, signal);
         if (item.stationId !== station.id || item.id !== id || item.version !== source.version)
           throw new ApiError("所选标准的站点或版本不匹配，未添加。请重新核对标准库。", 400);
+        if (item.referenceStopped) throw new ApiError("该标准已停止新引用，请选择其他标准。", 400);
         if (!Array.isArray(item.items) || !item.items.length)
           throw new ApiError("所选版本没有巡视项目，未添加。请选择其他标准。", 400);
         return item;
@@ -187,10 +195,15 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
         <h3 className="font-medium">引用标准 · {bindings.length} / 12</h3>
         <p className="text-muted-foreground text-xs">
           新任务按下列顺序生成项目。
-          {plan ? "已有标准保留引用版本，请在方案详情中单独确认更新。" : "仅可添加本站含巡视项目的标准。"}
+          {plan
+            ? "已有标准保留引用版本。可更新项请在方案详情中单独确认。"
+            : "仅可添加本站允许新引用且有巡视项目的标准。"}
         </p>
         {standards.map((ref, index) => {
           const latest = catalog.items.find((row) => row.id === ref.id);
+          const stopped = impact?.stoppedReferences?.find(
+            (row) => row.id === ref.id && row.version === ref.version && row.currentBinding,
+          );
           return (
             <div
               key={ref.id}
@@ -201,14 +214,22 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
                   {index + 1}. {ref.name} · V{ref.version}
                 </div>
                 <div className="text-muted-foreground text-xs">
-                  {ref.deviceType} · {ref.items.length} 项
+                  {ref.id} · {ref.deviceType} · {ref.items.length} 项
                 </div>
               </div>
-              {latest && latest.version > ref.version && (
-                <span className="text-muted-foreground text-xs">
-                  最新 V{latest.version}
-                  {!latest.itemCount && " · 暂无项目"}
-                </span>
+              {stopped || latest?.referenceStopped ? (
+                <p className="text-sm">
+                  V{stopped?.stoppedVersion ?? latest?.version} 已停止新引用，{enabled ? "启用后仍沿用" : "保留"} V
+                  {ref.version}。
+                </p>
+              ) : (
+                latest &&
+                latest.version > ref.version && (
+                  <span className="text-muted-foreground text-xs">
+                    最新 V{latest.version}
+                    {!latest.itemCount && " · 暂无项目"}
+                  </span>
+                )
               )}
               <OrderButtons label={ref.name} rows={standards} index={index} update={setStandards} />
               <details className="min-w-0 basis-full">
@@ -218,6 +239,20 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
             </div>
           );
         })}
+        {!busy &&
+          bindings.length < 12 &&
+          restore.map((original) => (
+            <Button
+              key={original.id}
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-auto max-w-full wrap-anywhere whitespace-normal"
+              onClick={() => setStandards([...standards, original])}
+            >
+              恢复原绑定 · {original.name} · {original.id} · V{original.version}
+            </Button>
+          ))}
         {busy ? (
           <p role="status" className="text-muted-foreground text-sm">
             正在读取巡视项目…
@@ -231,15 +266,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
               options={{
                 add: "选择要添加的标准",
                 ...Object.fromEntries(
-                  candidates.map((row) => {
-                    const old = plan?.standards.find((standard) => standard.id === row.id);
-                    return [
-                      row.id,
-                      old
-                        ? `恢复 ${old.name} · V${old.version}`
-                        : `${row.name} · V${row.version} · ${row.itemCount} 项`,
-                    ];
-                  }),
+                  candidates.map((row) => [row.id, `${row.name} · ${row.id} · V${row.version} · ${row.itemCount} 项`]),
                 ),
               }}
               change={addStandard}
@@ -249,15 +276,18 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
         <Failure failure={failure} onRefresh={actions.reload} />
         {!bindings.length && !busy && !failure && (
           <p className="text-muted-foreground text-sm">
-            {candidates.length
+            {candidates.length || restore.length
               ? "请至少引用一项有巡视项目的标准。"
-              : "本站暂无可用标准，请先在巡检标准的标准库中添加巡视项目。"}
+              : "本站暂无可新引用的标准。请新增标准或为未停止引用的框架补充巡视项目。"}
           </p>
         )}
       </div>
       {plan && proposal && changed && validCount && (
         <section className="space-y-2">
           <h3 className="font-medium">保存前核对</h3>
+          {restore.some((ref) => catalog.items.some((row) => row.id === ref.id && row.referenceStopped)) && (
+            <p className="text-sm">已移除停止新引用的标准。保存后无法重新添加，如需沿用请先恢复原绑定。</p>
+          )}
           <PlanDiff before={plan} after={proposal} names={names} />
         </section>
       )}

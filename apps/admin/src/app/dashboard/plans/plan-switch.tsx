@@ -6,7 +6,7 @@ import { useResource } from "@/hooks/use-resource";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
-import { Issued, PlanDiff } from "../standards/changes";
+import { Issued, PlanDiff, StoppedReferences } from "../standards/changes";
 import { type Configuration, type EditorActions, type PlanImpact, SaveDialog } from "../standards/shared";
 import { configurationProblem, detailPath, statusRevision } from "./plan-data";
 
@@ -75,6 +75,7 @@ export function PlanSwitch({ plan, saved, reload }: Props) {
           {impact.data && live && !problem ? (
             <>
               <Issued impact={impact.data} />
+              <StoppedReferences impact={impact.data} enabling={!plan.enabled} />
               <PlanDiff before={plan} after={{ ...plan, ...revision.expectedPlan }} names={new Map()} />
             </>
           ) : (

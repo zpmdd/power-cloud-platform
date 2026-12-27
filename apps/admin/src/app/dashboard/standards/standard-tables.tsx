@@ -12,6 +12,7 @@ import {
   objectKey,
   objectLabel,
   projectName,
+  referenceStatus,
   type Standard,
 } from "./shared";
 import type { ProjectFocus } from "./standard-editor";
@@ -94,21 +95,24 @@ export function StandardTree({
                           <span className="text-muted-foreground mt-0.5 block text-xs">
                             {row.deviceType} · {row.itemCount} 项 · V{row.version}
                           </span>
+                          <span className="text-muted-foreground block text-xs">{referenceStatus(row)}</span>
                         </button>
                       </td>
                       <td>{row.inspectionType}</td>
                       <td className="text-center">
                         {edit ? (
                           <div className="flex justify-center gap-1">
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              title="维护标准"
-                              aria-label={`维护标准 ${row.name}`}
-                              onClick={() => edit(row)}
-                            >
-                              <PencilLine />
-                            </Button>
+                            {!row.referenceStopped && (
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                title="维护标准"
+                                aria-label={`维护标准 ${row.name}`}
+                                onClick={() => edit(row)}
+                              >
+                                <PencilLine />
+                              </Button>
+                            )}
                             {copy && (
                               <Button
                                 type="button"
@@ -275,9 +279,9 @@ export function ProjectTable({ standard, edit }: { standard?: Standard; edit?: (
         label="巡检项目"
         rows={(standard?.items ?? []).map((item, index) => ({ item, index }))}
         numberByTarget
-        empty={standard ? "当前版本只有标准框架，添加巡视项目后即可在方案中引用。" : "暂无数据，请选择巡检标准。"}
+        empty={standard ? "此版仅有标准框架，未登记巡视项目。" : "暂无数据，请选择巡检标准。"}
         action={({ item, index }) =>
-          edit ? (
+          edit && !standard?.referenceStopped ? (
             <div className="flex justify-center gap-0.5">
               <Button
                 variant="ghost"
