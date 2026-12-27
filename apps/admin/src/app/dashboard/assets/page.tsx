@@ -176,6 +176,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
     directoryTitle ? areas.data : undefined,
     inventory.data,
     inventory.error,
+    operations,
   );
   const node = findPlantNode(nodes, nodeKey);
   const lineView = operations && view === "line";
@@ -449,7 +450,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                 notice={ready ? notice : undefined}
                 blocked={switchNotice}
                 pick={(id) => (id === station.id ? choose(id) : pick(id))}
-                choose={(item) => choose(item.areaId, item.key)}
+                choose={(item, members) => choose(item.areaId, item.key, members)}
               />
             ) : (
               root && <AreaTree root={root} selected={areaId} choose={choose} blocked={switchNotice} />

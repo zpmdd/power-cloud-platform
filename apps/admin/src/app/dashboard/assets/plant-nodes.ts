@@ -62,7 +62,7 @@ export function areaBranch(area: Area): PlantNode {
 }
 
 // 归属分组可以跨图面区域，始终在本站清单按设备编号取交集。旧分区仅保留未登记设备。
-export function plantNodes(root: Area, rows: Asset[]) {
+export function plantNodes(root: Area, rows: Asset[], operations = false) {
   const assigned = new Set<string>();
   const groups = new Map<string, PlantNode>();
   function group(preset: TargetDraft, name: string, parent?: PlantNode) {
@@ -102,7 +102,22 @@ export function plantNodes(root: Area, rows: Asset[]) {
     node.children.sort((a, b) =>
       node === primary ? level(b) - level(a) : a.name.localeCompare(b.name, "zh-CN", { numeric: true }),
     );
-    if (node.children.length) node.members = node.children.flatMap(sortAndCount);
+    const descendants = node.children.flatMap(sortAndCount);
+    if (operations && node === primary && descendants.length) {
+      const members = [...(node.members ?? []), ...descendants];
+      // 直属成员留在本级，合计另列，不能把升压区未核定的设备算成一次设备。
+      node.children.push({
+        ...node,
+        key: `${node.key}/total`,
+        name: "一次设备成员合计",
+        members,
+        children: [],
+        note: "含本站一次设备本级、电压等级组及站用电系统的登记设备。",
+      });
+      node.note = "仅列一次设备本级直属设备。下级设备请查看各分组或成员合计。";
+      return members;
+    }
+    if (descendants.length) node.members = descendants;
     node.note = node.members?.length
       ? "按本站虚构台账归属显示，含下级登记设备。此分组不代表电气接线。"
       : "本站此节点尚无明确登记的设备。";

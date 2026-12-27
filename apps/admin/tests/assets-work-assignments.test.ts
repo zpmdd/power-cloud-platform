@@ -1,4 +1,9 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
 import type { Area, Asset, PlantTarget } from "../src/app/dashboard/assets/assets";
+import { PlantBranch, plantDirectory } from "../src/app/dashboard/assets/plant-directory";
 import {
   findPlantNode,
   modelYard,
@@ -117,4 +122,45 @@ test("虚构集电线路按名称区分同名方阵，送出线路独立，台�
       .sort(),
     rows.map((row) => row.id).sort(),
   );
+});
+
+test("虚构运维目录分列一次设备直属与合计，直列厂区线路并展开所选线路的方阵", () => {
+  const rows = [
+    asset("甲", { kind: "primary", voltageKv: "35" }),
+    asset("乙", { kind: "auxiliary" }),
+    asset("丙", { kind: "collector", lineName: "虚构甲线", arrayName: "虚构同名阵" }),
+    asset("丁", { kind: "collector", lineName: "虚构乙线", arrayName: "虚构同名阵" }),
+    asset("戊", null),
+  ];
+  const { nodes } = plantDirectory(root, rows, undefined, true);
+  const [primary] = nodes[0].children;
+  const [voltage, auxiliary, total] = primary.children;
+  assert.deepEqual(nodeDevices(rows, primary), []);
+  assert.deepEqual(nodeDevices(rows, voltage), [rows[0]]);
+  assert.deepEqual(nodeDevices(rows, auxiliary), [rows[1]]);
+  assert.deepEqual(nodeDevices(rows, findPlantNode(nodes, total.key)), rows.slice(0, 2));
+  assert.deepEqual(nodeDevices(rows, plantNodes(root, rows)[0].children[0]), rows.slice(0, 2));
+
+  function tree(selected: string, openLine?: string) {
+    const yard = modelYard(nodes, selected);
+    const operations = { openLine, setOpenLine: () => undefined };
+    return renderToStaticMarkup(
+      nodes.map((node) =>
+        createElement(PlantBranch, { key: node.key, node, selected, yard, operations, choose: () => undefined }),
+      ),
+    );
+  }
+  assert.match(tree(primary.key), /折叠升压站.*折叠一次设备.*35 kV 设备.*站用电系统.*一次设备成员合计/);
+  const yard = modelYard(nodes, nodes[1].key);
+  assert.ok(yard);
+  const [first, second, original] = yard.children;
+  const html = tree(second.key);
+  assert.match(html, /展开升压站.*折叠厂区.*展开虚构甲线.*折叠虚构乙线.*虚构原方阵.*集电线路成员合计 2 台/);
+  assert.doesNotMatch(html, /(?:展开|折叠)集电线路/);
+  const array = first.children[0];
+  assert.match(tree(array.key), /折叠虚构甲线.*展开虚构乙线/);
+  assert.match(tree(array.key, second.key), /展开虚构甲线.*aria-pressed="true"[^>]*>虚构同名阵.*折叠虚构乙线/);
+  assert.deepEqual(nodeDevices(rows, second.children[0]), [rows[3]]);
+  assert.deepEqual(nodeDevices(rows, original), [rows[4]]);
+  assert.deepEqual(nodeDevices(rows, yard.total), rows.slice(2, 4));
 });

@@ -1,4 +1,4 @@
-import { type CSSProperties, type PointerEvent, useEffect, useId, useRef, useState } from "react";
+import { type CSSProperties, type PointerEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { ChevronRight, Folder, GripVertical, PanelLeftClose, PanelLeftOpen, RotateCcw } from "lucide-react";
 
@@ -12,7 +12,7 @@ import { isLineNode } from "./plant-lines";
 import { areaBranch, findPlantNode, modelYard, type PlantNode, plantNodes, validAssignment } from "./plant-nodes";
 import { StationDirectory } from "./station-directory";
 
-export function plantDirectory(root: Area | undefined, rows?: Asset[], error?: string) {
+export function plantDirectory(root: Area | undefined, rows?: Asset[], error?: string, operations = false) {
   if (!root) return { nodes: [] };
   if (!rows && !error) return { nodes: [], notice: "正在读取本站设备归属…" };
   const ids = flattenAreas(root).flatMap((area) => area.deviceIds ?? []);
@@ -29,7 +29,7 @@ export function plantDirectory(root: Area | undefined, rows?: Asset[], error?: s
   }
   const supported = rows.every((item) => item.plantAssignment !== undefined);
   return {
-    nodes: plantNodes(root, rows),
+    nodes: plantNodes(root, rows, operations),
     ledger: supported ? rows : undefined,
     notice: supported
       ? "分组按虚构归属登记。未核定设备保留在原分区。"
@@ -37,23 +37,39 @@ export function plantDirectory(root: Area | undefined, rows?: Asset[], error?: s
   };
 }
 
-type TreeProps = { nodes: PlantNode[]; selected: string; choose: (node: PlantNode) => void };
+type TreeProps = { nodes: PlantNode[]; selected: string; choose: (node: PlantNode, members?: boolean) => void };
 
-function PlantBranch({
+export function PlantBranch({
   node,
   selected,
   choose,
   yard,
-}: Omit<TreeProps, "nodes"> & { node: PlantNode; yard?: ReturnType<typeof modelYard> }) {
+  operations,
+}: Omit<TreeProps, "nodes"> & {
+  node: PlantNode;
+  yard?: ReturnType<typeof modelYard>;
+  operations?: { openLine?: string; setOpenLine: (key: string) => void };
+}) {
   const yardRow = node === yard?.node ? yard : undefined;
   const containsSelection = !!findPlantNode(node.children, selected);
-  const yardSelected = !!yardRow && selected === node.key;
+  const selectedBranch = !!(operations ?? yardRow) && node.children.length > 0 && selected === node.key;
   const collapse = node === yard?.collapse;
-  const [open, setOpen] = useState(containsSelection || yardSelected);
+  // 只有同一厂区的具名集电线路共用展开位置，箭头不改变右侧所选节点。
+  const line = node.preset?.kind === "collector" && node.preset.lineName && isLineNode(node) ? operations : undefined;
+  const [localOpen, setLocalOpen] = useState(containsSelection || selectedBranch);
+  const open = line?.openLine === undefined ? localOpen : line.openLine === node.key;
+  const expandLine = line?.setOpenLine;
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (expandLine) expandLine(next ? node.key : "");
+      else setLocalOpen(next);
+    },
+    [expandLine, node.key],
+  );
   useEffect(() => {
     if (collapse) setOpen(false);
-    else if (containsSelection || yardSelected) setOpen(true);
-  }, [collapse, containsSelection, yardSelected]);
+    else if (containsSelection || selectedBranch) setOpen(true);
+  }, [collapse, containsSelection, selectedBranch, setOpen]);
   const id = useId();
   return (
     <li>
@@ -77,7 +93,7 @@ function PlantBranch({
           title={node.note}
           aria-pressed={selected === node.key}
           onClick={() => {
-            if (yardSelected) setOpen(true);
+            if (selectedBranch) setOpen(true);
             choose(node);
           }}
           className="hover:bg-muted min-w-0 flex-1 rounded-md px-1 py-1.5 text-left wrap-anywhere aria-pressed:bg-(--series-primary)/10 aria-pressed:text-(--series-primary)"
@@ -95,7 +111,7 @@ function PlantBranch({
       {node.children.length > 0 && (
         <ul hidden={!open} id={id} className="ml-2 border-l">
           {(yardRow?.children ?? node.children).map((child) => (
-            <PlantBranch key={child.key} node={child} selected={selected} choose={choose} />
+            <PlantBranch key={child.key} node={child} selected={selected} choose={choose} operations={operations} />
           ))}
           {yardRow && (
             <li>
@@ -105,7 +121,7 @@ function PlantBranch({
                 variant="ghost"
                 className="h-auto w-full justify-start py-1.5 text-left whitespace-normal aria-pressed:bg-(--series-primary)/10 aria-pressed:text-(--series-primary)"
                 aria-pressed={selected === yardRow.total.key}
-                onClick={() => choose(yardRow.total)}
+                onClick={() => choose(yardRow.total, true)}
               >
                 集电线路成员合计 {yardRow.total.members?.length} 台
               </Button>
@@ -190,7 +206,10 @@ export function PlantDirectory({
   const [collapsed, setCollapsed] = useState(false);
   const [width, setWidth] = useState(directoryWidth.initial);
   const business = useBusinessView();
-  const yard = business === "classifications" || business === "positions" ? modelYard(nodes, selected) : undefined;
+  const [openLine, setOpenLine] = useState<string>();
+  const operations = business === "operations" ? { openLine, setOpenLine } : undefined;
+  const yard =
+    operations || business === "classifications" || business === "positions" ? modelYard(nodes, selected) : undefined;
   const id = useId();
   return (
     <aside
@@ -230,7 +249,14 @@ export function PlantDirectory({
           {choose && nodes.length > 0 && (
             <ul className="ml-1 border-l">
               {nodes.map((node) => (
-                <PlantBranch key={node.key} node={node} selected={selected} choose={choose} yard={yard} />
+                <PlantBranch
+                  key={node.key}
+                  node={node}
+                  selected={selected}
+                  choose={choose}
+                  yard={yard}
+                  operations={operations}
+                />
               ))}
             </ul>
           )}
