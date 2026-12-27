@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ComponentProps, Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/api";
@@ -183,18 +183,25 @@ function LegacyMonth({ sites, month, reload }: { sites: OwnerSite[]; month: stri
   return <OwnerTable sites={rows} month={month} />;
 }
 
+type Field = Omit<ComponentProps<typeof Choice>, "label">;
+export type OwnerScope = { owner: Field; station: Field };
+type ReportProps = {
+  reload: () => void;
+  conditions?: (scope: OwnerScope) => ReactNode;
+  children?: (sites: OwnerSite[]) => ReactNode;
+};
+
 function ComparisonFilters({
   sites,
   filter,
   change,
   reload,
+  conditions,
   children,
-}: {
+}: ReportProps & {
   sites: Station[];
   filter: typeof all;
   change: (filter: typeof all) => void;
-  reload: () => void;
-  children?: (sites: OwnerSite[]) => ReactNode;
 }) {
   const { month } = useStation();
   const { rows, error } = useStationBatch(sites, readProfile);
@@ -206,28 +213,45 @@ function ComparisonFilters({
     () => owned.filter((site) => filter.station === "*" || site.id === filter.station),
     [owned, filter.station],
   );
-  if (!rows) return <Pending error={error} reload={reload} />;
+  const owner: Field = {
+    value: filter.owner,
+    options: { "*": "全部业主", ...Object.fromEntries((rows ?? []).map((site) => [site.owner, site.owner])) },
+    change: (owner) => change({ ...all, owner }),
+    disabled: !rows,
+  };
+  const station: Field = {
+    value: filter.station,
+    options: { "*": "全部电站", ...Object.fromEntries(owned.map((site) => [site.id, site.name])) },
+    change: (station) => change({ ...filter, station }),
+    disabled: !rows,
+  };
+  const fields = (
+    <div className="flex flex-wrap items-center gap-2">
+      {conditions ? (
+        conditions({ owner, station })
+      ) : (
+        <>
+          <Choice label="按业主筛选" {...owner} />
+          <Choice label="按电站筛选" {...station} />
+        </>
+      )}
+      {(filter.owner !== all.owner || filter.station !== all.station) && (
+        <Button size="sm" variant="ghost" onClick={() => change(all)}>
+          清除筛选
+        </Button>
+      )}
+    </div>
+  );
+  if (!rows)
+    return (
+      <>
+        {conditions && fields}
+        <Pending error={error} reload={reload} />
+      </>
+    );
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        <Choice
-          label="按业主筛选"
-          value={filter.owner}
-          options={{ "*": "全部业主", ...Object.fromEntries(rows.map((site) => [site.owner, site.owner])) }}
-          change={(owner) => change({ ...all, owner })}
-        />
-        <Choice
-          label="按电站筛选"
-          value={filter.station}
-          options={{ "*": "全部电站", ...Object.fromEntries(owned.map((site) => [site.id, site.name])) }}
-          change={(station) => change({ ...filter, station })}
-        />
-        {(filter.owner !== all.owner || filter.station !== all.station) && (
-          <Button size="sm" variant="ghost" onClick={() => change(all)}>
-            清除筛选
-          </Button>
-        )}
-      </div>
+      {fields}
       {selected.length ? (
         <Fragment key={JSON.stringify([month, filter])}>
           {children ? (
@@ -256,15 +280,7 @@ function ComparisonFilters({
   );
 }
 
-export function OwnerReport({
-  revision,
-  reload,
-  children,
-}: {
-  revision: number;
-  reload: () => void;
-  children?: (sites: OwnerSite[]) => ReactNode;
-}) {
+export function OwnerReport({ revision, reload, conditions, children }: ReportProps & { revision: number }) {
   const { station, stations, role, username, actorId, month } = useStation();
   const [filter, setFilter] = useReportFilter(all);
   const sites = useMemo(() => [...new Map(stations.map((site) => [site.id, site])).values()], [stations]);
@@ -276,6 +292,7 @@ export function OwnerReport({
       filter={filter}
       change={setFilter}
       reload={reload}
+      conditions={conditions}
     >
       {children}
     </ComparisonFilters>

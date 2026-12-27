@@ -1,18 +1,17 @@
 import { useState } from "react";
 
-import { Info, Search } from "lucide-react";
+import { Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
-import { MonthSelect, PageHeading } from "../_components/controls";
+import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
 import { findBusiness } from "../_components/workspace/business";
-import { Choice } from "../metering/controls";
 import { type CheckedReport, ComparisonDownload, ComparisonReport } from "./comparison-report";
-import { GridYear, gridPeriod, initialFilters, useReportFilter } from "./grid-report";
-import { OwnerReport } from "./owner-report";
+import { gridPeriod, initialFilters, useReportFilter } from "./grid-report";
+import { OwnerReport, type OwnerScope } from "./owner-report";
 import { ProductionBody } from "./production-body";
 import {
   analysisRows,
@@ -22,8 +21,8 @@ import {
   type StatisticsView,
   statisticsCsv,
 } from "./production-statistics";
+import { StatisticsConditions } from "./statistics-conditions";
 
-const monthOptions = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, `${i + 1} 月`]));
 const explanations = {
   "generation-month":
     "月完成率按当月上网量与计划比较。当年完成率按年初至所选月已报上网量除以全年上网计划计算。缺整月实绩或全年任一月计划缺失时不显示当年完成率。",
@@ -140,7 +139,7 @@ function Results({
 }
 
 export function ProductionTables({ kind }: { kind: StatisticsView }) {
-  const { month } = useStation();
+  const { month, update } = useStation();
   const [filters, change] = useReportFilter(initialFilters);
   const [revision, setRevision] = useState(0);
   const [lagOnly, setLagOnly] = useState(false);
@@ -151,46 +150,26 @@ export function ProductionTables({ kind }: { kind: StatisticsView }) {
     kind === "generation-month"
       ? { year: period.year, start: 1, end: 12, statistics: true }
       : { ...period, statistics: true };
+  const analysis = kind === "monthly-analysis";
+  const conditions = (scope?: OwnerScope) => (
+    <StatisticsConditions
+      kind={kind}
+      scope={scope}
+      month={month}
+      setMonth={(value) => update({ month: value })}
+      filters={filters}
+      change={change}
+      lagOnly={lagOnly}
+      setLagOnly={setLagOnly}
+      reload={reload}
+    />
+  );
   return (
     <div className="space-y-4">
-      <PageHeading title="电量统计" detail="虚构演示数据 · 统计范围随业主和电站筛选变化">
-        {annual ? (
-          <>
-            <GridYear />
-            <Choice
-              label="起始月"
-              value={String(filters.start)}
-              options={monthOptions}
-              change={(value) => change({ ...filters, start: Number(value) })}
-            />
-            <span className="text-muted-foreground text-sm">至</span>
-            <Choice
-              label="结束月"
-              value={String(filters.end)}
-              options={monthOptions}
-              change={(value) => change({ ...filters, end: Number(value) })}
-            />
-          </>
-        ) : (
-          <MonthSelect />
-        )}
-        <Button type="button" onClick={reload}>
-          <Search />
-          统计
-        </Button>
+      <PageHeading title="电量统计" detail="虚构演示数据 · 业主和电站留空时统计全部授权电站">
+        {analysis && conditions()}
       </PageHeading>
-      {kind === "generation-month" && (
-        <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={lagOnly}
-            onChange={(e) => setLagOnly(e.target.checked)}
-            className="accent-primary size-4"
-          />
-          【当年完成率】与当前时间进度比负偏差在10%以上
-        </label>
-      )}
-      <OwnerReport revision={revision} reload={reload}>
+      <OwnerReport revision={revision} reload={reload} conditions={analysis ? undefined : conditions}>
         {(sites) =>
           period.valid ? (
             <ComparisonReport
