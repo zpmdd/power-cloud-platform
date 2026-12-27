@@ -88,6 +88,7 @@ export function matchesReport(
     if (!Number.isFinite(created) || created > updated || (data.version === 1 && created !== updated)) return false;
   }
   if (data.status === "draft") return data.submittedAt === null;
+  if (data.status === "withdrawn") return data.version > 1 && data.submittedAt === null && data.review === undefined;
   return data.status === "submitted" && filled === data.total && instant(data.submittedAt) === updated;
 }
 

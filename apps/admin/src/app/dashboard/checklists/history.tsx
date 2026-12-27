@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import {
   CircleCheck,
@@ -22,7 +22,9 @@ import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Choice, type ChoiceOption } from "./choice";
+import { selectedDraft } from "./draft";
 import { type FilterPanel, FilterTools, useFilterPanel } from "./filter-tools";
+import type { Report } from "./report";
 import { isReviewSummary, type ReviewOrigin, type ReviewSummary, reviewStages } from "./review";
 
 export type Summary = {
@@ -31,7 +33,7 @@ export type Summary = {
   month: string;
   version: number;
   templateVersion: number;
-  status: "draft" | "submitted";
+  status: "draft" | "withdrawn" | "submitted";
   total: number;
   filled: number;
   issues: number;
@@ -58,11 +60,12 @@ export function ReviewStage({ review }: { review?: ReviewSummary | null }) {
 }
 
 export function Status({ value }: { value: Summary["status"] | "pending" }) {
-  const label = { pending: "待填报", draft: "草稿", submitted: "已提交" }[value];
+  const label = { pending: "待填报", draft: "草稿", withdrawn: "已撤回", submitted: "已提交" }[value];
   const Icon = value === "submitted" ? CircleCheck : CircleDashed;
   const color = {
     pending: "text-muted-foreground",
     draft: "text-(--series-primary)",
+    withdrawn: "text-muted-foreground",
     submitted: "text-(--series-secondary)",
   }[value];
   return (
@@ -103,7 +106,7 @@ export function SnapshotIds({ item }: { item: Item }) {
   );
 }
 
-function MatchedItems({ items }: { items: Item[] }) {
+export function MatchedItems({ items }: { items: Item[] }) {
   return (
     <ul className="min-w-56 divide-y [overflow-wrap:anywhere] whitespace-normal">
       {items.map((item) => (
@@ -499,7 +502,9 @@ export function historySearch(filters: Filters, fields: SearchFields) {
     : changeHistoryFilter(next, "month", fields.month || "all");
 }
 
-type Start = { month: string; reason?: string; open?: () => void } | { month?: never; reason: string; open?: never };
+type Start =
+  | { month: string; reason?: string; open?: () => void; withdraw?: { report: Report; button: ReactNode } }
+  | { month?: never; reason: string; open?: never; withdraw?: never };
 
 export function HistoryPanel({
   history,
@@ -677,6 +682,7 @@ export function HistoryPanel({
                 options={[
                   ["all", "全部状态"],
                   ["draft", "草稿"],
+                  ["withdrawn", "已撤回"],
                   ["submitted", "已提交"],
                 ]}
               />
@@ -736,7 +742,7 @@ export function HistoryPanel({
             panel={panel}
             reports={data.reports}
             scoped={scoped}
-            emptyDraftStage={filters.status === "draft" && !!filters.reviewStatus}
+            emptyDraftStage={(filters.status === "draft" || filters.status === "withdrawn") && !!filters.reviewStatus}
             start={start}
             pending={pendingQuery}
             open={(id, editDraft) => open({ ...history.target(id), editDraft })}
@@ -744,7 +750,9 @@ export function HistoryPanel({
           />
         )}
       </section>
-      {data && filters.status !== "draft" && <Submitted history={history} open={open} pendingQuery={pendingQuery} />}
+      {data && filters.status !== "draft" && filters.status !== "withdrawn" && (
+        <Submitted history={history} open={open} pendingQuery={pendingQuery} />
+      )}
     </div>
   );
 }
@@ -771,6 +779,7 @@ export function ReportList({
   const [selected, setSelected] = useState<string[]>([]);
   const startHint = start?.month ? `${start.month} · ${start.reason ?? "可新增"}` : start?.reason;
   const drafts = reports.filter((record) => record.status === "draft");
+  const single = !pending && selected.length === 1 && drafts.find((record) => record.id === selected[0]);
   const compare = scoped && reports.some((record) => record.matchingItems);
   return (
     <>
@@ -785,17 +794,20 @@ export function ReportList({
             >
               <Plus /> 新增
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={pending || selected.length !== 1}
-              onClick={() => open(selected[0], true)}
-            >
+            <Button size="sm" variant="outline" disabled={!single} onClick={() => single && open(single.id, true)}>
               <PencilLine /> 修改
             </Button>
+            {single && start.withdraw && selectedDraft(reports, selected, start.withdraw.report) ? (
+              start.withdraw.button
+            ) : (
+              <Button size="sm" variant="outline" disabled>
+                撤回草稿
+              </Button>
+            )}
             <span className="text-muted-foreground text-xs" role="status">
               {pending && start.month ? "请先搜索以应用新条件" : startHint}
               {drafts.length > 0 && ` · 已选 ${selected.length} 份草稿，单选可修改`}
+              {single && single.month !== start.month && " · 撤回请先按原月搜索"}
             </span>
           </>
         )}
@@ -838,7 +850,9 @@ export function ReportList({
             {!reports.length && (
               <tr>
                 <td colSpan={start ? 9 : 8}>
-                  <Empty>{emptyDraftStage ? "暂无数据。草稿没有复核阶段，请选择「全部复核阶段」。" : "暂无数据"}</Empty>
+                  <Empty>
+                    {emptyDraftStage ? "暂无数据。未提交的记录没有复核阶段，请选择「全部复核阶段」。" : "暂无数据"}
+                  </Empty>
                 </td>
               </tr>
             )}
@@ -865,6 +879,9 @@ export function ReportList({
                 <td>
                   <div className="flex flex-wrap items-center gap-2">
                     <Status value={record.status} />
+                    {record.status === "withdrawn" && (
+                      <span className="text-muted-foreground text-xs">撤前进度 · 原月保留</span>
+                    )}
                     <span className="text-muted-foreground text-xs tabular-nums">记录 V{record.version}</span>
                     {record.status === "submitted" && <ReviewStage review={record.review} />}
                   </div>

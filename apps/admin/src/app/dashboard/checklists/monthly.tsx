@@ -17,12 +17,15 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { monthLabel, timestamp } from "@/lib/power";
+import { stripServiceText } from "@/lib/service-text";
 
 import { FileButton } from "../_components/controls";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { DepartmentNotice, isReportAvailable, mayFill, newReportReason, useDepartment } from "./department";
+import { blankItems, type DraftArchive, reasonError, sameDraftOrigin } from "./draft";
+import { DraftRecords, useDraftArchive, useDraftChange, WithdrawalFields, WithdrawButton } from "./draft-panel";
 import {
   type Answer,
   type HistoryLink,
@@ -138,6 +141,7 @@ function Results({ items, match }: { items: Item[]; match?: Match }) {
 
 function ReportDialog({
   source,
+  withdrawal,
   projectId,
   close,
   refresh,
@@ -145,6 +149,7 @@ function ReportDialog({
   saved,
 }: {
   source: Match | Report;
+  withdrawal?: DraftArchive;
   projectId?: string;
   close: () => void;
   refresh: () => void;
@@ -155,31 +160,58 @@ function ReportDialog({
   const detail = useReport("reportId" in source ? source : null);
   const report = "reportId" in source ? detail.data : source;
   const review = useReview(report, "reportId" in source ? source.origin : undefined, reviewed);
-  const [editRequested, setEditRequested] = useState(!("reportId" in source) || !!source.editDraft);
-  const editing = editRequested && role === "operator" && (report?.status === "pending" || report?.status === "draft");
+  const [editRequested, setEditRequested] = useState(!withdrawal && (!("reportId" in source) || !!source.editDraft));
+  const [refilling, setRefilling] = useState(false);
+  const [reason, setReason] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const regular = editRequested && role === "operator" && (report?.status === "pending" || report?.status === "draft");
+  const editing = regular || refilling;
+  const archive = useDraftArchive(regular || withdrawal ? undefined : report, role);
+  const registration = useDepartment(report?.status === "withdrawn" ? report : undefined, role);
+  const canRefill =
+    role === "operator" &&
+    report?.status === "withdrawn" &&
+    archive?.view?.draftAction === "refill" &&
+    registration.state === "ready" &&
+    registration.projectId === archive.view.projectId &&
+    "reportId" in source &&
+    source.origin &&
+    sameDraftOrigin(report, source.origin);
+  const draft = useDraftChange(withdrawal ?? (canRefill ? archive.view : undefined), refresh);
+  const registrationId = archive?.view?.projectId ?? projectId;
+  let title = regular ? "月度检查填报" : "月度检查详情";
+  if (withdrawal) title = "撤回整份月检草稿";
+  if (refilling) title = "按原月重填";
+  const progressLabel = report?.status === "withdrawn" ? "撤前整表" : "整表";
   const [confirmation, setConfirmation] = useState<"submit" | "discard" | null>(null);
   const [changes, setChanges] = useState<Record<string, Answer>>({});
   const formId = useId();
   const currentItem = useRef<string | null>(null);
-  const { busy, failure, execute } = useOperation();
+  const { busy: saving, failure: saveFailure, execute } = useOperation();
+  const busy = saving || draft.busy;
+  const failure = saveFailure ?? draft.failure;
   const [unverified, setUnverified] = useState(false);
-  const lock = busy || unverified || Boolean(failure?.conflict);
-  const dirty = editing && Object.keys(changes).length > 0;
+  const lock = busy || unverified || !!draft.uncertain || Boolean(failure?.conflict);
+  const dirty = (editing && Object.keys(changes).length > 0) || !!reason || confirmed;
   let discardMessage = "重新加载将放弃本次尚未保存的检查结果和备注。";
-  if (review.uncertain)
+  if (draft.uncertain) discardMessage = "本次草稿操作结果尚未确认。离开将丢失输入和请求号，请先核对。";
+  else if (withdrawal) discardMessage = "离开将放弃本次尚未提交的撤回原因。";
+  else if (review.uncertain)
     discardMessage = "本次复核结果尚未确认。离开后将丢失输入和请求号，已生效的操作不会撤销。建议先按请求号核对。";
   else if (review.dirty) discardMessage = "离开将放弃尚未提交的月检复核内容。";
   else if (unverified) discardMessage = "重新加载将清除当前输入，请先记下检查结果与备注。重读后核对原月份的填报记录。";
   const { confirmDiscard, discardDialog } = useDiscardChanges(
-    dirty || unverified || review.dirty || review.busy,
+    dirty || unverified || !!draft.uncertain || review.dirty || review.busy,
     discardMessage,
   );
   let notice: string | undefined;
   if (busy) notice = "正在保存月检记录，请等待处理完成。";
+  else if (draft.uncertain) notice = "草稿操作结果未确认，请先按请求号核对。";
   else if (unverified) notice = "月检保存结果未确认，请先重新加载并核对填报记录。";
   else if (dirty) notice = "月检记录有未保存的修改，请先保存或取消填写。";
   useScopeChangeNotice(review.notice ?? notice, { month: true, navigation: true });
-  const items = report?.items.map((item) => ({ ...item, ...changes[item.id] })) ?? [];
+  const originals = refilling && report ? blankItems(report.items) : (report?.items ?? []);
+  const items = originals.map((item) => ({ ...item, ...changes[item.id] }));
   const filled = items.filter((item) => item.result).length;
   const issues = items.filter((item) => item.result === "issue").length;
 
@@ -196,7 +228,7 @@ function ReportDialog({
   }
 
   function change({ id, result, note }: Answer) {
-    const original = report?.items.find((item) => item.id === id);
+    const original = originals.find((item) => item.id === id);
     if (!original) return;
     setChanges((previous) => {
       if (original.result !== result || original.note !== note) return { ...previous, [id]: { id, result, note } };
@@ -208,13 +240,14 @@ function ReportDialog({
   function dismiss() {
     if (busy || review.busy) return;
     if (review.dirty || review.failure?.conflict) return confirmDiscard(refresh);
-    if (unverified || failure?.conflict) return confirmDiscard(refresh);
+    if (unverified || draft.uncertain || failure?.conflict) return confirmDiscard(refresh);
+    if (withdrawal) return confirmDiscard(close);
     if (dirty) setConfirmation("discard");
     else close();
   }
 
   function write(action: "save" | "submit") {
-    if (!report || !editing || lock || report.stationId !== station.id) return;
+    if (!report || !regular || lock || report.stationId !== station.id) return;
     const path = report.id ? `checklists/reports/${report.id}` : "checklists/reports";
     const fields = report.id
       ? { version: report.version }
@@ -259,15 +292,15 @@ function ReportDialog({
         showCloseButton={!busy && !review.busy}
       >
         <DialogHeader>
-          <DialogTitle>{editing ? "月度检查填报" : "月度检查详情"}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
-            {station.name}
+            {station.name} · {station.id}
             {report && (
               <>
                 {" "}
                 · {monthLabel(report.month)} · {report.project} · 模板 V{report.templateVersion}
                 {report.id && ` · 记录 V${report.version}`}
-                {projectId && <span className="mt-1 block text-xs">项目部编号 {projectId}</span>}
+                {registrationId && <span className="mt-1 block text-xs">项目部编号 {registrationId}</span>}
                 {report.id && <span className="mt-1 block text-xs">报告编号 {report.id}</span>}
               </>
             )}
@@ -279,7 +312,7 @@ function ReportDialog({
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem] tabular-nums">
               <Status value={report.status} />
               <span aria-live="polite">
-                整表已填 {filled} / {items.length} 项 · 异常 {issues} 项
+                {refilling ? "本次重填" : progressLabel}已填 {filled} / {items.length} 项 · 异常 {issues} 项
               </span>
               {editing && (
                 <div className="ml-auto flex gap-2">
@@ -309,6 +342,13 @@ function ReportDialog({
             </div>
             {!editing && report.status === "submitted" && (
               <p className="text-muted-foreground text-xs">提交时的模板和结果已锁定，导出包含当月全部项目。</p>
+            )}
+            {report.status === "withdrawn" && (
+              <p className="text-muted-foreground text-sm">
+                {refilling
+                  ? "沿用原号和原模板，从空白开始。保存重填草稿后才生成下一版，未保存退出仍为已撤回。"
+                  : "以下为撤回前的答案与备注，仅供查看。本站及项目部该月登记仍保留。"}
+              </p>
             )}
             {editing ? (
               <div className="min-h-24 min-w-0 divide-y overflow-y-auto border-y px-1">
@@ -354,6 +394,20 @@ function ReportDialog({
                 <Results items={items} match={"reportId" in source ? source : undefined} />
               </div>
             )}
+            {withdrawal && (
+              <WithdrawalFields
+                reason={reason}
+                change={setReason}
+                confirmed={confirmed}
+                confirm={setConfirmed}
+                disabled={lock}
+              />
+            )}
+            {!editing && archive?.view && <DraftRecords view={archive.view} />}
+            {archive?.error && <p className="text-muted-foreground text-xs">{archive.error}</p>}
+            {report.status === "withdrawn" && registration.state === "error" && (
+              <p role="alert">{registration.message}</p>
+            )}
             {report.status === "submitted" && (
               <ReviewPanel role={role} report={report} review={review} refresh={() => confirmDiscard(refresh)} />
             )}
@@ -368,9 +422,20 @@ function ReportDialog({
               }
               onRefresh={confirmation ? undefined : () => confirmDiscard(refresh)}
             />
-            {editing && !unverified && (
+            {draft.uncertain && (
+              <div role="status" className="flex flex-wrap items-center gap-2 text-sm [overflow-wrap:anywhere]">
+                请求号 {draft.uncertain.requestId}
+                <Button variant="outline" disabled={busy} onClick={() => draft.run()}>
+                  只读核对本次结果
+                </Button>
+              </div>
+            )}
+            {editing && !unverified && !draft.uncertain && (
               <p role="status" className="text-muted-foreground text-[0.8125rem]">
-                {!confirmation && "可先保存草稿。全部项目填写后才能提交。"}
+                {!confirmation &&
+                  (refilling
+                    ? "请填写至少一项结果或备注，首存后可继续填报或提交。"
+                    : "可先保存草稿。全部项目填写后才能提交。")}
                 {confirmation === "submit" &&
                   `${monthLabel(report.month)}共 ${items.length} 项，异常 ${issues} 项。提交后不能修改，确认提交吗？`}
                 {confirmation === "discard" && "本次修改尚未保存，确认放弃吗？"}
@@ -395,13 +460,32 @@ function ReportDialog({
               ) : (
                 <>
                   <Button variant="outline" disabled={busy || review.busy} onClick={dismiss}>
-                    {editing ? "取消" : "关闭"}
+                    {editing || withdrawal ? "取消" : "关闭"}
                   </Button>
                   {report.status === "submitted" && <SnapshotExport report={report} />}
-                  {!editing && report.status === "draft" && role === "operator" && (
+                  {withdrawal && (
+                    <Button
+                      variant="destructive"
+                      disabled={lock || !confirmed || !!reasonError(reason)}
+                      onClick={() => draft.run({ action: "withdraw", reason, confirmWithdraw: true })}
+                    >
+                      确认撤回草稿
+                    </Button>
+                  )}
+                  {canRefill && !refilling && <Button onClick={() => setRefilling(true)}>按原月空白重填</Button>}
+                  {refilling && (
+                    <Button
+                      disabled={lock || !canRefill || !items.some((item) => item.result || stripServiceText(item.note))}
+                      onClick={() => draft.run({ action: "refill", answers: Object.values(changes) })}
+                    >
+                      <Save />
+                      保存重填草稿
+                    </Button>
+                  )}
+                  {!withdrawal && !editing && report.status === "draft" && role === "operator" && (
                     <Button onClick={() => setEditRequested(true)}>继续填报</Button>
                   )}
-                  {editing && (
+                  {regular && (
                     <>
                       <Button variant="secondary" disabled={lock} onClick={() => write("save")}>
                         <Save />
@@ -449,11 +533,13 @@ export function Monthly({
 }) {
   const { role, month } = useStation();
   const key = `${scope}-${month}`;
-  const [selection, setSelection] = useState<{ key: string; source?: Report | Match }>({ key });
+  const [selection, setSelection] = useState<{ key: string; source?: Report | Match; withdrawal?: DraftArchive }>({
+    key,
+  });
   if (selection.key !== key) setSelection({ key });
   const { source } = selection;
-  function setSource(next?: Report | Match) {
-    setSelection({ key, source: next });
+  function setSource(next?: Report | Match, withdrawal?: DraftArchive) {
+    setSelection({ key, source: next, withdrawal });
   }
   const form = useReport({ month }, key);
   const history = useHistory(key, initial);
@@ -472,7 +558,12 @@ export function Monthly({
   const otherDepartment = useDepartment(otherForm.data, role);
   const targetForm = otherMonth ? otherForm : form;
   const targetDepartment = otherMonth ? otherDepartment : department;
-  const dialogDepartment = source?.month === targetMonth ? targetDepartment : department;
+  const headerDepartment = source?.month === month ? department : undefined;
+  const dialogDepartment = source?.month === targetMonth ? targetDepartment : headerDepartment;
+  const detailLabel = current?.review ? "查看详情与复核" : "查看详情";
+  const templateHint = current?.id
+    ? "本月已保留首次保存时的检查项，后续维护不会修改本表。"
+    : "首次保存时将固定本月的检查项及类别。";
 
   function startReport() {
     if (!targetMonth) return { reason: chooseMonth };
@@ -482,6 +573,19 @@ export function Monthly({
     return {
       month: targetMonth,
       reason,
+      withdraw:
+        report.status === "draft" && targetDepartment.state === "ready" && !targetDepartment.blocked
+          ? {
+              report,
+              button: (
+                <WithdrawButton
+                  report={report}
+                  projectId={targetDepartment.projectId}
+                  open={(view) => setSource(view.current, view)}
+                />
+              ),
+            }
+          : undefined,
       open: !reason && mayFill(report, role, targetDepartment) ? () => setSource(report) : undefined,
     };
   }
@@ -533,7 +637,8 @@ export function Monthly({
                 {progress && current.total > 0 && (
                   <div className="space-y-1.5">
                     <p className="text-xs tabular-nums">
-                      已填 {current.filled} / {current.total} 项 · 异常 {current.issues} 项
+                      {current.status === "withdrawn" && "撤前"}已填 {current.filled} / {current.total} 项 · 异常{" "}
+                      {current.issues} 项
                     </p>
                     <div className="bg-muted h-1.5 overflow-hidden rounded-full">
                       <div
@@ -544,7 +649,7 @@ export function Monthly({
                   </div>
                 )}
                 <SnapshotExport report={current} />
-                {current.status === "submitted" && current.id && (
+                {(current.status === "submitted" || current.status === "withdrawn") && current.id && (
                   <Button
                     variant="outline"
                     onClick={() => {
@@ -552,7 +657,7 @@ export function Monthly({
                         setSource({ reportId: current.id, month, origin: { ...current, id: current.id } });
                     }}
                   >
-                    {current.review ? "查看详情与复核" : "查看详情"}
+                    {current.status === "withdrawn" ? "查看撤回记录" : detailLabel}
                   </Button>
                 )}
                 {mayFill(current, role, department) &&
@@ -578,9 +683,9 @@ export function Monthly({
             )}
             {progress && current.status !== "submitted" && current.total > 0 && (
               <p className="text-muted-foreground border-t px-4 py-3 text-xs">
-                {current.id
-                  ? "本月已保留首次保存时的检查项，后续维护不会修改本表。"
-                  : "首次保存时将固定本月的检查项及类别。"}
+                {current.status === "withdrawn"
+                  ? "以上为撤回前整表，原号及项目部该月登记保留。可在详情中查看草稿档案。"
+                  : templateHint}
               </p>
             )}
           </>
@@ -599,7 +704,11 @@ export function Monthly({
       {source && (
         <ReportDialog
           source={source}
-          projectId={dialogDepartment.state === "ready" ? dialogDepartment.projectId : undefined}
+          withdrawal={selection.withdrawal}
+          projectId={
+            selection.withdrawal?.projectId ??
+            (dialogDepartment?.state === "ready" ? dialogDepartment.projectId : undefined)
+          }
           close={() => setSource()}
           refresh={refresh}
           reviewed={reviewed}

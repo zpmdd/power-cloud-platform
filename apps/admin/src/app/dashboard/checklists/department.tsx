@@ -60,13 +60,14 @@ export function isReportAvailable(status: Report["status"], check: Check) {
 }
 
 export function mayFill(report: Report, role: Role, check: Check) {
-  if (role !== "operator" || !report.total || report.status === "submitted") return false;
+  if (role !== "operator" || !report.total || (report.status !== "pending" && report.status !== "draft")) return false;
   return isReportAvailable(report.status, check);
 }
 
 export function newReportReason(report: Report, check: Check, project?: string) {
   if (project && project !== report.project) return "所选项目部与本站当月检查表不符";
   if (report.status === "draft") return "已有草稿";
+  if (report.status === "withdrawn") return "草稿已撤回，原月仍占用，请查看原号详情";
   if (report.status === "submitted") return "已提交";
   if (check.state === "loading") return "正在核对项目部…";
   if (check.state === "error") return check.message;

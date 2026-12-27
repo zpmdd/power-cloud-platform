@@ -69,9 +69,8 @@ export function reviewNoteError(note: string, required: boolean) {
 }
 
 // 原报告只含整数、文本和空值。按服务端相同的键序核对整张表，保留项目顺序和原始备注。
-export async function sourceDigest(report: Report) {
-  const { review: _review, ...source } = report;
-  const json = JSON.stringify(source, (_key, value) =>
+export function snapshotText(source: object) {
+  return JSON.stringify(source, (_key, value) =>
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(
           Object.keys(value)
@@ -80,8 +79,16 @@ export async function sourceDigest(report: Report) {
         )
       : value,
   );
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(json));
+}
+
+export async function snapshotDigest(source: object) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snapshotText(source)));
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function sourceDigest(report: Report) {
+  const { review: _review, ...source } = report;
+  return snapshotDigest(source);
 }
 
 export function sameOrigin(report: Report, selected: ReviewOrigin) {
