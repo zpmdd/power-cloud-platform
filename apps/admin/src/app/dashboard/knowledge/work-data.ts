@@ -45,7 +45,7 @@ const types = [
   "交流汇流箱",
   "变流器",
   "变压器",
-  "一体机",
+  "箱逆变一体机",
   "储能系统",
   "低压配电",
   "环境监测仪",
@@ -54,7 +54,7 @@ const types = [
   "杆塔",
   "其他",
 ];
-const secondary = ["保护装置故障", "测控装置故障", "自动装置故障", "通信装置故障", "其他"];
+const secondary = ["保护装置故障", "测控装置故障", "自动装置故障", "通信远动装置故障", "其他"];
 
 export function deviceTypes(categories: Category[], rows: WorkRow[]) {
   const options = new Set(types);
