@@ -4,9 +4,23 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { Summary } from "../src/app/dashboard/metering/metering";
 import { type Filters, type GridReport, GridResults, initialFilters } from "../src/app/dashboard/reports/grid-report";
-import { daysInMonth } from "../src/app/dashboard/reports/report";
+import { validMetric } from "../src/app/dashboard/reports/owner-data";
+import { aggregate, daysInMonth, gridKwhSum, validComparison } from "../src/app/dashboard/reports/report";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("虚构电站上下网实绩保留十分之一度，按原量合计后计算偏差和完成率", () => {
+  const rows = [
+    { planKwh: 5, actualKwh: 2.1, dayCount: 1 },
+    { planKwh: 7, actualKwh: 4.2, dayCount: 1 },
+  ];
+  assert.ok(rows.every((row) => validMetric(row, 30, true)));
+  const result = aggregate(rows);
+  assert.deepEqual(result, { planKwh: 12, actualKwh: 6.3, comparable: 2, deviationKwh: -5.7, completionRate: 52.5 });
+  assert.ok(validComparison(result, true));
+  assert.equal(gridKwhSum([0.1, 0.2, null]), 0.3);
+  assert.equal(aggregate([{ planKwh: 32, actualKwh: 0.1 }]).completionRate, 0.31);
+});
 
 function summary(calendarDays: number, supplied: number, received: number): Summary {
   const empty = { planKwh: null, actualKwh: null, dayCount: 0, deviationKwh: null, completionRate: null };

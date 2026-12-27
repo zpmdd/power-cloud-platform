@@ -3,7 +3,15 @@ import type { Role, Station } from "@/lib/power";
 
 import type { SiteProfile } from "../stations/profile";
 import { type GridReport, gridPeriod, initialFilters } from "./grid-report";
-import { aggregate, daysInMonth, generationValues, type MonthlyReport, type Quantities, reportedSum } from "./report";
+import {
+  aggregate,
+  daysInMonth,
+  generationValues,
+  isGridAmount,
+  type MonthlyReport,
+  type Quantities,
+  reportedSum,
+} from "./report";
 
 export type OwnerSite = Station & { owner: string };
 export type Reading = Quantities & { dayCount: number | null };
@@ -31,12 +39,12 @@ export async function readProfile(site: Station, role: Role, signal: AbortSignal
   return { ...site, owner: profile.owner };
 }
 
-function validKwh(value: number | null) {
-  return value === null || (Number.isSafeInteger(value) && value >= 0);
+function validKwh(value: number | null, grid = false) {
+  return value === null || ((grid ? isGridAmount(value) : Number.isSafeInteger(value)) && value >= 0);
 }
 
-export function validMetric(metric: Reading, days: number) {
-  if (!validKwh(metric.planKwh) || !validKwh(metric.actualKwh)) return false;
+export function validMetric(metric: Reading, days: number, grid = false) {
+  if (!validKwh(metric.planKwh) || !validKwh(metric.actualKwh, grid)) return false;
   // 旧版可能没有已报天数。明确返回的天数必须与读数和自然月相符。
   const count = metric.dayCount;
   if (count == null) return true;
@@ -78,7 +86,7 @@ export async function readSiteMonth(
     !supplied ||
     !auxiliary ||
     !validMetric(generation, calendarDays) ||
-    !validMetric(supplied, calendarDays) ||
+    !validMetric(supplied, calendarDays, true) ||
     !validMetric(auxiliary, calendarDays) ||
     check.planKwh !== generation.planKwh ||
     check.actualKwh !== generation.actualKwh ||

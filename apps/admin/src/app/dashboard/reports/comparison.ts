@@ -41,7 +41,10 @@ function validSummary(row: Partial<Summary> | null, days: number) {
   }
   return kinds.every((kind) => {
     const metric = row.metrics?.[kind];
-    return metric && Number.isInteger(metric.dayCount) && validMetric(metric, days) && validComparison(metric);
+    const grid = kind === "export" || kind === "import";
+    return (
+      metric && Number.isInteger(metric.dayCount) && validMetric(metric, days, grid) && validComparison(metric, grid)
+    );
   });
 }
 

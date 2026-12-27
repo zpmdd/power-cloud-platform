@@ -46,8 +46,8 @@ export async function readGridRange(
       (row.calendarDays != null && row.calendarDays !== days) ||
       !supplied ||
       !received ||
-      !validMetric(supplied, days) ||
-      !validMetric(received, days)
+      !validMetric(supplied, days, true) ||
+      !validMetric(received, days, true)
     ) {
       throw new ApiError(`${month} 上网或下网数据不完整，请核对报表。`, 0);
     }

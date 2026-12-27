@@ -16,9 +16,14 @@ export type AnnualReport = { stationId: string; year: string; months: MonthRow[]
 
 export type Quantities = { planKwh: number | null; actualKwh: number | null };
 
-export function validComparison(row: Pick<Summary, "deviationKwh" | "completionRate">) {
+// 上下网读数允许精确到 0.1 kWh。按十分之一度累加，保留原来的发电与计划整数口径。
+export function isGridAmount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value * 10);
+}
+
+export function validComparison(row: Pick<Summary, "deviationKwh" | "completionRate">, grid = false) {
   return (
-    (row.deviationKwh === null || Number.isSafeInteger(row.deviationKwh)) &&
+    (row.deviationKwh === null || (grid ? isGridAmount(row.deviationKwh) : Number.isSafeInteger(row.deviationKwh))) &&
     (row.completionRate === null || (Number.isFinite(row.completionRate) && row.completionRate >= 0))
   );
 }
@@ -66,27 +71,40 @@ export function reportedSum(values: (number | null)[]) {
   return present.length ? present.reduce((sum, value) => sum + value, 0) : null;
 }
 
+export function gridKwhSum(values: (number | null)[]) {
+  const tenths = reportedSum(values.map((value) => (value === null ? null : value * 10)));
+  if (tenths === null) return null;
+  if (!Number.isSafeInteger(tenths)) throw new RangeError("电量合计超出可核对的精度");
+  return tenths / 10;
+}
+
+export function gridRate(actual: number, plan: number) {
+  const denominator = BigInt(plan * 10);
+  const scaled = BigInt(actual * 10) * BigInt(10000);
+  return Number((scaled + denominator / BigInt(2)) / denominator) / 100;
+}
+
 // 每一对都是同站、同月、同一指标。数量独立合计，完成率只合计可比项，偏差要求全段配对。
 export function aggregate(values: Quantities[]) {
   const planKwh = reportedSum(values.map((row) => row.planKwh));
-  const actualKwh = reportedSum(values.map((row) => row.actualKwh));
+  const actualKwh = gridKwhSum(values.map((row) => row.actualKwh));
   let planned = 0;
-  let actual = 0;
+  let actualTenths = 0;
   let comparable = 0;
   let paired = true;
   for (const row of values) {
     if ((row.planKwh === null) !== (row.actualKwh === null)) paired = false;
     if (row.planKwh === null || row.planKwh <= 0 || row.actualKwh === null) continue;
     planned += row.planKwh;
-    actual += row.actualKwh;
+    actualTenths += row.actualKwh * 10;
     comparable++;
   }
   return {
     planKwh,
     actualKwh,
     comparable,
-    deviationKwh: paired && actualKwh !== null && planKwh !== null ? actualKwh - planKwh : null,
-    completionRate: planned ? Math.round((actual * 10_000) / planned) / 100 : null,
+    deviationKwh: paired && actualKwh !== null && planKwh !== null ? (actualKwh * 10 - planKwh * 10) / 10 : null,
+    completionRate: planned ? gridRate(actualTenths / 10, planned) : null,
   };
 }
 

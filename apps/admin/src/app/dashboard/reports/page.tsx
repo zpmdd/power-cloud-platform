@@ -67,9 +67,9 @@ function matchesGrid(report: GridReport | null, stationId: string, period: Retur
       supplied &&
       received &&
       row.calendarDays === days &&
-      validMetric(supplied, days) &&
-      validMetric(received, days) &&
-      validComparison(supplied)
+      validMetric(supplied, days, true) &&
+      validMetric(received, days, true) &&
+      validComparison(supplied, true)
     );
   }
   let previous = start - 1;
