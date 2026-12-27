@@ -458,11 +458,64 @@ def _daily_trace(sid, period, rows, role):
 def _plan_trace(sid, period, rows, role, *, source="export"):
     trace = _value_trace("plans", sid, period, rows, role)
     first = trace["firstVersion"]
-    return dict(trace, source=source, supportsWithdrawalAndReentry=False,
+    return dict(trace, source=source, supportsWithdrawalAndReentry=True,
                 originalKwh=rows[0]["kwh"] if rows and rows[0]["version"] == 1 else None,
                 firstKwh=rows[first - 1]["kwh"] if first is not None else None,
                 activeKwh=rows[-1]["kwh"] if trace["activeVersion"] is not None else None,
                 lastWithdrawal=next((e for e in reversed(trace["events"]) if e["action"] == "withdraw"), None))
+
+
+def _plan_event_reference(trace, action, body):
+    """只接受当月本源的数值版。已撤月的有效版为空，重录仍须指明原末版。"""
+    fields = {"stationId", "period", "source", "version", "confirmed", "reason"}
+    fields.update(("firstVersion", "activeKwh") if action == "withdraw" else ("reentryOf", "kwh"))
+    check(isinstance(body, dict) and body.keys() == fields and body["confirmed"] is True,
+          400, "请明确确认所选单月、单种计划并填写依据")
+    check(all(body[key] == trace[key] for key in ("stationId", "period", "source")),
+          409, "电站、月份或计划种类已变化，请刷新核对")
+    version = trace["latestVersion"]
+    check(trace["supportsWithdrawalAndReentry"] and trace["manualHistoryVerified"]
+          and type(body["version"]) is int and body["version"] == version and version > 0,
+          409, "月计划版本已变更或人工履历不完整，请核对原月留痕")
+    ref = dict(stationId=trace["stationId"], period=trace["period"], source=trace["source"],
+               action=action, reason=_reason(body))
+    if action == "withdraw":
+        check(trace["withdrawalCandidate"] and trace["activeVersion"] == version
+              and type(body["firstVersion"]) is int and body["firstVersion"] == trace["firstVersion"]
+              and _valid_kwh(body["activeKwh"]) and body["activeKwh"] == trace["activeKwh"],
+              409, "该月计划已无可撤回记录，或本段首版、原值已变化，请刷新核对")
+        return dict(ref, version=version, before={"kwh": trace["activeKwh"]}, after=None)
+    check(action == "reentry" and trace["activeVersion"] is None and trace["lastWithdrawal"]
+          and type(body["reentryOf"]) is int
+          and body["reentryOf"] == trace["reentryOf"] == trace["lastWithdrawal"]["version"] == version,
+          409, "该月已无待重录的计划或撤回依据已变化，请核对原月留痕")
+    _check_kwh(body["kwh"])
+    return dict(ref, version=version + 1, reentryOf=version, before=None, after={"kwh": body["kwh"]})
+
+
+def _plan_change(db, sid, period, role, action, body, *, source):
+    check(role == "operator", 403, "仅运行员可撤回或重新填报月计划")
+    if not db.in_transaction:
+        db.begin_write()
+    # 来源由两条原计划路径确定，不按请求内容选择表。
+    if source == "generation":
+        trace = generation._read_plan_trace(db, sid, period, role)
+        table = "generation_plan_withdrawals"
+    else:
+        trace = _plan_trace(sid, period, _versions(db, sid, "plans", period), role)
+        table = "metering_plan_withdrawals"
+    event = _plan_event_reference(trace, action, body)
+    event.update(role=role, at=now())
+    if action == "withdraw":
+        saved = db.execute(f"""INSERT INTO {table}(station, period, version, reason, role, at)
+                              VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(station, period, version) DO NOTHING""",
+                           (sid, period, event["version"], event["reason"], role, event["at"]))
+        check(saved.rowcount == 1, 409, "月计划已变化，请刷新核对")
+    elif source == "generation":
+        generation._reenter_plan(db, event, trace["lastWithdrawal"]["before"]["kwh"])
+    else:
+        _append_values(db, "plans", event, body, current=None)
+    return event
 
 
 def _event_reference(trace, action, body):
@@ -787,6 +840,10 @@ def handle(db, method, sid, tail, query, role, body):
             return dict(stationId=sid, snapshot=report["snapshot"], times=_daily_times(db, sid, report["days"]))
         times = _daily_times(db, sid, report["days"]) if include_times else None
         return _daily_export(sid, report["days"], label, unit, times)
+    if len(tail) == 3 and tail[0] == "plans" and tail[2] in ("withdraw", "reentry"):
+        check(not query and re.fullmatch(MONTH, tail[1]), 400, "请指定单个有效计划月份")
+        check(method == "POST", 405, "请提交上网月计划办理确认")
+        return _plan_change(db, sid, tail[1], role, tail[2], body, source="export")
     if len(tail) == 3 and tail[0] == "daily" and tail[2] in ("withdraw", "reentry"):
         check(not query)
         _report_date(tail[1])

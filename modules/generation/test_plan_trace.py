@@ -1,6 +1,7 @@
 """仅以虚构的发电月计划内存记录核对原值、分段和汇总。"""
 import unittest
 
+from changes import _changes
 from modules import generation, metering, reports
 
 
@@ -36,18 +37,31 @@ class PlanTraceTest(unittest.TestCase):
         self.assertIsNone(trace["firstVersion"])
         self.assertIsNone(trace["activeVersion"])
         self.assertIsNone(trace["activeKwh"])
-        self.assertFalse(trace["supportsWithdrawalAndReentry"])
+        self.assertTrue(trace["supportsWithdrawalAndReentry"])
         summary = reports._summary([dict(plan=trace["activeKwh"], actual=9, days=1)])
         self.assertEqual((summary["hasPlan"], summary["actualKwh"], summary["dayCount"]), (False, 9, 1))
         year, = metering._plan_rows("demo", {}, {self.month: dict(kwh=7, version=1)})
         self.assertEqual(year["total"]["metrics"], {"generation": {"planKwh": None}, "export": {"planKwh": 7}})
 
     def test_same_value_reentry_starts_new_segment(self):
+        first = self.entry(1, None, 10)
+        active = self.trace(0, first, self.entry(2, 10, 0))
+        fields = dict(stationId="demo", period=self.month, source="generation", version=2, confirmed=True)
+        withdrawal = metering._plan_event_reference(
+            active, "withdraw", dict(fields, activeKwh=0, firstVersion=1, reason="虚构留痕"))
         old = self.entry(2, 10, 0, withdrawn_version=2, withdrawn_role="operator",
                          withdrawn_reason="虚构留痕", withdrawn_at="2030-05-01T02:30:00+08:00")
-        trace = self.trace(8, self.entry(1, None, 10), old, self.entry(3, None, 0), self.entry(4, 0, 8))
+        retained = self.trace(0, first, old)
+        reentry = metering._plan_event_reference(
+            retained, "reentry", dict(fields, reentryOf=2, kwh=0, reason="虚构月计划"))
+        trace = self.trace(8, first, old, self.entry(3, None, 0), self.entry(4, 0, 8))
         self.assertTrue(trace["manualHistoryVerified"])
         self.assertEqual((trace["originalKwh"], trace["firstVersion"], trace["firstKwh"]), (10, 3, 0))
         self.assertEqual((trace["activeVersion"], trace["activeKwh"]), (4, 8))
         self.assertEqual(trace["events"][1]["reentryOf"], 2)
         self.assertIsNone(trace["reentryOf"])
+        for ref, event, label in zip((withdrawal, reentry), trace["events"], ("撤回发电计划", "重新填报发电计划")):
+            self.assertEqual(dict(ref, role=event["role"], at=event["at"]),
+                             dict(event, stationId="demo", source="generation", period=self.month))
+            labels = _changes("demo", "generation", ["plans", self.month, ref["action"]], ref)
+            self.assertEqual(list(labels), [("plan", label, self.month, ref["version"])])

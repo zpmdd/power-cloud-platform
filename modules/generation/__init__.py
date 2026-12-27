@@ -118,7 +118,8 @@ def _plan_trace(sid, period, current, entries, role):
 
 def _read_plan_trace(db, sid, period, role):
     entries = _entries(db, sid, period)
-    if "generation_plan_withdrawals" in db.tables():
+    supported = "generation_plan_withdrawals" in db.tables()
+    if supported:
         marks = {version: dict(withdrawn_version=version, withdrawn_reason=reason,
                                withdrawn_role=actor, withdrawn_at=at)
                  for version, reason, actor, at in db.execute("""
@@ -126,15 +127,18 @@ def _read_plan_trace(db, sid, period, role):
                      WHERE station=? AND period=?""", (sid, period))}
         for entry in entries:
             entry.update(marks.get(entry["version"], {}))
-    return _plan_trace(sid, period, _stored_plan(db, sid, period), entries, role)
+    trace = _plan_trace(sid, period, _stored_plan(db, sid, period), entries, role)
+    if not supported:
+        trace.update(supportsWithdrawalAndReentry=False, withdrawalCandidate=False)
+    return trace
 
 
-def _record(db, sid, period, version, before, kwh, reason, role):
+def _record(db, sid, period, version, before, kwh, reason, role, *, at=None):
     change = db.execute("""
         INSERT INTO generation_history(station, period, version, beforeKwh, kwh, reason, role, at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(station, period, version) DO NOTHING
-    """, (sid, period, version, before, kwh, reason, role, now()))
+    """, (sid, period, version, before, kwh, reason, role, at or now()))
     check(change.rowcount == 1, 409, "记录已变更，请刷新")
 
 
@@ -152,6 +156,16 @@ def _save_plan(db, sid, month, role, version, kwh, reason):
         db.execute("UPDATE plans SET kwh = ? WHERE station = ? AND month = ?", (kwh, sid, month))
     else:
         db.execute("INSERT INTO plans(station, month, kwh) VALUES (?, ?, ?)", (sid, month, kwh))
+
+
+def _reenter_plan(db, event, previous):
+    sid, month, kwh = event["stationId"], event["period"], event["after"]["kwh"]
+    # 原月仍保存被撤数值。同值重录也须从空前值起新段，无需改写相同的现值。
+    _record(db, sid, month, event["version"], None, kwh, event["reason"], event["role"], at=event["at"])
+    if kwh != previous:
+        changed = db.execute("UPDATE plans SET kwh=? WHERE station=? AND month=? AND kwh=?",
+                             (kwh, sid, month, previous))
+        check(changed.rowcount == 1, 409, "发电计划已变更，请刷新")
 
 
 def _add_day(db, sid, day, role, kwh, reason):
@@ -172,7 +186,8 @@ def handle(db, method, sid, tail, query, role, body):
               400, "请提供单个有效月份 YYYY-MM")
         return _state(db, sid, values[0])
 
-    check((len(tail) == 2 or tail[2:] == ["history"] or (tail[0] == "plans" and tail[2:] == ["trace"]))
+    check((len(tail) == 2 or tail[2:] == ["history"]
+           or (tail[0] == "plans" and tail[2:] in (["trace"], ["withdraw"], ["reentry"])))
           and tail[0] in ("plans", "days"),
           404, "发电记录路径不存在")
     check(not query, 400, "该路径不接受查询参数")
@@ -187,6 +202,11 @@ def handle(db, method, sid, tail, query, role, body):
         except ValueError:
             raise Problem(400, "日报日期无效") from None
     if len(tail) == 3:
+        if tail[2] in ("withdraw", "reentry"):
+            from modules import metering
+
+            check(method == "POST", 405, "请提交发电月计划办理确认")
+            return metering._plan_change(db, sid, period, role, tail[2], body, source="generation")
         check(method == "GET", 405, "历史记录仅支持查询")
         if tail[2] == "trace":
             return _read_plan_trace(db, sid, period, role)

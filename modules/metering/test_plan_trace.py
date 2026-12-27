@@ -2,6 +2,7 @@
 
 import unittest
 
+from changes import _changes
 from modules import metering
 
 
@@ -19,8 +20,9 @@ class PlanTraceTest(unittest.TestCase):
         initial = self.plan(1, 12, role=None, reason=None, at=None)
         zero = self.plan(2, 0)
         trace = metering._plan_trace("DEMO", self.month, [initial, zero], "operator")
-        self.assertFalse(trace["supportsWithdrawalAndReentry"])
+        self.assertTrue(trace["supportsWithdrawalAndReentry"])
         self.assertFalse(trace["manualHistoryVerified"])
+        self.assertFalse(trace["withdrawalCandidate"])
         self.assertEqual((trace["firstVersion"], trace["firstKwh"], trace["activeKwh"]), (1, 12, 0))
         targets = metering._active_versions({self.month: zero})
         year, = metering._plan_rows("DEMO", {}, targets)
@@ -58,3 +60,23 @@ class PlanTraceTest(unittest.TestCase):
         self.assertEqual((trace["activeVersion"], trace["activeKwh"]), (3, 9))
         self.assertEqual(trace["events"][1]["reentryOf"], 1)
         self.assertIsNone(trace["reentryOf"])
+
+    def test_current_segment_event_references(self):
+        first = self.plan(1, 11, withdrawn_version=1, withdrawn_role="operator",
+                          withdrawn_reason="虚构留痕", withdrawn_at="2030-05-01T01:30:00+08:00")
+        rows = [first, self.plan(2, 0), self.plan(3, 9)]
+        active = metering._plan_trace("DEMO", self.month, rows, "operator")
+        key = dict(stationId="DEMO", source="export", period=self.month)
+        fields = dict(key, version=3, confirmed=True, reason="虚构月计划")
+        withdrawal = metering._plan_event_reference(active, "withdraw", dict(fields, firstVersion=2, activeKwh=9))
+        self.assertEqual(withdrawal, dict(key, action="withdraw", version=3, reason="虚构月计划",
+                                          before={"kwh": 9}, after=None))
+        last = self.plan(3, 9, withdrawn_version=3, withdrawn_role="operator",
+                         withdrawn_reason="虚构月计划", withdrawn_at="2030-05-01T03:30:00+08:00")
+        retained = metering._plan_trace("DEMO", self.month, [*rows[:2], last], "operator")
+        reentry = metering._plan_event_reference(retained, "reentry", dict(fields, reentryOf=3, kwh=0))
+        self.assertEqual(reentry, dict(key, action="reentry", version=4, reentryOf=3, reason="虚构月计划",
+                                       before=None, after={"kwh": 0}))
+        for ref, label in ((withdrawal, "撤回上网计划"), (reentry, "重新填报上网计划")):
+            labels = _changes("DEMO", "metering", ["plans", self.month, ref["action"]], ref)
+            self.assertEqual(list(labels), [("gridPlan", label, self.month, ref["version"])])

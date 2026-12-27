@@ -235,6 +235,10 @@ def _changes(sid, resource, tail, result):
         else:
             label = "修订巡检标准" if tail else "新增巡检标准"
             yield "standard", label, result["id"], result["version"]
+    elif resource in ("generation", "metering") and tail[:1] == ["plans"] and tail[2:] in (["withdraw"], ["reentry"]):
+        kind, name = ("plan", "发电计划") if resource == "generation" else ("gridPlan", "上网计划")
+        action = "撤回" if tail[2] == "withdraw" else "重新填报"
+        yield kind, action + name, result["period"], result["version"]
     elif resource == "metering":
         version = result["version"]
         if tail[0] == "plans":
