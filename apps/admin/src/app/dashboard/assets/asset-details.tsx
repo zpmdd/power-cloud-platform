@@ -187,9 +187,9 @@ function ModelDetails({
         {supplement?.length ? (
           <>
             <p className="text-muted-foreground text-xs">
-              自第 {(model.parameters?.length ?? 0) + 1} 项起为型号独立虚构样本，禁止用于现场作业。
+              前 {supplement.length} 项为型号独立虚构样本，禁止用于运行设定或现场作业。
             </p>
-            <Parameters parameters={[...(model.parameters ?? []), ...supplement]} />
+            <Parameters parameters={[...supplement, ...(model.parameters ?? [])]} />
           </>
         ) : (
           <Parameters parameters={model.parameters} />

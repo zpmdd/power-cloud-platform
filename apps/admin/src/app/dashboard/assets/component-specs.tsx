@@ -104,6 +104,7 @@ const examplePart: Part = {
     { name: "电机额定电压", value: "DC 110", unit: "V" },
     { name: "分合闸线圈额定电压", value: "DC 110", unit: "V" },
     { name: "断路器额定压力", value: 0.42, unit: "MPa" },
+    { name: "断路器最低功能压力", value: 0.317, unit: "MPa" },
     { name: "额定操作顺序", value: "分 — 0.3 s — 合分 — 180 s — 合分", unit: "" },
     { name: "额定短时工频耐受电压", value: 42, unit: "kV" },
     { name: "额定雷电冲击电压", value: 75, unit: "kV" },
@@ -134,7 +135,7 @@ export function ComponentExample() {
         <PreviewDialog title="部件铭牌与线路参数 · 独立虚构样例" onClose={() => setOpen(false)}>
           <div className="bg-card space-y-3 p-4 text-sm">
             <p className="text-muted-foreground">
-              仅演示两种资料格式。样例与当前设备无关联，不计入台账，禁止用于现场作业。
+              样例仅演示资料格式，与当前设备无关联，不计入台账，禁止用于运行设定或现场作业。
             </p>
             <h3 className="panel-title">虚构开关柜 · 部件铭牌</h3>
             <ComponentRows parts={[examplePart]} />

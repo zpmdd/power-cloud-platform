@@ -23,6 +23,7 @@ _PART = (
     "电机额定电压",
     "分合闸线圈额定电压",
     "断路器额定压力",
+    "断路器最低功能压力",
     "额定操作顺序",
     "额定短时工频耐受电压",
     "额定雷电冲击电压",
@@ -60,10 +61,7 @@ def _current(db, dev):
     return (row["version"], json.loads(row["data"])) if row else (0, [])
 
 
-def details(db, dev):
-    version, rows = _current(db, dev)
-    if not version:
-        return {}
+def _group_parameters(rows):
     by_part = {}
     lines = []
     for row in rows:
@@ -71,6 +69,18 @@ def details(db, dev):
             by_part.setdefault(row["partId"], []).append(row)
         else:
             lines.append(row)
+    # 补录的铭牌参数按样表顺序展示，保留各自登记时的版本和来源行号。
+    order = {name: i for i, name in enumerate(_PART)}
+    for properties in by_part.values():
+        properties.sort(key=lambda row: order.get(row["name"], len(order)))
+    return by_part, lines
+
+
+def details(db, dev):
+    version, rows = _current(db, dev)
+    if not version:
+        return {}
+    by_part, lines = _group_parameters(rows)
     parts = [dict(part, properties=by_part[part["id"]]) if part["id"] in by_part else part
              for part in dev["components"]]
     return dict(components=parts, lineParameters=lines, specificationVersion=version)

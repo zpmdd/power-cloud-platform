@@ -7,6 +7,7 @@ from modules.tickets.pdf import render_pdf
 
 # 复合值不写进原数值型 parameters，单位缺省时保留空白。
 _INVERTER = (
+    ("最大输入电压", 967, "V"),
     ("MPPT 路数", 8, ""),
     ("每路 MPPT 最大电流", 28, "A"),
     ("每路 MPPT 短路电流", 36, "A"),

@@ -14,4 +14,7 @@ class ReferenceTest(TestCase):
         self.assertEqual(sheet["id"], model["attachments"][0]["id"])
         self.assertEqual(dict(sheet["fields"])["额定功率"], "100 kW")
         self.assertTrue(b64decode(sheet["pdfBase64"]).startswith(b"%PDF-"))
-        self.assertIn("MPPT 电压范围", [row["name"] for row in model["sampleParameters"]])
+        sample = model["sampleParameters"]
+        self.assertEqual(sample[0], dict(name="最大输入电压", value=967, unit="V"))
+        self.assertEqual([row["name"] for row in sample + parameters].count("最大输入电压"), 1)
+        self.assertIn("MPPT 电压范围", [row["name"] for row in sample])
