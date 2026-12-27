@@ -44,6 +44,7 @@ import {
 import { firstRecovery, instant } from "./elapsed";
 import { StatusLabel } from "./fields";
 import { SurveyEvidence } from "./survey-evidence";
+import { WorkSummary } from "./work-summary";
 
 const actions = {
   report: { label: "设备报缺", icon: ClipboardPlus },
@@ -642,12 +643,14 @@ export function DefectDetail({
   refresh,
   guard,
   reviewVersion,
+  work,
 }: {
   id: string;
   currentCategory?: ManagedCategory;
   refresh: () => void;
   guard: ReturnType<typeof useEditGuard>;
   reviewVersion?: number;
+  work?: { stationName: string; process: boolean };
 }) {
   const { station, role, actorId } = useStation();
   const detail = useResource<Detail>(role, detailPath(station.id, id), actorId);
@@ -661,19 +664,25 @@ export function DefectDetail({
   }
   return (
     <section className="panel">
-      <DefectSummary item={item} currentCategory={currentCategory} history={item.history} />
+      {work ? (
+        <WorkSummary item={item} stationName={work.stationName} history={item.history} />
+      ) : (
+        <DefectSummary item={item} currentCategory={currentCategory} history={item.history} />
+      )}
       {item.imageryId && (
         <div className="px-4 @xl:px-5">
           <SurveyEvidence key={item.id} item={item} />
         </div>
       )}
-      <Processing
-        key={JSON.stringify([station.id, role, actorId, id])}
-        item={item}
-        update={detail.replace}
-        refresh={refresh}
-        guard={guard}
-      />
+      {(!work || work.process) && (
+        <Processing
+          key={JSON.stringify([station.id, role, actorId, id])}
+          item={item}
+          update={detail.replace}
+          refresh={refresh}
+          guard={guard}
+        />
+      )}
       <div className="space-y-4 p-4 @xl:px-5">
         <h3 className="panel-title">
           处理时间线 <span className="text-muted-foreground ml-1 text-xs font-normal">东八区</span>

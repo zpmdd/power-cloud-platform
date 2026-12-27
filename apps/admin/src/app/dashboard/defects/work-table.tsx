@@ -1,0 +1,196 @@
+import { useState } from "react";
+
+import { Eye, Pencil, Send, Trash2 } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import type { Role } from "@/lib/power";
+
+import { useTableRows } from "../organization/list-tools";
+import { FaultHours } from "./current-duration";
+import { type Defect, permission, timeText } from "./defects";
+import { StatusLabel } from "./fields";
+
+export type WorkTarget = { item: Defect; process: boolean };
+
+const headers = [
+  "电站名称",
+  "设备/缺陷位置",
+  "缺陷故障描述",
+  "故障类别",
+  "发现时间",
+  "恢复时间",
+  "故障时长（h）",
+  "状态",
+  "操作",
+];
+const reviewHeaders = ["电站名称", "缺陷描述", "审核类型", "操作"];
+
+export function UnavailableAction({ action, iconOnly = false }: { action: "修改" | "删除"; iconOnly?: boolean }) {
+  const Icon = action === "修改" ? Pencil : Trash2;
+  return (
+    <span title={`${action} · 暂未开放`}>
+      <Button
+        type="button"
+        disabled
+        variant={iconOnly ? "ghost" : "outline"}
+        size={iconOnly ? "icon-sm" : "sm"}
+        aria-label={action}
+      >
+        <Icon />
+        {!iconOnly && action}
+      </Button>
+    </span>
+  );
+}
+
+export function WorkTable({
+  records,
+  stationName,
+  review,
+  role,
+  readOnly,
+  open,
+}: {
+  records: Defect[];
+  stationName: string;
+  review: boolean;
+  role: Role;
+  readOnly: boolean;
+  open: (target: WorkTarget) => void;
+}) {
+  const { visible, pager } = useTableRows(records, {});
+  const [checked, setChecked] = useState(new Set<string>());
+  const count = visible.filter((item) => checked.has(item.id)).length;
+  const cols = review ? reviewHeaders : headers;
+  const maintenance = !review && role === "operator" && !readOnly;
+
+  function toggle(items: Defect[], selected: boolean) {
+    const next = new Set(checked);
+    for (const item of items) {
+      if (selected) next.add(item.id);
+      else next.delete(item.id);
+    }
+    setChecked(next);
+  }
+
+  return (
+    <>
+      {checked.size > 0 && (
+        <div className="flex items-center gap-2 px-4 pb-2 text-sm">
+          <span role="status">已选 {checked.size} 条</span>
+          <Button variant="ghost" size="sm" onClick={() => setChecked(new Set())}>
+            清空勾选
+          </Button>
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <table aria-label={review ? "消缺审核列表" : "缺陷故障列表"} className="data-table [&_td]:px-2 [&_th]:px-2">
+          <thead>
+            <tr>
+              <th className="w-10 text-center">
+                <input
+                  type="checkbox"
+                  aria-label="全选本页"
+                  ref={(node) => {
+                    if (node) node.indeterminate = count > 0 && count < visible.length;
+                  }}
+                  disabled={!visible.length}
+                  checked={count > 0 && count === visible.length}
+                  onChange={(event) => toggle(visible, event.target.checked)}
+                />
+              </th>
+              {cols.map((name) => (
+                <th key={name} scope="col">
+                  {name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map((item) => {
+              const canProcess = !readOnly && Boolean(permission(role, item.status));
+              return (
+                <tr key={item.id} className={checked.has(item.id) ? "bg-(--series-primary)/8" : undefined}>
+                  <td className="text-center">
+                    <input
+                      type="checkbox"
+                      aria-label={`选择工单 ${item.id}`}
+                      checked={checked.has(item.id)}
+                      onChange={(event) => toggle([item], event.target.checked)}
+                    />
+                  </td>
+                  <td className="max-w-48 min-w-28 wrap-anywhere whitespace-pre-wrap" title={stationName}>
+                    {stationName}
+                  </td>
+                  {!review && (
+                    <td className="max-w-52 min-w-32 wrap-anywhere whitespace-pre-wrap">
+                      {item.deviceName || "—"}
+                      <div className="text-muted-foreground text-xs">{item.location || "位置未记录"}</div>
+                    </td>
+                  )}
+                  <td className="max-w-96 min-w-44 wrap-anywhere whitespace-pre-wrap">
+                    {item.description}
+                    <div title={item.id} className="text-muted-foreground mt-1 text-xs select-all">
+                      #{item.id}
+                    </div>
+                  </td>
+                  {review ? (
+                    <td className="text-muted-foreground">未提供</td>
+                  ) : (
+                    <>
+                      <td className="max-w-44 min-w-20 wrap-anywhere whitespace-pre-wrap">
+                        {item.categoryName || "—"}
+                      </td>
+                      <td className="w-26 min-w-24 whitespace-normal">{timeText(item.discoveredAt)}</td>
+                      <td className="w-26 min-w-24 whitespace-normal">{timeText(item.recoveredAt)}</td>
+                      <td className="text-center">
+                        <FaultHours item={item} />
+                      </td>
+                      <td>
+                        <StatusLabel status={item.status} />
+                      </td>
+                    </>
+                  )}
+                  <td className="w-px">
+                    <div className="flex items-center text-(--series-primary)">
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        title="查看"
+                        aria-label={`查看工单 ${item.id}`}
+                        onClick={() => open({ item, process: review && canProcess })}
+                      >
+                        <Eye />
+                      </Button>
+                      {maintenance && <UnavailableAction action="修改" iconOnly />}
+                      {!review && canProcess && (
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          title="处理"
+                          aria-label={`处理工单 ${item.id}`}
+                          onClick={() => open({ item, process: true })}
+                        >
+                          <Send />
+                        </Button>
+                      )}
+                      {maintenance && <UnavailableAction action="删除" iconOnly />}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            {!records.length && (
+              <tr>
+                <td colSpan={cols.length + 1} className="text-muted-foreground h-16 text-center">
+                  暂无数据
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {records.length > 0 && pager}
+    </>
+  );
+}

@@ -30,6 +30,7 @@ import { useBusinessView } from "../_components/workspace/business-view";
 import { CategoryDialog } from "./category-dialog";
 import { DefectDetail, DefectSummary, useEditGuard } from "./defect-detail";
 import { DefectList, OrderLocator, type OrderTarget, pageSize } from "./defect-list";
+import { DefectWork } from "./defect-work";
 import { categoryLabel, type DrillField, elapsedRanges, levels, queryFor, shutdownStates, statuses } from "./defects";
 import { Choice, optionsFor, withHistory } from "./fields";
 import { DiscoveryDates, type Period, ReportDates, rangeError, StatisticsExport } from "./query-controls";
@@ -37,6 +38,7 @@ import { ReportDialog } from "./report-dialog";
 import { selectOrder } from "./selection";
 import { Statistics } from "./statistics";
 import { managedCatalog, useDefectReport } from "./use-defect-report";
+import type { WorkTarget } from "./work-table";
 
 const defaults = {
   deviceType: "",
@@ -94,26 +96,51 @@ function useViewState(initial = defaults) {
 export default function DefectsPage() {
   const { station, role } = useStation();
   const entry = useBusinessView();
-  const [view, setView] = useState(entry === "defect-statistics" ? "statistics" : "orders");
+  const work = entry === "defects" || entry === "resolution-review";
+  const originalView = entry === "defect-statistics" ? "statistics" : "orders";
+  const [view, setView] = useState(work ? "work" : originalView);
+  const [detail, open] = useState<WorkTarget | null>(null);
   const orders = useViewState(entry === "resolution-review" ? { ...defaults, status: "submitted" } : defaults);
   const report = useViewState();
+  let hint = roleHints[role];
+  if (view === "work" && entry === "resolution-review") {
+    hint = role === "reviewer" ? "仅列待审核工单，查看后可退回或归档" : "仅列待审核工单，当前岗位只读";
+  }
+  function leave(next: string) {
+    if (next === "detail" || (!detail && next === view)) return;
+    orders.guard.request(() => {
+      open(null);
+      setView(next);
+    });
+  }
   return (
-    <Tabs
-      value={view}
-      onValueChange={(next) => {
-        if (view !== next) orders.guard.request(() => setView(next));
-      }}
-      className="min-w-0 gap-4"
-    >
+    <Tabs value={detail ? "detail" : view} onValueChange={leave} className="min-w-0 gap-4">
       <PageHeading
         title="缺陷消缺"
         detail={
-          view === "orders"
-            ? `${station.name} · 本机虚构演示 · ${roleHints[role]}`
-            : "本机虚构演示 · 按授权电站查看缺陷分组和工单明细"
+          view === "statistics"
+            ? "本机虚构演示 · 按授权电站查看缺陷分组和工单明细"
+            : `${station.name} · 本机虚构演示 · ${hint}`
         }
       >
-        <TabsList aria-label="缺陷视图" className="@md:[&_button]:px-3">
+        <TabsList aria-label="缺陷视图" className="h-auto max-w-full flex-wrap gap-1 @md:[&_button]:px-3">
+          {work && (
+            <TabsTrigger value="work">{entry === "resolution-review" ? "消缺审核" : "缺陷故障管理"}</TabsTrigger>
+          )}
+          {detail && (
+            <div className="flex items-center">
+              <TabsTrigger value="detail">查看详情</TabsTrigger>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                disabled={orders.guard.saving}
+                aria-label="关闭查看详情"
+                onClick={() => leave("work")}
+              >
+                <X />
+              </Button>
+            </div>
+          )}
           <TabsTrigger value="orders">
             <ClipboardList />
             本站工单
@@ -124,6 +151,9 @@ export default function DefectsPage() {
           </TabsTrigger>
         </TabsList>
       </PageHeading>
+      {work && view === "work" && (
+        <DefectWork review={entry === "resolution-review"} detail={detail} open={open} guard={orders.guard} />
+      )}
       <TabsContent value="orders" className="min-w-0">
         <StationDefects station={station} criteria={orders} readOnly={false} />
       </TabsContent>
