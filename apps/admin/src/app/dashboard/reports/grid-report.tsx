@@ -55,7 +55,7 @@ export function hasGridData({ metrics }: Summary) {
   return metrics.export.planKwh !== null || metrics.export.actualKwh !== null || metrics.import.actualKwh !== null;
 }
 
-// 完成率显示值可能已舍入为 100.00%，完成情况按原始整数判断。
+// 完成率显示值可能已舍入为 100.00%，完成情况按原始电量判断。
 export function progress({ planKwh, actualKwh }: Pick<Metric, "planKwh" | "actualKwh">) {
   if (planKwh === null || planKwh <= 0 || actualKwh === null) return "unknown";
   return actualKwh < planKwh ? "behind" : "reached";
@@ -342,7 +342,8 @@ export function GridResults({
       {annual && matched > 0 && <GridTable report={report} unit={filters.unit} visit={visit} />}
       <p className="text-muted-foreground text-xs leading-5">
         虚构样例仅汇总已报电量，缺失显示为“—”。完成情况按上网实绩与计划的原始值判断，计划为零或缺少任一项时不可比。
-        {annual && "合计完成率为筛选范围内可比月份的上网总量除以对应计划总量。"}CSV 使用整数 kWh。
+        {annual && "合计完成率为筛选范围内可比月份的上网总量除以对应计划总量。"}CSV 以 kWh 导出，上下网实绩保留到 0.1
+        kWh。
       </p>
     </div>
   );
