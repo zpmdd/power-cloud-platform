@@ -17,9 +17,10 @@ import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
-import { RegisterTools, UnavailableDelete, useRegisterRows } from "../devices/register-list";
-import { initial, type Panel, queryFor, statusNames, taskNames } from "./terminal";
+import { RegisterTools, useRegisterRows } from "../devices/register-list";
+import { initial, type Panel, queryFor, statusNames, type TerminalRow, taskNames } from "./terminal";
 import { TerminalDialog } from "./terminal-dialog";
+import { TerminalStatusButton } from "./terminal-status-button";
 import { useTerminalList } from "./use-terminal-list";
 
 function TerminalExport({ path, refresh }: { path?: string; refresh: () => void }) {
@@ -68,6 +69,10 @@ export default function Page() {
   const exportPath = rows?.length && !pending ? list.data?.exportPath : undefined;
   const one = table.one;
   const enabled = rows?.filter((row) => row.status === "enabled").length;
+
+  function reviewStatus(row: TerminalRow) {
+    setPanel({ view: "status", row });
+  }
 
   function search(next: typeof initial) {
     setQuery(queryFor(next));
@@ -126,7 +131,7 @@ export default function Page() {
                     <PencilLine />
                     修改
                   </Button>
-                  <UnavailableDelete count={table.selected.length} />
+                  <TerminalStatusButton one={one} blocked={pending || !!panel} review={reviewStatus} />
                 </>
               )}
               <TerminalExport key={JSON.stringify([role, exportPath])} path={exportPath} refresh={refresh} />
@@ -174,9 +179,17 @@ export default function Page() {
             </div>
           ))}
         </RegisterTools>
-        <p className="text-muted-foreground px-4 pb-3 text-xs" aria-live="polite">
+        <p className="text-muted-foreground px-4 pb-3 text-xs wrap-anywhere" aria-live="polite">
           {rows && `匹配 ${rows.length} 台 · 启用 ${enabled} 台。`}
-          导出包含全部匹配结果，不限本页或勾选项。{writable && "删除未开放。"}
+          导出包含全部匹配结果，不限本页或勾选项。
+          {writable && (
+            <>
+              {one
+                ? `已选 ${one.name} · ${one.code}（${statusNames[one.status]}）。`
+                : "请在本页只勾选一台已启用的终端后再停用。"}
+              停用时会解除已有绑定，保留台账和历史记录。
+            </>
+          )}
         </p>
         {list.data && !list.data.exportPath && (
           <p role="status" className="text-muted-foreground px-4 pb-3 text-sm @xl:px-5">
@@ -264,7 +277,6 @@ export default function Page() {
                           >
                             <PencilLine />
                           </Button>
-                          <UnavailableDelete target={row.code} />
                           {row.boundPerson !== undefined && row.status === "enabled" && (
                             <Button
                               size="sm"
@@ -276,15 +288,7 @@ export default function Page() {
                               {row.boundPerson ? "换绑 / 解绑" : "绑定"}
                             </Button>
                           )}
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={row.codeConflict && row.status === "disabled"}
-                            aria-label={`${row.code} ${row.status === "enabled" ? "停用" : "启用"}`}
-                            onClick={() => setPanel({ view: "status", row })}
-                          >
-                            {row.status === "enabled" ? "停用" : "启用"}
-                          </Button>
+                          <TerminalStatusButton row={row} blocked={!!panel} review={reviewStatus} />
                         </>
                       )}
                     </td>
