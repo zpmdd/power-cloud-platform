@@ -15,6 +15,8 @@ import { useBusinessView } from "../_components/workspace/business-view";
 import { DispatchDialog } from "./dispatch-dialog";
 import { Filter, SearchField } from "./filters";
 import { ImportDialog } from "./import-dialog";
+import { type DirectoryFilters, directoryRows, inspectionSnapshot } from "./plan-directory";
+import { DirectoryExport, useInspectionDirectory } from "./plan-directory-actions";
 import { PlanEditor } from "./plan-editor";
 import { PlanWorkItems } from "./plan-work-items";
 import type { ApprovalRequest } from "./preapproval";
@@ -22,7 +24,6 @@ import {
   emptyPlanFilters,
   instruction,
   type Plan,
-  type PlanFilters,
   type PlanRevision,
   type Production,
   type ProductionTask,
@@ -35,8 +36,8 @@ import { RequestDialog } from "./request-dialog";
 import { WorkPlans } from "./work-plans";
 
 type Props = Pick<Production, "plans" | "plansSnapshot" | "tasks"> & {
-  filters: PlanFilters;
-  changeFilters: (filters: PlanFilters) => void;
+  filters: DirectoryFilters;
+  changeFilters: (filters: DirectoryFilters) => void;
   currentProject?: string;
   initialId: string;
   refresh: () => void;
@@ -82,7 +83,12 @@ export function PlanPanel(props: Props) {
   if (category) categories.add(category);
   const entry = useBusinessView();
   const itemsFirst = entry === "production-items";
-  const directory = entry === "production-plans" || itemsFirst;
+  const catalog = entry === "production-plans";
+  const directory = catalog || itemsFirst;
+  const inspection = useInspectionDirectory(catalog);
+  const planType = filters.planType ?? "";
+  const showProduction = planType !== "inspection";
+  const showInspection = inspection.visible && planType !== "production";
   const [workPlan, setWorkPlan] = useState("");
   const [selected, setSelected] = useState(initialId);
   const [dialog, setDialog] = useState<"new" | "edit" | "history" | "assign" | "batch" | "request" | "import" | null>(
@@ -93,13 +99,24 @@ export function PlanPanel(props: Props) {
   const descriptions = supportsDescriptions(plans);
   const editable = role === "operator" && versioned;
   const hasImportPlan = plans.some((item) => item.stationId === station.id && item.items.length > 0);
-  const matches = plans.filter((plan) =>
-    itemsFirst
-      ? (!workPlan || plan.id === workPlan) && plan.title.includes(query.trim())
-      : (!category || plan.category === category) &&
+  const rows =
+    catalog && !(showInspection && inspection.pending) ? directoryRows(plans, inspection.plans ?? [], filters) : [];
+  let matches: Plan[];
+  if (catalog) matches = rows.flatMap((row) => (row.type === "production" ? [row.plan] : []));
+  else if (itemsFirst)
+    matches = plans.filter((plan) => (!workPlan || plan.id === workPlan) && plan.title.includes(query.trim()));
+  else
+    matches = plans.filter(
+      (plan) =>
+        (!category || plan.category === category) &&
         [plan.name, plan.title, plan.description ?? ""].some((value) => value.includes(query.trim())),
-  );
+    );
   const plan = matches.find((row) => row.id === selected) ?? (directory && !workPlan ? undefined : matches[0]);
+  const inspectionVersion = showInspection && inspection.plans ? inspectionSnapshot(inspection.plans) : undefined;
+  const productionVersion = showProduction ? (props.plansSnapshot ?? undefined) : undefined;
+  const productionNotice = showProduction ? download.notice : "";
+  let inspectionNotice = showInspection ? inspection.notice : "";
+  if (planType === "inspection" && !inspection.visible) inspectionNotice = "当前菜单未提供巡检方案，请重置条件。";
   const exportButton = (
     <FileButton
       key={download.path}
@@ -117,45 +134,57 @@ export function PlanPanel(props: Props) {
       }
     >
       {directory ? (
-        <>
-          <WorkPlans
-            items={itemsFirst}
-            plans={plans}
-            rows={matches}
-            active={plan}
-            select={setSelected}
-            query={query}
-            search={(query) => {
-              setSelected("");
-              changeFilters({ ...filters, query });
-            }}
-            planId={workPlan}
-            filterPlan={(id) => {
-              setSelected(id);
-              setWorkPlan(id);
-            }}
-            refresh={refresh}
-            reset={() => {
-              setSelected("");
-              setWorkPlan("");
-              changeFilters(emptyPlanFilters);
-            }}
-            edit={
-              editable
-                ? (row) => {
-                    if (row) setSelected(row.id);
-                    setDialog(row ? "edit" : "new");
-                  }
-                : undefined
-            }
-            actions={!itemsFirst && exportButton}
-          />
-          {!itemsFirst && download.notice && (
-            <p role="status" className="px-4 py-2 text-sm">
-              {download.notice}
-            </p>
-          )}
-        </>
+        <WorkPlans
+          items={itemsFirst}
+          plans={plans}
+          rows={itemsFirst ? directoryRows(matches, [], emptyPlanFilters) : rows}
+          planType={planType}
+          allowInspection={inspection.visible}
+          canCreateInspection={!!inspection.plans}
+          filterType={(planType) => {
+            setSelected("");
+            changeFilters({ ...filters, planType });
+          }}
+          active={plan}
+          select={setSelected}
+          query={query}
+          search={(query) => {
+            setSelected("");
+            changeFilters({ ...filters, query });
+          }}
+          planId={workPlan}
+          filterPlan={(id) => {
+            setSelected(id);
+            setWorkPlan(id);
+          }}
+          refresh={refresh}
+          reset={() => {
+            setSelected("");
+            setWorkPlan("");
+            changeFilters(emptyPlanFilters);
+          }}
+          edit={
+            editable
+              ? (row) => {
+                  if (row) setSelected(row.id);
+                  setDialog(row ? "edit" : "new");
+                }
+              : undefined
+          }
+          actions={
+            !itemsFirst && (
+              <DirectoryExport
+                key={JSON.stringify([station.id, planType, query, productionVersion, inspectionVersion])}
+                rows={rows}
+                production={productionVersion}
+                inspection={inspectionVersion}
+                disabled={!!productionNotice || !!inspectionNotice}
+                refresh={refresh}
+              />
+            )
+          }
+          notice={itemsFirst ? "" : [productionNotice, inspectionNotice].filter(Boolean).join(" ")}
+        />
       ) : (
         <section className="min-w-0 border-b @3xl:border-r @3xl:border-b-0">
           <div className="space-y-3 p-4 @xl:p-5">
