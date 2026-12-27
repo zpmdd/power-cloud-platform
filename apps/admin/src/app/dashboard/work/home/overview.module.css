@@ -397,11 +397,13 @@
 .scene {
   overflow: hidden;
   isolation: isolate;
+  container-type: inline-size;
   min-height: 544px;
   background: #193f4a;
 }
 .scene[data-local="true"] {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(510px, 1fr) auto;
   gap: var(--gap);
   padding-block: var(--gap);
@@ -412,9 +414,11 @@
 }
 .viewport {
   position: relative;
+  display: flex;
   overflow: auto;
   overscroll-behavior: contain;
-  container-type: inline-size;
+  container-type: size;
+  background: #041f3f;
 }
 .viewport:focus-visible {
   outline: 2px solid #ffda88;
@@ -422,6 +426,8 @@
 }
 .plane {
   position: relative;
+  flex: none;
+  margin: auto;
 }
 .photo {
   position: absolute;
@@ -637,6 +643,25 @@
   }
 }
 .plane .pin {
-  top: 50%;
+  top: var(--pin-y);
+  left: var(--pin-x);
   max-width: calc(100cqi - 18px);
+}
+.plane .marker span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 保持图钉落点不动，仅在靠近视口边缘时让文字和信息卡向内避让。 */
+.plane .marker span,
+.plane .card {
+  translate: clamp(8px - var(--screen-x) + 50%, 0px, 100cqi - 8px - var(--screen-x) - 50%) 0;
+}
+.plane .card {
+  max-height: min(208px, calc(50cqh - 2.3rem - 6px));
+}
+.plane[data-below] .card {
+  top: 100%;
+  bottom: auto;
 }

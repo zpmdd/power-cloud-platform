@@ -1,13 +1,4 @@
-import {
-  type FocusEvent,
-  type KeyboardEvent,
-  type ReactNode,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type FocusEvent, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Crosshair, MapPin, Minus, Plus, X } from "lucide-react";
 
@@ -16,8 +7,9 @@ import { stationOptions } from "@/lib/station-options";
 import { useStation } from "../../_components/scope";
 import { ScreenLink } from "../../_components/screen-link";
 import { amount } from "../../metering/metering";
-import { capacity, fieldValue, type SiteProfile } from "../../stations/profile";
+import { belongsToSite, capacity, fieldValue, type SiteProfile } from "../../stations/profile";
 import { useLocalMap, useMapPan } from "../local-map";
+import { fitStationMap, type StationMap, useStationMap } from "../station-map";
 import type { SiteEnergy } from "./overview";
 import styles from "./overview.module.css";
 import { OverviewLink } from "./overview-link";
@@ -91,19 +83,56 @@ function Landscape({ zoom, solar }: { zoom: number; solar: boolean }) {
   );
 }
 
-function LocalScene({ url, zoom, children }: { url: string; zoom: number; children: ReactNode }) {
+const scales = [1, 1.3, 1.7, 2.2, 3];
+
+function LocalScene({
+  url,
+  map,
+  zoom,
+  children,
+}: {
+  url: string;
+  map?: StationMap;
+  zoom: number;
+  children: ReactNode;
+}) {
   const viewport = useRef<HTMLElement>(null);
+  const plane = useRef<HTMLDivElement>(null);
   const { events } = useMapPan(viewport, zoom > 1);
   useLayoutEffect(() => {
     const box = viewport.current;
-    if (!box) return;
-    box.scrollLeft = ((zoom - 1) * box.clientWidth) / 2;
-    box.scrollTop = ((zoom - 1) * box.clientHeight) / 2;
-  }, [zoom]);
-  const size = `${zoom * 100}%`;
+    const surface = plane.current;
+    if (!box || !surface) return;
+    let point = { x: 0, y: 0 };
+    const alignCard = () => {
+      const x = surface.offsetLeft + point.x - box.scrollLeft;
+      const y = surface.offsetTop + point.y - box.scrollTop;
+      surface.style.setProperty("--screen-x", `${Math.max(0, Math.min(x, box.clientWidth))}px`);
+      surface.toggleAttribute("data-below", y < box.clientHeight / 2);
+    };
+    const fit = () => {
+      const frame = fitStationMap(map, box.clientWidth, box.clientHeight, zoom);
+      point = frame;
+      surface.style.width = `${frame.width}px`;
+      surface.style.height = `${frame.height}px`;
+      surface.style.setProperty("--pin-x", `${frame.x}px`);
+      surface.style.setProperty("--pin-y", `${frame.y}px`);
+      box.scrollLeft = frame.scrollLeft;
+      box.scrollTop = frame.scrollTop;
+      alignCard();
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    box.addEventListener("scroll", alignCard);
+    return () => {
+      observer.disconnect();
+      box.removeEventListener("scroll", alignCard);
+    };
+  }, [map, zoom]);
   return (
     <section ref={viewport} className={styles.viewport} aria-label="本站虚构底图" tabIndex={zoom > 1 ? 0 : -1}>
-      <div className={styles.plane} style={{ width: size, height: size }}>
+      <div ref={plane} className={styles.plane}>
         <div
           aria-hidden
           className={styles.photo}
@@ -116,8 +145,6 @@ function LocalScene({ url, zoom, children }: { url: string; zoom: number; childr
     </section>
   );
 }
-
-const scales = [1, 1.3, 1.7, 2.2, 3];
 
 export function StationScene({
   profile,
@@ -133,22 +160,31 @@ export function StationScene({
   const stationName = label(station);
   const scene = useRef<HTMLElement>(null);
   const { url, picker, reset, active } = useLocalMap();
+  const [single, setSingle] = useState(sites.length === 1);
+  const mapped = single && !active && profile?.energyType === "光伏" && belongsToSite(station, profile);
+  const map = useStationMap(mapped ? station.id : undefined);
+  const background = active ? url : map?.url;
   const [level, setLevel] = useState(1);
+  // 演示图在原初始档完整入框，保留向下缩小一档；手选图仍从 1× 开始。
+  const zoom = scales[level] / (map ? scales[1] : 1);
+  const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
     setLevel(url ? 0 : 1);
   }, [url]);
   // 总览的统计范围独立于选站，仅读取同一面板内发电与设备的开关。
-  useEffect(() => {
-    if (!active) return;
-    const scope = scene.current
+  useLayoutEffect(() => {
+    const local = scene.current
       ?.closest(`.${styles.columns}`)
-      ?.querySelector(`.${styles.column}:first-child > .${styles.switcher}`);
-    if (!scope) return;
-    const observer = new MutationObserver(reset);
-    observer.observe(scope, { subtree: true, attributeFilter: ["aria-pressed"] });
+      ?.querySelector(`.${styles.column}:first-child > .${styles.switcher} button:last-child`);
+    if (!local) return;
+    const observer = new MutationObserver(() => {
+      reset();
+      setOpen(false);
+      setSingle(local.getAttribute("aria-pressed") === "true");
+    });
+    observer.observe(local, { attributeFilter: ["aria-pressed"] });
     return () => observer.disconnect();
-  }, [active, reset]);
-  const [open, setOpen] = useState(false);
+  }, [reset]);
   const cardId = useId();
   const marker = useRef<HTMLButtonElement>(null);
   function close() {
@@ -222,8 +258,8 @@ export function StationScene({
     </div>
   );
   return (
-    <section ref={scene} className={styles.scene} data-local={Boolean(url)} aria-label="授权站点定位">
-      {!url && <Landscape zoom={scales[level]} solar={profile?.energyType === "光伏"} />}
+    <section ref={scene} className={styles.scene} data-local={Boolean(background)} aria-label="授权站点定位">
+      {!background && <Landscape zoom={scales[level]} solar={profile?.energyType === "光伏"} />}
       <div className={styles.pick}>
         <select
           aria-label="定位授权站点"
@@ -257,8 +293,8 @@ export function StationScene({
           </button>
         </div>
       </div>
-      {url ? (
-        <LocalScene key={url} url={url} zoom={scales[level]}>
+      {background ? (
+        <LocalScene key={background} url={background} map={map} zoom={zoom}>
           {pin}
         </LocalScene>
       ) : (
@@ -266,9 +302,11 @@ export function StationScene({
       )}
       <div className={styles.caption}>
         <span>
-          {url ? "本站虚构底图" : "虚构示意 · 非实景"}　{scales[level]}×
+          {map && "本机虚构三维演示 · 无地理配准"}
+          {url && "本机临时底图 · 无地理配准"}
+          {!background && "虚构示意 · 非实景"}　{scales[level]}×
         </span>
-        {url && level > 0 && <span>拖动平移</span>}
+        {background && zoom > 1 && <span>拖动平移</span>}
         <ScreenLink role={role} site={station} month={month} />
         <div className={styles.layers}>{picker}</div>
       </div>
