@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { CircleCheck, Eye, Link2, UserRound } from "lucide-react";
+import { CircleCheck, Eye, Link2, Pencil, UserRound } from "lucide-react";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { DepartmentEditor } from "./department-editor";
 import { canEditDepartments, departmentMembers, namedId } from "./department-model";
+import { useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools, RowInfo, useTableRows } from "./list-tools";
 import { menuCatalog, menuRows } from "./menu-layout";
@@ -53,6 +54,14 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
   const [code, setCode] = useState("");
   const [kind, setKind] = useState("all");
   const [status, setStatus] = useState("all");
+  const { picker, shown } = useDirectoryColumns("部门", [
+    "部门名称",
+    "部门类型",
+    "类别编码",
+    "状态",
+    "上级部门",
+    "成员（含下级）",
+  ]);
   const kinds = [...new Set(data.departments.map((item) => item.kind))].map((name) => ({ id: name, name }));
   const q = keyword.trim().toLowerCase();
   const filtering = Boolean(q || code.trim() || kind !== "all" || status !== "all");
@@ -87,6 +96,7 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
     <section className="panel overflow-hidden">
       <ListTools
         label="部门列表"
+        columns={picker}
         summary={`部门层级 · ${rows.length} 项`}
         refresh={reloadList}
         filtering={filtering}
@@ -149,11 +159,11 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
           <thead>
             <tr>
               <th>部门名称</th>
-              <th>部门类型</th>
-              <th>类别编码</th>
-              <th>上级部门</th>
-              <th>状态</th>
-              <th className="text-right">成员（含下级）</th>
+              {shown("部门类型") && <th>部门类型</th>}
+              {shown("类别编码") && <th>类别编码</th>}
+              {shown("状态") && <th>状态</th>}
+              {shown("上级部门") && <th>上级部门</th>}
+              {shown("成员（含下级）") && <th className="text-right">成员（含下级）</th>}
               <th className="text-right">操作</th>
             </tr>
           </thead>
@@ -186,25 +196,31 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
                       )}
                     </div>
                   </td>
-                  <td>{item.kind}</td>
-                  <td>{item.code}</td>
-                  <td className="max-w-64 min-w-32 wrap-anywhere whitespace-pre-wrap">
-                    {item.parentId ? namedId(data.departments, item.parentId) : "—"}
-                  </td>
-                  <td>
-                    <State enabled={item.enabled} />
-                  </td>
-                  <td className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-(--series-primary)"
-                      onClick={() => inspect(item.id)}
-                      aria-label={`查看${label}成员`}
-                    >
-                      {membership.get(item.id)?.size} 人 · 查看成员
-                    </Button>
-                  </td>
+                  {shown("部门类型") && <td>{item.kind}</td>}
+                  {shown("类别编码") && <td>{item.code}</td>}
+                  {shown("状态") && (
+                    <td>
+                      <State enabled={item.enabled} />
+                    </td>
+                  )}
+                  {shown("上级部门") && (
+                    <td className="max-w-64 min-w-32 wrap-anywhere whitespace-pre-wrap">
+                      {item.parentId ? namedId(data.departments, item.parentId) : "—"}
+                    </td>
+                  )}
+                  {shown("成员（含下级）") && (
+                    <td className="text-right">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-(--series-primary)"
+                        onClick={() => inspect(item.id)}
+                        aria-label={`查看${label}成员`}
+                      >
+                        {membership.get(item.id)?.size} 人 · 查看成员
+                      </Button>
+                    </td>
+                  )}
                   <td className="text-right">
                     <RowInfo label={`查看部门详情 · ${label}`} icon={<Eye />}>
                       <p className="text-muted-foreground text-xs">本站虚构部门 · 只读</p>
@@ -236,7 +252,7 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
                           aria-label={`修改${label}`}
                           onClick={() => edit(item)}
                         >
-                          修改
+                          <Pencil /> 修改
                         </Button>
                       ) : (
                         <span className="text-muted-foreground text-xs">根部门只读</span>
@@ -301,10 +317,14 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
     权限字符: (item) => item.code,
     创建时间: (item) => item.createdAt,
   });
+  const { picker, shown } = useDirectoryColumns("角色", ["角色名称", "权限字符", "分配状态", "创建时间", "数据范围"]);
+  const selection = useDirectorySelection(table.visible, setEditing, !!readOnly);
   return (
     <section className="panel overflow-hidden">
       <ListTools
         label="角色列表"
+        columns={picker}
+        actions={role === "operator" && selection.modify}
         summary={`角色管理 · ${rows.length} 个`}
         refresh={reloadList}
         filtering={Boolean(start || end || code || keyword || name || state !== "all")}
@@ -329,7 +349,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
         />
         <Filter label="全部分配状态" value={state} change={setState} />
         <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
-          创建日期
+          创建时间
           <Input
             type="date"
             className="h-8 w-36"
@@ -351,31 +371,49 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
         <SearchBox value={keyword} change={setKeyword} label="搜索动作或标识" />
       </ListTools>
       <div className="overflow-x-auto">
-        <table className="data-table">
+        <table aria-label="虚构角色档案" className="data-table [&_input]:accent-primary [&_input]:size-4">
           <thead>
             <tr>
+              {selection.header}
               {table.heading("角色名称")}
-              {table.heading("权限字符")}
-              <th>数据范围</th>
-              <th>分配状态</th>
-              {table.heading("创建时间")}
+              {shown("权限字符") && table.heading("权限字符")}
+              {shown("分配状态") && <th>分配状态</th>}
+              {shown("创建时间") && table.heading("创建时间")}
+              {shown("数据范围") && <th>数据范围</th>}
               <th className="text-right">操作</th>
             </tr>
           </thead>
           <tbody>
             {table.visible.map((item) => (
-              <tr key={item.id}>
+              <tr key={item.id} className="has-checked:bg-(--series-primary)/8">
+                {selection.cell(item)}
                 <td className="font-medium">{item.name}</td>
-                <td className="font-mono text-xs">{item.code}</td>
-                <td>
-                  {scopes[item.scope]}
-                  {item.departmentIds.length > 0 && ` · ${names(data.departments, item.departmentIds)}`}
-                </td>
-                <td>
-                  <State enabled={item.assignable} />
-                </td>
-                <td>{item.createdAt.slice(0, 19).replace("T", " ")}</td>
+                {shown("权限字符") && <td className="font-mono text-xs">{item.code}</td>}
+                {shown("分配状态") && (
+                  <td>
+                    <State enabled={item.assignable} />
+                  </td>
+                )}
+                {shown("创建时间") && <td>{item.createdAt.slice(0, 19).replace("T", " ")}</td>}
+                {shown("数据范围") && (
+                  <td>
+                    {scopes[item.scope]}
+                    {item.departmentIds.length > 0 && ` · ${names(data.departments, item.departmentIds)}`}
+                  </td>
+                )}
                 <td className="text-right">
+                  {role === "operator" && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={readOnly}
+                      aria-label={`修改${item.name}`}
+                      onClick={() => setEditing(item)}
+                    >
+                      <Pencil /> 修改
+                    </Button>
+                  )}
+                  <RoleDetails item={item} data={data} />
                   <Button
                     size="sm"
                     variant="ghost"
@@ -385,18 +423,6 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
                   >
                     查看权限（{item.permissions.length}）
                   </Button>
-                  {role === "operator" && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={readOnly}
-                      aria-label={`修改${item.name}`}
-                      onClick={() => setEditing(item)}
-                    >
-                      修改
-                    </Button>
-                  )}
-                  <RoleDetails item={item} data={data} />
                 </td>
               </tr>
             ))}

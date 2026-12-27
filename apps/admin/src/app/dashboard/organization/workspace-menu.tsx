@@ -1,12 +1,13 @@
 import { useState } from "react";
 
-import { Folder, type LucideIcon } from "lucide-react";
+import { Folder, List, type LucideIcon, Network, Settings, UserRound, UsersRound } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
 import { Empty } from "../_components/state";
-import { businessEntries } from "../_components/workspace/business";
+import { type BusinessView, businessEntries, businessHref } from "../_components/workspace/business";
 import { useMenuApplication } from "../_components/workspace/menu-application";
+import { useDirectoryColumns } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools } from "./list-tools";
 import type { LayoutNode } from "./menu-navigation";
@@ -19,10 +20,18 @@ type Item = {
   children: Item[];
   icon?: LucideIcon;
   component?: string;
+  path?: string;
   enabled?: boolean;
   action?: string;
   order?: number;
   sample?: boolean;
+};
+
+const systemIcons: Partial<Record<BusinessView, LucideIcon>> = {
+  users: UserRound,
+  roles: UsersRound,
+  menus: List,
+  departments: Network,
 };
 
 // 工作台目录按业务入口分层。本站两层菜单方案有独立的排序与保存规则。
@@ -32,9 +41,17 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
   const [name, setName] = useState("");
   const [status, setStatus] = useState("all");
   const [descending, setDescending] = useState(false);
+  const { picker, shown } = useDirectoryColumns("工作台菜单", [
+    "菜单名称",
+    "图标",
+    "排序",
+    "权限标识",
+    "组件标识与页面地址",
+    "状态",
+  ]);
   const query = name.trim().toLowerCase();
   const filtering = Boolean(query) || status !== "all";
-  const system: Item = { id: "system", name: "系统功能管理", order: 0, children: [] };
+  const system: Item = { id: "system", name: "系统功能管理", icon: Settings, order: 0, children: [] };
   const production: Item = { id: "production", name: "生产管理", order: 1, children: [] };
   for (const entry of businessEntries) {
     if (entry.key === "home") continue;
@@ -62,8 +79,9 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
       id: entry.key,
       name: entry.title,
       order: catalogOrder(entry),
-      icon: page.icon,
+      icon: systemIcons[entry.key] ?? page.icon,
       component: node?.component ?? entry.section,
+      path: businessHref(entry.key),
       enabled: node?.enabled,
       children: [
         ...samples,
@@ -88,17 +106,21 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
   }
 
   const branches: string[] = [];
-  type Row = { item: Item; depth: number };
+  type Row = { item: Item; depth: number; context?: string };
   function visible(items: Item[], depth = 0, parentMatches = false): Row[] {
     const ordered = items.map((item) => ({ item, depth }));
     if (descending) ordered.sort((a, b) => (b.item.order ?? -1) - (a.item.order ?? -1));
     return ordered.flatMap((row) => {
       const { item } = row;
       if (item.children.length) branches.push(item.id);
-      const matches = parentMatches || item.name.toLowerCase().includes(query);
+      const ownName = item.name.toLowerCase().includes(query);
+      const matches = parentMatches || ownName;
       const inState = status === "all" || item.enabled === (status === "enabled");
       const children = visible(item.children, depth + 1, matches);
-      if (filtering) return (matches && inState) || children.length ? [row, ...children] : [];
+      if (filtering) {
+        if (!matches || !inState) return children.length ? [{ ...row, context: "上级路径" }, ...children] : [];
+        return [ownName ? row : { ...row, context: "下级" }, ...children];
+      }
       return expanded.includes(item.id) ? [row, ...children] : [row];
     });
   }
@@ -108,6 +130,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
     <section className="panel overflow-hidden">
       <ListTools
         label="工作台菜单列表"
+        columns={picker}
         summary="工作台目录"
         refresh={refresh}
         filtering={filtering}
@@ -130,27 +153,30 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
         <Filter label="全部菜单状态" value={status} change={setStatus} />
       </ListTools>
       <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
-        保留目录原排序。标有“示例”的配置只供查看，不授予权限，不产生操作入口。本站虚构方案另列实际动作，未提供的项目显示横线。
+        标有“示例”的配置只供查看，不授予权限，不产生操作入口。页面地址对应工作台入口，未提供的项目显示横线。
+        {filtering && "按节点自身状态筛选，保留上级路径。"}
       </p>
       <div className="max-h-[60dvh] overflow-auto">
         <table className="data-table">
           <thead className="bg-background sticky top-0 z-10">
             <tr>
               <th>菜单名称</th>
-              <th>图标</th>
-              <th aria-sort={descending ? "descending" : "ascending"}>
-                <button type="button" onClick={() => setDescending(!descending)}>
-                  排序 {descending ? "↓" : "↑"}
-                </button>
-              </th>
-              <th>权限标识</th>
-              <th>组件标识</th>
-              <th>状态</th>
+              {shown("图标") && <th>图标</th>}
+              {shown("排序") && (
+                <th aria-sort={descending ? "descending" : "ascending"}>
+                  <button type="button" aria-label="切换同级菜单排序" onClick={() => setDescending(!descending)}>
+                    排序 {descending ? "↓" : "↑"}
+                  </button>
+                </th>
+              )}
+              {shown("权限标识") && <th>权限标识</th>}
+              {shown("组件标识与页面地址") && <th>组件标识与页面地址</th>}
+              {shown("状态") && <th>状态</th>}
               <th>操作</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ item, depth }) => {
+            {rows.map(({ item, depth, context }) => {
               const Icon = item.icon ?? Folder;
               return (
                 <tr key={item.id}>
@@ -166,14 +192,22 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
                         <span className="size-6" />
                       )}
                       {item.name}
+                      {context && <span className="text-muted-foreground text-xs">· {context}</span>}
                       {item.sample && <span className="text-muted-foreground text-xs">示例</span>}
                     </div>
                   </td>
-                  <td>{item.action || item.sample ? "—" : <Icon className="size-4" aria-hidden />}</td>
-                  <td>{item.order ?? "—"}</td>
-                  <td>{item.action ?? "—"}</td>
-                  <td>{item.component ?? "—"}</td>
-                  <td>{item.enabled === undefined ? "—" : <State enabled={item.enabled} />}</td>
+                  {shown("图标") && (
+                    <td>{item.action || item.sample ? "—" : <Icon className="size-4" aria-hidden />}</td>
+                  )}
+                  {shown("排序") && <td>{item.order ?? "—"}</td>}
+                  {shown("权限标识") && <td>{item.action ?? "—"}</td>}
+                  {shown("组件标识与页面地址") && (
+                    <td>
+                      {item.component ?? "—"}
+                      {item.path && <p className="text-muted-foreground font-mono text-xs">{item.path}</p>}
+                    </td>
+                  )}
+                  {shown("状态") && <td>{item.enabled === undefined ? "—" : <State enabled={item.enabled} />}</td>}
                   <td />
                 </tr>
               );

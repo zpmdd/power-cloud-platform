@@ -1,3 +1,4 @@
+import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
@@ -44,10 +45,11 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps & View) {
   const { draft, source, busy, unconfirmed, editable, failure } = editor;
   const preview = () => setView("preview");
   const locked = unconfirmed || failure?.conflict;
+  const directoryFirst = useBusinessView() === "menus" && view === "workspace" && !draft && !locked && !failure;
   const list = useListRefresh("organization/menu-layout", layout, props.replace);
   const refresh = draft || locked ? editor.refresh : list.refresh;
   return (
-    <div className="space-y-3" inert={list.busy} aria-busy={list.busy}>
+    <div className="flex min-w-0 flex-col gap-3" inert={list.busy} aria-busy={list.busy}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
           <h2 className="panel-title">虚构菜单方案</h2>
@@ -86,13 +88,17 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps & View) {
       )}
       <Failure failure={failure} onRefresh={editor.refresh} />
       {list.busy && (
-        <p role="status" className="text-muted-foreground text-sm">
+        <p role="status" className="text-muted-foreground order-first text-sm">
           正在刷新菜单…
         </p>
       )}
       <Failure failure={list.failure} onRefresh={refresh} />
       {editor.discardDialog}
-      <Tabs value={view} onValueChange={(value) => !busy && setView(value)} className="min-w-0 gap-3">
+      <Tabs
+        value={view}
+        onValueChange={(value) => !busy && setView(value)}
+        className={`min-w-0 gap-3 ${directoryFirst && !list.failure ? "order-first" : ""}`}
+      >
         <div className="flex flex-wrap items-center gap-3">
           <div className="max-w-full overflow-x-auto">
             <TabsList aria-label="菜单方案视图">

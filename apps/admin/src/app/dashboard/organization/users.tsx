@@ -1,7 +1,8 @@
 import { useState } from "react";
 
-import { ChevronDown, FolderTree, Grid2X2, LayoutGrid, UserPlus, UsersRound } from "lucide-react";
+import { ChevronDown, FolderTree, LayoutGrid, Pencil, UserPlus, UsersRound } from "lucide-react";
 
+import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,6 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import { AccountTrial, useAccountTrial } from "./account-trial";
+import { useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools, RowInfo, useTableRows } from "./list-tools";
 import {
@@ -37,7 +39,6 @@ import { type ProfileProps, useProfileSave } from "./profile-save";
 import { PreviewStatus } from "./use-preview";
 
 type UsersProps = EditorProps & { department: string; select: (id: string) => void; reloadList?: () => void };
-const columns = ["姓名", "档案号", "部门", "档案角色", "状态"];
 
 function ProfileMenus({ data, roleIds, collapsible }: { data: Directory; roleIds: string[]; collapsible?: boolean }) {
   const codes = new Set(data.roles.filter((r) => roleIds.includes(r.id)).flatMap((r) => r.permissions));
@@ -67,14 +68,21 @@ function ProfileMenus({ data, roleIds, collapsible }: { data: Directory; roleIds
 
 export function Users({ data, department, select, save, refresh, readOnly, reloadList }: UsersProps) {
   const { role, station, actorId } = useStation();
+  const directoryFirst = useBusinessView() === "users";
   const editable = role === "operator" && !readOnly;
   const [keyword, setKeyword] = useState("");
   const [name, setName] = useState("");
-  const [hidden, setHidden] = useState<string[]>([]);
+  const { shown, picker } = useDirectoryColumns(
+    "用户",
+    ["档案号", "姓名", "部门", "状态", "档案角色"],
+    ["姓名", "档案号"],
+  );
   const [state, setState] = useState("all");
   const [assignedRole, setAssignedRole] = useState("all");
   const [departmentQuery, setDepartmentQuery] = useState("");
-  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [collapsed, setCollapsed] = useState<string[]>(() =>
+    directoryFirst && !department ? data.departments.map((item) => item.id) : [],
+  );
   const [current, setCurrent] = useState<Profile | "new">();
   const [createdId, setCreatedId] = useState<string>();
   const trial = useAccountTrial(data);
@@ -93,6 +101,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
       [item.id, item.name, names(data.roles, item.roleIds)].join(" ").toLowerCase().includes(q),
   );
   const table = useTableRows(rows, { 姓名: (item) => item.name, 档案号: (item) => item.id });
+  const selection = useDirectorySelection(table.visible, setCurrent, !editable);
   function reset() {
     select("");
     setDepartmentQuery("");
@@ -118,7 +127,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
           readOnly={readOnly}
         />
       )}
-      <aside className="panel @container overflow-hidden">
+      <aside className={`panel @container overflow-hidden ${directoryFirst ? "order-first" : ""}`}>
         <div className="flex items-center gap-2 px-4 pt-3.5">
           <FolderTree className="text-muted-foreground size-4" />
           <h2 className="panel-title">部门筛选</h2>
@@ -193,7 +202,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
         </div>
         <p className="text-muted-foreground border-t px-4 py-3 text-xs">含下级与兼职，同一人员只计一次。</p>
       </aside>
-      <section className="panel overflow-hidden">
+      <section className={`panel overflow-hidden ${directoryFirst ? "order-first" : ""}`}>
         <ListTools
           label="用户列表"
           summary={`${path} · ${rows.length} 人`}
@@ -203,33 +212,15 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
           reset={reset}
           actions={
             editable && (
-              <Button size="sm" onClick={() => setCurrent("new")}>
-                <UserPlus /> 新增人员档案
-              </Button>
+              <>
+                <Button size="sm" onClick={() => setCurrent("new")}>
+                  <UserPlus /> 新增人员档案
+                </Button>
+                {selection.modify}
+              </>
             )
           }
-          columns={
-            <RowInfo label="用户表显示列" icon={<Grid2X2 />}>
-              {columns.map((label) => (
-                <label key={label} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    className="accent-primary size-4"
-                    checked={!hidden.includes(label)}
-                    disabled={
-                      (label === "姓名" && hidden.includes("档案号")) || (label === "档案号" && hidden.includes("姓名"))
-                    }
-                    onChange={() => setHidden(toggle(hidden, label))}
-                  />
-                  {label}
-                </label>
-              ))}
-              <p className="text-muted-foreground text-xs">姓名和档案号至少保留一列。</p>
-              <Button size="sm" variant="outline" disabled={!hidden.length} onClick={() => setHidden([])}>
-                恢复默认列
-              </Button>
-            </RowInfo>
-          }
+          columns={picker}
         >
           <SearchBox value={name} change={setName} label="姓名" />
           <SearchBox value={keyword} change={setKeyword} label="搜索姓名、档案号或角色" />
@@ -245,23 +236,25 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
           </div>
         )}
         <div className="overflow-x-auto">
-          <table className="data-table">
+          <table aria-label="虚构人员档案" className="data-table [&_input]:accent-primary [&_input]:size-4">
             <thead>
               <tr>
-                {!hidden.includes("姓名") && table.heading("姓名")}
-                {!hidden.includes("档案号") && table.heading("档案号")}
-                {!hidden.includes("部门") && <th>部门</th>}
-                {!hidden.includes("档案角色") && <th>档案角色</th>}
-                {!hidden.includes("状态") && <th>状态</th>}
+                {selection.header}
+                {shown("档案号") && table.heading("档案号")}
+                {shown("姓名") && table.heading("姓名")}
+                {shown("部门") && <th>部门</th>}
+                {shown("状态") && <th>状态</th>}
+                {shown("档案角色") && <th>档案角色</th>}
                 <th className="text-right">操作</th>
               </tr>
             </thead>
             <tbody>
               {table.visible.map((item) => (
-                <tr key={item.id}>
-                  {!hidden.includes("姓名") && <td className="font-medium">{item.name}</td>}
-                  {!hidden.includes("档案号") && <td className="text-muted-foreground text-xs">{item.id}</td>}
-                  {!hidden.includes("部门") && (
+                <tr key={item.id} className="has-checked:bg-(--series-primary)/8">
+                  {selection.cell(item)}
+                  {shown("档案号") && <td className="text-muted-foreground text-xs">{item.id}</td>}
+                  {shown("姓名") && <td className="font-medium">{item.name}</td>}
+                  {shown("部门") && (
                     <td>
                       {names(data.departments, [item.primaryDepartmentId])}
                       {item.otherDepartmentIds.length > 0 && (
@@ -271,14 +264,14 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
                       )}
                     </td>
                   )}
-                  {!hidden.includes("档案角色") && (
-                    <td>
-                      <div className="max-w-52 min-w-24 whitespace-normal">{names(data.roles, item.roleIds)}</div>
-                    </td>
-                  )}
-                  {!hidden.includes("状态") && (
+                  {shown("状态") && (
                     <td>
                       <State enabled={item.enabled} />
+                    </td>
+                  )}
+                  {shown("档案角色") && (
+                    <td>
+                      <div className="max-w-52 min-w-24 whitespace-normal">{names(data.roles, item.roleIds)}</div>
                     </td>
                   )}
                   <td className="text-right">
@@ -286,9 +279,11 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
                       size="sm"
                       variant="ghost"
                       className="text-(--series-primary)"
+                      title={editable ? "修改虚构人员档案" : "查看虚构人员档案"}
                       aria-label={`${item.name}${editable ? "的档案与角色" : "的档案"} · ${item.id}`}
                       onClick={() => setCurrent(item)}
                     >
+                      {editable && <Pencil />}
                       {editable ? "档案与角色" : "查看档案"}
                     </Button>
                     <RowInfo label={`${item.name} · 用户角色菜单总览`} icon={<LayoutGrid />}>
