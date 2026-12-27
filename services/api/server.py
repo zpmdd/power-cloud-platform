@@ -25,7 +25,7 @@ from modules import ACTOR_MODULES, REGISTRY, report_encoding
 from modules.assets.register import XLSX_MIME
 from modules.sites import trials
 from changes import record_changes
-from inspection import assignment
+from inspection import assignment, reschedule
 import access_trial
 import production_dispatch
 import task_batch
@@ -186,6 +186,9 @@ def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
             return _task_list(db, sid)
     if method == "PUT" and resource == "energy" and len(tail) == 1:
         return revise(db, sid, tail[0], role, body)
+    if method == "PUT" and resource == "tasks" and len(tail) == 1:
+        check(not url.query, 400, "调整巡检计划不接受查询参数")
+        return task_receipt(reschedule(db, sid, tail[0], role, body))
     if method == "POST" and resource == "tasks":
         if not tail:
             return task_receipt(change_task(db, sid, None, role, body, snapshot=assignment(db, sid, role, body)))

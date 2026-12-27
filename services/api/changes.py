@@ -9,7 +9,8 @@ PROJECT_DISPATCH_ACTION = "按项目部批量下达"
 SURVEY_DEFECT_ACTION = "航巡复核建单"
 _IMAGERY = {"capture": "登记航巡首批影像", "interpret": "标注航巡初判", "recapture": "登记航巡复检影像",
             "compare": "提交航巡比对", "return": "退回航巡比对", "approve": "通过航巡复核"}
-_TASK = {"assign": "巡检派单", "submit": "提交巡检结果", "return": "退回巡检结果", "archive": "巡检归档"}
+_TASK = {"assign": "巡检派单", "reschedule": "调整巡检任务日期",
+         "submit": "提交巡检结果", "return": "退回巡检结果", "archive": "巡检归档"}
 _PRODUCTION = {"assign": "下达生产任务", "reschedule": "调整生产任务日期",
                "submit": "提交生产结果", "return": "退回生产结果", "archive": "生产任务归档"}
 _APPROVAL = {"submit": "提请执行前预审", "return": "退回预审申请",
