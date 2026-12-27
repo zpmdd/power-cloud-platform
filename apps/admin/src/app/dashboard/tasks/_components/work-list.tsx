@@ -1,8 +1,9 @@
-import { type ReactNode, useRef, useState } from "react";
+import { type MouseEventHandler, type ReactElement, type ReactNode, useRef, useState } from "react";
 
 import { Check, Eye, History, PencilLine } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import type { Plan, Task } from "@/lib/power";
@@ -71,6 +72,56 @@ export function focusWorkEntry(list: HTMLElement | null, id: string, trigger?: H
   (row ?? list.querySelector("h2"))?.focus();
 }
 
+function reviewHint(text: string, trigger: ReactElement) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+      <TooltipContent sideOffset={4} className="wrap-anywhere whitespace-pre-wrap">
+        {text}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function WorkStationCell({ name, review }: { name: string; review: boolean }) {
+  const cell = (
+    <td className="min-w-32 wrap-anywhere whitespace-normal" title={review ? undefined : name}>
+      {name}
+    </td>
+  );
+  return review ? reviewHint(name, cell) : cell;
+}
+
+const icons = { 查看: Eye, 审核: Check, 填报: PencilLine, 补充: PencilLine };
+
+export function WorkActionButton({
+  taskId,
+  label,
+  onClick,
+}: {
+  taskId: string;
+  label: keyof typeof icons;
+  onClick: MouseEventHandler<HTMLButtonElement>;
+}) {
+  const Icon = icons[label];
+  const audit = label === "审核";
+  const button = (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="text-(--series-primary)"
+      title={audit ? undefined : label}
+      aria-label={`${label} · ${taskId}`}
+      data-task={label === "查看" ? taskId : undefined}
+      onClick={onClick}
+    >
+      <Icon />
+      {label}
+    </Button>
+  );
+  return audit ? reviewHint(label, button) : button;
+}
+
 export function WorkList({
   entry,
   rows,
@@ -120,7 +171,6 @@ export function WorkList({
     "inspection-create": "新建任务列表",
     "inspection-maintain": "维护列表",
   };
-  const icons = { 查看: Eye, 审核: Check, 填报: PencilLine, 补充: PencilLine };
   function first() {
     table.first();
     setChecked([]);
@@ -251,13 +301,10 @@ export function WorkList({
               <tbody>
                 {table.visible.map((task) => {
                   const label = action(task);
-                  const Icon = icons[label];
                   return (
                     <tr key={task.id} className={marked.has(task) ? "bg-muted/50" : undefined}>
                       {canSelect && <td>{checkbox(task, `选择任务 ${task.id}`)}</td>}
-                      <td className="min-w-32 wrap-anywhere whitespace-normal" title={station.name}>
-                        {station.name}
-                      </td>
+                      <WorkStationCell name={station.name} review={review} />
                       <td className="min-w-36 wrap-anywhere whitespace-pre-wrap">
                         {task.workPlan?.trim() || "未记录"}
                       </td>
@@ -295,18 +342,7 @@ export function WorkList({
                             查看
                           </Button>
                         )}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-(--series-primary)"
-                          title={label}
-                          aria-label={`${label} · ${task.id}`}
-                          data-task={label === "查看" ? task.id : undefined}
-                          onClick={(e) => show(task, e.currentTarget)}
-                        >
-                          <Icon />
-                          {label}
-                        </Button>
+                        <WorkActionButton taskId={task.id} label={label} onClick={(e) => show(task, e.currentTarget)} />
                         {entry === "inspection-maintain" && hasTaskHistory(task) && (
                           <Button
                             variant="ghost"

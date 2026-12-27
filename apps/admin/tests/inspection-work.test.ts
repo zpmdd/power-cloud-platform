@@ -7,6 +7,8 @@ import type { PlannedTask } from "../src/app/dashboard/plans/plan-dates";
 import { answerValues, checkItems } from "../src/app/dashboard/tasks/_components/answers";
 import { recordedPhotos, recordForSubmit } from "../src/app/dashboard/tasks/_components/inspection-record";
 import { TaskFacts, TaskItems } from "../src/app/dashboard/tasks/_components/work-fields";
+import { WorkActionButton, WorkStationCell } from "../src/app/dashboard/tasks/_components/work-list";
+import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -29,6 +31,32 @@ const task: PlannedTask = {
     { action: "submit", role: "operator", at: "2027-05-01T10:00:00+08:00", note: "正常" },
   ],
 };
+
+test("虚构巡检审核列表以站名格和审核按钮触发浮签，保留全文和任务编号", () => {
+  const html = renderToStaticMarkup(
+    createElement(
+      TooltipProvider,
+      null,
+      createElement(WorkStationCell, { name: stationName, review: true }),
+      createElement(WorkActionButton, { taskId: task.id, label: "审核", onClick: () => undefined }),
+    ),
+  );
+  assert.match(html, /<td[^>]*data-slot="tooltip-trigger"/);
+  assert.ok(html.includes(`>${stationName}</td>`));
+  assert.match(html, /<button[^>]*data-slot="tooltip-trigger"[^>]*>.*审核<\/button>/);
+  assert.ok(html.includes(`aria-label="审核 · ${task.id}"`));
+  assert.doesNotMatch(html, /\stitle=/);
+});
+
+test("虚构巡检普通站名和查看按钮沿用原生标题", () => {
+  const cell = renderToStaticMarkup(createElement(WorkStationCell, { name: stationName, review: false }));
+  const view = renderToStaticMarkup(
+    createElement(WorkActionButton, { taskId: task.id, label: "查看", onClick: () => undefined }),
+  );
+  assert.ok(cell.includes(`title="${stationName}"`));
+  assert.ok(view.includes('title="查看"'));
+  assert.ok(view.includes(`data-task="${task.id}"`));
+});
 
 test("巡检详情使用任务所存的计划年度、起止日期和状态", () => {
   const record = recordForSubmit("2027-05-01T09:30", "2027-05-01T09:45:08", [null, "sample-meter"]);
