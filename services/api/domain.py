@@ -124,9 +124,10 @@ def devices(sid):
 
 
 def monthly(db, sid, month):
+    from modules import generation
+
     check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", month))
-    plan = db.execute("SELECT kwh FROM plans WHERE station=? AND month=?",
-                      (sid, month)).fetchone()
+    plan = generation.active_plans(db, sid, month, month).get(month)
     days = [dict(r) for r in db.execute(
         "SELECT day AS date,kwh,version FROM daily WHERE station=? AND day BETWEEN ? AND ? ORDER BY day",
         (sid, month + "-01", month + "-31"))]

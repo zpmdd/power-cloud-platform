@@ -18,17 +18,38 @@ def initialize(db):
             role TEXT NOT NULL, at TEXT NOT NULL,
             PRIMARY KEY(station, period, version))
     """)
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS generation_plan_withdrawals(
+            station TEXT NOT NULL, period TEXT NOT NULL, version INTEGER NOT NULL,
+            reason TEXT NOT NULL, role TEXT NOT NULL, at TEXT NOT NULL,
+            PRIMARY KEY(station, period, version),
+            FOREIGN KEY(station, period, version) REFERENCES generation_history(station, period, version))
+    """)
+
+
+def active_plan_sql(db):
+    """按本站月份取现值，先核原最大版，再排除该版已撤的月份。"""
+    tables = db.tables()
+    version = "1"
+    if "generation_history" in tables:
+        version = """COALESCE((SELECT MAX(h.version) FROM generation_history h
+                               WHERE h.station=p.station AND h.period=p.month), 1)"""
+    source = f"""SELECT p.month, p.kwh, {version} AS version FROM plans p
+                 WHERE p.station=:sid AND p.month BETWEEN :first AND :last AND p.kwh IS NOT NULL"""
+    if "generation_plan_withdrawals" not in tables:
+        return source
+    return f"""SELECT r.month, r.kwh, r.version FROM ({source}) r
+               WHERE NOT EXISTS (SELECT 1 FROM generation_plan_withdrawals w
+                                 WHERE w.station=:sid AND w.period=r.month AND w.version=r.version)"""
+
+
+def active_plans(db, sid, first, last):
+    rows = db.execute(active_plan_sql(db), dict(sid=sid, first=first, last=last))
+    return {month: (kwh, version) for month, kwh, version in rows}
 
 
 def _plan(db, sid, month):
-    row = db.execute("""
-        SELECT p.kwh, COALESCE((
-            SELECT MAX(version) FROM generation_history
-            WHERE station = p.station AND period = p.month
-        ), 1)
-        FROM plans AS p WHERE p.station = ? AND p.month = ?
-    """, (sid, month)).fetchone()
-    return (row[0], row[1]) if row else (None, 0)
+    return active_plans(db, sid, month, month).get(month, (None, 0))
 
 
 def _state(db, sid, month):
@@ -42,23 +63,70 @@ def _state(db, sid, month):
                 missingDates=[day for day in dates if day not in reported])
 
 
-def _history(db, sid, period, is_plan):
-    entries = [dict(r) for r in db.execute("""
+def _entries(db, sid, period):
+    return [dict(r) for r in db.execute("""
         SELECT version, beforeKwh, kwh, reason, role, at FROM generation_history
         WHERE station = ? AND period = ? ORDER BY version
     """, (sid, period))]
-    if not is_plan:
-        entries.extend(dict(r) for r in db.execute("""
-            SELECT version, beforeKwh, kwh, reason, role, at FROM revisions
-            WHERE station = ? AND day = ? ORDER BY version
-        """, (sid, period)))
-    elif not entries or entries[0]["version"] > 1:
-        # 旧计划首次修订前取原表，之后从首次修订的前值恢复初版，不伪造操作。
-        original = entries[0]["beforeKwh"] if entries else _plan(db, sid, period)[0]
-        if original is not None:
-            entries.insert(0, dict(version=1, beforeKwh=None, kwh=original,
-                                   reason=None, role=None, at=None))
+
+
+def _stored_plan(db, sid, period):
+    row = db.execute("SELECT kwh FROM plans WHERE station=? AND month=?", (sid, period)).fetchone()
+    return row[0] if row else None
+
+
+def _plan_versions(current, entries):
+    # 只有 V2 前值能还原旧计划 V1。初始化值没有人工首录凭据。
+    if entries and entries[0]["version"] != 2:
+        return entries
+    original = entries[0]["beforeKwh"] if entries else current
+    if original is None:
+        return entries
+    return [dict(version=1, beforeKwh=None, kwh=original, reason=None, role=None, at=None), *entries]
+
+
+def _history(db, sid, period, is_plan):
+    entries = _entries(db, sid, period)
+    if is_plan:
+        return _plan_versions(None if entries else _stored_plan(db, sid, period), entries)
+    entries.extend(dict(r) for r in db.execute("""
+        SELECT version, beforeKwh, kwh, reason, role, at FROM revisions
+        WHERE station = ? AND day = ? ORDER BY version
+    """, (sid, period)))
     return entries
+
+
+def _plan_trace(sid, period, current, entries, role):
+    from modules import metering
+
+    rows = _plan_versions(current, entries)
+    trace = metering._plan_trace(sid, period, rows, role, source="generation")
+    before = None
+    matched = not rows or (current is not None and rows[-1]["kwh"] == current)
+    for row in rows:
+        matched = matched and row["beforeKwh"] == before
+        before = None if row.get("withdrawn_version") is not None else row["kwh"]
+    if not matched:
+        # 保留可见现值与原履历，不据不相符的前后值认定首版或人工依据。
+        trace.update(firstVersion=None, firstKwh=None, manualHistoryVerified=False,
+                     withdrawalCandidate=False, reentryOf=None)
+        if current is None:
+            trace["activeVersion"] = None
+        trace["activeKwh"] = current if trace["activeVersion"] is not None else None
+    return trace
+
+
+def _read_plan_trace(db, sid, period, role):
+    entries = _entries(db, sid, period)
+    if "generation_plan_withdrawals" in db.tables():
+        marks = {version: dict(withdrawn_version=version, withdrawn_reason=reason,
+                               withdrawn_role=actor, withdrawn_at=at)
+                 for version, reason, actor, at in db.execute("""
+                     SELECT version, reason, role, at FROM generation_plan_withdrawals
+                     WHERE station=? AND period=?""", (sid, period))}
+        for entry in entries:
+            entry.update(marks.get(entry["version"], {}))
+    return _plan_trace(sid, period, _stored_plan(db, sid, period), entries, role)
 
 
 def _record(db, sid, period, version, before, kwh, reason, role):
@@ -73,6 +141,10 @@ def _record(db, sid, period, version, before, kwh, reason, role):
 def _save_plan(db, sid, month, role, version, kwh, reason):
     check(type(version) is int and version >= 0, 400, "请提供非负整数版本号")
     before, current = _plan(db, sid, month)
+    if not current:
+        retained = db.execute("SELECT 1 FROM generation_history WHERE station=? AND period=? LIMIT 1",
+                              (sid, month)).fetchone()
+        check(not retained, 409, "该月发电计划已有留痕，请核对原月份记录")
     check(version == current, 409, "发电计划已变更，请刷新")
     check(kwh != before, 400, "发电计划未变化")
     _record(db, sid, month, current + 1, before, kwh, reason, role)
@@ -100,7 +172,8 @@ def handle(db, method, sid, tail, query, role, body):
               400, "请提供单个有效月份 YYYY-MM")
         return _state(db, sid, values[0])
 
-    check((len(tail) == 2 or tail[2:] == ["history"]) and tail[0] in ("plans", "days"),
+    check((len(tail) == 2 or tail[2:] == ["history"] or (tail[0] == "plans" and tail[2:] == ["trace"]))
+          and tail[0] in ("plans", "days"),
           404, "发电记录路径不存在")
     check(not query, 400, "该路径不接受查询参数")
     kind, period = tail[:2]
@@ -115,6 +188,8 @@ def handle(db, method, sid, tail, query, role, body):
             raise Problem(400, "日报日期无效") from None
     if len(tail) == 3:
         check(method == "GET", 405, "历史记录仅支持查询")
+        if tail[2] == "trace":
+            return _read_plan_trace(db, sid, period, role)
         return _history(db, sid, period, is_plan)
 
     check(method == ("PUT" if is_plan else "POST"), 405, "计划请用 PUT，补录请用 POST")

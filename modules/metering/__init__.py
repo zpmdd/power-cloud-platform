@@ -9,6 +9,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from random import Random
 
 from domain import station_allowed, Problem, check, check_snapshot, now, report_snapshot
+from modules import generation
 from modules.production.csv_io import _cell as _csv_cell
 from modules.sites import _text
 
@@ -454,10 +455,10 @@ def _daily_trace(sid, period, rows, role):
                 supportsWithdrawalAndReentry=True)
 
 
-def _plan_trace(sid, period, rows, role):
+def _plan_trace(sid, period, rows, role, *, source="export"):
     trace = _value_trace("plans", sid, period, rows, role)
     first = trace["firstVersion"]
-    return dict(trace, source="export", supportsWithdrawalAndReentry=False,
+    return dict(trace, source=source, supportsWithdrawalAndReentry=False,
                 originalKwh=rows[0]["kwh"] if rows and rows[0]["version"] == 1 else None,
                 firstKwh=rows[first - 1]["kwh"] if first is not None else None,
                 activeKwh=rows[-1]["kwh"] if trace["activeVersion"] is not None else None,
@@ -601,10 +602,7 @@ def _export_plans(db, sid, first, last):
 
 
 def _plans(db, sid, first, last):
-    plans = dict(db.execute("""
-        SELECT month, kwh FROM plans WHERE station=? AND month BETWEEN ? AND ? AND kwh IS NOT NULL
-    """, (sid, first, last)))
-    return plans, _export_plans(db, sid, first, last)
+    return generation.active_plans(db, sid, first, last), _export_plans(db, sid, first, last)
 
 
 def _month_data(db, sid, months):
@@ -615,7 +613,8 @@ def _month_data(db, sid, months):
     rows = []
     for month, days in grouped.items():
         target = targets.get(month)
-        plan = {"generation": plans.get(month), "export": target["kwh"] if target else None}
+        kwh, version = plans.get(month, (None, 0))
+        plan = {"generation": kwh, "export": target["kwh"] if target else None}
         metrics = {}
         for kind in TYPES:
             values = [day[kind + "Kwh"] for day in days if day[kind + "Kwh"] is not None]
@@ -628,7 +627,7 @@ def _month_data(db, sid, months):
                         faultLossDays=sum(day["faultLossKwh"] is not None for day in days))
         rows.append(dict(month=month, metrics=metrics, analysis=analysis,
                          calendarDays=calendar.monthrange(int(month[:4]), int(month[5:]))[1],
-                         exportPlanVersion=target["version"] if target else None))
+                         generationPlanVersion=version, exportPlanVersion=target["version"] if target else None))
     return rows, grouped
 
 
@@ -685,7 +684,7 @@ def _annual(db, sid, query):
 def _annual_plans(db, sid):
     """只按计划确定有记录的年份，跨年列表不取日报。"""
     plans, targets = _plans(db, sid, "1000-01", "9999-12")
-    result = _plan_rows(sid, plans, targets)
+    result = _plan_rows(sid, {month: kwh for month, (kwh, _) in plans.items()}, targets)
     notes = plan_notes.read_years(db, sid, [row["year"] for row in result])
     for row in result:
         row["planNotes"] = notes[row["year"]]

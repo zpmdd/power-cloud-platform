@@ -3,6 +3,7 @@ import re
 from decimal import Decimal, ROUND_HALF_UP
 
 from domain import Problem, STATIONS, station_allowed, trial_sites, check, check_snapshot, report_snapshot
+from modules import generation
 from modules.sites import assigned_project, project_code, station_attributes, station_capacities
 
 from .grid import grid_report, grid_with_days
@@ -64,12 +65,11 @@ def comparison(db, query, role, scope):
 
 def _read_months(db, sid, first, last):
     # 同一条查询读取两个来源，避免按日报条数重复累加月计划，保留单边缺报月份。
-    rows = db.execute("""
+    rows = db.execute(f"""
         SELECT month, SUM(plan) AS plan, SUM(actual) AS actual, COUNT(actual) AS days
         FROM (
             SELECT month, kwh AS plan, NULL AS actual
-            FROM plans
-            WHERE station = :sid AND month BETWEEN :first AND :last
+            FROM ({generation.active_plan_sql(db)}) effective
             UNION ALL
             SELECT substr(day, 1, 7), NULL, kwh
             FROM daily
