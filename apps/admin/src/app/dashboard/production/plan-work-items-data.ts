@@ -1,6 +1,9 @@
-import { hasTaskFlow, type Item, type Plan, type ProductionTask } from "./production";
+import { hasTaskFlow, type Item, type Plan, type ProductionTask, productionStatus, revisionIssue } from "./production";
 import { photoIssue } from "./production-photos";
 import { taskItemIssue, validFrozenItems } from "./task-items";
+
+export type PlanCounts = { issued: number; effective: number; withdrawn: number; executed: number };
+export type PlanTasks = { stationId: string; planId: string; tasks: ProductionTask[]; counts?: PlanCounts | null };
 
 export type PlanWorkRow = {
   key: string;
@@ -13,7 +16,16 @@ export type PlanWorkRow = {
   items: Item[];
   itemIssue?: string;
   photoIssue?: string;
-  order?: { id: string; version: number; currentMonth?: string; missingHistory: boolean };
+  order?: {
+    id: string;
+    version: number;
+    currentMonth?: string;
+    missingHistory: boolean;
+    sourceKnown: boolean;
+    status: ReturnType<typeof productionStatus>;
+    executed?: boolean;
+    approvalRequestId?: string | null;
+  };
 };
 
 function categoryName(value: string | null | undefined) {
@@ -34,6 +46,17 @@ function issuedRow(task: ProductionTask): PlanWorkRow {
   const history = hasTaskFlow(task) ? task.history : undefined;
   const change = history?.find((event) => event.action === "reschedule");
   const current = monthOf(task.startDate);
+  const status = productionStatus(task);
+  const itemIssue = taskItemIssue(task);
+  const photo = photoIssue(task);
+  const first = Array.isArray(task.history) ? task.history[0] : undefined;
+  const source = first?.action === "assign" && "workTaskId" in first ? first.workTaskId : undefined;
+  const sourceKnown =
+    first?.action === "assign" &&
+    source === task.workTaskId &&
+    (source === undefined || (typeof source === "string" && Boolean(source.trim())));
+  const verified =
+    history && status !== "withdrawalUnverified" && sourceKnown && !itemIssue && !photo && !revisionIssue(task);
   // V1 的计划日期尚未调过期，不把计划日期当作实际下达时间。
   let original = "未记录";
   if (change) original = monthOf(change.before.startDate);
@@ -47,18 +70,36 @@ function issuedRow(task: ProductionTask): PlanWorkRow {
     planVersion: task.planVersion,
     workTaskId: task.workTaskId,
     items: validFrozenItems(task.items) ? task.items : [],
-    itemIssue: taskItemIssue(task),
-    photoIssue: photoIssue(task),
+    itemIssue,
+    photoIssue: photo,
     order: {
       id: task.id,
       version: task.version,
       currentMonth: original === current ? undefined : current,
       missingHistory: !history,
+      sourceKnown,
+      status,
+      executed: verified ? history.some((event) => event.action === "submit") : undefined,
+      approvalRequestId: task.approvalRequestId,
     },
   };
 }
 
-export function planWorkRows(plan: Plan, tasks: ProductionTask[]) {
+function totals(rows: PlanWorkRow[]): PlanCounts | undefined {
+  const counts = { issued: 0, effective: 0, withdrawn: 0, executed: 0 };
+  for (const { order } of rows) {
+    if (!order) continue;
+    if (order.executed === undefined) return;
+    counts.issued++;
+    if (order.status === "withdrawn") counts.withdrawn++;
+    else counts.effective++;
+    if (order.executed) counts.executed++;
+  }
+  return counts;
+}
+
+// 未指定任务时看全方案，编排中的主任务用 null，追加任务用原编号，跨版本不按标题合并。
+export function planWorkRows(plan: Plan, tasks: ProductionTask[], counts?: PlanCounts | null, taskId?: string | null) {
   const rows: PlanWorkRow[] = [plan, ...(plan.workTasks ?? [])].map((work) => {
     const valid = validFrozenItems(work.items);
     return {
@@ -76,8 +117,15 @@ export function planWorkRows(plan: Plan, tasks: ProductionTask[]) {
   const orders = new Map<string, ProductionTask | null>();
   let incomplete = false;
   for (const task of tasks) {
-    if (task.planId !== plan.id || task.stationId !== plan.stationId) continue;
-    if (!task.id || task.id.startsWith("preview-") || !Number.isSafeInteger(task.version) || task.version < 1) {
+    if (
+      task.planId !== plan.id ||
+      task.stationId !== plan.stationId ||
+      typeof task.id !== "string" ||
+      !task.id.trim() ||
+      task.id.startsWith("preview-") ||
+      !Number.isSafeInteger(task.version) ||
+      task.version < 1
+    ) {
       incomplete = true;
       continue;
     }
@@ -91,7 +139,24 @@ export function planWorkRows(plan: Plan, tasks: ProductionTask[]) {
   for (const task of orders.values()) {
     if (task) rows.push(issuedRow(task));
   }
-  return { rows, incomplete };
+  const scoped =
+    taskId === undefined
+      ? rows
+      : rows.filter((row) => (!row.order || row.order.sourceKnown) && (row.workTaskId ?? null) === taskId);
+  const all = counts && !incomplete ? totals(rows) : undefined;
+  const verified =
+    counts &&
+    all &&
+    counts.issued === all.issued &&
+    counts.effective === all.effective &&
+    counts.withdrawn === all.withdrawn &&
+    counts.executed === all.executed;
+  return {
+    rows: scoped,
+    incomplete,
+    counts: verified ? all : undefined,
+    taskCounts: verified && taskId !== undefined ? totals(scoped) : undefined,
+  };
 }
 
 export function searchPlanWork(rows: PlanWorkRow[], query: string) {

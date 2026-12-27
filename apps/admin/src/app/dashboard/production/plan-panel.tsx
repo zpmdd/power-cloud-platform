@@ -346,7 +346,7 @@ export function PlanPanel(props: Props) {
               可直接下达，也可提请执行前预审。预审通过后才生成工单。
             </p>
           )}
-          <PlanWorkItems plan={plan} tasks={tasks} taskId={activeTask?.id} />
+          <PlanWorkItems plan={plan} tasks={tasks} taskId={itemsFirst ? (activeTask?.id ?? null) : undefined} />
           {dialog === "history" && <PlanHistory plan={plan} close={close} />}
           {editable && requestSaved && dialog === "request" && (
             <RequestDialog

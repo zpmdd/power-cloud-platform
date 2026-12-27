@@ -19,6 +19,7 @@ import { type ApprovalBatch, batchEnabled } from "./approval-batch";
 import { ApprovalBatchResult } from "./approval-batch-dialog";
 import { CrossDispatchButton } from "./cross-dialog";
 import { CreateByPlanButton } from "./dispatch-dialog";
+import { DispatchReceipt } from "./dispatch-receipt";
 import { ImportReceipt } from "./import-receipt";
 import { type ApprovalAnchor, canCreateAndSubmit, matchesLocation, readablePlan } from "./new-plan-approval";
 import type { DirectoryFilters } from "./plan-directory";
@@ -67,7 +68,8 @@ export default function Page() {
   const [approvalAnchor, setApprovalAnchor] = useState<ApprovalAnchor>();
   const [batchReceipt, setBatchReceipt] = useState<ApprovalBatch>();
   const [record, setRecord] = useState<RecordTarget | undefined>(undefined);
-  const [importIds, setImportIds] = useState<string[]>([]);
+  const [importReceipt, setImportReceipt] = useState<ProductionTask[]>([]);
+  const [planReceipt, setPlanReceipt] = useState<ProductionTask[]>([]);
   const [workTaskId, setWorkTaskId] = useState<string>();
   const [planId, setPlanId] = useState("");
   // 刷新时面板会卸载。仅保留当前栏的查询条件，勾选和操作状态随列表销毁。
@@ -177,13 +179,20 @@ export default function Page() {
     // A retry can return the original receipt even if the tasks have moved on.
     show("execute");
     resource.reload();
-    toast.success(`已下达 ${tasks.length} 条生产任务`, {
-      description: tasks.length === 1 ? taskLabel(tasks[0]) : `${station.name} · 项目部 ${projectName(tasks[0])}`,
+    toast.message(`生产任务下达回执 · ${tasks.length} 条`, {
+      description:
+        tasks.length === 1 ? `首次计划 · ${taskLabel(tasks[0])}` : `${station.name} · 项目部 ${projectName(tasks[0])}`,
     });
   }
 
+  // 按方案新建已有独立回执弹窗。仅为直接返回执行页的方案和工作任务保留首次结果。
+  function planIssued(batch: ProductionTask[]) {
+    setPlanReceipt(batch);
+    issued(batch);
+  }
+
   function imported(batch: ProductionTask[]) {
-    setImportIds(batch.map((task) => task.id));
+    setImportReceipt(batch);
     issued(batch);
   }
 
@@ -264,6 +273,9 @@ export default function Page() {
             </Button>
           </div>
         )}
+      {role === "operator" && planReceipt.length > 0 && (
+        <DispatchReceipt tasks={planReceipt} done={() => setPlanReceipt([])} />
+      )}
       {linkError && (
         <div className="panel flex flex-wrap items-center gap-3 p-4" role="alert">
           <span className="text-destructive text-sm">{linkError}</span>
@@ -322,7 +334,7 @@ export default function Page() {
                 key={JSON.stringify([station.id, role, actorId, username, month])}
                 plans={data.plans}
                 currentProject={currentProject}
-                issued={issued}
+                issued={planIssued}
                 refresh={refresh}
               />
             </TabsContent>
@@ -338,7 +350,7 @@ export default function Page() {
               initialId={planId}
               initialTaskId={workTaskId}
               workTaskSupport={data.workTaskSupport === true}
-              issued={issued}
+              issued={planIssued}
               imported={imported}
               requestSaved={requests ? requestSaved : undefined}
               refresh={refresh}
@@ -382,12 +394,16 @@ export default function Page() {
               </div>
             )}
           </TabsContent>
-          {!record && role === "operator" && importIds.length > 0 && view !== "plans" && view !== "requests" && (
+          {!record && role === "operator" && importReceipt.length > 0 && view !== "plans" && view !== "requests" && (
             <ImportReceipt
-              ids={importIds}
+              originals={importReceipt}
               tasks={tasks}
-              locate={(task) => show(taskTab(task), task.id)}
-              dismiss={() => setImportIds([])}
+              locate={(task) => {
+                if (task.readOnly || !tasks.some((row) => row.id === task.id && row.version === task.version)) {
+                  setRecord({ id: task.id });
+                } else show(taskTab(task), task.id);
+              }}
+              dismiss={() => setImportReceipt([])}
               refresh={refresh}
             />
           )}
