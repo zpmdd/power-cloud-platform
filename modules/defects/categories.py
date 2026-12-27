@@ -5,7 +5,16 @@ from uuid import uuid4
 from domain import STATIONS, check, devices, now, verify_version
 
 
-_FIELDS = "id, name, deviceType, limitHours, enabled, version"
+_FIELDS = ("id", "name", "deviceType", "limitHours", "enabled", "version")
+_ITEM = ", ".join(_FIELDS) + ", action"
+_REVISION = _ITEM + ", reason, role, at"
+_REMOVED = "remove"
+# 先按本站、类别号定版。若在子查询里排除移出版本，旧版会重回现行目录。
+_LATEST = """
+    FROM defects_category_versions c
+    WHERE stationId=? AND version=(
+        SELECT MAX(version) FROM defects_category_versions
+        WHERE stationId=c.stationId AND id=c.id)"""
 _INSERT = """
     INSERT INTO defects_category_versions
         (stationId, id, name, deviceType, limitHours, enabled, version, action, reason, role, at)
@@ -37,26 +46,40 @@ def _snapshots(db, sql, params):
     return [dict(row, enabled=bool(row["enabled"])) for row in db.execute(sql, params)]
 
 
+def _latest(db, sid):
+    return _snapshots(db, f"SELECT {_ITEM} {_LATEST} ORDER BY pc_order", (sid,))
+
+
+def _listed(rows):
+    return [{key: row[key] for key in _FIELDS} for row in rows if row["action"] != _REMOVED]
+
+
 def current(db, sid):
-    return _snapshots(db, f"""
-        SELECT {_FIELDS} FROM defects_category_versions c
-        WHERE stationId=? AND version=(
-            SELECT MAX(version) FROM defects_category_versions
-            WHERE stationId=c.stationId AND id=c.id)
-        ORDER BY pc_order""", (sid,))
+    return _listed(_latest(db, sid))
+
+
+def removed(db, sid, category_id=None):
+    sql = f"SELECT {_REVISION} {_LATEST} AND c.action=?"
+    params = (sid, _REMOVED)
+    if category_id is not None:
+        sql += " AND c.id=?"
+        params += (category_id,)
+    return _snapshots(db, sql + " ORDER BY pc_order", params)
 
 
 def get(db, sid, category_id):
     rows = _snapshots(db, f"""
-        SELECT {_FIELDS} FROM defects_category_versions
+        SELECT {_ITEM} FROM defects_category_versions
         WHERE stationId=? AND id=? ORDER BY version DESC LIMIT 1""", (sid, category_id))
     check(rows, 404, "缺陷类别不存在")
-    return rows[0]
+    listed = _listed(rows)
+    check(listed, 409, "该缺陷类别已移出目录，请刷新后重新选择")
+    return listed[0]
 
 
 def history(db, sid, category_id):
     snapshots = _snapshots(db, f"""
-        SELECT {_FIELDS}, action, reason, role, at FROM defects_category_versions
+        SELECT {_REVISION} FROM defects_category_versions
         WHERE stationId=? AND id=? ORDER BY version""", (sid, category_id))
     check(snapshots, 404, "缺陷类别不存在")
     return snapshots
@@ -92,10 +115,10 @@ def save(db, sid, category_id, role, body):
         check(any(item[k] != current_item[k] for k in ("name", "limitHours", "enabled")),
               400, "缺陷类别未发生变化")
 
-    # 服务在写事务中串行检查同名类别，停用的名称同样保留。
+    # 同名检查包含停用及已移出的类别。
     duplicate = any(c["id"] != category_id and c["deviceType"] == item["deviceType"]
-                    and c["name"].casefold() == item["name"].casefold() for c in current(db, sid))
-    check(not duplicate, 409, "该设备类型已有同名类别，请检查含停用项的清单")
+                    and c["name"].casefold() == item["name"].casefold() for c in _latest(db, sid))
+    check(not duplicate, 409, "该设备类型已有同名类别，请检查现行目录及移出记录")
     result = db.execute(_INSERT, dict(item, stationId=sid, action=action, reason=reason,
                                      role=role, at=now()))
     check(result.rowcount == 1, 409, "缺陷类别已变更，请刷新")

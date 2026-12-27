@@ -670,6 +670,7 @@ def _read_records(db, sid, tail, query, *, include_corrections=False):
         if tail == ["stats"]:
             return stats
         catalog = categories.current(db, sid)
+        removed = categories.removed(db, sid)
         if include_corrections:
             correctable = list(corrections.candidates(db, sid, items))
             withdrawable = withdrawals.candidates(db, sid, items, correctable)
@@ -677,6 +678,8 @@ def _read_records(db, sid, tail, query, *, include_corrections=False):
         db.execute("RELEASE defects_report")
     if not export or expected is not None:
         report = dict(stationId=sid, items=items, stats=stats, categories=catalog)
+        if removed:
+            report["removedCategories"] = removed
         # 同样数量和状态的工单仍可能换版。绑定完整结果与规范化查询，空集也区分站点和条件。
         report["snapshot"] = report_encoding.snapshot(report, filters=filters)
         if not export:
@@ -687,7 +690,7 @@ def _read_records(db, sid, tail, query, *, include_corrections=False):
                 report["withdrawableIds"] = withdrawable
             return report
         check(expected == report["snapshot"], 409, "缺陷统计或筛选条件已变更，请刷新后重新导出")
-    return stats_csv(stats, items, catalog)
+    return stats_csv(stats, items, catalog + removed)
 
 
 def handle(db, method, sid, tail, query, role, body):
@@ -695,6 +698,8 @@ def handle(db, method, sid, tail, query, role, body):
     if tail[:1] == ["categories"]:
         if method == "GET" and tail[1:] in ([], ["manage"]):
             return _categories(db, sid, query, len(tail) == 2)
+        if method == "GET" and tail[1:] == ["removed"]:
+            return categories.removed(db, sid, _filters(query, {"id"}).get("id"))
         if method == "GET" and len(tail) == 3 and tail[2] == "history":
             check(not query, 400, "分类历史不接受筛选项")
             return categories.history(db, sid, tail[1])
