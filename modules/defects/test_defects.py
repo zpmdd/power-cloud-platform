@@ -83,6 +83,17 @@ class ReportFieldsTest(DefectCase):
         for row in (record, detail, listed):
             self.assertEqual({key: row[key] for key in fields}, fields)
 
+    def test_report_review_type_round_trip(self):
+        original = "虚构原单  类型甲"
+        record = self.call(body=dict(REPORT, reportReviewType=f"  {original}  "))
+        detail = self.call(record["id"])
+        listed = next(row for row in self.call() if row["id"] == record["id"])
+        snapshot = next(row for row in self.call("stats/report")["items"] if row["id"] == record["id"])
+        for row in (record, detail, listed, snapshot):
+            self.assertEqual(row["reportReviewType"], original)
+            self.assertEqual(row["version"], 1)
+        self.assertEqual(listed, snapshot)
+
 
 class CategoryTest(DefectCase):
     def test_choice_version_is_opt_in_and_only_for_enabled_categories(self):

@@ -53,6 +53,11 @@ def initialize(db):
             PRIMARY KEY (stationId, defectId),
             FOREIGN KEY (stationId, defectId) REFERENCES defects_records(stationId, id))""")
     db.execute("""
+        CREATE TABLE IF NOT EXISTS defects_report_review_types (
+            stationId TEXT NOT NULL, defectId TEXT NOT NULL, reportReviewType TEXT NOT NULL,
+            PRIMARY KEY (stationId, defectId),
+            FOREIGN KEY (stationId, defectId) REFERENCES defects_records(stationId, id))""")
+    db.execute("""
         CREATE TABLE IF NOT EXISTS defects_history (
             stationId TEXT, defectId TEXT, version INTEGER, action TEXT,
             status TEXT, role TEXT, at TEXT, note TEXT,
@@ -125,11 +130,22 @@ def _report_details(body):
     return discovered_by or None, watts, measures or None
 
 
+def _report_review_type(body):
+    if "reportReviewType" not in body:
+        return None
+    text = body["reportReviewType"]
+    check(isinstance(text, str), 400, "原单审核类型须为文本")
+    text = text.strip()
+    check(1 <= len(text) <= 80 and not re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]", text),
+          400, "原单审核类型须为 1 至 80 字的单行文本")
+    return text
+
+
 def _report(db, sid, body, did, at, *, role="operator"):
     check("photos" not in body, 400, "仅记录处理进展或提交结果时可附图")
     check(body.keys() <= {"deviceId", "categoryId", "categoryVersion", "description", "location",
                           "level", "shutdown", "lostKwh", "discoveredAt",
-                          "discoveredBy", "affectedPowerKw", "safetyMeasures"})
+                          "discoveredBy", "affectedPowerKw", "safetyMeasures", "reportReviewType"})
     category_version = body.get("categoryVersion")
     if "categoryVersion" in body:
         check(role == "operator")
@@ -150,6 +166,7 @@ def _report(db, sid, body, did, at, *, role="operator"):
     check(level in LEVELS and type(shutdown) is bool)
     check(lost is None or losses.valid(lost))
     details = _report_details(body)
+    review_type = _report_review_type(body)
     inserted = db.execute("""
         INSERT INTO defects_records
             (stationId,id,deviceId,deviceType,deviceName,categoryId,categoryName,
@@ -164,6 +181,10 @@ def _report(db, sid, body, did, at, *, role="operator"):
             db.execute("""
                 INSERT INTO defects_report_details (stationId, defectId, discoveredBy, affectedWatts, note)
                 VALUES (?,?,?,?,?)""", (sid, did, *details))
+        if review_type is not None:
+            db.execute("""
+                INSERT INTO defects_report_review_types (stationId, defectId, reportReviewType)
+                VALUES (?,?,?)""", (sid, did, review_type))
     return inserted.rowcount
 
 
@@ -178,7 +199,7 @@ def report_reviewed_survey(db, sid, body, role, at):
 # 只看当前提交版本。退回后或重报时留空，不回退到早先的恢复记录。
 _RECORDS = f"""
     SELECT d.*, {losses.COLUMNS},
-           info.discoveredBy, info.affectedWatts, info.note AS safetyMeasures,
+           info.discoveredBy, info.affectedWatts, info.note AS safetyMeasures, rt.reportReviewType,
            h.at AS archivedAt, discovery.observedAt AS discoveredAt,
            recovery.observedAt AS recoveredAt,
            (SELECT s.at FROM defects_history s
@@ -186,6 +207,7 @@ _RECORDS = f"""
                 AND s.action='start' ORDER BY s.version LIMIT 1) AS startedAt
     FROM defects_records d
     LEFT JOIN defects_report_details info ON info.stationId=d.stationId AND info.defectId=d.id
+    LEFT JOIN defects_report_review_types rt ON rt.stationId=d.stationId AND rt.defectId=d.id
     LEFT JOIN defects_history h ON h.stationId=d.stationId AND h.defectId=d.id
         AND h.version=d.version AND h.action='archive' AND h.status='archived'
         AND d.status='archived'
@@ -218,9 +240,9 @@ def _item(row):
     item["lostKwh"] = losses.reported(item["lostKwh"], item.pop("proposed"), item.pop("confirmed"),
                                       item.pop("lossMatched"))
     # 未填项沿用原工单的响应字段与快照。
-    for field in ("discoveredBy", "safetyMeasures"):
-        if item[field] is None:
-            del item[field]
+    for field in ("discoveredBy", "safetyMeasures", "reportReviewType"):
+        if item.get(field) is None:
+            item.pop(field, None)
     watts = item.pop("affectedWatts")
     if watts is not None:
         item["affectedPowerKw"] = watts / 1000
