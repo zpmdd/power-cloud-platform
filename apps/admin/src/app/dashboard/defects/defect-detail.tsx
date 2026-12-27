@@ -19,7 +19,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { requireCurrentActor } from "@/lib/api";
 import { number, type Role, roles } from "@/lib/power";
-import { trimFormText } from "@/lib/service-text";
 
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
@@ -45,7 +44,7 @@ import {
 } from "./defects";
 import { firstRecovery, instant } from "./elapsed";
 import { StatusLabel } from "./fields";
-import { emptyResult, HistoricalResultFields, HistoricalResultNote } from "./historical-result";
+import { emptyResult, HistoricalResultFields, HistoricalResultNote, progressExtract } from "./historical-result";
 import { SurveyEvidence } from "./survey-evidence";
 import { WorkSummary } from "./work-summary";
 
@@ -113,7 +112,9 @@ export function Timeline({
                   {event.note}
                 </p>
               )}
-              {event.historicalResult && <HistoricalResultNote value={event.historicalResult} />}
+              {(event.historicalResult || event.departmentMark) && (
+                <HistoricalResultNote value={event.historicalResult} mark={event.departmentMark} />
+              )}
               {event.action === "report" && (
                 <p className="text-muted-foreground mt-1 text-xs tabular-nums">
                   发现时间 {timeText(event.discoveredAt)}
@@ -293,10 +294,10 @@ function Processing({
   const saving = busy || preparingProgress || preparingResult;
   const blocked = saving || Boolean(failure?.conflict);
   const progressNote = progress?.trim() ?? "";
-  const hasOriginal = original.qualified !== null || original.completedLate !== null || Boolean(original.sourceNote);
-  const sourceNote = trimFormText(original.sourceNote);
-  const missingSource = hasOriginal && !sourceNote;
-  const hasProgress = Boolean(progressNote || progressPhotos.length || hasOriginal);
+  const extract = progressExtract(original);
+  const entry = extract.historicalResult ?? extract.departmentMark;
+  const missingSource = !!entry && !entry.sourceNote;
+  const hasProgress = Boolean(progressNote || progressPhotos.length || entry);
   const hasDraft =
     hasProgress || Boolean(resultPhotos.length || recoveredAt || loss || note !== (submitting ? item.result : ""));
   const draftNotice = submitting
@@ -370,7 +371,7 @@ function Processing({
           actorId,
           proposedLostKwh,
           confirmLostKwh,
-          historicalResult: action === "progress" && hasOriginal ? { ...original, sourceNote } : undefined,
+          ...(action === "progress" ? extract : {}),
         }).then((saved) => {
           requireCurrentActor({ stationId: item.stationId, role, actorId }, signal);
           return saved;

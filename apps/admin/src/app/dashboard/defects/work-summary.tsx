@@ -5,6 +5,7 @@ import { FaultHours } from "./current-duration";
 import { DefectPhotos } from "./defect-photos";
 import { type Defect, type Detail, levels, powerText, timeText } from "./defects";
 import { StatusLabel } from "./fields";
+import { departmentMarkText } from "./historical-result";
 
 function StepRecord({
   defectId,
@@ -63,7 +64,7 @@ export function WorkSummary({
     ["发现人", item.discoveredBy],
     ["发现时间", timeText(item.discoveredAt)],
     ["恢复时间", timeText(item.recoveredAt)],
-    ["是否部门监督", null],
+    ["部门标记（原单）", departmentMarkText(history)],
     ["影响发电功率（kW）", powerText(item.affectedPowerKw)],
   ];
   const events = history?.filter((event) => event.action === "start" || event.action === "progress") ?? [];

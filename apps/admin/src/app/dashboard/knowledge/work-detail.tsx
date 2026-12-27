@@ -7,6 +7,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { Timeline } from "../defects/defect-detail";
 import { type Detail, detailPath, levels, powerText, statuses } from "../defects/defects";
+import { departmentMarkText } from "../defects/historical-result";
 import { type KnowledgeCase, recorded, ShareHistory, sourceLabel, Timing } from "./case-info";
 import { finalSubmission, hasOriginal, matchesCase, samePublication } from "./case-source";
 import { type WorkRow, workStatus } from "./work-data";
@@ -86,7 +87,7 @@ export function DefectFields({ row, order, stationName }: { row: WorkRow; order?
     ["发现人", order?.discoveredBy, ""],
     ["发现时间", recorded(row.discoveredAt, "未提供")],
     ["恢复时间", recorded(row.recoveredAt, "未提供")],
-    ["是否部门监督", null],
+    ["部门标记（原单）", departmentMarkText(order?.history)],
     ["影响发电功率（kW）", order?.affectedPowerKw == null ? null : powerText(order.affectedPowerKw), ""],
     ["状态", status === "example" ? "独立案例" : statuses[status]],
   ];

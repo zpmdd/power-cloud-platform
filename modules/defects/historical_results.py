@@ -13,6 +13,14 @@ def initialize(db):
             PRIMARY KEY (stationId, defectId, version),
             FOREIGN KEY (stationId, defectId, version)
                 REFERENCES defects_history(stationId, defectId, version))""")
+    # 单独摘录标记时不写合格、逾期结果，避免覆盖已有统计依据。
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS defects_department_marks (
+            stationId TEXT NOT NULL, defectId TEXT NOT NULL, version INTEGER NOT NULL,
+            marked INTEGER CHECK(marked IN (0,1)), note TEXT NOT NULL,
+            PRIMARY KEY (stationId, defectId, version),
+            FOREIGN KEY (stationId, defectId, version)
+                REFERENCES defects_history(stationId, defectId, version))""")
 
 
 def prepare(body):
@@ -27,12 +35,28 @@ def prepare(body):
     return tuple(None if value is None else int(value) for value in values) + (note(data, "sourceNote"),)
 
 
-def save(db, sid, did, version, values):
+def prepare_mark(body):
+    if "departmentMark" not in body:
+        return None
+    data = body["departmentMark"]
+    check(isinstance(data, dict) and data.keys() == {"value", "sourceNote"},
+          400, "请核对部门标记及来源说明")
+    value = data["value"]
+    check(value is None or type(value) is bool, 400, "部门标记请选择是、否或未登记")
+    return (None if value is None else int(value), note(data, "sourceNote"))
+
+
+def save(db, sid, did, version, values, mark=None):
     if values is not None:
         db.execute("""
             INSERT INTO defects_historical_results
                 (stationId,defectId,version,qualified,completedLate,note) VALUES (?,?,?,?,?,?)""",
             (sid, did, version, *values))
+    if mark is not None:
+        db.execute("""
+            INSERT INTO defects_department_marks
+                (stationId,defectId,version,marked,note) VALUES (?,?,?,?,?)""",
+            (sid, did, version, *mark))
 
 
 def _result(row):
@@ -41,6 +65,10 @@ def _result(row):
 
 def attach_step(event):
     source = event.pop("sourceNote")
+    mark_source = event.pop("markSource", None)
+    marked = event.pop("marked", None)
+    if mark_source and event["action"] == "progress":
+        event["departmentMark"] = dict(value=None if marked is None else bool(marked), sourceNote=mark_source)
     if source and event["action"] == "progress":
         event["historicalResult"] = dict(_result(event), sourceNote=source)
     del event["qualified"], event["completedLate"]

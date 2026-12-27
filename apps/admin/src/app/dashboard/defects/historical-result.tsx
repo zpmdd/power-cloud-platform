@@ -1,31 +1,65 @@
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { trimFormText } from "@/lib/service-text";
 
-import type { HistoricalResult } from "./defects";
+import type { DepartmentMark, Detail, HistoricalResult } from "./defects";
 import { Choice } from "./fields";
 
-export const emptyResult: HistoricalResult = { qualified: null, completedLate: null, sourceNote: "" };
+type Draft = HistoricalResult & { departmentMark?: boolean | null };
+export const emptyResult: Draft = { qualified: null, completedLate: null, sourceNote: "" };
+
+export function progressExtract({ qualified, completedLate, departmentMark, sourceNote }: Draft) {
+  // 只摘录部门标记时，不发送一对空结果覆盖已有的合格与逾期记录。
+  const includeResults = qualified !== null || completedLate !== null || (departmentMark === undefined && !!sourceNote);
+  const source = trimFormText(sourceNote);
+  return {
+    historicalResult: includeResults ? { qualified, completedLate, sourceNote: source } : undefined,
+    departmentMark: departmentMark === undefined ? undefined : { value: departmentMark, sourceNote: source },
+  };
+}
+
+function markText(mark?: DepartmentMark) {
+  if (typeof mark?.value !== "boolean") return "—";
+  return mark.value ? "是" : "否";
+}
+
+export function departmentMarkText(history?: Detail["history"]) {
+  const latest = history?.findLast(
+    (step) => step.action === "return" || (step.action === "progress" && step.departmentMark),
+  );
+  return markText(latest?.action === "progress" ? latest.departmentMark : undefined);
+}
 
 const fields = [
   { key: "qualified", label: "合格结果", yes: "合格", no: "不合格" },
   { key: "completedLate", label: "是否逾期完成", yes: "是", no: "否" },
 ] as const;
 const notice = "仅限本机虚构原始资料，无现场或审批效力。";
+const markNotice = "部门标记只按原单字面摘录，原字段全称和含义待确认。";
 
-export function HistoricalResultNote({ value }: { value: HistoricalResult }) {
+export function HistoricalResultNote({ value, mark }: { value?: HistoricalResult; mark?: DepartmentMark }) {
   return (
     <div className="bg-muted/40 mt-2 space-y-1 rounded-md p-2 text-xs leading-relaxed">
       <strong>历史资料摘录</strong>
-      <p>
-        {fields
-          .map(({ key, label, yes, no }) => {
-            if (typeof value[key] !== "boolean") return `${label} 未登记`;
-            return `${label} ${value[key] ? yes : no}`;
-          })
-          .join(" · ")}
+      {value && (
+        <p>
+          {fields
+            .map(({ key, label, yes, no }) => {
+              if (typeof value[key] !== "boolean") return `${label} 未登记`;
+              return `${label} ${value[key] ? yes : no}`;
+            })
+            .join(" · ")}
+        </p>
+      )}
+      {value && <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">来源说明 {value.sourceNote}</p>}
+      {mark && <p>部门标记（原单） {markText(mark)}</p>}
+      {mark && mark.sourceNote !== value?.sourceNote && (
+        <p className="wrap-anywhere whitespace-pre-wrap">标记来源说明 {mark.sourceNote}</p>
+      )}
+      <p className="text-muted-foreground">
+        {notice}
+        {mark && markNotice}
       </p>
-      <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">来源说明 {value.sourceNote}</p>
-      <p className="text-muted-foreground">{notice}</p>
     </div>
   );
 }
@@ -35,8 +69,8 @@ export function HistoricalResultFields({
   onChange,
   disabled,
 }: {
-  value: HistoricalResult;
-  onChange: (next: HistoricalResult) => void;
+  value: Draft;
+  onChange: (next: Draft) => void;
   disabled: boolean;
 }) {
   return (
@@ -44,7 +78,7 @@ export function HistoricalResultFields({
       <summary className="cursor-pointer font-medium">补录虚构历史资料（选填）</summary>
       <p className="text-muted-foreground text-xs leading-relaxed">
         {notice}
-        只抄录原件明确记载的两项结果，未载明的选“未登记”。本轮以最近一次摘录为准，两项一并更新。退回后须重新登记，旧版仍可回看。
+        合格和逾期两项一并更新，单独登记部门标记不改变前两项。各取本轮最近一次摘录，退回后须重新登记，旧版仍可回看。
       </p>
       <div className="grid gap-3 @sm:grid-cols-2">
         {fields.map(({ key, label, yes, no }) => (
@@ -67,6 +101,27 @@ export function HistoricalResultFields({
             />
           </div>
         ))}
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="defect-department-mark">部门标记（原单）</Label>
+        <Choice
+          id="defect-department-mark"
+          label="部门标记（原单）"
+          required
+          disabled={disabled}
+          value={value.departmentMark === undefined ? "skip" : String(value.departmentMark)}
+          options={[
+            { id: "skip", name: "本次不摘录" },
+            { id: "true", name: "是" },
+            { id: "false", name: "否" },
+            { id: "null", name: "未登记" },
+          ]}
+          onChange={(next) => {
+            const mark = next === "true" || next === "false" ? next === "true" : null;
+            onChange({ ...value, departmentMark: next === "skip" ? undefined : mark });
+          }}
+        />
+        <p className="text-muted-foreground text-xs">{markNotice}“本次不摘录”保留本轮标记，选择“未登记”后显示“—”。</p>
       </div>
       <Label htmlFor="defect-source-note">虚构原始资料来源说明（补录时必填）</Label>
       <Textarea

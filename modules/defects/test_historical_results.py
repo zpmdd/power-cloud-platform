@@ -6,6 +6,17 @@ from modules.defects import historical_results
 
 
 class HistoricalResultsTest(unittest.TestCase):
+    def test_department_mark_step(self):
+        mark = {"value": False, "sourceNote": "虚构原单甲"}
+        body = {"departmentMark": mark}
+        self.assertIsNone(historical_results.prepare(body))
+        marked, source = historical_results.prepare_mark(body)
+        event = dict(action="progress", version=2, marked=marked, markSource=source,
+                     qualified=None, completedLate=None, sourceNote=None)
+        historical_results.attach_step(event)
+        self.assertEqual(event, dict(action="progress", version=2, departmentMark=mark))
+        self.assertIs(event["departmentMark"]["value"], False)
+
     def test_progress_versions(self):
         item = {"version": 7}
         first = {"action": "progress", "version": 2, "at": "2026-04-01T10:00:00+08:00",
