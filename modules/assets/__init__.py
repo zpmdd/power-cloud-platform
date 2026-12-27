@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 
 from domain import Problem, station_allowed, station_by_id, STATIONS, check, devices, now, verify_version
-from modules.sites import station_attributes
+from modules.sites import station_attributes, station_capacities
 
 from . import catalog, model_groups, model_settings, register
 
@@ -186,6 +186,7 @@ def _stats(db, station, rows):
     marked = sum(row["marked"] for row in rows)
     return dict(stationId=station["id"], capacityMW=station["capacityMW"], total=len(rows),
                 stationName=station["name"], **station_attributes(station["id"], db),
+                **station_capacities(station["id"]),
                 componentCount=sum(row["componentCount"] for row in rows),
                 marked=marked, unmarked=len(rows) - marked, locked=sum(row["locked"] for row in rows),
                 byStatus={"normal": 0, "warning": 0, **counts("status")},

@@ -3,7 +3,7 @@ import re
 from decimal import Decimal, ROUND_HALF_UP
 
 from domain import Problem, STATIONS, station_allowed, trial_sites, check, check_snapshot, report_snapshot
-from modules.sites import assigned_project, project_code, station_attributes
+from modules.sites import assigned_project, project_code, station_attributes, station_capacities
 
 from .grid import grid_report, grid_with_days
 from .reconciliation import reconcile
@@ -14,9 +14,7 @@ def initialize(db):
 
 
 def _production_stats(db, site, grouped):
-    # 独立的核定、并网容量虚构样例，未维护容量的试建站留空，不能以装机量代填。
     sid = site["id"]
-    approved, connected = {"S1": (50, 48), "S2": (38, 35.5)}.get(sid, (None, None))
     zero_days, external = {}, {}
     for month, days in grouped.items():
         reported = [day["generationKwh"] for day in days if day["generationKwh"] is not None]
@@ -24,7 +22,7 @@ def _production_stats(db, site, grouped):
         losses = [(day.get("details") or {}).get("externalLossKwh") for day in days]
         reported_losses = [value for value in losses if value is not None]
         external[month] = dict(kwh=sum(reported_losses) if reported_losses else None, days=len(reported_losses))
-    return dict(approvedMW=approved, connectedMW=connected, zeroDays=zero_days, external=external,
+    return dict(**station_capacities(sid), zeroDays=zero_days, external=external,
                 province=site.get("region", {}).get("province", {}).get("name"),
                 projectId=project_code(db, sid), project=assigned_project(db, sid))
 

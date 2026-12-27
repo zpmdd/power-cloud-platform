@@ -67,6 +67,8 @@ export type DeviceSection = "components" | "parameters" | "maintenance";
 export type OpenDevice = (id: string, section?: DeviceSection) => void;
 export type Stats = {
   stationId: string;
+  approvedMW?: number | null;
+  connectedMW?: number | null;
   stationName?: string;
   owner?: string;
   energyType?: string;

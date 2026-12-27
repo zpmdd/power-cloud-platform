@@ -19,6 +19,12 @@ _SEEDS = {
 }
 
 
+def station_capacities(sid):
+    """核定与并网容量为独立的虚构示值，缺失时不能用装机量代填。"""
+    approved, connected = {"S1": (50, 48), "S2": (38, 35.5)}.get(sid, (None, None))
+    return dict(approvedMW=approved, connectedMW=connected)
+
+
 def station_attributes(sid, db=None):
     """设备统计与档案使用相同的只读业主和能源类型，不受展示别名影响。"""
     if db is not None and sid not in _PROFILES:
@@ -116,7 +122,7 @@ def handle(db, method, sid, tail, query, role, body):
             if method == "PUT":
                 check(body.get("status") == "active", 400, "请从测试站管理停用本站")
                 _update(db, sid, role, body)
-            return trials.detail(db, sid)
+            return dict(trials.detail(db, sid), **station_capacities(sid))
         raise Problem(404, "档案资源不存在")
     site = next((item for item in STATIONS if item["id"] == sid), None)
     check(site and sid in _PROFILES, 404, "本站暂无演示档案")
@@ -126,7 +132,7 @@ def handle(db, method, sid, tail, query, role, body):
     if not tail and method in ("GET", "PUT"):
         if method == "PUT":
             _update(db, sid, role, body)
-        return dict(_current(db, sid), **_PROFILES[sid], name=site["name"],
+        return dict(_current(db, sid), **_PROFILES[sid], **station_capacities(sid), name=site["name"],
                     capacityMW=site["capacityMW"], deviceCount=sum(1 for _ in devices(sid)))
     if not tail and method == "POST":
         raise Problem(405, "演示档案暂不支持新增站点")
