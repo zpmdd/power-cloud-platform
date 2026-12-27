@@ -10,6 +10,7 @@ import { Pending } from "../_components/state";
 import { localTimeText } from "../defects/elapsed";
 import { CasePhotos } from "./case-photos";
 import { duration, matchesCase, samePublication } from "./case-source";
+import { NoteHistory } from "./share-notes";
 
 export type KnowledgeCase = {
   id: string;
@@ -215,6 +216,7 @@ export function CaseDetail({
                 recheck={check.reload}
               />
             )}
+            {manage && <NoteHistory row={row} />}
             {manage && <ShareHistory id={row.id} />}
           </>
         )}

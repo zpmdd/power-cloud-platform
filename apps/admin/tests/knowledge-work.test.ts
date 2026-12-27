@@ -1,5 +1,16 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
 import type { Defect } from "../src/app/dashboard/defects/defects";
 import type { KnowledgeCase } from "../src/app/dashboard/knowledge/case-info";
+import {
+  matchesNotes,
+  NoteRevisions,
+  noteReference,
+  noteTarget,
+  type ShareNotes,
+} from "../src/app/dashboard/knowledge/share-notes";
 import {
   childrenOf,
   deviceTypes,
@@ -53,6 +64,42 @@ const published: KnowledgeCase = {
   limitHours: null,
   limitStatus: null,
 };
+
+test("共享说明分别取单选案例和本行案例，管理详情展示原文及修订", () => {
+  const example: KnowledgeCase = { ...published, id: "example-demo", source: "example", sourceVersion: null };
+  const checked = [example];
+  const toolbar = noteTarget(checked, device.stationId);
+  const inline = noteTarget([published], device.stationId);
+  assert.equal(toolbar, example);
+  assert.equal(inline, published);
+  assert.deepEqual(checked, [example]);
+  const first = {
+    noteVersion: 1,
+    shareVersion: 1,
+    categoryVersion: 1,
+    previousNote: null,
+    note: "虚构首版说明",
+    reason: "首次登记",
+    role: "operator",
+    changedAt: "2026-03-02T09:15:00+08:00",
+  } as const;
+  const second = {
+    ...first,
+    noteVersion: 2,
+    previousNote: first.note,
+    note: "虚构案例补充说明",
+    reason: "补充登记",
+    changedAt: "2026-03-02T11:15:00+08:00",
+  };
+  const data: ShareNotes = { ...noteReference(inline), noteVersion: 2, note: second.note, revisions: [second, first] };
+  assert.ok(matchesNotes(inline, data));
+  const html = renderToStaticMarkup(createElement(NoteRevisions, { data }));
+  assert.match(html, /当前说明 · V2 · 虚构案例补充说明/);
+  assert.match(
+    html,
+    /说明 V2 · 共享 V1 · 运行员 · 2026-03-02 11:15:00.*原文 · 虚构首版说明.*变更原因 · 补充登记.*说明 V1/,
+  );
+});
 
 test("知识中心按设备类型、本站类别编号和位置检索已共享案例", () => {
   const rows = workRows(device.stationId, false, [published], []);

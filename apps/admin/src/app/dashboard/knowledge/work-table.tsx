@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Eye } from "lucide-react";
+import { Eye, Pencil } from "lucide-react";
 import { Switch } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,8 @@ import { StatusLabel } from "../defects/fields";
 import { UnavailableAction } from "../defects/work-table";
 import { type KnowledgeCase, recorded } from "./case-info";
 import { ShareDialog, useSharePreview } from "./case-table";
+import { ShareNoteDialog } from "./share-note-dialog";
+import { noteTarget } from "./share-notes";
 import { faultHours, type Query, type WorkRow, workStatus } from "./work-data";
 
 type Props = {
@@ -55,6 +57,7 @@ export function WorkViewButton({
 export function WorkTable({ rows, manage, query, refresh, view }: Props) {
   const { role, station } = useStation();
   const [selected, setSelected] = useState<string[]>([]);
+  const [editing, setEditing] = useState<{ row: KnowledgeCase; trigger: HTMLButtonElement }>();
   const { deviceType, keyword, shared, discoveredFrom, discoveredTo } = query;
   const filters = Object.fromEntries(
     Object.entries({ deviceType, keyword: keyword.trim(), shared, discoveredFrom, discoveredTo }).filter(
@@ -69,6 +72,7 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
   const blocked = busy || failure?.conflict;
   const canWrite = manage && role === "operator";
   const checked = eligible.filter((row) => selected.includes(row.id));
+  const single = noteTarget(checked, station.id);
   const publish = checked.filter((row) => !row.shared);
   const withdraw = checked.filter((row) => row.shared);
   return (
@@ -76,9 +80,18 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
       <Failure failure={failure} onRefresh={refresh} />
       {canWrite && (
         <div className="flex flex-wrap items-center gap-2 border-t px-4 py-2">
-          <UnavailableAction action="修改" />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={blocked || !single}
+            onClick={(event) => single && setEditing({ row: single, trigger: event.currentTarget })}
+          >
+            <Pencil />
+            修改
+          </Button>
           <UnavailableAction action="删除" />
-          <span className="text-muted-foreground text-xs">修改、删除未接入</span>
+          <span className="text-muted-foreground text-xs">单选一条案例可修改本站共享说明，删除未开放</span>
           <Button size="sm" disabled={blocked || !publish.length} onClick={() => preview(true, publish)}>
             批量共享（{publish.length}）
           </Button>
@@ -143,6 +156,7 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
               const status = workStatus(row);
               const name = `${row.deviceName} · ${row.id}`;
               const selectedRow = selected.includes(row.id);
+              const target = canWrite && noteTarget([row], station.id);
               return (
                 <tr key={row.id} className={selectedRow ? "bg-(--series-primary)/5" : undefined}>
                   {canWrite && (
@@ -221,7 +235,31 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                       <WorkViewButton row={row} manage={manage} busy={busy} view={view} />
                       {canWrite && (
                         <>
-                          <UnavailableAction action="修改" iconOnly label="修改未接入" />
+                          {target ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  type="button"
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  aria-label={`修改共享说明 ${name}`}
+                                  disabled={blocked}
+                                  onClick={(event) => setEditing({ row: target, trigger: event.currentTarget })}
+                                >
+                                  <Pencil />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent side="top" sideOffset={4}>
+                                修改 · 共享说明
+                              </TooltipContent>
+                            </Tooltip>
+                          ) : (
+                            <UnavailableAction
+                              action="修改"
+                              iconOnly
+                              label="修改共享说明需已归档案例或独立案例及有效版本"
+                            />
+                          )}
                           <UnavailableAction action="删除" iconOnly label="删除未接入" />
                         </>
                       )}
@@ -234,6 +272,7 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
         </table>
       </div>
       {manage && <FaultHoursNote />}
+      {canWrite && editing && <ShareNoteDialog {...editing} close={() => setEditing(undefined)} />}
       {canWrite && action && <ShareDialog action={action} close={() => setAction(undefined)} refresh={refresh} />}
     </>
   );

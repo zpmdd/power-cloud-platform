@@ -7,6 +7,8 @@ from domain import station_allowed, STATIONS, Problem, check, devices, note, now
 from modules import defects
 from modules.defects.timestamps import elapsed, local_time, matches_dates
 
+from . import share_notes
+
 
 # 仅用于演示，依次为设备序号、类别、位置、现象、处理结果、报缺及归档时间。
 _EXAMPLES = {
@@ -46,6 +48,7 @@ def initialize(db):
             sourceVersion INTEGER, action TEXT NOT NULL, changedAt TEXT NOT NULL,
             role TEXT NOT NULL, note TEXT NOT NULL,
             PRIMARY KEY (stationId, caseId, version))""")
+    share_notes.initialize(db)
     categories = {c["id"]: c for c in defects.CATEGORIES}
     for station in STATIONS:
         sid = station["id"]
@@ -288,6 +291,11 @@ def _history(db, sid, case_id):
 
 def handle(db, method, sid, tail, query, role, body):
     check(station_allowed(db, role, sid), 403, "无该站权限")
+    if method in ("GET", "POST") and len(tail) == 3 and tail[0] == "shares" and tail[2] == "notes":
+        check(role == "operator", 403, "仅运行员可管理共享说明")
+        check(not query, 400, "共享说明不接受查询参数")
+        case = _read(db, sid, role, True, tail[1], {})
+        return share_notes.handle(db, case, role, body if method == "POST" else None)
     if method == "GET":
         if tail in (["categories"], ["categories", "manage"]):
             return _categories(db, sid, role, query, len(tail) == 2)

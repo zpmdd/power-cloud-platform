@@ -22,10 +22,26 @@
 | GET | `/shares` | 本站共享管理数组，额外支持共享状态 `shared=true` 或 `shared=false` 及发现日期 `discoveredFrom`、`discoveredTo` |
 | GET | `/shares/{id}` | 共享管理详情，含未共享记录 |
 | GET | `/shares/{id}/history` | 共享与撤销历史，按共享版本倒序。无操作记录时返回空数组 |
+| GET | `/shares/{id}/notes` | 本站运行员读取当前共享说明及历次修订 |
+| POST | `/shares/{id}/notes` | 本站运行员确认后追加一条说明，返回已回读的说明及修订 |
 | POST | `/shares/preview` | 只校验，返回目标状态和按请求顺序排列的最新案例，数据库不变 |
 | POST | `/shares` | 单条或批量变更，返回最新共享版本 |
 
 两种案例列表按实际归档时刻倒序排列，时区换算后相同时按编号升序，时间或时区不明的排在最后。均支持 `deviceType`、`categoryId`、`location`（站内位置精确匹配）、`month`（东八区报缺月份，格式 `YYYY-MM`，默认不限月）和 `keyword`。关键词按字面匹配设备名、设备类型、原类别名、位置、故障描述或处理结果。各条件取交集。后台在本站已授权的查询结果中列出位置选项，可单独查看未登记位置的记录。中文参数请用 URL 编码，无需筛选时省略参数。详情和写入不接收查询参数。
+
+### 共享管理侧说明
+
+共享管理的工具栏“修改”取本页唯一勾选的案例，行尾“修改”只取所在行。两者打开同一窗口。可选本站独立虚构案例或当前版本有归档记录的缺陷，未归档工单仅供查阅。修订只写入 `knowledge_note_revisions`，不改变原单、案例正文、共享状态、共享版本或共享历史。说明不出现在知识中心、共享预览或导出中。
+
+打开窗口先读取 `/shares/{id}/notes`。首次返回 `noteVersion=0`、`note=null` 和空数组 `revisions`。提交时带回同站同案例的来源、来源版本、共享版本 `version`、共享状态、当前类别版本及说明版本。站点以路径为准，请求体中的站点和编号仅作比对。独立案例的 `sourceVersion` 为 `null`。说明和原因各为最多 1000 字符的非空文本，去除首尾空白，说明须有变化。
+
+以下为虚构独立案例的首次提交示意，版本及状态须取自当次读取。
+
+```json
+{"stationId":"S1","id":"example-S1-D1","source":"example","sourceVersion":null,"version":1,"shared":true,"categoryVersion":1,"noteVersion":0,"note":"虚构示例，仅供本站资料核对","reason":"首次补充说明","confirmed":true}
+```
+
+说明按本站、案例编号、来源种类及来源版本单独编号。版本不符返回 409。成功响应的 `revisions` 按说明版本倒序，逐条含 `noteVersion`、当时的 `shareVersion` 和 `categoryVersion`、`previousNote`、`note`、`reason`、`role` 与 `changedAt`。原文取前一版留存的说明，首版原文为 `null`。管理详情可展开修订记录。若保存结果未核实，先保留输入，重新查阅当前说明和修订记录，页面不会自动重发。
 
 ### 发现日期与报缺月份
 

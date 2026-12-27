@@ -10,6 +10,7 @@ import { type Detail, detailPath, levels, powerText, statuses } from "../defects
 import { departmentMarkText } from "../defects/historical-result";
 import { type KnowledgeCase, recorded, ShareHistory, sourceLabel, Timing } from "./case-info";
 import { finalSubmission, hasOriginal, matchesCase, samePublication } from "./case-source";
+import { NoteHistory } from "./share-notes";
 import { type WorkRow, workStatus } from "./work-data";
 
 type Props = {
@@ -61,6 +62,7 @@ export function WorkDetail({ row, allowOriginal, close, refresh }: Props) {
         <Pending error="当前来源与列表不一致，请刷新列表后重新选择。" reload={refresh} />
       )}
       {detail && <DefectFields row={detail} order={verifiedOrder} stationName={station.name} />}
+      {detail && "source" in detail && <NoteHistory row={detail} />}
       {detail && "source" in detail && <ShareHistory id={detail.id} />}
       <div className="flex justify-center">
         <Button variant="outline" onClick={close}>
