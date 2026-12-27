@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { ChevronLeft, ChevronRight, FileText, ZoomIn, ZoomOut } from "lucide-react";
 
@@ -109,6 +109,7 @@ function attachmentPath({ ticketPath, attachment }: AttachmentProps) {
 
 export function AttachmentTile(props: AttachmentProps) {
   const { filename, pageCount } = props.attachment;
+  const sourceId = useId();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
@@ -118,6 +119,7 @@ export function AttachmentTile(props: AttachmentProps) {
         ref={trigger}
         type="button"
         aria-haspopup="dialog"
+        aria-describedby={sourceId}
         aria-label={`预览 PDF 附件 ${filename}，共 ${pageCount} 页`}
         className="flex min-w-0 items-center gap-3 rounded-lg text-left hover:underline"
         onClick={() => setOpen(true)}
@@ -127,7 +129,9 @@ export function AttachmentTile(props: AttachmentProps) {
         </span>
         <span className="min-w-0 wrap-anywhere">
           {filename}
-          <span className="text-muted-foreground block text-xs">只读 · 共 {pageCount} 页 · 点击预览</span>
+          <span className="text-muted-foreground block text-xs">
+            <span id={sourceId}>程序生成的虚构档案 · 只读</span> · 共 {pageCount} 页 · 点击预览
+          </span>
         </span>
       </button>
       {open && (

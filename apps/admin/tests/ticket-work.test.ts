@@ -82,8 +82,12 @@ test("两票管理图块标明只读附件名，连续阅读保留按页按钮�
     attachment: { id: "demo-work-PDF", filename: "虚构附件.pdf", pageCount: 2 },
   };
   const tile = renderToStaticMarkup(createElement(AttachmentTile, props));
-  assert.match(tile, /预览 PDF 附件 虚构附件.pdf，共 2 页/);
-  assert.match(tile, /只读/);
+  assert.match(tile, /上传附件.*<button[^>]*type="button"/);
+  assert.match(tile, /aria-label="预览 PDF 附件 虚构附件\.pdf，共 2 页"/);
+  assert.match(tile, />虚构附件\.pdf</);
+  const sourceId = tile.match(/aria-describedby="([^"]+)"/)?.[1];
+  assert.ok(sourceId);
+  assert.ok(tile.includes(`<span id="${sourceId}">程序生成的虚构档案 · 只读</span> · 共 2 页 · 点击预览`));
   assert.match(tile, /aria-haspopup="dialog"/);
   const pages = renderToStaticMarkup(createElement(AttachmentReader, { ...props, continuous: true, role: "manager" }));
   assert.match(pages, /连续阅读 PDF/);
