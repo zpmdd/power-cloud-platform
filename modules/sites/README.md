@@ -31,6 +31,10 @@
 | GET `/history` | 本站所有版本，最新在前。每项包含 stationId、version、ownerAlias、description、status、role、at |
 | POST 根路径 | 405，暂不支持新增站点 |
 
+两个预置站的详情提供只读的虚构调度名称 `dispatchName`、业主简称 `ownerShortName`、电站类型 `stationType` 和服务状态 `serviceStatus`。修改本站业主别名或档案启停不会改写业主简称和服务状态。电站管理列表按授权档案中的业主、电站名称、关键字、电站类型、服务方式、电站状态和电压等级组合筛选。
+
+容量单位为 MW。装机取 `capacityMW`，核定取 `approvedMW`，并网取 `connectedMW`。当前档案未提供实际容量和电站地址，界面保留空值。旧服务或测试站未提供的资料也不代填。
+
 详情中的 `voltageLevel` 为带单位的电压等级，`serviceMode` 为服务方式。两者均为只读文本，不写入版本历史，也不参与授权、运维派单和装机统计。以下值均为虚构示例。
 
 | 站点 | 电压等级 | 服务方式 |
@@ -48,6 +52,8 @@
 {
   "stationId": "S1", "name": "晴川光伏一站（虚构）", "capacityMW": 48, "deviceCount": 8,
   "energyType": "光伏", "project": "示例一部（虚构）", "owner": "示例能源甲方（虚构）",
+  "dispatchName": "示例甲调（虚构）", "ownerShortName": "示例甲方（虚构）",
+  "stationType": "地面光伏", "serviceStatus": "服务中", "approvedMW": 50, "connectedMW": 48,
   "voltageLevel": "110 kV", "serviceMode": "驻站运维",
   "constructionDate": "2023-04-12", "gridDate": "2023-11-06", "operationDate": "2023-12-01",
   "ownerAlias": "示例业主甲", "description": "集中式光伏发电示例，按月汇总发电量并跟踪站内巡检记录。",

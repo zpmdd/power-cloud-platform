@@ -17,6 +17,14 @@ export type SiteProfile = ProfileVersion & {
   projectId?: string;
   name: string;
   capacityMW: number;
+  approvedMW?: number | null;
+  actualMW?: number | null;
+  connectedMW?: number | null;
+  address?: string | null;
+  dispatchName?: string | null;
+  ownerShortName?: string | null;
+  stationType?: string | null;
+  serviceStatus?: string | null;
   deviceCount: number;
   energyType: string;
   voltageLevel?: string | null;
@@ -31,12 +39,28 @@ export type SiteProfile = ProfileVersion & {
 
 export const capacity = (mw: number) => mw.toLocaleString("zh-CN", { maximumFractionDigits: 3 });
 
-export const profileFields = [
-  { key: "voltageLevel", label: "电压等级" },
-  { key: "serviceMode", label: "服务方式" },
+export function capacityCell(mw?: number | null) {
+  return typeof mw === "number" && Number.isFinite(mw) && mw >= 0 ? mw.toFixed(3) : "—";
+}
+
+export function selectStations(previous: string[], ids: string[], checked: boolean) {
+  return checked ? Array.from(new Set([...previous, ...ids])) : previous.filter((id) => !ids.includes(id));
+}
+
+const voltage = { key: "voltageLevel", label: "电压等级" } as const;
+const service = { key: "serviceMode", label: "服务方式" } as const;
+export const profileFields = [voltage, service] as const;
+export const tableFields = [
+  { key: "stationType", label: "电站类型" },
+  service,
+  { key: "serviceStatus", label: "电站状态" },
+  voltage,
 ] as const;
 
-export function fieldValue(profile: SiteProfile, key: (typeof profileFields)[number]["key"]) {
+export function fieldValue(
+  profile: SiteProfile,
+  key: (typeof tableFields)[number]["key"] | "dispatchName" | "ownerShortName" | "address",
+) {
   const value = profile[key];
   return typeof value === "string" && value.trim() ? value.trim() : "未提供";
 }
@@ -56,6 +80,8 @@ export const defaultFilters = {
   status: "all",
   voltageLevel: "all",
   serviceMode: "all",
+  stationType: "all",
+  serviceStatus: "all",
   min: "",
   max: "",
 };
@@ -83,22 +109,35 @@ export function capacityError({ min, max }: Filters): string | undefined {
   return undefined;
 }
 
-export function matches(site: Station, profile: SiteProfile | undefined, filters: Filters) {
+export function matches(
+  site: Station,
+  profile: SiteProfile | undefined,
+  filters: Filters,
+  view: "cards" | "table" = "cards",
+) {
   if (!matchesStation(site, filters)) return false;
   if (filters.owner && profile?.owner !== filters.owner) return false;
   if (filters.status !== "all" && profile?.status !== filters.status) return false;
-  for (const { key } of profileFields) {
+  for (const { key } of tableFields) {
     if (filters[key] !== "all" && (!profile || fieldValue(profile, key) !== filters[key])) return false;
   }
   const keyword = filters.keyword.trim().toLowerCase();
-  const values = [
-    site.id,
-    site.name,
-    profile?.project,
-    profile?.owner,
-    profile?.ownerAlias,
-    profile?.energyType,
-    profile?.description,
-  ];
-  return !keyword || values.some((value) => value?.toLowerCase().includes(keyword));
+  if (!keyword) return true;
+  if (view === "cards") {
+    return [
+      site.id,
+      site.name,
+      profile?.project,
+      profile?.owner,
+      profile?.ownerAlias,
+      profile?.energyType,
+      profile?.description,
+    ].some((value) => value?.toLowerCase().includes(keyword));
+  }
+  const values = [site.name, profile?.dispatchName, profile?.ownerShortName, profile?.address, profile?.voltageLevel];
+  if (values.some((value) => typeof value === "string" && value.toLowerCase().includes(keyword))) return true;
+  return [profile?.approvedMW, profile?.actualMW].some((mw) => {
+    const text = capacityCell(mw);
+    return text !== "—" && text.includes(keyword);
+  });
 }

@@ -7,9 +7,13 @@ from domain import Problem, station_allowed, STATIONS, check, devices, now, veri
 # 只补充演示资料。站名、装机容量、设备和访问范围沿用主档。
 _PROFILES = {
     "S1": dict(energyType="光伏", project="示例一部（虚构）", owner="示例能源甲方（虚构）",
+               dispatchName="示例甲调（虚构）", ownerShortName="示例甲方（虚构）",
+               stationType="地面光伏", serviceStatus="服务中",
                productionDepartment="示例生产一部（虚构）", voltageLevel="110 kV", serviceMode="驻站运维",
                constructionDate="2023-04-12", gridDate="2023-11-06", operationDate="2023-12-01"),
     "S2": dict(energyType="光伏", project="示例二部（虚构）", owner="示例能源乙方（虚构）",
+               dispatchName="示例乙调（虚构）", ownerShortName="示例乙方（虚构）",
+               stationType="地面光伏", serviceStatus="服务中",
                productionDepartment="示例生产二部（虚构）", voltageLevel="35 kV", serviceMode="巡回运维",
                constructionDate="2024-03-08", gridDate="2024-09-18", operationDate="2024-10-01"),
 }

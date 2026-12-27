@@ -22,7 +22,15 @@ import { roles, timestamp } from "@/lib/power";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
-import { capacity, type ProfileVersion, profileFacts, type SiteProfile, statusNames } from "./profile";
+import {
+  capacity,
+  capacityCell,
+  fieldValue,
+  type ProfileVersion,
+  profileFacts,
+  type SiteProfile,
+  statusNames,
+} from "./profile";
 import { profileAccess, savedProfile } from "./trial-station";
 
 function ProfileHistory({ stationId }: { stationId: string }) {
@@ -57,12 +65,20 @@ function ProfileHistory({ stationId }: { stationId: string }) {
 
 export function ProfileFacts({ profile }: { profile: SiteProfile }) {
   const facts = [
+    ["调度名称", fieldValue(profile, "dispatchName")],
+    ["电站类型", fieldValue(profile, "stationType")],
+    ["电站状态", fieldValue(profile, "serviceStatus")],
     ["能源类型", profile.energyType],
     ...profileFacts(profile),
     ["生产部", profile.productionDepartment ?? "未提供"],
     ["项目部", profile.project],
     ...(profile.trial && profile.projectId ? [["项目部编号", profile.projectId]] : []),
     ["业主", profile.owner],
+    ["业主简称", fieldValue(profile, "ownerShortName")],
+    ["电站地址", fieldValue(profile, "address")],
+    ["核定容量 (MW)", capacityCell(profile.approvedMW)],
+    ["实际容量 (MW)", capacityCell(profile.actualMW)],
+    ["并网容量 (MW)", capacityCell(profile.connectedMW)],
     ["开工日期", profile.constructionDate],
     ["并网日期", profile.gridDate],
     ["投产日期", profile.operationDate],
@@ -81,12 +97,14 @@ export function ProfileFacts({ profile }: { profile: SiteProfile }) {
 
 export function ProfileDialog({
   profile,
+  readOnly = false,
   manageTrial = false,
   close,
   saved,
   refresh,
 }: {
   profile: SiteProfile;
+  readOnly?: boolean;
   manageTrial?: boolean;
   close: () => void;
   saved: (profile: SiteProfile) => void;
@@ -99,7 +117,7 @@ export function ProfileDialog({
   const [selectedStatus, setStatus] = useState<string>(profile.status);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const { busy, failure, execute } = useOperation();
-  const access = profileAccess(localIdentity, station.id, role, profile, manageTrial);
+  const access = readOnly ? "read" : profileAccess(localIdentity, station.id, role, profile, manageTrial);
   const editable = access !== "read";
   const status = access === "details" ? "active" : selectedStatus;
   const switching = manageTrial && status !== profile.status;

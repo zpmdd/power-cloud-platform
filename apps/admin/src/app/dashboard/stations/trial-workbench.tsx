@@ -14,7 +14,7 @@ import { ProfileDialog } from "./profile-dialog";
 import { CreateTrial } from "./trial-create";
 import { trialCatalog } from "./trial-station";
 
-export function TrialWorkbench({ editable }: { editable: boolean }) {
+export function TrialWorkbench({ editable, closeCreate }: { editable: boolean; closeCreate?: () => void }) {
   const { role, stations, reload } = useStation();
   const list = useResource<unknown>(role, stationPath("S1", "sites/trials"));
   const [creating, setCreating] = useState(false);
@@ -29,6 +29,7 @@ export function TrialWorkbench({ editable }: { editable: boolean }) {
   if (list.data === undefined) return <Pending reload={list.reload} />;
   const trials = trialCatalog(list.data, stations);
   if (!trials) return <Pending error="测试站资料不完整或与可选站点不一致，请重新加载站点清单。" reload={reload} />;
+  if (editable && closeCreate) return <CreateTrial catalog={trials} close={closeCreate} />;
   const current = trials.find((site) => site.stationId === selected);
   return (
     <section className="panel min-w-0 p-4" aria-label="一站试验台">

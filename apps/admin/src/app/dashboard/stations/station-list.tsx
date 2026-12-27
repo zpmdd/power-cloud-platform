@@ -14,6 +14,7 @@ import { ExportButton, MonthSelect, PageHeading } from "../_components/controls"
 import { useStation } from "../_components/scope";
 import { ScreenLink } from "../_components/screen-link";
 import { Empty, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { useWorkspace } from "../_components/workspace/workspace";
 import type { MonthlyReport } from "../reports/report";
 import {
@@ -29,6 +30,7 @@ import {
 } from "./profile";
 import { ProfileDialog } from "./profile-dialog";
 import { StationFilters } from "./station-filters";
+import { StationTable } from "./station-table";
 import { authorizedProfile, trialAccess, trialStation } from "./trial-station";
 import { TrialWorkbench } from "./trial-workbench";
 
@@ -247,8 +249,72 @@ function StationCard({
 
 export function StationList() {
   const { station, stations, role, reload, mayLeave } = useStation();
-  const [showTrials, setShowTrials] = useState(false);
+  const business = useBusinessView() === "stations";
+  const [cards, setCards] = useState(false);
+  const table = business && !cards;
+  const [trials, setTrials] = useState<"create" | "manage" | null>(null);
   const access = trialAccess(localIdentity, station.id, role);
+  const total = stations.reduce((sum, site) => sum + site.capacityMW, 0);
+  return (
+    <div className="space-y-5">
+      <PageHeading
+        title="站点档案"
+        detail={`${roles[role].name}${role === "operator" ? "" : "（只读）"} · 已授权 ${stations.length} 站 · 总装机 ${capacity(total)} MW`}
+        reload={
+          table
+            ? undefined
+            : () => {
+                if (mayLeave()) reload();
+              }
+        }
+      >
+        {business && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              setTrials(null);
+              setCards(!cards);
+            }}
+          >
+            {table ? "站点卡片" : "电站列表"}
+          </Button>
+        )}
+        {access !== "hidden" && (
+          <Button
+            variant="outline"
+            aria-expanded={trials === "manage"}
+            onClick={() => setTrials(trials === "manage" ? null : "manage")}
+          >
+            <FlaskConical /> 虚构测试站{access === "edit" ? "管理" : "（只读）"}
+          </Button>
+        )}
+        {!table && <MonthSelect />}
+      </PageHeading>
+      {trials && access !== "hidden" && (
+        <TrialWorkbench
+          key={trials}
+          editable={access === "edit"}
+          closeCreate={trials === "create" ? () => setTrials(null) : undefined}
+        />
+      )}
+      {table ? (
+        <StationTable
+          create={access === "edit" ? () => setTrials(trials === "create" ? null : "create") : undefined}
+          creating={trials === "create"}
+        />
+      ) : (
+        <StationCards />
+      )}
+      <p className="text-muted-foreground text-xs leading-relaxed">
+        仅展示已授权的虚构站点。预置站档案启停不影响站点访问和月度数据。
+        {!localIdentity && "停用的测试站仅在一站试验台可查。"}
+      </p>
+    </div>
+  );
+}
+
+function StationCards() {
+  const { stations } = useStation();
   const [filters, setFilters] = useState(defaultFilters);
   const [profiles, setProfiles] = useState<Record<string, SiteProfile | undefined>>({});
   const onProfile = useCallback((id: string, record?: SiteProfile) => {
@@ -259,24 +325,8 @@ export function StationList() {
     return profile && authorizedProfile(site, profile) ? [profile] : [];
   });
   const error = capacityError(filters);
-  const total = stations.reduce((sum, site) => sum + site.capacityMW, 0);
   return (
-    <div className="space-y-5">
-      <PageHeading
-        title="站点档案"
-        detail={`${roles[role].name}${role === "operator" ? "" : "（只读）"} · 已授权 ${stations.length} 站 · 总装机 ${capacity(total)} MW`}
-        reload={() => {
-          if (mayLeave()) reload();
-        }}
-      >
-        {access !== "hidden" && (
-          <Button variant="outline" aria-expanded={showTrials} onClick={() => setShowTrials(!showTrials)}>
-            <FlaskConical /> 虚构测试站{access === "edit" ? "管理" : "（只读）"}
-          </Button>
-        )}
-        <MonthSelect />
-      </PageHeading>
-      {showTrials && access !== "hidden" && <TrialWorkbench key={role} editable={access === "edit"} />}
+    <>
       <StationFilters filters={filters} stations={stations} profiles={available} change={setFilters} error={error} />
       {!error && (
         <div className={stations.length > 1 ? "grid gap-4 @4xl:grid-cols-2" : "grid gap-4"}>
@@ -293,10 +343,6 @@ export function StationList() {
           </div>
         </div>
       )}
-      <p className="text-muted-foreground text-xs leading-relaxed">
-        仅展示已授权的虚构站点。预置站档案启停不影响站点访问和月度数据。
-        {!localIdentity && "停用的测试站仅在一站试验台可查。"}
-      </p>
-    </div>
+    </>
   );
 }

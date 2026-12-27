@@ -1,0 +1,65 @@
+import {
+  capacityCell,
+  defaultFilters,
+  matches,
+  type SiteProfile,
+  selectStations,
+} from "../src/app/dashboard/stations/profile";
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const site = { id: "demo-a", name: "示例甲站（虚构）", capacityMW: 20 };
+const profile: SiteProfile = {
+  stationId: site.id,
+  name: site.name,
+  capacityMW: site.capacityMW,
+  approvedMW: 21,
+  connectedMW: 17,
+  deviceCount: 0,
+  project: "示例项目（虚构）",
+  owner: "示例业主（虚构）",
+  ownerAlias: "甲（虚构）",
+  description: "演示档案",
+  energyType: "光伏",
+  dispatchName: "示例甲调（虚构）",
+  stationType: "地面光伏",
+  serviceMode: "驻站运维",
+  serviceStatus: "服务中",
+  voltageLevel: "110 kV",
+  constructionDate: "未提供",
+  gridDate: "未提供",
+  operationDate: "未提供",
+  status: "inactive",
+  version: 1,
+  role: "seed",
+  at: "2026-01-01T00:00:00+08:00",
+};
+
+test("虚构站按业主、电站、调度名称和四项分类联查，服务状态独立于档案启停", () => {
+  const filters = {
+    ...defaultFilters,
+    stationId: site.id,
+    owner: profile.owner,
+    keyword: "甲调",
+    stationType: "地面光伏",
+    serviceMode: "驻站运维",
+    serviceStatus: "服务中",
+    voltageLevel: "110 kV",
+  };
+  assert.ok(matches(site, profile, filters, "table"));
+});
+
+test("核定和实际容量分别按三位小数展示，实际缺项保留空值", () => {
+  assert.equal(capacityCell(profile.approvedMW), "21.000");
+  assert.equal(capacityCell(profile.actualMW), "—");
+  const measured = { ...profile, actualMW: 18.5 };
+  assert.equal(capacityCell(measured.actualMW), "18.500");
+  assert.ok(matches(site, measured, { ...defaultFilters, keyword: "18.500" }, "table"));
+});
+
+test("本页全选和取消只改变本页的虚构电站", () => {
+  const page = ["demo-b", "demo-c"];
+  const selected = selectStations([site.id, "demo-b"], page, true);
+  assert.deepEqual(selected, [site.id, ...page]);
+  assert.deepEqual(selectStations(selected, page, false), [site.id]);
+});

@@ -13,6 +13,7 @@ import {
   type SiteProfile,
   stationsForOwner,
   statusNames,
+  tableFields,
 } from "./profile";
 
 function ExactChoice({
@@ -66,12 +67,14 @@ export function StationFilters({
   profiles,
   change,
   error,
+  table = false,
 }: {
   filters: Filters;
   stations: Station[];
   profiles: SiteProfile[];
   change: (next: Filters) => void;
   error?: string;
+  table?: boolean;
 }) {
   const owners = new Map<string, string>();
   for (const { owner } of profiles) {
@@ -84,23 +87,68 @@ export function StationFilters({
     const keep = eligible.some((site) => site.id === filters.stationId);
     change({ ...filters, owner, stationId: keep ? filters.stationId : "" });
   }
+  function fieldChoice({ key, label }: (typeof tableFields)[number]) {
+    const choices = new Map<string, string>();
+    for (const profile of profiles) {
+      const value = fieldValue(profile, key);
+      choices.set(value, value === "未提供" ? `${label}未提供` : value);
+    }
+    return (
+      <ExactChoice
+        key={key}
+        label={label}
+        value={filters[key] === "all" ? "" : filters[key]}
+        options={choices}
+        change={(value) => change({ ...filters, [key]: value || "all" })}
+        className={table ? "w-full min-w-0" : undefined}
+      />
+    );
+  }
+  const ownerChoice = (
+    <ExactChoice label="业主" value={filters.owner} options={owners} change={chooseOwner} className="w-full min-w-0" />
+  );
+  const siteChoice = (
+    <ExactChoice
+      label={table ? "电站名称" : "电站"}
+      value={filters.stationId}
+      options={sites}
+      change={(stationId) => change({ ...filters, stationId })}
+      className="w-full min-w-0"
+    />
+  );
+  if (table) {
+    const fields = [
+      ["业主", ownerChoice],
+      ["电站名称", siteChoice],
+      [
+        "关键字",
+        <Input
+          key="keyword"
+          type="search"
+          aria-label="关键字"
+          placeholder="调度名称、地址、电压等级、容量"
+          title="按电站名称、调度名称、业主简称、地址、电压等级、核定或实际容量（MW）查找"
+          value={filters.keyword}
+          onChange={(event) => change({ ...filters, keyword: event.target.value })}
+        />,
+      ],
+      ...tableFields.map((field) => [field.label, fieldChoice(field)] as const),
+    ] as const;
+    return fields.map(([label, input]) => (
+      <div
+        key={label}
+        className="flex min-w-0 basis-full items-center gap-2 text-sm @xl:basis-[calc(50%-0.5rem)] @5xl:basis-[calc(25%-0.5rem)]"
+      >
+        <span className="w-14 shrink-0 text-right">{label}</span>
+        <div className="min-w-0 flex-1">{input}</div>
+      </div>
+    ));
+  }
   return (
     <section aria-label="筛选授权站点" className="panel @container space-y-3 p-4">
       <div className="grid gap-3 @xl:grid-cols-2 @4xl:grid-cols-3">
-        <ExactChoice
-          label="业主"
-          value={filters.owner}
-          options={owners}
-          change={chooseOwner}
-          className="w-full min-w-0"
-        />
-        <ExactChoice
-          label="电站"
-          value={filters.stationId}
-          options={sites}
-          change={(stationId) => change({ ...filters, stationId })}
-          className="w-full min-w-0"
-        />
+        {ownerChoice}
+        {siteChoice}
         <div className="relative min-w-0 @xl:col-span-2 @4xl:col-span-1">
           <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
           <Input
@@ -127,22 +175,7 @@ export function StationFilters({
             ))}
           </SelectContent>
         </Select>
-        {profileFields.map(({ key, label }) => {
-          const choices = new Map<string, string>();
-          for (const profile of profiles) {
-            const value = fieldValue(profile, key);
-            choices.set(value, value === "未提供" ? `${label}未提供` : value);
-          }
-          return (
-            <ExactChoice
-              key={key}
-              label={label}
-              value={filters[key] === "all" ? "" : filters[key]}
-              options={choices}
-              change={(value) => change({ ...filters, [key]: value || "all" })}
-            />
-          );
-        })}
+        {profileFields.map(fieldChoice)}
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <span className="shrink-0">装机 (MW)</span>
           <Input
