@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type MouseEventHandler, useState } from "react";
 
 import { Eye, Pencil, Plus } from "lucide-react";
 
@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TabsContent } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { monthLabel, roles, timestamp } from "@/lib/power";
@@ -103,6 +104,21 @@ function useTrainingReport(path: string, query: URLSearchParams, invalidRange: b
       attendees: records.reduce((n, row) => n + row.attendees, 0),
     },
   };
+}
+
+export function RecordViewButton({ onClick }: { onClick: MouseEventHandler<HTMLButtonElement> }) {
+  const label = "查看";
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="sm" className="text-(--series-primary)" onClick={onClick}>
+          <Eye />
+          {label}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 export function Records() {
@@ -451,19 +467,12 @@ export function Records() {
                       {workLabel(item.workStatus, data.workStatuses)}
                     </td>
                     <td className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-(--series-primary)"
-                        title="查看"
+                      <RecordViewButton
                         onClick={(event) => {
                           detailOpener.current = event.currentTarget;
                           setDetail({ record: item, workStatuses: data.workStatuses });
                         }}
-                      >
-                        <Eye />
-                        查看
-                      </Button>
+                      />
                       {canEdit(item) && (
                         <Button size="sm" variant="ghost" title="修改" onClick={() => setEditor({ entry: item })}>
                           <Pencil />

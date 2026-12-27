@@ -1,6 +1,21 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { RecordViewButton } from "../src/app/dashboard/training/records";
 import { returnTrainingFocus } from "../src/app/dashboard/training/return-focus";
+import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("虚构培训列表行保留常显查看文字，由同一个按钮触发浮签", () => {
+  const html = renderToStaticMarkup(
+    createElement(TooltipProvider, null, createElement(RecordViewButton, { onClick: () => undefined })),
+  );
+  assert.equal(html.match(/<button\b/g)?.length, 1);
+  assert.match(html, /<button\b[^>]*data-slot="tooltip-trigger"[^>]*>.*查看<\/button>/);
+  assert.doesNotMatch(html, /\stitle=/);
+});
 
 test("虚构培训逐层返回原件预览和原行查看，再从下一行返回，均保留滚动位置", () => {
   const calls: string[] = [];
