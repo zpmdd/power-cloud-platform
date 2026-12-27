@@ -1,6 +1,6 @@
 import { type MouseEventHandler, type ReactElement, type ReactNode, useMemo, useRef, useState } from "react";
 
-import { Check, ClipboardList, ClipboardPlus, Eye, History, PencilLine } from "lucide-react";
+import { Check, ClipboardList, ClipboardPlus, Eye, History, PencilLine, Undo2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -21,6 +21,8 @@ import { useReviewPosition } from "./review-list-state";
 import { type AdjustableTask, canAdjustPlan } from "./task-action";
 import { OriginalItemsNotice, Timeline } from "./task-detail";
 import { hasTaskHistory, type TaskIssue, taskIssue } from "./task-history";
+import { canCheckWithdrawal, withdrawalTarget } from "./withdrawal";
+import { WithdrawalDialog } from "./withdrawal-dialog";
 import { type InspectionPosition, InspectionPositions, StationField, TaskFacts, WorkDialog } from "./work-fields";
 import { useWorkSelection } from "./work-selection";
 import { WorkTabs } from "./work-tabs";
@@ -55,6 +57,7 @@ type WorkProps = {
   pending?: ReactNode;
   locked: boolean;
   saved: (changed: Task[]) => void;
+  replaceActive: (active: Task[]) => void;
   reload: () => void;
   refresh: () => void;
   reset: () => void;
@@ -112,7 +115,14 @@ export function WorkStationCell({ name, review }: { name: string; review: boolea
   return review ? reviewHint(name, cell) : cell;
 }
 
-const icons = { 查看: Eye, 审核: Check, 调整计划: PencilLine, 填报: ClipboardList, 补充: ClipboardPlus };
+const icons = {
+  查看: Eye,
+  审核: Check,
+  调整计划: PencilLine,
+  填报: ClipboardList,
+  补充: ClipboardPlus,
+  核对撤派: Undo2,
+};
 
 export function WorkActionButton({
   entry,
@@ -159,6 +169,7 @@ export function WorkList({
   pending,
   locked,
   saved,
+  replaceActive,
   reload,
   refresh,
   reset,
@@ -174,9 +185,16 @@ export function WorkList({
   const canSelect = !review || canBatch;
   const [editing, edit] = useState<{ id: string; trigger: HTMLElement; history?: boolean }>();
   const [adjusting, adjust] = useState<{ task: AdjustableTask; trigger: HTMLButtonElement }>();
-  // 调期后会按原条件重读本站，先保护列表中所有任务（含筛选隐藏行）的草稿。
-  const adjustmentLocked =
-    entry === "inspection-maintain" && (locked || dirty.length > 0 || all.some((task) => editLabel(task)));
+  const [withdrawing, withdraw] = useState<{
+    task: AdjustableTask;
+    trigger: HTMLButtonElement;
+    entry: WorkProps["entry"];
+    fromSelection: boolean;
+  }>();
+  // 调期和撤派都要重读本站，先保护所有任务（含筛选隐藏行）的草稿。
+  const changeLocked = locked || dirty.length > 0 || (!review && all.some((task) => editLabel(task)));
+  const adjustmentLocked = entry === "inspection-maintain" && changeLocked;
+  const withdrawalEntry = !review && role === "operator";
   // 仅保留当前页签的选择。重读或变更版本时工单对象会替换。
   const [positions] = useState(() => new WeakMap<Task, InspectionPosition>());
   const [viewTriggers] = useState(() => new WeakMap<Task, HTMLButtonElement>());
@@ -196,6 +214,7 @@ export function WorkList({
     header,
     checkbox,
   } = useWorkSelection<Task>(review ? reviewable : rows, table.visible, review ? reviewLimit : undefined);
+  const targetOnPage = withdrawalEntry && withdrawalTarget(chosen, table.visible, station.id);
   const summaries = {
     "inspection-review": "审核列表",
     "inspection-create": "新建任务列表",
@@ -267,6 +286,19 @@ export function WorkList({
         actions={
           <>
             {create && role === "operator" && <CreateActions reload={reload} />}
+            {withdrawalEntry && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={changeLocked || !targetOnPage}
+                onClick={(event) => {
+                  if (targetOnPage)
+                    withdraw({ task: targetOnPage, trigger: event.currentTarget, entry, fromSelection: true });
+                }}
+              >
+                <Undo2 /> 核对撤派
+              </Button>
+            )}
             {canBatch && (
               <BatchReview
                 tasks={chosen.length ? chosen : reviewable}
@@ -297,6 +329,14 @@ export function WorkList({
         <StationField />
         {filters(first)}
       </ListTools>
+      {withdrawalEntry && (
+        <p className="text-muted-foreground px-4 pb-3 text-xs">
+          {changeLocked
+            ? "请先处理未存内容或待核记录，待当前操作完成后再核对撤派。"
+            : "请在本页只勾选一张未执行的任务，再核对派发来源和历史引用。"}
+          {!create && "行末按钮只核对本行。"}
+        </p>
+      )}
       {canBatch && (
         <p className="text-muted-foreground px-4 pb-3 text-xs">
           勾选可审任务，最多 {reviewLimit} 张。未勾选时可在批量审核中选择。{excluded && `已排除：${excluded}。`}
@@ -335,6 +375,7 @@ export function WorkList({
                     entry === "inspection-maintain" && label === "填报" && canAdjustPlan(task, station.id)
                       ? task
                       : undefined;
+                  const checkable = withdrawalEntry && canCheckWithdrawal(task, station.id) ? task : undefined;
                   return (
                     <tr key={task.id} className={marked.has(task) ? "bg-muted/50" : undefined}>
                       {canSelect && <td>{checkbox(task, `选择任务 ${task.id}`)}</td>}
@@ -360,7 +401,14 @@ export function WorkList({
                       </td>
                       <td>{task.plannedDate || "未记录"}</td>
                       <td>{task.plannedEndDate ?? task.plannedDate ?? "未记录"}</td>
-                      <td>{workStatus(task)}</td>
+                      <td>
+                        {workStatus(task)}
+                        {withdrawalEntry && !checkable && (
+                          <p className="text-muted-foreground text-xs">
+                            {task.status === "assigned" ? "原单依据不全" : "已有办理记录"}，不可撤派
+                          </p>
+                        )}
+                      </td>
                       <td>
                         {entry === "inspection-maintain" && label !== "查看" && (
                           <WorkActionButton
@@ -398,6 +446,23 @@ export function WorkList({
                             <History /> 记录
                           </Button>
                         )}
+                        {withdrawalEntry && !create && (
+                          <WorkActionButton
+                            entry={entry}
+                            taskId={task.id}
+                            label="核对撤派"
+                            disabled={changeLocked || !checkable}
+                            onClick={(event) => {
+                              if (checkable)
+                                withdraw({
+                                  task: checkable,
+                                  trigger: event.currentTarget,
+                                  entry,
+                                  fromSelection: false,
+                                });
+                            }}
+                          />
+                        )}
                       </td>
                     </tr>
                   );
@@ -409,6 +474,32 @@ export function WorkList({
           <Empty>{all.length ? "没有符合条件的有效巡检任务" : "本站暂无有效巡检任务"}</Empty>
         ))}
       {table.pager}
+      {withdrawing && (
+        <WithdrawalDialog
+          task={withdrawing.task}
+          trigger={withdrawing.trigger}
+          stale={
+            changeLocked ||
+            entry !== withdrawing.entry ||
+            !table.visible.includes(withdrawing.task) ||
+            (withdrawing.fromSelection && targetOnPage !== withdrawing.task)
+          }
+          close={() => withdraw(undefined)}
+          refresh={() => {
+            withdraw(undefined);
+            if (!changeLocked && entry === withdrawing.entry && withdrawing.task.stationId === station.id) {
+              update({ taskId: withdrawing.task.id });
+              reload();
+            }
+          }}
+          verified={(active) => {
+            withdraw(undefined);
+            setChecked([]);
+            update({ taskId: withdrawing.task.id });
+            replaceActive(active);
+          }}
+        />
+      )}
       {adjusting && (
         <RescheduleDialog
           task={adjusting.task}

@@ -161,9 +161,11 @@ export function TaskBoard() {
   if (initialYear) years.add(initialYear);
   if (year.startsWith("value:")) years.add(year.slice("value:".length));
   const yearChoices = [...years].sort().reverse();
-  const plans = [...new Set(all.map((task) => task.workPlan?.trim() ?? "").filter(Boolean))].sort((a, b) =>
-    a.localeCompare(b, "zh-CN"),
-  );
+  const planNames = new Set(all.map((task) => task.workPlan?.trim() ?? "").filter(Boolean));
+  // 最后一张有效单撤派后，仍显示正在生效的工作计划筛选。
+  if ((entry === "inspection-create" || entry === "inspection-maintain") && workPlan.startsWith("value:"))
+    planNames.add(workPlan.slice(6));
+  const plans = [...planNames].sort((a, b) => a.localeCompare(b, "zh-CN"));
   const keyword = query.trim().toLowerCase();
   const reversed = !!from && !!to && from > to;
   const matching = all.filter(
@@ -235,6 +237,7 @@ export function TaskBoard() {
             notice={notice}
             locked={locked}
             saved={saved}
+            replaceActive={tasks.replace}
             reload={reload}
             refresh={refresh}
             reset={clear}
