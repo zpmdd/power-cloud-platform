@@ -49,6 +49,21 @@ class AssessmentTests(unittest.TestCase):
         self.assertTrue(all(len(row) == len(rows[0]) for row in rows))
         return rows[1:]
 
+    def test_original_progress_applies_to_both_lines_without_touching_the_ledger(self):
+        original = dict(reference="虚构原单甲", unit="分", value="3.00", totalYuan="10.8000")
+        entry = dict(self.entry, supplement=dict(original=original))
+        first = self.call(method="POST", body=dict(entry, groupStatus="pending"))
+        second = self.call(method="POST", body=entry)
+        self.assertEqual(first["groupProgress"], second["groupProgress"])
+        body = dict(recordId=first["id"], progressVersion=1, groupStatus="processing")
+        self.call(method="POST", body=body)
+        result = self.call(query="month=2027-01&groupStatus=processing")
+        self.assertEqual({line["id"] for line in result["records"]}, {first["id"], second["id"]})
+        for line in result["records"]:
+            self.assertEqual(line["groupProgress"]["version"], 2)
+            self.assertEqual(line["original"], original)
+            self.assertEqual((line["status"], line["amountFen"], line["version"]), ("pending", 101, 1))
+
     def test_annual_groups_and_drilldowns(self):
         report = self.call("annual", query="year=2026")
         self.assertEqual([m["month"] for m in report["months"]], [f"2026-{i:02}" for i in range(1, 13)])

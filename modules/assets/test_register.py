@@ -61,6 +61,15 @@ class RegisterTest(unittest.TestCase):
         self.assertEqual((report["valid"], report["unchanged"], report["changed"]), (8, 8, 0))
         self.assertIsNone(report["previewId"])
 
+    def test_operating_values_persist_in_current_and_history(self):
+        operating = dict(rated="20 MVA", quantity=2, runState="检修")
+        self.request("S1-D1", method="PUT", body=self.edit("S1-D1", operating=operating))
+        self.assertEqual(self.request("S1-D1")["operating"], operating)
+        newer = dict(operating, runState="在运")
+        self.request("S1-D1", method="PUT", body=self.edit("S1-D1", operating=newer))
+        history = self.request("S1-D1/history")
+        self.assertEqual([item["operating"] for item in history], [newer, operating])
+
     def test_single_update_and_empty_dates_do_not_change_device_or_other_versions(self):
         def base_resources():
             return [assets.handle(self.db, "GET", "S1", tail, {}, "operator", {})
