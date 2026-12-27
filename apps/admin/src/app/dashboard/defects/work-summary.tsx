@@ -3,6 +3,7 @@ import { roles } from "@/lib/power";
 
 import { FaultHours } from "./current-duration";
 import { DefectPhotos } from "./defect-photos";
+import { ReviewRecords } from "./defect-timeline";
 import { type Defect, type Detail, levels, powerText, timeText } from "./defects";
 import { StatusLabel } from "./fields";
 import { departmentMarkText } from "./historical-result";
@@ -108,9 +109,7 @@ export function WorkSummary({
       <Tabs defaultValue="first">
         <TabsList variant="line" aria-label="处理步骤">
           <TabsTrigger value="first">第一步</TabsTrigger>
-          <TabsTrigger value="second" disabled title="暂未开放">
-            第二步
-          </TabsTrigger>
+          <TabsTrigger value="second">第二步</TabsTrigger>
         </TabsList>
         <TabsContent value="first" className="space-y-3 border-t pt-3">
           <h3 className="w-fit rounded-md border px-3 py-1.5 font-medium text-(--series-primary)">消缺中</h3>
@@ -133,6 +132,9 @@ export function WorkSummary({
               label={event.action === "start" ? "开始处理" : "处理进展"}
             />
           ))}
+        </TabsContent>
+        <TabsContent value="second" className="space-y-3 border-t pt-3">
+          <ReviewRecords defectId={item.id} history={history} />
         </TabsContent>
       </Tabs>
       {submissions.length > 0 && (

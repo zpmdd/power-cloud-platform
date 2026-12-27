@@ -5,7 +5,7 @@ import { stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
-import { Timeline } from "../defects/defect-detail";
+import { ReviewRecords, Timeline } from "../defects/defect-timeline";
 import { type Detail, detailPath, levels, powerText, statuses } from "../defects/defects";
 import { departmentMarkText } from "../defects/historical-result";
 import { type KnowledgeCase, recorded, ShareHistory, sourceLabel, Timing } from "./case-info";
@@ -151,11 +151,7 @@ export function DefectFields({ row, order, stationName }: { row: WorkRow; order?
             <Timeline defectId={order.id} history={order.history} />
           </TabsContent>
           <TabsContent value="review" className="space-y-3">
-            <h3 className="text-sm font-semibold">原单审核记录</h3>
-            <Timeline
-              defectId={order.id}
-              history={order.history.filter((event) => event.action === "return" || event.action === "archive")}
-            />
+            <ReviewRecords defectId={order.id} history={order.history} />
           </TabsContent>
         </Tabs>
       )}
