@@ -378,6 +378,9 @@ def handle(db, method, sid, tail, query, role, body):
         return register_attachments.handle(db, method, sid, tail, role, body)
     if method == "GET" and tail[:1] == ["imports"] and len(tail) <= 2:
         return _batches(db, sid, tail[1] if len(tail) == 2 else None)
+    if method == "GET" and len(tail) == 2 and tail[1] == "impact":
+        from . import register_impact
+        return register_impact.read(db, sid, tail[0], role)
     if method == "GET" and tail == ["ratings"]:
         # 只取设备型号明确给出的额定容量。独立读取，不改变登记版本、修订历史及样表。
         result = []
