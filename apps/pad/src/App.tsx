@@ -412,7 +412,14 @@ function StationWork({
     if (!draft || draft.diverged) return
     const signal = begin('submit')
     try {
-      const updated = await client.submitTask(current, report.note, report.answers, report.photos, signal)
+      const updated = await client.submitTask(
+        current,
+        report.note,
+        report.answers,
+        report.photos,
+        signal,
+        report.photoItems,
+      )
       if (signal.aborted) return
       const mismatch = draftMismatch(updated, draft)
       if (mismatch) throw new VersionConflict(`${mismatch}，无法核实本次回执。请先刷新核对，勿重复提交。`)

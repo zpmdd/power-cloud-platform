@@ -1,18 +1,25 @@
-import { Check } from 'lucide-preact'
+import { Camera, Check } from 'lucide-preact'
 import { useId, useRef } from 'preact/hooks'
-import { type Answer, answerError, type InspectionItem, inputLabels } from './inspection'
+import { type Answer, answerError, type InspectionItem, inputLabels, type PhotoItems } from './inspection'
 import './inspection.css'
 
 interface AnswersProps {
   items: InspectionItem[]
   answers: Answer[]
+  photoItems?: PhotoItems
 }
 
 function display(value?: Answer['value']) {
   return (Array.isArray(value) ? value.join('、') : value) || '未填写'
 }
 
-export function AnswerSummary({ items, answers }: AnswersProps) {
+function ResultPhotos({ item, links }: { item: InspectionItem; links?: PhotoItems }) {
+  if (!Array.isArray(links)) return null
+  const numbers = links.flatMap((id, index) => (id === item.id ? [index + 1] : []))
+  return numbers.length ? <small class="item-photos">对应第 {numbers.join('、')} 张照片</small> : null
+}
+
+export function AnswerSummary({ items, answers, photoItems }: AnswersProps) {
   const byId = new Map(answers.map(entry => [entry.itemId, entry.value]))
   return (
     <dl class="answer-summary">
@@ -21,10 +28,49 @@ export function AnswerSummary({ items, answers }: AnswersProps) {
           <dt>
             {item.target} · {item.name}
           </dt>
-          <dd>{display(byId.get(item.id))}</dd>
+          <dd>
+            {display(byId.get(item.id))}
+            <ResultPhotos item={item} links={photoItems} />
+          </dd>
         </div>
       ))}
     </dl>
+  )
+}
+
+interface PhotoItemProps {
+  items: InspectionItem[]
+  names: string[]
+  photoItems: PhotoItems
+  locked: boolean
+  onChange: (links: PhotoItems) => void
+}
+
+export function PhotoItemFields({ items, names, photoItems, locked, onChange }: PhotoItemProps) {
+  return (
+    <fieldset class="photo-items" disabled={locked}>
+      <legend>照片对应项目（选填）</legend>
+      {names.map((name, index) => (
+        <label key={index}>
+          第 {index + 1} 张 · {name}
+          <select
+            value={photoItems[index] ?? ''}
+            onChange={event => {
+              const links = [...photoItems]
+              links[index] = event.currentTarget.value || null
+              onChange(links)
+            }}
+          >
+            <option value="">整次巡检</option>
+            {items.map((item, i) => (
+              <option key={item.id} value={item.id}>
+                {i + 1}. {item.standardName} · {item.target} · {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
+    </fieldset>
   )
 }
 
@@ -101,6 +147,7 @@ function ItemInput({ item, value, change }: InputProps) {
 
 interface FieldsProps {
   fields: ReturnType<typeof inspectFields>
+  photoItems?: PhotoItems
   locked: boolean
   onChange?: (answers: Answer[]) => void
 }
@@ -113,7 +160,7 @@ export function inspectFields(items: InspectionItem[], answers: Answer[]) {
   })
 }
 
-export function InspectionFields({ fields, locked, onChange }: FieldsProps) {
+export function InspectionFields({ fields, locked, photoItems, onChange }: FieldsProps) {
   const region = useRef<HTMLElement>(null)
   const remaining = fields.filter(field => field.error).length
   const completed = fields.length - remaining
@@ -160,6 +207,12 @@ export function InspectionFields({ fields, locked, onChange }: FieldsProps) {
               {inputLabels[item.inputType]}
               {onChange && ' · 必填'}
             </small>
+            {item.photoMark === true && (
+              <small class="photo-mark">
+                <Camera size={16} aria-hidden="true" />
+                照片选填
+              </small>
+            )}
           </legend>
           <p class="standard-source">
             {item.standardName} · 第 {item.standardVersion} 版
@@ -177,6 +230,7 @@ export function InspectionFields({ fields, locked, onChange }: FieldsProps) {
           ) : (
             <p class="reading">{display(value)}</p>
           )}
+          <ResultPhotos item={item} links={photoItems} />
           {onChange && value !== undefined && error && (
             <p class="field-error" role="alert">
               {error}

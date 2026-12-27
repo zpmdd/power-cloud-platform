@@ -3,7 +3,10 @@ import {
   type Answer,
   answerError,
   type InspectionItem,
+  type PhotoItems,
+  photoRecord,
   sameAnswers,
+  samePhotoItems,
   submissionAnswers,
   validDraftAnswers,
   validItems,
@@ -63,6 +66,7 @@ export interface Task {
     note: string
     answers?: Answer[]
     photos?: PhotoRef[]
+    inspectionRecord?: { photoItems?: PhotoItems }
   }[]
 }
 
@@ -557,6 +561,7 @@ function stationClient(
     answers: Answer[] = [],
     photos: PhotoInput[] = [],
     signal?: AbortSignal,
+    photoItems?: PhotoItems,
   ): Promise<Task> {
     if (task.stationId !== stationId) throw new AccessDenied('无法提交其他站点的任务。')
     if (!isStationTask(task, stationId)) throw new Error('任务资料不完整，无法提交，请刷新核对。')
@@ -573,6 +578,7 @@ function stationClient(
       taskRevision: task.taskRevision,
       answers: entries.length ? entries : undefined,
       photos: attachments.length ? attachments : undefined,
+      inspectionRecord: photoRecord(items, attachments.length, photoItems),
     })
     if (new TextEncoder().encode(body).length > 4 * 1024 * 1024) {
       throw new Error('填报内容过大，请联系派单人拆分方案。')
@@ -592,6 +598,7 @@ function stationClient(
       result.history[task.version]?.note !== text ||
       !sameAnswers(items, entries, result.answers) ||
       !sameAnswers(items, entries, result.history[task.version]?.answers) ||
+      !samePhotoItems(photoItems, result.history[task.version]?.inspectionRecord?.photoItems) ||
       !photoReceiptMatches(task, attachments, result)
     ) {
       throw new VersionConflict('未能确认提交结果。服务可能已保存，请先刷新核对。')

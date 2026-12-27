@@ -359,3 +359,51 @@ fieldset.tabs {
   margin-top: 16px;
   font-size: 16px;
 }
+
+.checklist .photo-mark,
+.item-photos {
+  color: var(--accent);
+  font-size: 14px;
+}
+
+.photo-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.item-photos {
+  display: block;
+  margin-top: 4px;
+}
+
+.photo-items {
+  margin: 14px 0 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.photo-items legend {
+  font-weight: 600;
+}
+
+.photo-items label {
+  display: block;
+  margin-top: 10px;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.photo-items select {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  margin-top: 5px;
+  padding-inline: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  font-size: 16px;
+}

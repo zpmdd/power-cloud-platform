@@ -14,8 +14,8 @@ import {
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { adoptReport, canCompareOriginals, confirmed, type Draft, draftMismatch } from './drafts'
 import { OriginalItemsNotice } from './IncompleteNotice'
-import { AnswerSummary, InspectionFields, inspectFields } from './InspectionFields'
-import { type Report, submissionAnswers } from './inspection'
+import { AnswerSummary, InspectionFields, inspectFields, PhotoItemFields } from './InspectionFields'
+import { type Report, selectedPhotoItems, submissionAnswers } from './inspection'
 import type { FileSelection } from './local-photo'
 import { DraftPictures, Gallery, HistoryPhotos, PhotoOrder, PhotoPicker } from './PhotoPanel'
 import { PlanDates } from './PlanDates'
@@ -57,7 +57,11 @@ function Timeline({ task }: { task: Task }) {
             {entry.answers && entry.answers.length > 0 && task.inspectionItems && (
               <details class="previous-answers">
                 <summary>本次填报明细（{entry.answers.length} 项）</summary>
-                <AnswerSummary items={task.inspectionItems} answers={entry.answers} />
+                <AnswerSummary
+                  items={task.inspectionItems}
+                  answers={entry.answers}
+                  photoItems={entry.inspectionRecord?.photoItems}
+                />
               </details>
             )}
           </li>
@@ -110,8 +114,9 @@ export function TaskSheet(props: SheetProps) {
   const locked = sending || conflict || !!stale || props.fileSelection.reading
   const report: Report = draft && !stale ? draft : { note: task.result, answers: task.answers ?? [] }
   const { note, answers, photos = [], missingPhotos = 0, missingReferences } = report
+  const photoItems = report.photoItems ?? selectedPhotoItems(task, photos)
   const change = (patch: Partial<Report>) =>
-    onChange({ note, answers, photos, missingPhotos, missingReferences, ...patch })
+    onChange({ note, answers, photos, photoItems, missingPhotos, missingReferences, ...patch })
   const fields = inspectFields(items, answers)
   const incomplete = fields.some(field => field.error)
   const returned = task.status === 'returned'
@@ -239,6 +244,7 @@ export function TaskSheet(props: SheetProps) {
           {fields.length > 0 && (
             <InspectionFields
               fields={fields}
+              photoItems={canEdit ? photoItems : selectedPhotoItems(task, task.photos ?? [])}
               locked={locked}
               onChange={canEdit ? entries => change({ answers: entries }) : undefined}
             />
@@ -298,7 +304,12 @@ export function TaskSheet(props: SheetProps) {
               missingReferences={missingReferences}
               locked={locked}
               onChange={(selected, missing, references) =>
-                change({ photos: selected, missingPhotos: missing, missingReferences: references || undefined })
+                change({
+                  photos: selected,
+                  photoItems: selectedPhotoItems(task, selected, report),
+                  missingPhotos: missing,
+                  missingReferences: references || undefined,
+                })
               }
             />
           ) : task.photos?.length ? (
@@ -311,6 +322,17 @@ export function TaskSheet(props: SheetProps) {
               />
             </section>
           ) : null}
+          {canEdit && items.length > 0 && photos.length > 0 && (
+            <PhotoItemFields
+              items={items}
+              names={photos.map(photo =>
+                'id' in photo ? task.photos?.find(ref => ref.id === photo.id)?.name ?? '沿用图' : photo.name,
+              )}
+              photoItems={photoItems}
+              locked={locked}
+              onChange={links => change({ photoItems: links })}
+            />
+          )}
           <Timeline task={task} />
         </div>
       </div>
@@ -383,7 +405,9 @@ export function TaskSheet(props: SheetProps) {
               <PlanDates task={task} />
             </div>
             <OriginalItemsNotice task={task} compact />
-            {items.length > 0 && <AnswerSummary items={items} answers={submissionAnswers(items, answers)} />}
+            {items.length > 0 && (
+              <AnswerSummary items={items} answers={submissionAnswers(items, answers)} photoItems={photoItems} />
+            )}
             <h3>{items.length ? '巡检总结' : '巡检结果'}</h3>
             <p>{note.trim()}</p>
             <h3>本次照片 · {photos.length} 张</h3>
@@ -398,7 +422,7 @@ export function TaskSheet(props: SheetProps) {
               class="primary"
               onClick={() => {
                 setConfirming(false)
-                onSubmit(report)
+                onSubmit({ ...report, photoItems })
               }}
             >
               确认提交

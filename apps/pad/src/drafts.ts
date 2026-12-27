@@ -1,5 +1,13 @@
 import { demoDraftPrefix } from './api-base'
-import { type Answer, type Report, sameAnswers, validDraftAnswers } from './inspection'
+import {
+  type Answer,
+  type Report,
+  sameAnswers,
+  samePhotoItems,
+  selectedPhotoItems,
+  validDraftAnswers,
+  validPhotoItems,
+} from './inspection'
 import { MAX_PHOTOS, type PhotoRef, photoReceiptMatches, samePhoto } from './photos'
 import { compatibleRevision, editable, isStationTask, LIMIT, ROLE, STATION, samePeriod, type Task } from './tasks'
 
@@ -22,6 +30,9 @@ const draftFields = [
   'itemId',
   'value',
   'photos',
+  'photoMark',
+  'photoItems',
+  'inspectionRecord',
   'missingPhotos',
   'missingReferences',
   'id',
@@ -171,6 +182,7 @@ export function confirmed(task: Task, draft: Draft) {
     event?.action === 'submit' &&
     event.note === draft.note.trim() &&
     !draft.missingPhotos &&
+    samePhotoItems(draft.photoItems, event.inspectionRecord?.photoItems) &&
     photoReceiptMatches(draft.task, draft.photos ?? [], task) &&
     sameAnswers(draft.task.inspectionItems ?? [], draft.answers, event.answers) &&
     (!task.answers ||
@@ -190,6 +202,7 @@ export function adoptReport(task: Task, draft: Draft): Report {
   const expired = photos.length - available.length
   return {
     note, answers, photos: available,
+    photoItems: selectedPhotoItems(task, available, draft),
     missingPhotos: missingPhotos + expired,
     missingReferences: (draft.missingReferences ?? 0) + expired || undefined,
   }
@@ -199,6 +212,7 @@ function validSavedPhotos(draft: Draft) {
   const { photos = [], missingPhotos = 0, missingReferences = 0 } = draft
   if (
     !Array.isArray(photos) ||
+    !validPhotoItems(draft.task.inspectionItems ?? [], photos.length, draft.photoItems) ||
     !Number.isInteger(missingPhotos) ||
     missingPhotos < 0 ||
     !Number.isInteger(missingReferences) ||
@@ -261,7 +275,10 @@ export function readDrafts(verified?: { scope?: string; stationId?: string; task
 
 export function writeDraft(task: Task, report: Report, previous?: Draft, scope?: string): Draft {
   const { note, answers, photos = [], missingPhotos = 0, missingReferences } = report
-  const draft = { task, note, answers, photos, missingPhotos, missingReferences, savedAt: new Date().toISOString() }
+  const draft = {
+    task, note, answers, photos, photoItems: report.photoItems,
+    missingPhotos, missingReferences, savedAt: new Date().toISOString(),
+  }
   return saveDraft(draft, previous, scope)
 }
 
@@ -299,7 +316,12 @@ function saveDraft(draft: Draft, previous?: Draft, scope?: string): Draft {
     if (status === 'same') {
       // 同毫秒换成等量新图时张数不变。演示稿每次编辑换版，只同步派单提示时沿用原版。
       if (scope === undefined) draft.revision ??= crypto.getRandomValues(new Uint32Array(4)).join('-')
-      const stored = { ...draft, photos: selected, missingPhotos: missingPhotos + photos.length - selected.length }
+      const stored = {
+        ...draft,
+        photos: selected,
+        photoItems: selected.length ? draft.photoItems?.filter((_, index) => 'id' in photos[index]) : undefined,
+        missingPhotos: missingPhotos + photos.length - selected.length,
+      }
       const raw = JSON.stringify(stored, scope === undefined ? undefined : draftFields)
       storage(scope).setItem(draftPrefix(scope, task.stationId) + task.id, raw)
       snapshots.set(draft, raw)

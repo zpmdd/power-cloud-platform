@@ -1,4 +1,5 @@
 import type { PhotoInput } from './photos'
+import type { Task } from './tasks'
 
 export interface InspectionItem {
   id: string
@@ -12,6 +13,7 @@ export interface InspectionItem {
   inputType: 'text' | 'number' | 'choice' | 'multiChoice'
   options: string[]
   example: string
+  photoMark?: boolean
 }
 
 export interface Answer {
@@ -19,10 +21,13 @@ export interface Answer {
   value: string | string[]
 }
 
+export type PhotoItems = (string | null)[]
+
 export interface Report {
   note: string
   answers: Answer[]
   photos?: PhotoInput[]
+  photoItems?: PhotoItems
   missingPhotos?: number
   // 待补总数中，因跨版采用草稿而失效的旧图引用可改选当前照片。
   missingReferences?: number
@@ -109,4 +114,41 @@ export function sameAnswers(items: InspectionItem[], expected: Answer[], receive
   } catch {
     return false
   }
+}
+
+// 新图按本页选图对象、沿用图按图号找回选择。显式改为整次巡检的空位也要保留。
+export function selectedPhotoItems(task: Task, photos: PhotoInput[], report?: Report): PhotoItems {
+  if (!photos.length) return []
+  const last = task.history.filter(step => step.action === 'submit').at(-1)
+  const previous = last?.photos ?? task.photos ?? []
+  const links = last?.inspectionRecord?.photoItems
+  return photos.map(photo => {
+    const index =
+      report?.photos?.findIndex(
+        prior => prior === photo || ('id' in photo && 'id' in prior && prior.id === photo.id),
+      ) ?? -1
+    if (index >= 0 && report?.photoItems) return report.photoItems[index]
+    if (!('id' in photo) || !Array.isArray(links) || links.length !== previous.length) return null
+    const id = links[previous.findIndex(ref => ref.id === photo.id)]
+    return task.inspectionItems?.some(item => item.id === id) ? id : null
+  })
+}
+
+export function validPhotoItems(items: InspectionItem[], count: number, links?: PhotoItems) {
+  if (links === undefined) return true
+  return (
+    Array.isArray(links) &&
+    links.length === count &&
+    links.every(id => id === null || items.some(item => item.id === id))
+  )
+}
+
+export function photoRecord(items: InspectionItem[], count: number, links?: PhotoItems) {
+  if (!validPhotoItems(items, count, links)) throw new Error('请按本次照片顺序核对巡检项目。')
+  return links?.some(Boolean) ? { photoItems: links } : undefined
+}
+
+export function samePhotoItems(expected?: PhotoItems, actual?: PhotoItems) {
+  if (!expected?.some(Boolean)) return actual === undefined || (Array.isArray(actual) && actual.every(id => id === null))
+  return Array.isArray(actual) && expected.length === actual.length && expected.every((id, i) => id === actual[i])
 }
