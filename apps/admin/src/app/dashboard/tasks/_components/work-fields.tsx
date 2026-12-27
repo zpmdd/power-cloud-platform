@@ -151,6 +151,35 @@ function scopeLabel(section: Section) {
   return (section.inspectionType === "区域" ? section.inspectionAreas?.join("、") : section.deviceType) ?? "—";
 }
 
+function ScopeCells({ section, verified }: { section: Section; verified: boolean }) {
+  const registered = section.inspectionType?.trim();
+  const deviceType = section.deviceType?.trim();
+  const areas = section.inspectionAreas?.join("、");
+  const owners = section.items.flatMap((item) => item.inspectionObject ?? []);
+  const area = registered === "区域" || !!areas || owners.some((owner) => owner.kind === "area");
+  const device = registered === "设备" || owners.some((owner) => owner.kind === "device");
+
+  // 区域标准也必填设备类型。仅完整的非区域标准能按适用设备类型分类，不据此给巡视项目分配设备。
+  let kind: "区域" | "设备" | undefined;
+  if (area && !device) kind = "区域";
+  if (!area && (device || (verified && registered && deviceType))) kind = "设备";
+  let label = area ? areas : deviceType;
+  if (kind === "设备" && deviceType) label = `${deviceType}（设备类型）`;
+  if (kind && !label) label = [...new Set(owners.map((owner) => owner.name))].join("、");
+
+  return (
+    <>
+      <td className="min-w-20 wrap-anywhere whitespace-normal">
+        {kind ?? "—"}
+        {registered && registered !== kind && (
+          <div className="text-muted-foreground mt-1 text-xs">原登记 · {registered}</div>
+        )}
+      </td>
+      <td className="min-w-24 wrap-anywhere whitespace-normal">{label || "—"}</td>
+    </>
+  );
+}
+
 // 未分配的旧项仍可按巡视对象查阅，不用标准的区域列表推断归属。
 function childKey(item: InspectionItem) {
   return objectKey(item.inspectionObject) || `target:${item.target}`;
@@ -317,8 +346,7 @@ export function StandardTable({
                           {i + 1}. {s.name} · V{s.version}
                         </button>
                       </td>
-                      <td>{s.inspectionType ?? "—"}</td>
-                      <td className="min-w-24 wrap-anywhere whitespace-normal">{scopeLabel(s)}</td>
+                      <ScopeCells section={s} verified={!inspection || (!!task && !task.itemsUnverified)} />
                       {inspection && (
                         <td>
                           {inspection.groups[i].complete} / {s.items.length}
