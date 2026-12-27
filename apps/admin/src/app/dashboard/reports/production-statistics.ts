@@ -61,6 +61,27 @@ function yearToDate(sites: StatisticsSite[], month: string) {
   return { actual: completeGridKwh(actual), plan: rows.length === sites.length * 12 ? sumKnown(plan) : null };
 }
 
+function equivalentHours(kwh: number, capacities: (number | null)[]) {
+  if (!capacities.every((mw) => mw !== null)) return null;
+
+  // 按各站原始十进制位数对齐后相加，不从容量展示值或浮点合计反推分母。
+  const parts = capacities.map((mw) => {
+    const [mantissa, exponent] = mw.toExponential().split("e");
+    const digits = mantissa.replace(".", "");
+    return { value: BigInt(digits), places: digits.length - 1 - Number(exponent) };
+  });
+  const places = Math.max(0, ...parts.map((part) => part.places));
+  const scale = (n: number) => BigInt(10) ** BigInt(n);
+  const mw = parts.reduce((sum, part) => sum + part.value * scale(places - part.places), BigInt(0));
+  if (mw === BigInt(0)) return null;
+
+  // 百分之一小时对应每 MW 10 kWh，即 100 个 0.1 kWh。只在此处四舍五入。
+  const numerator = BigInt(kwh * 10) * scale(places);
+  const denominator = mw * BigInt(100);
+  const digits = ((numerator + denominator / BigInt(2)) / denominator).toString().padStart(3, "0");
+  return `${digits.slice(0, -2)}.${digits.slice(-2)}`;
+}
+
 function totals(
   sites: StatisticsSite[],
   months: PlanRow[],
@@ -70,14 +91,14 @@ function totals(
 ) {
   const supplied = aggregate(months.map((row) => row.metrics.export));
   const approved = sumKnown(sites.map((site) => site.statistics.approvedMW));
-  const connected = sumKnown(sites.map((site) => site.statistics.connectedMW));
+  const capacities = sites.map((site) => site.statistics.connectedMW);
   const imported = gridKwhSum(months.map((row) => row.metrics.import.actualKwh));
   const ytd = annual ? null : yearToDate(sites, month);
   const included = new Set(months.map((row) => row.month));
   const days = reportedSum(sites.flatMap((site) => [...included].map((m) => site.statistics.zeroDays[m])));
   const hours =
-    connected && supplied.actualKwh !== null && months.every((row) => row.metrics.export.dayCount)
-      ? (supplied.actualKwh / (connected * 1000)).toFixed(2)
+    supplied.actualKwh !== null && months.every((row) => row.metrics.export.dayCount)
+      ? equivalentHours(supplied.actualKwh, capacities)
       : null;
   const planDigits = annual ? 2 : 3;
   const actualDigits = annual && level === "detail" ? 3 : 4;
@@ -88,7 +109,7 @@ function totals(
     ytd ? percent(ytd.actual, ytd.plan) : kwh(imported, actualDigits),
     hours,
     days,
-    connected?.toFixed(3) ?? null,
+    sumKnown(capacities)?.toFixed(3) ?? null,
   ];
   return { cells, approved: approved?.toFixed(3) ?? null, ytd };
 }

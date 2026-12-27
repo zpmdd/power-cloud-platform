@@ -23,11 +23,12 @@ import {
 } from "./production-statistics";
 import { StatisticsConditions } from "./statistics-conditions";
 
+const hoursNote =
+  "等效利用小时数试算值 = 上网电量（kWh）÷（并网容量（MW）× 1000）。小计和合计先汇总再计算，结果四舍五入保留两位小数。";
+
 const explanations = {
-  "generation-month":
-    "月完成率按当月上网量与计划比较。当年完成率按年初至所选月已报上网量除以全年上网计划计算。缺整月实绩或全年任一月计划缺失时不显示当年完成率。",
-  "generation-year":
-    "每站按月列示。完成率按同站同月有实绩且计划为正的记录合并计算。合计容量按站计算一次，等效利用小时数按上网电量除以并网容量试算。",
+  "generation-month": `月完成率按当月上网量与计划比较。当年完成率按年初至所选月已报上网量除以全年上网计划计算。缺整月实绩或全年任一月计划缺失时不显示当年完成率。${hoursNote}`,
+  "generation-year": `每站按月列示。完成率按同站同月有实绩且计划为正的记录合并计算。合计容量按站计算一次。${hoursNote}`,
   "monthly-analysis":
     "按项目部归集。发电量完成率试用上网量除以计划上网量。限电率试用限电量除以上网量与限电量之和。三项加回分别计算，不互相叠加，不改变实绩。",
 };
