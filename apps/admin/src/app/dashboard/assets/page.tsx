@@ -487,12 +487,13 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               {!nodeMissing && !tableRows && <Pending {...list} />}
               {!nodeMissing && tableRows && (
                 <>
-                  {business === "classifications" || business === "positions" ? (
+                  {operations || business === "classifications" || business === "positions" ? (
                     <PlantTable
                       key={JSON.stringify([nodeKey, query])}
                       devices={tableRows}
                       classes={classes}
                       classification={business === "classifications"}
+                      operations={operations}
                       unavailable={node?.unavailable}
                       open={open}
                       locate={locate}

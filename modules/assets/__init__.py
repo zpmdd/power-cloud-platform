@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from domain import Problem, station_allowed, station_by_id, STATIONS, check, devices, now, verify_version
 from modules.sites import station_attributes, station_capacities
 
-from . import catalog, model_groups, model_reference, model_settings, register, specifications
+from . import catalog, model_groups, model_reference, model_settings, position_records, register, specifications
 
 
 # 虚构区域按父节点在前排列。所有点都相对同一张站内示意图。
@@ -26,7 +26,7 @@ _LAYOUT = {
     "D7": ("A3", None, None),
     "D8": ("A2", None, None),
 }
-# 厂家和部件均为虚构样例。类型、型号及运行状态始终取自 devices。
+# 厂家和部件均为虚构样例。类型、型号及告警状态始终取自 devices。
 _CATALOG = {
     "逆变器": ("示例电气甲（虚构）", (("功率模块", "PM"), ("散热风扇", "FN"))),
     "箱变": ("示例电气乙（虚构）", (("低压柜", "LV"), ("温控器", "TC"))),
@@ -54,6 +54,7 @@ def initialize(db):
             FOREIGN KEY(station, device) REFERENCES assets_positions(station, device))
     """)
     catalog.initialize(db)
+    position_records.initialize(db)
     model_groups.initialize(db)
     register.initialize(db)
     specifications.initialize(db)
@@ -110,6 +111,7 @@ def _station_assets(db, station):
                       ORDER BY version DESC LIMIT 1)
         WHERE p.station=?
     """, (sid,))}
+    records = position_records.latest(db, sid)
     items = {}
     for dev in devices(sid):
         did = dev["id"]
@@ -130,6 +132,7 @@ def _station_assets(db, station):
             manufacturer=_CATALOG.get(dev["type"], ("", ()))[0],
             componentCount=len(parts[did]), components=parts[did],
             marked=marked, locked=bool(pos["locked"]), version=pos["version"],
+            positionRecord=records.get(did, dict(version=0, longitude=None, latitude=None, operation=None)),
             position=dict(x=pos["x"], y=pos["y"]) if marked else None,
             updatedAt=pos["updated_at"])
     return areas, items
@@ -297,12 +300,14 @@ def handle(db, method, sid, tail, query, role, body):
                     if part["id"] == tail[1]:
                         return part
             raise Problem(404, "部件不存在")
-    if method == "PUT" and len(tail) == 2 and tail[1] in ("position", "binding"):
-        check(role == "operator", 403, "无标注权限" if tail[1] == "position" else "无模型分类绑定权限")
+    if method == "PUT" and len(tail) == 2 and tail[1] in ("position", "binding", "position-record"):
+        check(role == "operator", 403, "无模型分类绑定权限" if tail[1] == "binding" else "无标注权限")
         check(not query, 400, "修改不支持查询参数")
         check(tail[0] in items, 404, "设备不存在")
         if tail[1] == "position":
             _update_position(db, items[tail[0]], body)
+        elif tail[1] == "position-record":
+            position_records.save(db, items[tail[0]], body, role)
         else:
             catalog.change_binding(db, items[tail[0]], body, role)
         return _detail(db, _station_assets(db, station)[1][tail[0]])

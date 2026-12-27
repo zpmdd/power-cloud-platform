@@ -65,7 +65,14 @@ export type Part = {
   properties?: Parameter[];
 };
 export type Point = { x: number; y: number };
+export type PositionRecord = {
+  version: number;
+  longitude: string | null;
+  latitude: string | null;
+  operation: "在运" | "未投运" | null;
+};
 export type Asset = DeviceDetail & {
+  positionRecord?: PositionRecord;
   bayCode?: string;
   binding?: Binding;
   areaId: string;
