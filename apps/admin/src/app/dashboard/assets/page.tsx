@@ -40,6 +40,7 @@ import {
 import { assetsViewFor, isStationView, stationViews } from "./assets-view";
 import { validCatalog, versioned } from "./class-catalog";
 import { ClassControls } from "./class-controls";
+import { overviewOperationsHref, takeOverviewStation } from "./overview-station";
 import { PlantDirectory, plantDirectory } from "./plant-directory";
 import { PlantLinePanel } from "./plant-line-panel";
 import { isLineNode } from "./plant-lines";
@@ -89,6 +90,13 @@ function Entry({ business }: { business?: BusinessView }) {
   useLayoutEffect(() => {
     pendingStation.delete(stations);
   }, [stations]);
+  useLayoutEffect(() => {
+    if (business !== "operations") return;
+    const { pathname, search, hash } = window.location;
+    const href = pathname + search;
+    if (takeOverviewStation(stations, station.id, href) && !changeNotice) setEntered(true);
+    if (href === overviewOperationsHref) window.history.replaceState(null, "", pathname + hash);
+  }, [business, station.id, stations, changeNotice]);
   function pick(id: string) {
     if (changeNotice || !business || !stations.some((item) => item.id === id)) return;
     if (id === station.id) return setEntered(true);
