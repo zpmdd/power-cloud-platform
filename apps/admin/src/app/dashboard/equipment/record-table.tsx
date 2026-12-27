@@ -1,8 +1,9 @@
-import { Fragment, type ReactNode, useState } from "react";
+import { type ComponentProps, Fragment, type ReactNode, useState } from "react";
 
 import { Eye, PencilLine } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
@@ -65,6 +66,24 @@ export function Records(props: TableProps) {
         台账状态: (item) => toolStatuses[item.status],
       }}
     />
+  );
+}
+
+export function RecordAction({
+  kind,
+  label,
+  title,
+  ...props
+}: ComponentProps<typeof Button> & { kind: Kind; label: string; title: string }) {
+  const name = `${title} ${label}`;
+  if (kind !== "tools") return <Button {...props} aria-label={name} title={title} />;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button {...props} aria-label={name} />
+      </TooltipTrigger>
+      <TooltipContent>{title}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -172,27 +191,29 @@ function RecordTable<T extends Tool | Incident>({
                   )}
                   {loans && "code" in item && <LoanCell tool={item} reload={reload} />}
                   <td className="bg-card sticky right-0 border-l text-right">
-                    <Button
+                    <RecordAction
+                      kind={kind}
+                      label={label}
                       variant="ghost"
                       className="text-(--series-primary)"
                       size="sm"
                       title={tracking ? "处理跟踪" : "查看"}
-                      aria-label={`${tracking ? "处理跟踪" : "查看"} ${label}`}
                       onClick={() => open(item.id)}
                     >
                       <Eye />
                       {tracking ? "处理跟踪" : "查看"}
-                    </Button>
+                    </RecordAction>
                     {editable(item) && (
-                      <Button
+                      <RecordAction
+                        kind={kind}
+                        label={label}
                         title="修改"
-                        aria-label={`修改 ${label}`}
                         size="icon-sm"
                         variant="ghost"
                         onClick={() => open(item.id, true)}
                       >
                         <PencilLine />
-                      </Button>
+                      </RecordAction>
                     )}
                   </td>
                 </tr>
