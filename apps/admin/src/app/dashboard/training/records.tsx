@@ -1,6 +1,6 @@
 import { type MouseEventHandler, type PropsWithChildren, useState } from "react";
 
-import { Eye, Pencil, Plus } from "lucide-react";
+import { CircleStop, Eye, Pencil, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -18,7 +18,7 @@ import { TabsContent } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useResource } from "@/hooks/use-resource";
-import { stationPath } from "@/lib/api";
+import { isSnapshot, jsonRequest, stationPath } from "@/lib/api";
 import { monthLabel, roles, timestamp } from "@/lib/power";
 
 import { FileButton, MonthSelect } from "../_components/controls";
@@ -31,6 +31,8 @@ import { detailPath } from "./photo-requests";
 import { usePhotos } from "./photo-upload";
 import { useTrainingOpener } from "./return-focus";
 import { choiceLabel, Editor, Field, FilterChoice, Heading, useVisibleSelection } from "./shared";
+import { canCheckTermination } from "./termination";
+import { TerminationDialog } from "./termination-dialog";
 import {
   canMaintainLesson,
   hasPhotoList,
@@ -53,6 +55,9 @@ function workLabel(value: Lesson["workStatus"], labels?: WorkStatuses) {
 
 type TrainingReport = {
   stationId: string;
+  month?: string | null;
+  dateFrom?: string | null;
+  dateTo?: string | null;
   records: Lesson[];
   attendees: number;
   attendedCount?: number;
@@ -163,6 +168,8 @@ export function Records() {
   const [editor, setEditor] = useState<{ entry?: Lesson }>();
   const [detail, setDetail] = useState<{ record: Lesson; workStatuses?: WorkStatuses }>();
   const detailOpener = useTrainingOpener(!!detail);
+  const [target, setTarget] = useState<{ record: Lesson; toolbar: boolean }>();
+  const terminationOpener = useTrainingOpener(!!target);
   const { project, keyword, dateFrom, dateTo, titleExact } = filters;
   const range = Boolean(dateFrom || dateTo);
   const invalidRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
@@ -178,6 +185,43 @@ export function Records() {
   const table = useTableRows(data?.records ?? [], {});
   const canEdit = (item: Lesson) => canMaintainLesson(role, !!work, item.workStatus, item.terminated);
   const selection = useVisibleSelection(table.visible.filter(canEdit), "选择本页全部可修改记录");
+  function checkButton(record?: Lesson, toolbar = false) {
+    const available =
+      record && canEdit(record) && canCheckTermination(record, station.id) && table.visible.includes(record);
+    if (!toolbar && !available) return null;
+    return (
+      <Button
+        variant={toolbar ? "outline" : "ghost"}
+        size={toolbar ? "default" : "sm"}
+        disabled={!available}
+        aria-label={available ? `核对终止条件 · ${record.id}` : "核对终止条件 · 请单选本页处理中场次"}
+        onClick={(event) => {
+          if (!available) return;
+          terminationOpener.current = event.currentTarget;
+          setTarget({ record, toolbar });
+        }}
+      >
+        <CircleStop />
+        核对终止条件
+      </Button>
+    );
+  }
+  async function readCurrentList(signal: AbortSignal) {
+    const next = await jsonRequest<TrainingReport>(role, `${path}?${query}`, signal);
+    if (
+      next.stationId !== station.id ||
+      next.month !== query.get("month") ||
+      (next.dateFrom ?? null) !== query.get("dateFrom") ||
+      (next.dateTo ?? null) !== query.get("dateTo") ||
+      !isSnapshot(next.snapshot) ||
+      next.snapshot === data?.snapshot ||
+      !Array.isArray(next.records) ||
+      !matchesReport(next) ||
+      next.records.some((row) => row.stationId !== station.id || (titleExact && row.title !== titleExact))
+    )
+      return;
+    return { records: next.records, apply: () => report.replace(next) };
+  }
   const titles = data?.titles;
   const missingTitle = Boolean(data && titleExact && !titles?.includes(titleExact));
   const selectedTitle = titleExact && choiceLabel(titleExact);
@@ -283,6 +327,7 @@ export function Records() {
                     <Pencil />
                     修改
                   </Button>
+                  {checkButton(selection.single, true)}
                 </>
               )}
             </>
@@ -522,6 +567,7 @@ export function Records() {
                           修改
                         </Button>
                       )}
+                      {checkButton(item)}
                     </td>
                   </tr>
                 ))}
@@ -531,6 +577,22 @@ export function Records() {
         )}
         {data && table.pager}
       </TabsContent>
+      {target && (
+        <TerminationDialog
+          record={target.record}
+          stage={stages[target.record.status]}
+          current={
+            canEdit(target.record) &&
+            table.visible.includes(target.record) &&
+            (!target.toolbar || selection.single === target.record)
+          }
+          readList={readCurrentList}
+          close={(reload) => {
+            setTarget(undefined);
+            if (reload) report.reload();
+          }}
+        />
+      )}
       {detail && (
         <RecordDetail
           key={detail.record.id}
