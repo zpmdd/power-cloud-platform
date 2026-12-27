@@ -9,9 +9,10 @@ import { number } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { rate } from "../../metering/metering";
-import { daysInMonth, generationValues, type Summary } from "../../reports/report";
-import { carbonTrial, type Execution, taskGroups } from "./overview";
+import { daysInMonth } from "../../reports/report";
+import { carbonTrial, type EnergyReading, type Execution, taskGroups } from "./overview";
 import styles from "./overview.module.css";
+import { OverviewLink } from "./overview-link";
 
 export function Tasks() {
   const { station, role, month } = useStation();
@@ -23,7 +24,9 @@ export function Tasks() {
   return (
     <section className={styles.panel}>
       <div className={styles.switcher}>
-        <h3>任务概况</h3>
+        <h3>
+          <OverviewLink view="execution" label="任务概况" />
+        </h3>
         <div>
           <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)}>
             月
@@ -33,7 +36,7 @@ export function Tasks() {
           </button>
         </div>
       </div>
-      <p>{annual ? `${year} 年全年` : month} · 统计期内任务现态</p>
+      <p>{annual ? `${year} 年全年` : month} · 本站任务现态</p>
       {!rows && <p role="status">{error ?? (data ? "本站任务统计不完整，请刷新。" : "正在读取任务…")}</p>}
       {rows?.map(({ title, basis, total, parts }) => {
         const first = total ? (parts[0].value / total) * 100 : 0;
@@ -73,10 +76,10 @@ export function Tasks() {
   );
 }
 
-export function Contribution({ month, row, error }: { month: string; row?: Summary; error?: string }) {
+export function Contribution({ month, row, error }: { month: string; row?: EnergyReading; error?: string }) {
   const [factor, setFactor] = useState("");
   const id = useId();
-  const kwh = row && generationValues(row).actualKwh;
+  const kwh = row?.actualKwh;
   const result = kwh == null ? undefined : carbonTrial(kwh, factor);
   const invalid = Boolean(factor) && !result;
   return (
@@ -89,7 +92,7 @@ export function Contribution({ month, row, error }: { month: string; row?: Summa
         二氧化碳（万吨）
       </h4>
       <p>
-        {month} · {row ? `已报 ${row.dayCount}/${daysInMonth(month)} 天` : (error ?? "正在读取月发电量…")}
+        本站 {month} · {row ? `已报 ${row.dayCount}/${daysInMonth(month)} 天` : (error ?? "正在读取月发电量…")}
       </p>
       {kwh == null ? (
         row && <p>当月尚未上报电量，暂不能试算。</p>

@@ -1,18 +1,16 @@
 import { type FocusEvent, type KeyboardEvent, useId, useRef, useState } from "react";
 
-import { ArrowUpRight, Crosshair, MapPin, Minus, Plus, X } from "lucide-react";
+import { Crosshair, MapPin, Minus, Plus, X } from "lucide-react";
 
 import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../../_components/scope";
 import { ScreenLink } from "../../_components/screen-link";
-import { businessHref } from "../../_components/workspace/business";
-import { useMenuApplication } from "../../_components/workspace/menu-application";
-import { WorkspaceLink } from "../../_components/workspace/workspace";
 import { amount } from "../../metering/metering";
-import { generationValues, type Summary } from "../../reports/report";
 import { capacity, fieldValue, type SiteProfile } from "../../stations/profile";
+import type { SiteEnergy } from "./overview";
 import styles from "./overview.module.css";
+import { OverviewLink } from "./overview-link";
 
 // 画面中心仅代表当前选站，不使用地理坐标或设备位置。
 function Landscape({ zoom, solar }: { zoom: number; solar: boolean }) {
@@ -83,17 +81,20 @@ function Landscape({ zoom, solar }: { zoom: number; solar: boolean }) {
   );
 }
 
-const operations = businessHref("operations");
 const scales = [1, 1.3, 1.7, 2.2, 3];
 
-export function StationScene({ profile, annual }: { profile?: SiteProfile; annual?: Summary }) {
-  const { station, stations, role, month, changeNotice, update, hiddenPages } = useStation();
+export function StationScene({
+  profile,
+  energy,
+  error,
+}: {
+  profile?: SiteProfile;
+  energy?: SiteEnergy;
+  error?: string;
+}) {
+  const { station, stations, role, month, changeNotice, update } = useStation();
   const { sites, label, selectable } = stationOptions(stations);
-  const menu = useMenuApplication();
-  const visible =
-    !hiddenPages?.includes("assets") &&
-    !hiddenPages?.includes("operations") &&
-    (!menu || menu.available.some((page) => page.url === operations || page.id === "assets"));
+  const stationName = label(station);
   const [level, setLevel] = useState(1);
   const [open, setOpen] = useState(false);
   const cardId = useId();
@@ -110,7 +111,10 @@ export function StationScene({ profile, annual }: { profile?: SiteProfile; annua
       if (!marker.current?.parentElement?.contains(event.relatedTarget)) setOpen(false);
     },
   };
-  const actual = annual && generationValues(annual).actualKwh;
+  function reading(kwh?: number | null) {
+    if (kwh === undefined) return error ? "未取得" : "读取中…";
+    return kwh === null ? "尚未上报" : `${amount(kwh, "kWh")} kWh`;
+  }
   return (
     <section className={styles.scene} aria-label="授权站点定位">
       <Landscape zoom={scales[level]} solar={profile?.energyType === "光伏"} />
@@ -162,17 +166,17 @@ export function StationScene({ profile, annual }: { profile?: SiteProfile; annua
           ref={marker}
           aria-expanded={open}
           aria-controls={open ? cardId : undefined}
-          aria-label={`查看${station.name}信息`}
+          aria-label={`查看${stationName}信息`}
           className={styles.marker}
           onClick={() => setOpen(true)}
         >
           <MapPin />
-          <span>{station.name}</span>
+          <span>{stationName}</span>
         </button>
         {open && (
           <div className={styles.card} id={cardId}>
             <h4>
-              {station.name}
+              {stationName}
               <button type="button" aria-label="收起站点信息" {...cardKeys} onClick={close}>
                 <X />
               </button>
@@ -187,16 +191,15 @@ export function StationScene({ profile, annual }: { profile?: SiteProfile; annua
                 <dd>{profile ? fieldValue(profile, "voltageLevel") : "未提供"}</dd>
               </div>
               <div>
+                <dt>{month} 发电量</dt>
+                <dd>{reading(energy?.monthly.actualKwh)}</dd>
+              </div>
+              <div>
                 <dt>{month.slice(0, 4)} 年发电量</dt>
-                <dd>{actual == null ? "—" : `${amount(actual, "kWh")} kWh`}</dd>
+                <dd>{reading(energy?.annual.actualKwh)}</dd>
               </div>
             </dl>
-            {visible && (
-              <WorkspaceLink {...cardKeys} href={operations} prefetch={false}>
-                设备运维中心
-                <ArrowUpRight />
-              </WorkspaceLink>
-            )}
+            <OverviewLink {...cardKeys} view="operations" />
           </div>
         )}
       </div>

@@ -19,7 +19,7 @@ import {
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { useResource } from "@/hooks/use-resource";
-import { jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { number, type Role, type Station, timestamp } from "@/lib/power";
 import { stationOptions } from "@/lib/station-options";
 
@@ -29,21 +29,31 @@ import type { Stats as AssetStats } from "../assets/assets";
 import type { Stats as DefectStats } from "../defects/defects";
 import { amount } from "../metering/metering";
 import { useStationBatch } from "../reports/owner-report";
-import { type AnnualReport, daysInMonth, generationValues, matchesAnnual, type Summary } from "../reports/report";
+import { daysInMonth } from "../reports/report";
 import type { SiteProfile } from "../stations/profile";
 import { authorizedProfile } from "../stations/trial-station";
 import { Contribution, Tasks } from "./home/activity";
-import { capacityMix, equipment, gigawatts, sources } from "./home/overview";
+import { useGeneration } from "./home/generation";
+import {
+  capacityMix,
+  equipment,
+  equipmentTotals,
+  generationMix,
+  gigawatts,
+  type SiteEnergy,
+  sources,
+} from "./home/overview";
 import styles from "./home/overview.module.css";
+import { OverviewLink } from "./home/overview-link";
 import { StationScene } from "./home/station-scene";
 
-const icons = { 风电: Wind, 光伏: Sun, 储能: BatteryCharging };
+const icons = { 风电: Wind, 光伏: Sun, 储能: BatteryCharging, 其他: Zap, 未分类: Zap };
 const equipmentTypes = [
   ["主变", UtilityPole, "台"],
   ["箱变", Boxes, "台"],
   ["逆变器", CircuitBoard, "台"],
-  ["风机", Wind, "台"],
   ["组件", Sun, "块"],
+  ["风机", Wind, "台"],
   ["SVG", Cable, "套"],
 ] as const;
 
@@ -58,81 +68,89 @@ function Clock() {
   return <span title="当前时间（东八区）">{time}</span>;
 }
 
-function Generation({
-  month,
-  row,
-  energyType,
-  error,
-}: {
-  month: string;
-  row?: Summary;
-  energyType?: string;
-  error?: string;
-}) {
+function Generation({ month, rows, error }: { month: string; rows?: SiteEnergy[]; error?: string }) {
   const yearly = month.length === 4;
   const days = yearly ? 365 + Number(daysInMonth(`${month}-02`) === 29) : daysInMonth(month);
-  const kwh = row && generationValues(row).actualKwh;
-  const value = amount(kwh ?? null, "万 kWh");
-  const source = sources.find((item) => item === energyType?.trim());
+  const mix = rows && generationMix(rows, yearly ? "annual" : "monthly");
+  const count = rows?.length ?? 0;
   return (
     <section className={styles.panel}>
       <h3>
-        {yearly ? "年发电量" : "月发电量"}
+        <OverviewLink view={yearly ? "generation-year" : "generation-month"} label={yearly ? "年发电量" : "月发电量"} />
         <small>{yearly ? `${month} 全年` : month}</small>
       </h3>
       <div className={styles.output}>
-        <strong>{value}</strong> 万千瓦时
+        <strong>{amount(mix?.actualKwh ?? null, "万 kWh")}</strong> 万千瓦时
       </div>
       <div className={styles.split}>
-        {sources.map((type) => {
-          const Icon = icons[type];
+        {mix?.sources.map(({ name, actualKwh, count }) => {
+          const Icon = icons[name];
           return (
-            <div key={type}>
+            <div key={name}>
               <span>
                 <Icon />
-                {type}
+                {name}
               </span>
-              <b>{type === source ? value : "—"}</b>
+              <b>{amount(actualKwh, "万 kWh")}</b>
+              {rows && rows.length > 1 && <small>{count} 站</small>}
             </div>
           );
         })}
       </div>
       <p>
-        {row
-          ? `已报 ${row.dayCount}/${days} 天 · ${source ? "按本站类型归类" : "分项未提供"}`
-          : (error ?? "正在读取发电量…")}
+        {mix ? (
+          <>
+            {count > 1 && `已报 ${mix.reported}/${count} 站 · `}
+            {count === 1 && "本站已报 "}
+            {mix.dayCount}/{days * count} {count > 1 ? "站日" : "天"}
+            {mix.actualKwh === null && " · 暂无实报"}
+          </>
+        ) : (
+          (error ?? "正在读取发电量…")
+        )}
       </p>
     </section>
   );
 }
 
-function Equipment() {
-  const { station, role } = useStation();
-  const { data, error } = useResource<AssetStats>(role, stationPath(station.id, "assets/stats"));
-  const stats = equipment(station, data);
+async function readEquipment(site: Station, role: Role, signal: AbortSignal) {
+  const data = await jsonRequest<AssetStats>(role, stationPath(site.id, "assets/stats"), signal);
+  const stats = equipment(site, data);
+  if (!stats) throw new ApiError("设备分类与授权站点或台账总数不符。", 0);
+  return stats;
+}
+
+function Equipment({ sites }: { sites: Station[] }) {
+  const { rows, error } = useStationBatch(sites, readEquipment);
+  const stats = rows && equipmentTotals(rows);
+  const modules = stats?.count("组件");
   return (
     <section className={styles.panel}>
       <h3>
-        设备概况<small>{stats && `共 ${number(stats.total)} 台`}</small>
+        <OverviewLink view="asset-statistics" label="设备概况" />
+        <small>{stats && `${sites.length} 站 · ${number(stats.total)} 条台账`}</small>
       </h3>
-      <div className={styles.split}>
+      <div className={styles.equipment}>
         {equipmentTypes.map(([label, Icon, unit]) => {
-          // 台账部件是通用零部件，无法据此得到光伏组件块数。
-          const value = stats && label !== "组件" ? number(stats.byType[label] ?? 0) : "—";
+          const count = label === "组件" ? null : stats?.count(label);
           return (
             <div key={label}>
-              <span>
-                <Icon />
-                {label}
-              </span>
+              <Icon />
+              <span>{label}</span>
               <b>
-                {value} <small>{unit}</small>
+                {count == null ? "—" : number(count)} <small>{unit}</small>
               </b>
             </div>
           );
         })}
       </div>
-      <p>{stats ? "所列为主要类型 · 组件块数未提供" : (error ?? (data ? "台账分类与本站不符" : "正在读取设备…"))}</p>
+      <p>
+        {stats ? (
+          <>{modules != null && `组件台账 ${number(modules)} 条 · `}组件块数未提供，未列的分类留空。</>
+        ) : (
+          (error ?? "正在读取设备…")
+        )}
+      </p>
     </section>
   );
 }
@@ -144,7 +162,8 @@ function Defects() {
   return (
     <section className={styles.panel}>
       <h3>
-        缺陷概况<small>{month}</small>
+        <OverviewLink view="defect-statistics" label="缺陷概况" />
+        <small>本站 · {month}</small>
       </h3>
       <div className={styles.pair}>
         <div>
@@ -164,11 +183,61 @@ function Defects() {
 
 async function readSite(site: Station, role: Role, signal: AbortSignal) {
   const profile = await jsonRequest<SiteProfile>(role, stationPath(site.id, "sites"), signal);
-  if (!authorizedProfile(site, profile)) throw new Error("档案与授权站点不符");
+  if (!authorizedProfile(site, profile)) throw new ApiError("档案与授权站点不符", 0);
   return profile;
 }
 
-function Capacity({ sites, profiles, error }: { sites: Station[]; profiles?: SiteProfile[]; error?: string }) {
+function StationReadings({ rows }: { rows: SiteEnergy[] }) {
+  const { stations, station, month, changeNotice, update } = useStation();
+  const { sites, label, selectable } = stationOptions(stations);
+  return (
+    <details className={styles.readings}>
+      <summary>逐站发电量 · 万千瓦时</summary>
+      <div>
+        <table aria-label="授权站逐站发电量（万千瓦时）">
+          <thead>
+            <tr>
+              <th>选择电站</th>
+              <th>{month}</th>
+              <th>{month.slice(0, 4)} 全年</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ stationId, monthly, annual }, i) => (
+              <tr key={stationId}>
+                <th scope="row">
+                  <button
+                    type="button"
+                    aria-pressed={stationId === station.id}
+                    disabled={Boolean(changeNotice) || !selectable(stationId)}
+                    onClick={() => update({ stationId })}
+                  >
+                    {label(sites[i])}
+                  </button>
+                </th>
+                <td>{amount(monthly.actualKwh, "万 kWh")}</td>
+                <td>{amount(annual.actualKwh, "万 kWh")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p>仅合计实报电量，未报显示“—”。选择电站可定位到该站。</p>
+    </details>
+  );
+}
+
+function Capacity({
+  sites,
+  profiles,
+  error,
+  rows,
+}: {
+  sites: Station[];
+  profiles?: SiteProfile[];
+  error?: string;
+  rows?: SiteEnergy[];
+}) {
   const mix = profiles && capacityMix(profiles);
   const total = sites.reduce((sum, site) => sum + site.capacityMW, 0);
   return (
@@ -203,35 +272,49 @@ function Capacity({ sites, profiles, error }: { sites: Station[]; profiles?: Sit
           <b>{mix?.counts.其他 ?? "—"} 站</b>
         </div>
       </div>
+      {rows && rows.length > 1 && <StationReadings rows={rows} />}
       {!mix && <p>{error ?? (profiles ? "能源类型未提供，暂不拆分装机。" : "正在读取装机分类…")}</p>}
     </section>
   );
 }
 
 function Overview({ sites }: { sites: Station[] }) {
-  const { station, month, role } = useStation();
+  const { station, month } = useStation();
   const year = month.slice(0, 4);
+  const [all, setAll] = useState(sites.length > 1);
+  const selected = useMemo(() => (all ? sites : [station]), [all, sites, station]);
   const profiles = useStationBatch(sites, readSite);
   const profile = profiles.rows?.find((item) => item.stationId === station.id);
-  const { data, error } = useResource<AnnualReport>(role, stationPath(station.id, `reports/annual?year=${year}`));
-  const report = data && matchesAnnual(data, station.id, year) ? data : undefined;
-  const monthly = report?.months[Number(month.slice(5)) - 1];
-  const warning = error ?? (data && !report ? "年报与本站或所选年份不符，请刷新。" : undefined);
+  const power = useGeneration(all, profiles.rows, profiles.error);
   return (
     <div className={styles.columns}>
       <div className={styles.column}>
-        <Generation month={month} row={monthly} energyType={profile?.energyType} error={warning} />
-        <Generation month={year} row={report?.total} energyType={profile?.energyType} error={warning} />
-        <Equipment />
+        {sites.length > 1 && (
+          <div className={styles.switcher}>
+            <b>发电与设备</b>
+            <div>
+              <button type="button" aria-pressed={all} onClick={() => setAll(true)}>
+                授权 {sites.length} 站
+              </button>
+              <button type="button" aria-pressed={!all} onClick={() => setAll(false)}>
+                本站
+              </button>
+            </div>
+          </div>
+        )}
+        {power.legacy && <p role="status">旧版服务仅提供本站发电量，设备仍按授权站统计。</p>}
+        <Generation month={month} rows={power.rows} error={power.error} />
+        <Generation month={year} rows={power.rows} error={power.error} />
+        <Equipment key={all ? "all" : "station"} sites={selected} />
         <Defects />
       </div>
       <div className={styles.center}>
-        <Capacity sites={sites} profiles={profiles.rows} error={profiles.error} />
-        <StationScene profile={profile} annual={report?.total} />
+        <Capacity sites={sites} profiles={profiles.rows} error={profiles.error} rows={power.rows} />
+        <StationScene profile={profile} energy={power.current} error={power.error} />
       </div>
       <div className={styles.column}>
         <Tasks />
-        <Contribution key={month} month={month} row={monthly} error={warning} />
+        <Contribution key={month} month={month} row={power.current?.monthly} error={power.error} />
       </div>
     </div>
   );
@@ -271,7 +354,7 @@ export default function Home() {
             <RefreshCw />
           </button>
         </div>
-        <h2>{station.name}</h2>
+        <h2>{options.label(station)}</h2>
         <div>
           <Clock />
           <button type="button" title={label} aria-label={label} onClick={() => void toggle()}>

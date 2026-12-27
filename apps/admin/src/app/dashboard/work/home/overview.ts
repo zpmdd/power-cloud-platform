@@ -2,9 +2,39 @@ import type { Station } from "@/lib/power";
 
 import type { Stats } from "../../assets/assets";
 import type { Summary } from "../../inspections/inspection";
+import type { Metric } from "../../metering/metering";
+import { reportedSum } from "../../reports/report";
 import type { SiteProfile } from "../../stations/profile";
 
 export const sources = ["风电", "光伏", "储能"] as const;
+
+export type EnergyReading = Pick<Metric, "actualKwh" | "dayCount">;
+export type SiteEnergy = {
+  stationId: string;
+  energyType?: string;
+  monthly: EnergyReading;
+  annual: EnergyReading;
+};
+
+export function generationMix(rows: SiteEnergy[], period: "monthly" | "annual") {
+  const readings = rows.map((row) => row[period]);
+  const grouped = new Map<(typeof sources)[number] | "其他" | "未分类", (number | null)[]>(
+    sources.map((name) => [name, []]),
+  );
+  for (const row of rows) {
+    const type = row.energyType?.trim();
+    const name = !type || type === "未提供" ? "未分类" : (sources.find((source) => source === type) ?? "其他");
+    const values = grouped.get(name) ?? [];
+    values.push(row[period].actualKwh);
+    grouped.set(name, values);
+  }
+  return {
+    actualKwh: reportedSum(readings.map((row) => row.actualKwh)),
+    dayCount: readings.reduce((sum, row) => sum + row.dayCount, 0),
+    reported: readings.filter((row) => row.actualKwh !== null).length,
+    sources: Array.from(grouped, ([name, values]) => ({ name, actualKwh: reportedSum(values), count: values.length })),
+  };
+}
 
 export function capacityMix(sites: Pick<SiteProfile, "capacityMW" | "energyType">[]) {
   const counts = { 风电: 0, 光伏: 0, 储能: 0, 其他: 0 };
@@ -45,6 +75,14 @@ export function equipment(site: Station, data?: Stats) {
     return;
   const values = Object.values(data.byType);
   if (values.every(count) && values.reduce((sum, n) => sum + n, 0) === data.total) return data;
+}
+
+// 只合计台账明确返回的分类。设备下的通用部件数不能换算为光伏组件块数。
+export function equipmentTotals(rows: Pick<Stats, "total" | "byType">[]) {
+  return {
+    total: rows.reduce((sum, row) => sum + row.total, 0),
+    count: (type: string) => reportedSum(rows.map(({ byType }) => byType[type] ?? null)),
+  };
 }
 
 type Counts = Pick<Summary, "total" | "byStatus"> & { inProgressCount: number };

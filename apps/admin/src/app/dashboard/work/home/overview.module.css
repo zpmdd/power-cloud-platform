@@ -35,7 +35,7 @@
   cursor: default;
   opacity: 0.5;
 }
-.board :is(button, a, input, select):focus-visible {
+.board :is(button, a, input, select, summary):focus-visible {
   outline: 2px solid #ffda88;
   outline-offset: 1px;
 }
@@ -152,6 +152,15 @@
   font-weight: 600;
   line-height: 1.4;
 }
+.panel :where(h3) a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.panel :where(h3) a:where(:hover) {
+  color: var(--ice);
+  text-decoration: underline;
+}
 .panel h3::before {
   content: "";
   width: 4px;
@@ -196,12 +205,62 @@
 .split {
   margin-top: 0.7rem;
 }
-.output + .split {
-  display: flex;
+.split:has(> :nth-child(4)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.output + .split > :where(div) {
-  flex: 1 1 auto;
-  min-width: 0;
+.equipment {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem 0.5rem;
+  margin: 0.9rem 0;
+}
+.equipment > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: clamp(4px, 0.6cqi, 10px);
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.board :where(.equipment) svg {
+  grid-row: span 2;
+  width: clamp(18px, 2.3cqi, 32px);
+  height: auto;
+  stroke-width: 1.5;
+}
+.equipment b {
+  font-size: 0.94rem;
+}
+.readings {
+  margin-top: 0.7rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.75rem;
+}
+.readings summary {
+  cursor: pointer;
+  padding-top: 0.6rem;
+  color: var(--ice);
+}
+.readings > div {
+  overflow: auto;
+  max-height: 11rem;
+}
+.readings table {
+  width: 100%;
+  text-align: right;
+}
+.readings :is(th, td) {
+  padding: 0.35rem 0.25rem;
+  font-weight: 400;
+  border-bottom: 1px solid var(--line);
+}
+.readings th:first-child {
+  text-align: left;
+  width: 44%;
+}
+.readings button {
+  padding: 0.25rem 0.5rem;
+  text-align: left;
 }
 .pair {
   margin-top: 0.85rem;
@@ -213,7 +272,8 @@
 .panel > :where(.split, .capacity, .pair) > div {
   padding-inline: 3px;
 }
-.split > div:where(:not(:nth-child(3n + 1))),
+.split:where(:not(:has(> :nth-child(4)))) > div:where(:not(:first-child)),
+.split:where(:has(> :nth-child(4))) > div:where(:nth-child(even)),
 .capacity > :where(div) + div,
 .pair > :where(div) + div {
   border-left: 1px solid var(--line);
@@ -252,9 +312,15 @@
 .caption {
   justify-content: space-between;
 }
+.switcher {
+  flex-wrap: wrap;
+}
 .switcher > div {
   display: flex;
   gap: 4px;
+}
+.switcher button {
+  padding-inline: 0.42rem;
 }
 .task {
   border-top: 1px solid var(--line);
@@ -414,7 +480,7 @@
   bottom: 100%;
   transform: translateX(-50%);
   width: min(306px, calc(100cqi - 48px));
-  max-height: 182px;
+  max-height: 208px;
   overflow: auto;
   padding: 10px 14px;
   text-align: left;
