@@ -11,16 +11,19 @@ export function ProjectFilter({
   rows,
   value,
   change,
+  showLabel,
 }: {
   current?: string;
   rows: { project?: string }[];
   value: string;
   change: (project: string) => void;
+  showLabel?: boolean;
 }) {
   const names = new Set([...(current ? [current] : []), ...rows.map(projectName), noProject]);
   return (
     <Filter
       label="项目部"
+      showLabel={showLabel}
       options={Array.from(names, (name): [string, string] => [name, name])}
       value={value}
       change={change}
@@ -72,6 +75,7 @@ export function Filter({
   options,
   disabled,
   quoteNames = false,
+  showLabel = false,
 }: {
   label: string;
   value: string;
@@ -79,6 +83,7 @@ export function Filter({
   options: Record<string, string> | [string, string][];
   disabled?: boolean;
   quoteNames?: boolean;
+  showLabel?: boolean;
 }) {
   const all = `全部${label}`;
   const entries = Array.isArray(options) ? options : Object.entries(options);
@@ -92,7 +97,7 @@ export function Filter({
     title: quoteNames ? `「${name}」${counts.get(name) === 1 ? "" : ` · ${key}`}` : name,
   }));
   const selected = value ? items.find((item) => item.key === value)?.title : all;
-  return (
+  const field = (
     <Select
       disabled={disabled}
       value={value ? `=${value}` : "all"}
@@ -122,5 +127,12 @@ export function Filter({
         ))}
       </SelectContent>
     </Select>
+  );
+  if (!showLabel) return field;
+  return (
+    <div className="flex max-w-full min-w-0 items-center gap-2 text-sm">
+      <span className="shrink-0">{label}</span>
+      {field}
+    </div>
   );
 }

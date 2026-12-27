@@ -37,7 +37,7 @@ import { retainsTask } from "./task-items";
 import { RescheduleDialog, ReviewDialog } from "./task-operations";
 import { executionOrigins } from "./task-origin";
 import { allDates, overlapsPeriod, periodError, TaskPeriodFilter } from "./task-period-filter";
-import { initialWorkYear, selectPage } from "./work-entry";
+import { initialWorkTab, initialWorkYear, selectPage } from "./work-entry";
 
 const titles = { create: "生产任务新建", execute: "待执行任务", review: "待审核的执行结果", history: "生产任务维护" };
 const tones = {
@@ -67,6 +67,18 @@ type Props = {
   imported: (tasks: ProductionTask[]) => void;
 };
 
+export function TaskTitle({ title, workYear }: Pick<ProductionTask, "title" | "workYear">) {
+  // 只认明确标出的年份，设备编号和年月日期都不能代替下达年度。
+  const appendYear =
+    workYear && /^[1-9]\d{3}$/.test(workYear) && !title.match(/\d+(?=\s*年(?!\s*\d{1,2}\s*月))/g)?.includes(workYear);
+  return (
+    <p className="font-medium [overflow-wrap:anywhere] whitespace-normal">
+      {title}
+      {appendYear && <span className="whitespace-nowrap">【{workYear}年】</span>}
+    </p>
+  );
+}
+
 export function TaskList({
   mode,
   data,
@@ -84,6 +96,8 @@ export function TaskList({
   const { role, station, month, stations, changeNotice, update } = useStation();
   const entry = useBusinessView();
   const business = !!entry && !locatedId && !fromRecord;
+  const taskPage = business && initialWorkTab(entry) === mode;
+  const executionList = taskPage && mode === "execute";
   const creating = mode === "create";
   const [importOpen, setImportOpen] = useState(false);
   const defaults = { ...clear, year: business ? initialWorkYear(entry, mode, month) : "" };
@@ -208,6 +222,7 @@ export function TaskList({
   const conditions = (
     <>
       <ProjectFilter
+        showLabel={taskPage}
         current={currentProject}
         rows={data.tasks}
         value={filters.project}
@@ -236,12 +251,14 @@ export function TaskList({
       )}
       <Filter
         label="年度"
+        showLabel={taskPage}
         options={Object.fromEntries(years.map((year) => [year, `${year} 年`]))}
         value={filters.year}
         change={(year) => change({ year, month: "" })}
       />
       <Filter
         label={business ? "工作计划" : "方案"}
+        showLabel={taskPage}
         quoteNames
         options={plans}
         value={filters.planId}
@@ -249,6 +266,7 @@ export function TaskList({
       />
       <Filter
         label={business ? "任务类别" : "类别"}
+        showLabel={taskPage}
         quoteNames
         options={Object.fromEntries([...data.plans, ...data.tasks].map((row) => [row.category, row.category]))}
         value={filters.category}
@@ -263,6 +281,7 @@ export function TaskList({
       {(business || mode !== "review") && (
         <Filter
           label="状态"
+          showLabel={taskPage}
           options={maintenance ? statusNames : stageStatuses}
           value={filters.status}
           change={(status) => change({ status })}
@@ -556,14 +575,14 @@ export function TaskList({
                         <td className="max-w-60 wrap-anywhere whitespace-pre-wrap">
                           {task.planName}
                           <p className="text-muted-foreground text-xs">
-                            {task.workYear && `${task.workYear} 年度 · `}
+                            {!executionList && task.workYear && `${task.workYear} 年度 · `}
                             {task.cycle}
                           </p>
                         </td>
                       </>
                     )}
                     <td>
-                      <p className="font-medium [overflow-wrap:anywhere] whitespace-normal">{task.title}</p>
+                      <TaskTitle title={task.title} workYear={executionList ? task.workYear : undefined} />
                       {!complete && (
                         <p className="text-destructive mt-1 text-xs whitespace-normal">{issue}，仅可查看</p>
                       )}
