@@ -2,10 +2,43 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { previewSize } from "../src/app/dashboard/training/image-preview";
+import { createPreviewViewportRef, previewSize } from "../src/app/dashboard/training/image-preview";
 import { CertificateMatrix, certificateColumns, certificateMatrix } from "../src/app/dashboard/training/statistics";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("虚构横竖图在弹窗视口挂载后得到裁剪尺寸，关闭时解除监听", (t) => {
+  const sizes: { width: number; height: number }[] = [];
+  const attach = createPreviewViewportRef((size) => sizes.push(size));
+  const viewport = {} as HTMLDivElement;
+  const disconnect = t.mock.fn();
+  const original = globalThis.ResizeObserver;
+  t.after(() => {
+    if (original) globalThis.ResizeObserver = original;
+    else Reflect.deleteProperty(globalThis, "ResizeObserver");
+  });
+  globalThis.ResizeObserver = class {
+    constructor(private readonly notify: ResizeObserverCallback) {}
+    observe(target: Element) {
+      const entry = { target, contentRect: { width: 981, height: 921 } } as ResizeObserverEntry;
+      assert.equal(target, viewport);
+      this.notify([entry], this);
+    }
+    disconnect = disconnect;
+    unobserve = disconnect;
+  };
+
+  const detach = attach(viewport);
+  assert.deepEqual(sizes, [{ width: 981, height: 921 }]);
+  function pixels(width: number, height: number) {
+    const { frame } = previewSize({ width, height }, sizes[0], 0, 1);
+    return [Math.round(frame.width), Math.round(frame.height)];
+  }
+  assert.deepEqual(pixels(720, 480), [981, 654]);
+  assert.deepEqual(pixels(480, 720), [614, 921]);
+  detach?.();
+  assert.equal(disconnect.mock.callCount(), 1);
+});
 
 test("虚构横竖图按视口等比适配，旋转后按新方向缩放", () => {
   const viewport = { width: 800, height: 600 };

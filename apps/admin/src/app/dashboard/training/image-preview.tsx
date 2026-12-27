@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 
 import Image from "next/image";
 
@@ -21,6 +21,16 @@ export function previewSize(image: Size, viewport: Size, turns: number, zoom: nu
   };
 }
 
+// 弹窗通过 Portal 稍后挂载，跟随实际视口节点注册和清理监听。
+export function createPreviewViewportRef(onSize: (size: Size) => void) {
+  return (node: HTMLDivElement | null) => {
+    if (!node) return;
+    const observer = new ResizeObserver(([entry]) => onSize(entry.contentRect));
+    observer.observe(node);
+    return () => observer.disconnect();
+  };
+}
+
 export function ImagePreview({
   src,
   name,
@@ -34,19 +44,12 @@ export function ImagePreview({
   download: ReactNode;
   close: () => void;
 }) {
-  const viewport = useRef<HTMLDivElement>(null);
   const [bounds, setBounds] = useState<Size | null>(null);
+  const viewport = useMemo(() => createPreviewViewportRef(setBounds), []);
   const [natural, setNatural] = useState<Size | null>(null);
   const [failed, setFailed] = useState(false);
   const [turns, setTurns] = useState(0);
   const [zoom, setZoom] = useState(100);
-  useEffect(() => {
-    const el = viewport.current;
-    if (!el) return;
-    const observer = new ResizeObserver(([entry]) => setBounds(entry.contentRect));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
   const sizes = bounds && natural ? previewSize(natural, bounds, turns, zoom / 100) : null;
   return (
     <PreviewDialog title={name} onClose={close} actions={download}>
