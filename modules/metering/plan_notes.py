@@ -58,10 +58,16 @@ def revision(current, body):
 def save(db, sid, year, kind, role, body):
     check(role == "operator", 403, "无年度备注录入权限")
     check(kind in KINDS, 400, "计划类型无效")
-    query = ("SELECT 1 FROM plans WHERE station=? AND month BETWEEN ? AND ? LIMIT 1"
-             if kind == "generation" else
-             "SELECT 1 FROM metering_plans WHERE station=? AND period BETWEEN ? AND ? LIMIT 1")
-    check(db.execute(query, (sid, year + "-01", year + "-12")).fetchone(), 409, "请先建立该年度的月计划")
+    first, last = year + "-01", year + "-12"
+    if kind == "generation":
+        exists = db.execute("SELECT 1 FROM plans WHERE station=? AND month BETWEEN ? AND ? LIMIT 1",
+                            (sid, first, last)).fetchone()
+    else:
+        from . import _export_plans
+        if not db.in_transaction:
+            db.begin_write()
+        exists = _export_plans(db, sid, first, last)
+    check(exists, 409, "请先建立该年度的月计划")
     updated = revision(_latest(db, sid, year, kind), body)
     inserted = db.execute("""
         INSERT INTO metering_plan_notes(station, period, kind, version, note, role, at)

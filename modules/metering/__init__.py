@@ -55,6 +55,13 @@ def initialize(db):
             PRIMARY KEY(station, period, version))
     """)
     db.execute("""
+        CREATE TABLE IF NOT EXISTS metering_plan_withdrawals(
+            station TEXT NOT NULL, period TEXT NOT NULL, version INTEGER NOT NULL,
+            reason TEXT NOT NULL, role TEXT NOT NULL, at TEXT NOT NULL,
+            PRIMARY KEY(station, period, version),
+            FOREIGN KEY(station, period, version) REFERENCES metering_plans(station, period, version))
+    """)
+    db.execute("""
         CREATE TABLE IF NOT EXISTS metering_daily(
             station TEXT NOT NULL, period TEXT NOT NULL, version INTEGER NOT NULL,
             exportKwh INTEGER, importKwh INTEGER, auxiliaryKwh INTEGER,
@@ -131,7 +138,11 @@ def _select(kind):
                   ON d.station=r.station AND d.period=r.period AND d.version=r.version
                   LEFT JOIN metering_daily_withdrawals w
                   ON w.station=r.station AND w.period=r.period AND w.version=r.version"""
-    return "SELECT r.* FROM metering_plans r"
+    return """SELECT r.*, w.version AS withdrawn_version, w.reason AS withdrawn_reason,
+                     w.role AS withdrawn_role, w.at AS withdrawn_at
+              FROM metering_plans r
+              LEFT JOIN metering_plan_withdrawals w
+              ON w.station=r.station AND w.period=r.period AND w.version=r.version"""
 
 
 def _latest(db, sid, kind, first, last):
@@ -167,8 +178,12 @@ def _history(db, sid, kind, period, *, current_only=False):
     return result
 
 
+def _valid_kwh(value):
+    return type(value) is int and 0 <= value <= 10**9
+
+
 def _check_kwh(value):
-    check(type(value) is int and 0 <= value <= 10**9, 400, "电量应为 0 至 1000000000 的整数 kWh")
+    check(_valid_kwh(value), 400, "电量应为 0 至 1000000000 的整数 kWh")
 
 
 def _grid_parts(value):
@@ -261,10 +276,11 @@ def _save(db, sid, kind, period, role, method, body):
     version = body.get("version")
     check(type(version) is int and version >= 0, 400, "请提供记录版本")
     reason = _reason(body)
-    if kind == "daily" and not db.in_transaction:
+    if not db.in_transaction:
         db.begin_write()
     current = _latest(db, sid, kind, period, period).get(period)
-    check(not current or current.get("withdrawn_version") is None, 409, "该日独立日报已撤回，请核对原日期留痕")
+    check(not current or current.get("withdrawn_version") is None, 409,
+          "该日独立日报已撤回，请核对原日期留痕" if kind == "daily" else "该月上网计划已撤回，请核对原月份留痕")
     if method == "POST":
         check(not current, 409, "记录已存在，请刷新")
     else:
@@ -311,8 +327,12 @@ def _daily_rows(db, sid, start, end):
     return _merge_days(generation, _latest(db, sid, "daily", start, end))
 
 
+def _active_versions(latest):
+    return {period: row for period, row in latest.items() if row.get("withdrawn_version") is None}
+
+
 def _merge_days(generation, latest):
-    readings = {day: row for day, row in latest.items() if row.get("withdrawn_version") is None}
+    readings = _active_versions(latest)
     for day in sorted(generation.keys() | readings.keys()):
         gen, reading = generation.get(day), readings.get(day)
         yield dict(
@@ -389,19 +409,22 @@ def _complete_reading(row, values):
         return False
 
 
-def _daily_trace(sid, period, rows, role):
+def _value_trace(kind, sid, period, rows, role):
     """读取原数值链及其边界。撤回以所指末版为键，续号首报另列，不作为普通修订。"""
     versions, events = [], []
-    verified = bool(rows)
+    complete = verified = bool(rows)
     first = withdrawn = None
     latest = 0
     for expected, row in enumerate(rows, 1):
         latest = row["version"]
-        values = _values("daily", row)
+        values = _values(kind, row)
         entry = dict(version=latest, reason=row["reason"], role=row["role"], at=row["at"])
         versions.append(dict(entry, values=values))
-        verified = (verified and latest == expected and _manual_entry(row["role"], row["reason"], row["at"])
-                    and _complete_reading(row, values))
+        complete = complete and latest == expected
+        if kind == "plans":
+            complete = complete and _valid_kwh(row["kwh"])
+        verified = (verified and complete and _manual_entry(row["role"], row["reason"], row["at"])
+                    and (kind == "plans" or _complete_reading(row, values)))
         if latest == 1:
             first = latest
         elif withdrawn == latest - 1:
@@ -415,12 +438,30 @@ def _daily_trace(sid, period, rows, role):
             events.append(dict(action="withdraw", version=latest, reason=reason, role=withdrawn_role,
                                at=at, before=values, after=None))
     active = latest if latest and latest != withdrawn else None
-    return dict(stationId=sid, period=period, source="independent", supportsWithdrawalAndReentry=True,
+    # 初始化上网计划有可核的数值首版，但没有人工首录依据。跨段还须核实撤回及续报履历。
+    if kind == "plans" and (not complete or (withdrawn is not None and not verified)):
+        first = None
+    return dict(stationId=sid, period=period,
                 latestVersion=latest, activeVersion=active,
                 firstVersion=first, manualHistoryVerified=verified,
                 withdrawalCandidate=verified and active is not None and role == "operator",
                 reentryOf=withdrawn if verified and withdrawn == latest else None,
                 versions=versions, events=events)
+
+
+def _daily_trace(sid, period, rows, role):
+    return dict(_value_trace("daily", sid, period, rows, role), source="independent",
+                supportsWithdrawalAndReentry=True)
+
+
+def _plan_trace(sid, period, rows, role):
+    trace = _value_trace("plans", sid, period, rows, role)
+    first = trace["firstVersion"]
+    return dict(trace, source="export", supportsWithdrawalAndReentry=False,
+                originalKwh=rows[0]["kwh"] if rows and rows[0]["version"] == 1 else None,
+                firstKwh=rows[first - 1]["kwh"] if first is not None else None,
+                activeKwh=rows[-1]["kwh"] if trace["activeVersion"] is not None else None,
+                lastWithdrawal=next((e for e in reversed(trace["events"]) if e["action"] == "withdraw"), None))
 
 
 def _event_reference(trace, action, body):
@@ -555,11 +596,15 @@ def _group_days(months, days):
     return grouped
 
 
+def _export_plans(db, sid, first, last):
+    return _active_versions(_latest(db, sid, "plans", first, last))
+
+
 def _plans(db, sid, first, last):
     plans = dict(db.execute("""
         SELECT month, kwh FROM plans WHERE station=? AND month BETWEEN ? AND ? AND kwh IS NOT NULL
     """, (sid, first, last)))
-    return plans, _latest(db, sid, "plans", first, last)
+    return plans, _export_plans(db, sid, first, last)
 
 
 def _month_data(db, sid, months):
@@ -640,8 +685,15 @@ def _annual(db, sid, query):
 def _annual_plans(db, sid):
     """只按计划确定有记录的年份，跨年列表不取日报。"""
     plans, targets = _plans(db, sid, "1000-01", "9999-12")
+    result = _plan_rows(sid, plans, targets)
+    notes = plan_notes.read_years(db, sid, [row["year"] for row in result])
+    for row in result:
+        row["planNotes"] = notes[row["year"]]
+    return dict(stationId=sid, years=result)
+
+
+def _plan_rows(sid, plans, targets):
     years = sorted({m[:4] for m in plans.keys() | targets.keys() if re.fullmatch(MONTH, m)}, reverse=True)
-    notes = plan_notes.read_years(db, sid, years)
     result = []
     for year in years:
         months = []
@@ -654,9 +706,8 @@ def _annual_plans(db, sid):
                                metrics=metrics))
         totals = {kind: dict(planKwh=_sum(row["metrics"][kind]["planKwh"] for row in months))
                   for kind in plan_notes.KINDS}
-        result.append(dict(stationId=sid, year=year, months=months, total=dict(metrics=totals),
-                           planNotes=notes[year]))
-    return dict(stationId=sid, years=result)
+        result.append(dict(stationId=sid, year=year, months=months, total=dict(metrics=totals)))
+    return result
 
 
 def annual_with_days(db, sid, query, role):
@@ -737,15 +788,12 @@ def handle(db, method, sid, tail, query, role, body):
             return dict(stationId=sid, snapshot=report["snapshot"], times=_daily_times(db, sid, report["days"]))
         times = _daily_times(db, sid, report["days"]) if include_times else None
         return _daily_export(sid, report["days"], label, unit, times)
-    if len(tail) == 3 and tail[0] == "daily" and tail[2] in ("trace", "withdraw", "reentry"):
+    if len(tail) == 3 and tail[0] == "daily" and tail[2] in ("withdraw", "reentry"):
         check(not query)
         _report_date(tail[1])
-        if tail[2] == "trace":
-            check(method == "GET", 405, "独立日报留痕仅支持查询")
-            return _daily_trace(sid, tail[1], _versions(db, sid, "daily", tail[1]), role)
         check(method == "POST", 405, "请提交独立日报办理确认")
         return _daily_change(db, sid, tail[1], role, tail[2], body)
-    if tail[0] in FIELDS and (len(tail) == 2 or tail[2:] == ["history"]):
+    if tail[0] in FIELDS and (len(tail) == 2 or len(tail) == 3 and tail[2] in ("history", "trace")):
         check(not query)
         kind, period = tail[:2]
         if kind == "plans":
@@ -753,6 +801,10 @@ def handle(db, method, sid, tail, query, role, body):
         else:
             _report_date(period)
         if len(tail) == 3:
+            if tail[2] == "trace":
+                check(method == "GET", 405, "上网月计划留痕仅支持查询" if kind == "plans" else "独立日报留痕仅支持查询")
+                trace = _plan_trace if kind == "plans" else _daily_trace
+                return trace(sid, period, _versions(db, sid, kind, period), role)
             check(method == "GET", 405, "历史仅支持查询")
             return _history(db, sid, kind, period)
         if kind == "daily" and method == "GET":
