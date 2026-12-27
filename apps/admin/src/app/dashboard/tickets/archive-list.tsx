@@ -3,6 +3,7 @@ import { Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
+import { useWorkSelection } from "../tasks/_components/work-selection";
 import { statuses, type Ticket, types } from "./archive-filters";
 
 function statusLabel(ticket: Ticket) {
@@ -52,14 +53,18 @@ export function ArchiveFields({ ticket }: { ticket: Ticket & { stationName: stri
   );
 }
 
-type Props = { items: Ticket[]; stationName: string; open: (item: Ticket) => void };
+type Props = { items: Ticket[]; stationName: string; open: (items: Ticket[]) => void };
 
 export function Archive({ items, stationName, open }: Props) {
-  return (
-    <table className="data-table daily-table">
+  const { selected, marked, setChecked, header, checkbox } = useWorkSelection(items, items);
+  const table = (
+    <table className="data-table daily-table [&_input]:accent-primary [&_input]:size-4 [&_input]:cursor-pointer">
       <caption className="sr-only">两票档案，按归档日期从新到旧排列</caption>
       <thead>
         <tr>
+          <th scope="col" className="w-10 text-center" title="全选或取消选择本页档案">
+            {header("全选本页档案")}
+          </th>
           <th className="hidden @3xl:table-cell">项目部</th>
           <th className="hidden @3xl:table-cell">电站名称</th>
           <th className="hidden @xl:table-cell">类型</th>
@@ -78,7 +83,8 @@ export function Archive({ items, stationName, open }: Props) {
         {items.map((item) => {
           const time = completionTime(item).slice(0, 16);
           return (
-            <tr key={item.id}>
+            <tr key={item.id} className={marked.has(item) ? "bg-(--series-primary)/8" : undefined}>
+              <td className="text-center">{checkbox(item, `选择档案 ${item.id}（${item.title}）`)}</td>
               <td className="hidden wrap-anywhere whitespace-normal @3xl:table-cell">{item.project ?? "未记录"}</td>
               <td className="hidden wrap-anywhere whitespace-normal @3xl:table-cell">{stationName}</td>
               <td className="hidden wrap-anywhere whitespace-normal @xl:table-cell">
@@ -114,7 +120,7 @@ export function Archive({ items, stationName, open }: Props) {
                       size="icon-sm"
                       className="text-(--series-primary)"
                       aria-label={`查看 ${item.id} 详情与 PDF 预览`}
-                      onClick={() => open(item)}
+                      onClick={() => open([item])}
                     >
                       <Eye />
                     </Button>
@@ -127,5 +133,55 @@ export function Archive({ items, stationName, open }: Props) {
         })}
       </tbody>
     </table>
+  );
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-sm">
+        <span role="status" className="tabular-nums">
+          本页已选 {selected.length} 条
+        </span>
+        <Button type="button" size="sm" variant="outline" disabled={!selected.length} onClick={() => open(selected)}>
+          <Eye /> 查看所选
+        </Button>
+        {selected.length > 0 && (
+          <Button type="button" size="sm" variant="ghost" onClick={() => setChecked([])}>
+            清空勾选
+          </Button>
+        )}
+        <span className="text-muted-foreground text-xs">勾选仅供本页查阅，翻页清空。导出仍按全部筛选结果。</span>
+      </div>
+      <div className="overflow-x-auto">{table}</div>
+    </>
+  );
+}
+
+export function SelectionNav({
+  index,
+  total,
+  change,
+}: {
+  index: number;
+  total: number;
+  change: (index: number) => void;
+}) {
+  if (total < 2) return null;
+  return (
+    <nav aria-label="查看所选档案" className="flex flex-wrap items-center justify-center gap-2">
+      <Button type="button" size="sm" variant="outline" disabled={index === 0} onClick={() => change(index - 1)}>
+        上一条
+      </Button>
+      <span role="status" className="text-sm tabular-nums">
+        已选档案 {index + 1} / {total}
+      </span>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={index === total - 1}
+        onClick={() => change(index + 1)}
+      >
+        下一条
+      </Button>
+    </nav>
   );
 }

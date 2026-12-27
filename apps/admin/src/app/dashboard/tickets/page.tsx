@@ -27,7 +27,7 @@ import {
   type Ticket,
   ticketCsvName,
 } from "./archive-filters";
-import { Archive, ArchiveFields } from "./archive-list";
+import { Archive, ArchiveFields, SelectionNav } from "./archive-list";
 import { AttachmentTile, type TicketAttachment } from "./attachment-preview";
 
 const Drills = dynamic(() => import("./_drills/drills"), {
@@ -65,7 +65,10 @@ function useFilterOptions(role: Role, path: string | null, label: string) {
   return { ...(state.revision === revision ? state : undefined), reload: () => setRevision((value) => value + 1) };
 }
 
-function TicketDialog({ item, close }: { item: Ticket; close: () => void }) {
+function TicketDialog({ items, onClose }: { items: Ticket[]; onClose: (item: Ticket) => void }) {
+  const [index, setIndex] = useState(0);
+  const item = items[index];
+  const close = () => onClose(item);
   const { station, role } = useStation();
   const { id } = item;
   const path = stationPath(station.id, `tickets/${encodeURIComponent(id)}`);
@@ -107,6 +110,7 @@ function TicketDialog({ item, close }: { item: Ticket; close: () => void }) {
             {id} · {ticket?.title ?? station.name} · 虚构档案，仅供查阅
           </DialogDescription>
         </DialogHeader>
+        <SelectionNav index={index} total={items.length} change={setIndex} />
         {ticket ? (
           <>
             <ArchiveFields ticket={ticket} />
@@ -137,7 +141,7 @@ function TicketArchive() {
   const { station, role, month, update } = useStation();
   const management = useBusinessView() === "tickets";
   const [selection, setFilters] = useState<typeof initialFilters | undefined>(undefined);
-  const [selected, select] = useState<Ticket>();
+  const [viewing, view] = useState<Ticket[]>([]);
   const [recent, setRecent] = useState<Ticket>();
   const path = stationPath(station.id, "tickets");
   const projects = useFilterOptions(role, `${path}/filters/projects`, "项目部");
@@ -211,12 +215,15 @@ function TicketArchive() {
             table.first();
             list.reload();
           }}
-          reset={() => change()}
+          reset={() => {
+            change();
+            list.reload();
+          }}
           actions={
             recent &&
             !invalid &&
             !list.error && (
-              <Button size="sm" variant="ghost" className="text-(--series-primary)" onClick={() => select(recent)}>
+              <Button size="sm" variant="ghost" className="text-(--series-primary)" onClick={() => view([recent])}>
                 <History />
                 回看 {recent.id}
               </Button>
@@ -283,9 +290,12 @@ function TicketArchive() {
           />
         )}
         {rows && rows.length > 0 && (
-          <div className="overflow-x-auto">
-            <Archive items={table.visible} stationName={station.name} open={select} />
-          </div>
+          <Archive
+            key={JSON.stringify([query, table.visible.map((item) => item.id)])}
+            items={table.visible}
+            stationName={station.name}
+            open={view}
+          />
         )}
         {rows?.length === 0 && (
           <Empty>
@@ -304,12 +314,12 @@ function TicketArchive() {
         )}
         {rows && table.pager}
       </section>
-      {selected && (
+      {viewing.length > 0 && (
         <TicketDialog
-          item={selected}
-          close={() => {
-            setRecent(selected);
-            select(undefined);
+          items={viewing}
+          onClose={(item) => {
+            setRecent(item);
+            view([]);
           }}
         />
       )}
