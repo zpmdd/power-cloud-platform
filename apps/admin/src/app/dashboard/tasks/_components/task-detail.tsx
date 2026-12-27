@@ -30,7 +30,8 @@ import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
 import { answerText, answerValues, checkItems, type Value } from "./answers";
 import { InspectionItems, inspectionLabel } from "./inspection-items";
-import { latestRecord, recordedPhotos, recordForSubmit, toSeconds } from "./inspection-record";
+import { completionValues, latestRecord, recordedPhotos, recordForSubmit, toSeconds } from "./inspection-record";
+import { ObjectCompletion } from "./object-completion";
 import { latestPhotos, taskPhotosConsistent } from "./photo-checks";
 import { PhotoGallery } from "./photo-gallery";
 import { initialPhotos, PhotoPicker, type PhotoSelection } from "./photo-picker";
@@ -94,6 +95,7 @@ function SubmissionDetails({
           {entry.inspectionRecord.end?.replace("T", " ")}
         </p>
       )}
+      {open && items.length > 0 && <ObjectCompletion items={items} values={completionValues(entry.inspectionRecord)} />}
       {open && photos.length > 0 && (
         <PhotoGallery task={task} taskId={task.id} photos={photos} origin={`提交 V${version}`} />
       )}
@@ -177,6 +179,7 @@ type Decision = "" | "archive" | "return";
 export type TaskDraft = {
   decision?: Decision;
   times?: { start: string; end: string };
+  completion: Map<string, boolean>;
   note: string;
   values: Map<string, Value>;
   selection: PhotoSelection;
@@ -239,6 +242,16 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
   const [note, setNote] = useState(draft?.note ?? original.note);
   const [selection, setSelection] = useState(draft?.selection ?? original.selection);
   const [times, setTimes] = useState(draft?.times ?? original.times);
+  // 对象状态只恢复本次未提交草稿。上一次填报的声明留在处理记录中。
+  const [completion, setCompletion] = useState(() => draft?.completion ?? new Map<string, boolean>());
+  function changeCompletion(id: string, value: boolean | undefined) {
+    setCompletion((previous) => {
+      const next = new Map(previous);
+      if (value === undefined) next.delete(id);
+      else next.set(id, value);
+      return next;
+    });
+  }
   const timeIssue = Boolean(times.start) !== Boolean(times.end) || toSeconds(times.start) > toSeconds(times.end);
   const [values, setValues] = useState(draft?.values ?? original.values);
   const change = useCallback((id: string, value: Value) => {
@@ -260,6 +273,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
     (submitting &&
       (preparing ||
         confirmed ||
+        completion.size > 0 ||
         times.start !== original.times.start ||
         times.end !== original.times.end ||
         selection.photoItems.some((item, i) => item !== original.selection.photoItems[i]) ||
@@ -270,7 +284,16 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
   useLayoutEffect(() => {
     if (!submitting && !reviewing) return;
     if (dirty || conflict)
-      drafts.set(task, { decision, note, values, times, selection, pending, conflict: conflict ? failure : undefined });
+      drafts.set(task, {
+        decision,
+        note,
+        values,
+        times,
+        completion,
+        selection,
+        pending,
+        conflict: conflict ? failure : undefined,
+      });
     else drafts.delete(task);
   }, [
     drafts,
@@ -281,6 +304,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
     note,
     values,
     times,
+    completion,
     selection,
     pending,
     failure,
@@ -313,7 +337,9 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
   function perform(action: TaskAction, readOnly = false) {
     if (readOnly ? busy || action !== pending?.action : !canPerform(action)) return;
     const inspectionRecord =
-      action === "submit" ? recordForSubmit(times.start, times.end, selection.photoItems) : undefined;
+      action === "submit"
+        ? recordForSubmit(times.start, times.end, selection.photoItems, items, completion)
+        : undefined;
     const operation = { action, note: note.trim(), photos, answers: inspection.answers, inspectionRecord };
     setConfirming(false);
     const { execute } = readOnly ? read : write;
@@ -435,6 +461,14 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
             )}
           </fieldset>
         )}
+        {complete && items && work !== "review" && (
+          <ObjectCompletion
+            items={items}
+            values={submitting ? completion : completionValues(recorded)}
+            disabled={blocked}
+            change={submitting ? changeCompletion : undefined}
+          />
+        )}
         {inspection.total > 0 &&
           (work && !submitting ? (
             <TaskItems inspection={inspection} review={work === "review"} task={complete ? task : undefined} />
@@ -487,6 +521,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
                       decide("");
                       setNote(original.note);
                       setTimes(original.times);
+                      setCompletion(new Map());
                       setValues(original.values);
                       setSelection(original.selection);
                     })

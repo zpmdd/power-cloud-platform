@@ -29,13 +29,14 @@ type Group = { standard: InspectionItem; rows: Row[]; complete: number };
 
 // Keep the dispatch order and opaque item IDs even when different standards use the same item name.
 export function checkItems(items: InspectionItem[] = [], values: ReadonlyMap<string, Value>) {
-  const groups: Group[] = [];
+  const groups = new Map<string, Group>();
   const answers: Answer[] = [];
-  let group: Group | undefined;
   for (const [index, item] of items.entries()) {
-    if (!group || group.standard.standardId !== item.standardId) {
+    const key = JSON.stringify([item.standardId, item.standardVersion]);
+    let group = groups.get(key);
+    if (!group) {
       group = { standard: item, rows: [], complete: 0 };
-      groups.push(group);
+      groups.set(key, group);
     }
     const raw = values.get(item.id);
     const value = typeof raw === "string" && item.inputType !== "choice" ? raw.trim() : raw;
@@ -46,5 +47,10 @@ export function checkItems(items: InspectionItem[] = [], values: ReadonlyMap<str
       group.complete++;
     }
   }
-  return { groups, answers, total: items.length, remaining: items.length - answers.length };
+  return {
+    groups: Array.from(groups.values()),
+    answers,
+    total: items.length,
+    remaining: items.length - answers.length,
+  };
 }

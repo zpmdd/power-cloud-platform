@@ -212,7 +212,7 @@ export function InspectionItems({
       </div>
       {change && remaining > 0 && (
         <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={locateIncomplete}>
-          还有 {remaining} 项未完成，定位下一项
+          还有 {remaining} 项未填妥，定位下一项
         </Button>
       )}
     </div>

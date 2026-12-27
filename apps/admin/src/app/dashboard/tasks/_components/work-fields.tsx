@@ -20,7 +20,7 @@ import type { PlannedTask } from "../../plans/plan-dates";
 import { type CheckItem, objectKey, objectLabel } from "../../standards/shared";
 import { ProjectGrid } from "../../standards/standard-tables";
 import { answerText, answerValues, type checkItems } from "./answers";
-import { latestRecord, recordedPhotos } from "./inspection-record";
+import { completionKey, completionText, completionValues, latestRecord, recordedPhotos } from "./inspection-record";
 import { PhotoGallery } from "./photo-gallery";
 import { startYear } from "./plan-period";
 import { workTitle } from "./work-task";
@@ -173,12 +173,14 @@ function ReviewBranch({
   section,
   group,
   childrenByKey,
+  completion,
   selected,
   select,
 }: {
   section: Section;
   group: Group;
   childrenByKey: ReturnType<typeof reviewChildren>;
+  completion?: ReadonlyMap<string, boolean>;
   selected?: string;
   select: (key: string) => void;
 }) {
@@ -186,7 +188,7 @@ function ReviewBranch({
   return (
     <tbody>
       <tr className={selected ? "bg-muted/60" : undefined}>
-        <td className="min-w-36 wrap-anywhere whitespace-normal">
+        <td colSpan={completion ? 2 : 1} className="min-w-36 wrap-anywhere whitespace-normal">
           <button
             type="button"
             aria-expanded={open}
@@ -224,6 +226,9 @@ function ReviewBranch({
                 {child.label}
               </button>
             </td>
+            {completion && (
+              <td className="text-xs">{completionKey(child.item) && completionText(completion.get(child.item.id))}</td>
+            )}
             <td className="text-xs tabular-nums">
               {child.filled === child.total ? "已填齐" : "未填齐"}
               <span className="block">
@@ -254,6 +259,10 @@ export function StandardTable({
   if (!selected) return null;
   const branches = review && inspection ? inspection.groups.map(reviewChildren) : undefined;
   const active = child && branches ? branches[index].get(child) : undefined;
+  const completion =
+    task && branches && inspection?.groups.some((group) => group.rows.some(({ item }) => completionKey(item)))
+      ? completionValues(latestRecord(task))
+      : undefined;
   function select(next: InspectionPosition) {
     if (task) positions?.set(task, next);
     setPosition(next);
@@ -269,15 +278,17 @@ export function StandardTable({
                 <thead>
                   <tr>
                     <th>巡检标准 / 子对象</th>
+                    {completion && <th>子对象状态</th>}
                     <th>填报情况</th>
                   </tr>
                 </thead>
                 {standards.map((s, i) => (
                   <ReviewBranch
-                    key={s.id}
+                    key={JSON.stringify([s.id, s.version])}
                     section={s}
                     group={inspection.groups[i]}
                     childrenByKey={branches[i]}
+                    completion={completion}
                     selected={index === i ? child : undefined}
                     select={(value) => select({ index: i, child: value })}
                   />
@@ -295,7 +306,7 @@ export function StandardTable({
                 </thead>
                 <tbody>
                   {standards.map((s, i) => (
-                    <tr key={s.id} className={i === index ? "bg-muted/60" : undefined}>
+                    <tr key={JSON.stringify([s.id, s.version])} className={i === index ? "bg-muted/60" : undefined}>
                       <td className="min-w-32 whitespace-normal">
                         <button
                           type="button"
@@ -327,8 +338,14 @@ export function StandardTable({
                 {active
                   ? `${selected.name} · V${selected.version} · ${active.label}`
                   : "展开巡检标准并选择子对象，查看填报结果。"}
+                {completion &&
+                  active &&
+                  completionKey(active.item) &&
+                  ` · 子对象状态：${completionText(completion.get(active.item.id))}`}
               </p>
-              <p>填报情况仅统计各项答案，不代表现场完成或审核通过。</p>
+              <p>
+                {completion && "子对象状态由填报者在本次提交时登记。"}填报情况仅统计各项答案，不代表现场完成或审核通过。
+              </p>
             </div>
           )}
           <div key={JSON.stringify([index, child])} className="max-h-[54dvh] overflow-auto rounded-md border">
@@ -393,6 +410,8 @@ function PastResults({ version, task, submission, rows }: Required<ResultProps> 
     <details className="border-t p-3 text-sm" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-(--series-primary)">
         {label} · {timestamp(submission.at)}
+        {completionKey(rows[0].item) &&
+          ` · 子对象状态：${completionText(completionValues(submission.inspectionRecord).get(rows[0].item.id))}`}
       </summary>
       {open &&
         (values ? (

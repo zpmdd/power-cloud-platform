@@ -2,6 +2,7 @@ import { ApiError, errorMessage, identityState, jsonRequest, stationPath } from 
 import { type Answer, allowedActions, type InspectionRecord, type Role, type Task, type TaskAction } from "@/lib/power";
 
 import { answerValues } from "./answers";
+import { completionKey, completionValues } from "./inspection-record";
 import { latestPhotos, retainsPhotos, submissionPhotosMatch } from "./photo-checks";
 import { type Photo, photoPayload } from "./photo-files";
 import { readTaskPhoto, requireTaskScope } from "./photo-originals";
@@ -43,6 +44,19 @@ export function matchesTaskAction(
   inspectionRecord?: InspectionRecord,
 ) {
   const last = next.history[task.version];
+  const hasCompletion =
+    Boolean(inspectionRecord?.objectCompletion?.length) ||
+    task.history.some((entry) => entry.inspectionRecord?.objectCompletion?.length);
+  if (
+    hasCompletion &&
+    (!task.inspectionItems?.length ||
+      task.inspectionItems.length !== next.inspectionItems?.length ||
+      task.inspectionItems.some((item, index) => {
+        const saved = next.inspectionItems?.[index];
+        return !saved || item.id !== saved.id || completionKey(item) !== completionKey(saved);
+      }))
+  )
+    return false;
   return (
     (task.taskRevision === undefined ||
       (action === "archive" && next.taskRevision === undefined) ||
@@ -73,7 +87,17 @@ export function matchesTaskAction(
 }
 
 function sameInspectionRecord(a?: InspectionRecord, b?: InspectionRecord) {
-  return a?.start === b?.start && a?.end === b?.end && JSON.stringify(a?.photoItems) === JSON.stringify(b?.photoItems);
+  if (a?.start !== b?.start || a?.end !== b?.end || JSON.stringify(a?.photoItems) !== JSON.stringify(b?.photoItems))
+    return false;
+  if (a?.objectCompletion === undefined && b?.objectCompletion === undefined) return true;
+  const first = completionValues(a);
+  const second = completionValues(b);
+  return (
+    first.size === a?.objectCompletion?.length &&
+    second.size === b?.objectCompletion?.length &&
+    first.size === second.size &&
+    Array.from(first).every(([id, value]) => second.get(id) === value)
+  );
 }
 
 // 只读核对使用本站列表，绝不重放写请求，也不以整站结果替换其他任务的草稿。
