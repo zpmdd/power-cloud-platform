@@ -13,7 +13,7 @@ from domain import station_allowed, STATIONS, Problem, check, devices, note, now
 
 from modules import report_encoding
 
-from . import categories, corrections, historical_results, losses, photos
+from . import categories, corrections, historical_results, losses, photos, withdrawals
 from .exports import stats_csv
 from .timestamps import elapsed as _elapsed, local_time, matches_dates
 
@@ -72,6 +72,7 @@ def initialize(db):
             FOREIGN KEY (stationId, defectId, version)
                 REFERENCES defects_history(stationId, defectId, version))""")
     corrections.initialize(db)
+    withdrawals.initialize(db)
     photos.initialize(db)
     historical_results.initialize(db)
     losses.initialize(db)
@@ -385,7 +386,34 @@ def _detail(db, sid, did):
         item["history"].append(event)
     losses.attach(db, item)
     photos.attach(db, sid, did, item["history"])
+    withdrawals.attach(db, item)
     return item
+
+
+def _active_record(db, sid, did, body, *, detail=False):
+    locked = withdrawals.lock_active(db, sid, did)
+    item = _detail(db, sid, did) if detail else _record(db, sid, did)
+    check(item["version"] == locked, 409, "记录已变更，请刷新")
+    verify_version(body, locked)
+    return item
+
+
+def _withdraw(db, sid, did, role, body):
+    check(role == "operator", 403, "仅运行员可撤回误报")
+    check(body.keys() == {"action", "version", "reason"}, 400, "请提交原单版本和误报撤回原因")
+    reason = note(body, "reason")
+    with _action_write(db):
+        item = _active_record(db, sid, did, body, detail=True)
+        check(corrections.eligible(item, item["history"]) and withdrawals.candidates(db, sid, [item], [did]),
+              409, "仅可撤回处理前且没有关联的独立误报，请刷新核对")
+        changed = db.execute("""
+            UPDATE defects_records SET version=version+1
+            WHERE stationId=? AND id=? AND version=? AND status='reported'""", (sid, did, item["version"]))
+        check(changed.rowcount == 1, 409, "记录已变更，请刷新")
+        version = item["version"] + 1
+        _event(db, sid, did, version, "withdraw", item["status"], role, now(), reason)
+        withdrawals.save(db, item, version)
+        return _detail(db, sid, did)
 
 
 def _correct(db, sid, did, role, body):
@@ -393,9 +421,7 @@ def _correct(db, sid, did, role, body):
     check(body.keys() == {"action", "version", "description", "location", "reason"},
           400, "请提交原单版本、缺陷描述、位置和订正原因")
     with _action_write(db):
-        item = _detail(db, sid, did)
-        check(item["stationId"] == sid and item["id"] == did, 404, "缺陷不存在")
-        verify_version(body, item["version"])
+        item = _active_record(db, sid, did, body, detail=True)
         check(corrections.eligible(item, item["history"]), 409, "仅可在处理前订正独立报缺单，请刷新核对")
         change, reason = corrections.prepare(item, body)
         after = change["after"]
@@ -412,6 +438,8 @@ def _correct(db, sid, did, role, body):
 
 def _change(db, sid, did, role, body):
     action = body.get("action")
+    if action == "withdraw":
+        return _withdraw(db, sid, did, role, body)
     if action == "correct":
         return _correct(db, sid, did, role, body)
     check(isinstance(action, str) and action in TRANSITIONS, 400, "操作无效")
@@ -429,8 +457,7 @@ def _change(db, sid, did, role, body):
     elif action == "archive":
         fields.add("confirmLostKwh")
     check(body.keys() <= fields, 400, "当前操作不支持该字段")
-    item = _record(db, sid, did)
-    verify_version(body, item["version"])
+    item = _active_record(db, sid, did, body)
     check(item["status"] in allowed, 409, "当前状态不允许此操作")
     if action == "start":
         check(item["startedAt"] is None, 409, "已记录开始处理，请直接填写进展")
@@ -541,7 +568,7 @@ def _matching(db, sid, filters):
         check(filters["status"] in STATUSES, 400, "缺陷状态无效")
     if "level" in filters:
         check(filters["level"] in LEVELS, 400, "缺陷等级无效")
-    clauses = ["d.stationId=:stationId"]
+    clauses = ["d.stationId=:stationId", withdrawals.ACTIVE]
     if "month" in filters:
         check("startDate" not in filters and "endDate" not in filters,
               400, "报缺月份与报缺日期范围不能同时使用")
@@ -645,6 +672,7 @@ def _read_records(db, sid, tail, query, *, include_corrections=False):
         catalog = categories.current(db, sid)
         if include_corrections:
             correctable = list(corrections.candidates(db, sid, items))
+            withdrawable = withdrawals.candidates(db, sid, items, correctable)
     finally:
         db.execute("RELEASE defects_report")
     if not export or expected is not None:
@@ -656,6 +684,7 @@ def _read_records(db, sid, tail, query, *, include_corrections=False):
             report["supportsDescriptionFilter"] = True
             if include_corrections:
                 report["correctableIds"] = correctable
+                report["withdrawableIds"] = withdrawable
             return report
         check(expected == report["snapshot"], 409, "缺陷统计或筛选条件已变更，请刷新后重新导出")
     return stats_csv(stats, items, catalog)
@@ -674,6 +703,8 @@ def handle(db, method, sid, tail, query, role, body):
             return categories.save(db, sid, tail[1] if method == "PUT" else None, role, body)
         raise Problem(404, "分类资源不存在")
     if method == "GET":
+        if tail == ["withdrawn"]:
+            return withdrawals.listing(db, sid, _filters(query, {"id"}).get("id"))
         if tail in ([], ["stats"], ["stats", "report"], ["stats", "export"]):
             if tail == ["stats", "report"] and "includeCorrections" in query:
                 check(role == "operator", 403, "仅运行员可查看可订正清单")

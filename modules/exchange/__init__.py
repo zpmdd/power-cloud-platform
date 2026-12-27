@@ -5,6 +5,8 @@ from uuid import uuid4
 from database import IntegrityError
 from domain import Problem, check, devices, now, station_allowed, verify_version
 
+from modules.defects import withdrawals
+
 from . import records, snapshots
 from .records import check_restore, initialize
 
@@ -66,7 +68,8 @@ def _get(db, sid, tail, state):
     defects = []
     if "defects_records" in db.tables():
         defects = [dict(id=key, deviceId=device) for key, device in db.execute(
-            "SELECT id,deviceId FROM defects_records WHERE stationId=? ORDER BY id", (sid,))]
+            f"SELECT d.id,d.deviceId FROM defects_records d WHERE d.stationId=? AND {withdrawals.ACTIVE} ORDER BY d.id",
+            (sid,))]
     return dict(result, stationId=sid, simulation=True, maxRetries=records.MAX_RETRIES,
                 sources=list(records.SOURCES), subscribers=list(records.SUBSCRIBERS),
                 devices=[dict(id=d["id"], name=d["name"]) for d in devices(sid)],
@@ -125,6 +128,12 @@ def _receive(db, sid, body, stamp, messages):
               and all(old[k] == v for k, v in fields.items()), 409, "该来源的消息号已用于其他内容")
         return dict(old, replayed=True)
 
+    # 已有消息按原号回读。只有新关联需要锁定原单，且必须在锁内再核业务版本或所属设备。
+    if fields.get("kind") == "defect":
+        current = withdrawals.lock_active(db, sid, fields["recordId"])
+        check(current == fields["recordVersion"], 409, "推送记录版本已变更，请刷新")
+    elif fields.get("defectId") is not None:
+        withdrawals.lock_active(db, sid, fields["defectId"])
     expected = None
     if fields.get("kind") in snapshots.KINDS:
         expected = snapshots.expected(db, sid, fields["kind"], fields["recordId"], fields["recordVersion"])
@@ -241,6 +250,8 @@ def handle(db, method, sid, tail, query, role, body, *, actor_id=None):
     check(method == "POST" and (retry or collection and tail[0] in ("messages", "subscriptions", "publications")),
           405, "不支持此交换操作")
     check(isinstance(body, dict), 400, "请核对请求字段")
+    if tail[0] == "messages" and not db.in_transaction:
+        db.begin_write()
     state = records.read(db, sid)
     stamp = dict(role=role, actorId=actor_id, at=now())
     try:

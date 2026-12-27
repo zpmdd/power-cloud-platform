@@ -3,7 +3,7 @@ import re
 
 from domain import check, now, report_snapshot
 from modules import defects, generation, metering
-from modules.defects import losses
+from modules.defects import losses, withdrawals
 from modules.defects.timestamps import matches_dates
 
 from .grid import grid_with_days
@@ -42,7 +42,7 @@ def _next_month_loss(db, sid, month, tickets):
     rows = db.execute(f"""
         SELECT d.lostKwh, d.version, {losses.COLUMNS}, d.reportedAt
         FROM defects_records d {losses.JOINS}
-        WHERE d.stationId=?
+        WHERE d.stationId=? AND {withdrawals.ACTIVE}
     """, (sid,))
     total = known = amount = 0
     for row in rows:

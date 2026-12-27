@@ -6,6 +6,7 @@ from datetime import datetime
 
 from domain import TRANSITIONS, Problem, check, devices, valid_task_history
 from modules.assets.catalog import model_classes
+from modules.defects import withdrawals
 
 KINDS = ("station", "device", "defect", "inspection")
 THRESHOLD = 300
@@ -58,14 +59,15 @@ def _rows(db, sid, kind, key, version):
             yield tid, *_inspection(raw, sid, tid, version)
         return
     if kind == "defect":
-        for did, current, status, rev, snapshot, count in db.execute("""
+        active = f" AND {withdrawals.ACTIVE}" if version is None else ""
+        for did, current, status, rev, snapshot, count in db.execute(f"""
                 SELECT d.id,d.version,d.status,h.version,h.status,
                     (SELECT COUNT(*) FROM defects_history p WHERE p.stationId=d.stationId
                      AND p.defectId=d.id AND p.version BETWEEN 1 AND h.version)
                 FROM defects_records d
                 LEFT JOIN defects_history h ON d.stationId=h.stationId AND d.id=h.defectId
                     AND h.version=COALESCE(?,d.version)
-                WHERE d.stationId=? AND (? IS NULL OR d.id=?)""", (version, sid, key, key)):
+                WHERE d.stationId=? AND (? IS NULL OR d.id=?){active}""", (version, sid, key, key)):
             _valid(count == rev and snapshot in ("reported", "submitted", "returned", "archived")
                    and (version is not None or (current, status) == (rev, snapshot)))
             yield did, rev, snapshot
