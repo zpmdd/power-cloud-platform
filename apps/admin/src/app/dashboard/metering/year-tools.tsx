@@ -14,10 +14,10 @@ import { Failure } from "../_components/state";
 import { csvCell } from "../reports/owner-data";
 import { Choice } from "./controls";
 
-export function useYearQuery<T extends Record<string, string>>(extras: T) {
+export function useYearQuery<T extends Record<string, string>>(extras: T, { optionalYear = false } = {}) {
   const { stations, month, role, actorId } = useStation();
   const options = useMemo(() => stationOptions(stations), [stations]);
-  const initial = { ...extras, station: "", year: month.slice(0, 4) };
+  const initial = { ...extras, station: "", year: optionalYear ? "" : month.slice(0, 4) };
   const [filters, setFilters] = useState(initial);
   const [draft, setDraft] = useState(initial);
   const [revision, setRevision] = useState(0);
@@ -55,8 +55,9 @@ export function useYearQuery<T extends Record<string, string>>(extras: T) {
         inputMode="numeric"
         pattern="[1-9][0-9]{3}"
         maxLength={4}
-        required
-        title="请输入四位年度"
+        required={!optionalYear}
+        placeholder={optionalYear ? "请选择年" : undefined}
+        title={optionalYear ? "输入四位年度，留空查看全部年度" : "请输入四位年度"}
         value={draft.year}
         onChange={(event) => setDraft({ ...draft, year: event.target.value })}
       />

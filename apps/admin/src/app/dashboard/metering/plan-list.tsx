@@ -13,20 +13,40 @@ import { useStationBatch } from "../reports/owner-report";
 import { AnnualPlanDetails } from "./annual-plan-details";
 import { Choice } from "./controls";
 import { PlanEditor } from "./plan-editor";
-import { type AnnualPlans, type PlanLine, planCells, planExport, planHeaders, planLines, planTypes } from "./plan-rows";
+import {
+  type AnnualPlans,
+  catalogLines,
+  type PlanCatalog,
+  type PlanLine,
+  planCells,
+  planExport,
+  planHeaders,
+  planLines,
+  planTable,
+  planTypes,
+} from "./plan-rows";
 import { useYearQuery, YearExport } from "./year-tools";
 
 async function readPlans(site: Station, role: Role, signal: AbortSignal, year: string) {
   try {
+    if (!year) {
+      const catalog = await jsonRequest<PlanCatalog | null>(
+        role,
+        stationPath(site.id, "metering/annual-plans"),
+        signal,
+      );
+      return catalogLines(site, catalog);
+    }
     const report = await jsonRequest<AnnualPlans | null>(
       role,
       stationPath(site.id, `metering/annual-plans/${year}`),
       signal,
     );
-    if (!report?.planNotes) throw new Error("未取得年度备注，请刷新。");
+    if (!report?.planNotes) throw new ApiError("未取得年度备注，请刷新。", 409);
     return planLines(site, year, report);
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 404)) throw error;
+    if (!year) throw new ApiError("未取得历年计划，请输入四位年度后搜索。", 404);
     // 旧服务只有年表，仍可查看和编辑月计划，不提供年度备注写入。
     const report = await jsonRequest<AnnualPlans | null>(
       role,
@@ -38,7 +58,7 @@ async function readPlans(site: Station, role: Role, signal: AbortSignal, year: s
 }
 
 export function PlanList() {
-  const scope = useYearQuery({ kind: "all" });
+  const scope = useYearQuery({ kind: "all" }, { optionalYear: true });
   return <List key={scope.key} scope={scope} />;
 }
 type Mode = { view: "detail" | "edit"; line: PlanLine } | { view: "add" };
@@ -46,18 +66,18 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
   const { sites, label, filters, draft, setDraft, dirty, reload } = scope;
   const { role, hiddenPages } = useStation();
   const { rows: reports, error } = useStationBatch(sites, readPlans, filters.year);
-  const all = (reports?.flat() ?? []).filter((line) => filters.kind === "all" || filters.kind === line.kind);
-  const rows = all.filter((line) => line.total !== null);
+  const { rows, incomplete } = planTable(reports ?? [], filters);
   const { visible, pager } = useTableRows(rows, {});
   const [dialog, open] = useState<Mode | null>(null);
   const [selected, select] = useState<PlanLine[]>([]);
   const close = () => open(null);
   const canEdit = (line: PlanLine) =>
     role === "operator" && (line.kind === "export" || !hiddenPages?.includes("energy"));
-  const addable = all.filter((line) => canEdit(line) && line.months.some((m) => m.kwh === null));
+  const addable = incomplete.filter(canEdit);
   const single = selected.length === 1 && canEdit(selected[0]) ? selected[0] : undefined;
   const checked = visible.length > 0 && visible.every((row) => selected.includes(row));
-  const summary = selected.length ? `已选 ${selected.length} 条` : "年度计划";
+  const yearTitle = filters.year ? `${filters.year} 年计划` : "全部年度";
+  const summary = selected.length ? `已选 ${selected.length} 条` : yearTitle;
   const remove = "删除规则待确认，未开放删除";
   return (
     <section className="panel min-w-0 overflow-hidden">
@@ -93,7 +113,7 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                 </>
               )}
               <YearExport
-                name={`${filters.year}-发电计划`}
+                name={`${filters.year || "全部年度"}-发电计划`}
                 {...planExport(rows, label)}
                 sites={sites}
                 query={filters.year}
@@ -101,6 +121,9 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                 read={readPlans}
                 disabled={!rows.length}
               />
+              {role === "operator" && !filters.year && (
+                <span className="text-muted-foreground text-xs">新增前请先填写年度并搜索。</span>
+              )}
             </>
           )
         }
@@ -153,7 +176,10 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                 {visible.map((line) => {
                   const title = `${label(line.site)} ${line.year} 年 ${planTypes[line.kind]}`;
                   return (
-                    <tr key={title} className={selected.includes(line) ? "bg-muted/50" : undefined}>
+                    <tr
+                      key={JSON.stringify([line.site.id, line.year, line.kind])}
+                      className={selected.includes(line) ? "bg-muted/50" : undefined}
+                    >
                       <td>
                         <input
                           type="checkbox"
@@ -202,9 +228,10 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
               </tbody>
             </table>
           </div>
-          {!rows.length && <Empty>所选年度与类型暂无计划。</Empty>}
+          {!rows.length && <Empty>当前条件下暂无计划。</Empty>}
           <p className="text-muted-foreground px-4 py-2 text-xs">
-            合计只含已建月份，— 表示未建立。{role === "operator" && "新增和修改按月保存，删除规则待确认。"}
+            每行只合计该站该年度本类型的已建月份，— 表示未建立。
+            {role === "operator" && "新增和修改按月保存，删除规则待确认。"}
             {rows.some((row) => !row.annualNote) && "旧版服务未提供年度备注，对应导出列留空。"}
             {rows.some((row) => row.annualNote && canEdit(row)) && "可在“查看”中单独填写或修改年度备注。"}
           </p>
