@@ -115,8 +115,7 @@ export function StationRecordList({
 }) {
   const view = sections[section];
   const defects = section === "defects";
-  const choiceLabel = { production: "生产方案", inspections: "工作计划", defects: "设备类型" }[section];
-  const searchLabel = defects ? "编号、设备名或缺陷描述" : `编号、任务名或${choiceLabel}`;
+  const { choiceLabel, searchLabel } = view;
   const { status, choice, query } = filters;
   const { selected, planNames, deviceTypes } = summarize(
     rows,
@@ -226,6 +225,7 @@ export function StationRecordList({
                   <td className="col-span-full min-w-0 [overflow-wrap:anywhere] whitespace-normal @2xl:max-w-80">
                     <p className="font-medium">{item.title}</p>
                     <p className="text-muted-foreground text-xs select-all">#{item.id}</p>
+                    {item.category && <p className="mt-1 text-xs whitespace-pre-wrap">任务类别 {item.category}</p>}
                     {item.planName && (
                       <p className="mt-1 text-xs whitespace-pre-wrap">
                         {choiceLabel} {item.planName}

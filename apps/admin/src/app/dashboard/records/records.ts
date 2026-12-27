@@ -8,9 +8,30 @@ import { type ProductionTask, taskPath } from "../production/production";
 import { overlapsPeriod, startYear } from "../tasks/_components/plan-period";
 
 export const sections = {
-  production: { label: "年度生产任务", date: "计划开始日", href: "/dashboard/production", link: "生产任务" },
-  inspections: { label: "年度巡检任务", date: "派单日", href: "/dashboard/tasks", link: "巡检任务" },
-  defects: { label: "缺陷记录", date: "报缺日", href: "/dashboard/defects", link: "缺陷与消缺" },
+  production: {
+    label: "年度生产任务",
+    date: "计划开始日",
+    href: "/dashboard/production",
+    link: "生产任务",
+    choiceLabel: "生产方案",
+    searchLabel: "编号、任务名、类别或生产方案",
+  },
+  inspections: {
+    label: "年度巡检任务",
+    date: "派单日",
+    href: "/dashboard/tasks",
+    link: "巡检任务",
+    choiceLabel: "工作计划",
+    searchLabel: "编号、任务名或工作计划",
+  },
+  defects: {
+    label: "缺陷记录",
+    date: "报缺日",
+    href: "/dashboard/defects",
+    link: "缺陷与消缺",
+    choiceLabel: "设备类型",
+    searchLabel: "编号、设备名或缺陷描述",
+  },
 };
 export type Section = keyof typeof sections;
 export const names = { ...statusNames, ...defectStatuses };
@@ -34,6 +55,7 @@ export type Row = Pick<Inspection, "id" | "version" | "title" | "result"> & {
   day: string;
   endDate?: string;
   planName?: string;
+  category?: string;
   inspectionPlan?: ReturnType<typeof savedInspectionPlan>;
   defect?: { record: Defect; deviceName?: string; description?: string; deviceType?: string };
   status: Status;
@@ -129,6 +151,7 @@ export function annualRows(data: Source, station: string, section: Section, year
         endDate: item.endDate,
         title: item.title,
         planName: savedText(item.planName),
+        category: savedText(item.category),
       });
     } else {
       rows.push({
@@ -180,7 +203,9 @@ export function summarize(
     if (period && !overlapsPeriod(period, plan.from, plan.to)) continue;
     if (!item.id.toLowerCase().includes(id)) {
       if (idOnly) continue;
-      const fields = item.defect ? [item.defect.deviceName, item.defect.description] : [item.title, item.planName];
+      const fields = item.defect
+        ? [item.defect.deviceName, item.defect.description]
+        : [item.title, item.planName, item.category];
       if (!fields.some((text) => text?.toLowerCase().includes(keyword))) continue;
     }
     inMonth++;

@@ -60,9 +60,8 @@ function Rows({
   const [plan, setPlan] = useState(allPlans);
   const [choice, setChoice] = useState("");
   const tasks = section !== "defects";
-  const choiceLabel = { inspections: "工作计划", production: "生产方案", defects: "设备类型" }[section];
-  const searchLabel = tasks ? `编号、任务名或${choiceLabel}` : "编号、设备名或缺陷描述";
   const view = sections[section];
+  const { choiceLabel, searchLabel } = view;
   const options = section === "defects" ? defectStatuses : statusNames;
   if (!data) return <Pending error={error} reload={reload} />;
   const items = annualRows(data, station.id, section, year);
@@ -310,6 +309,7 @@ function Rows({
                         <DefectAttributes item={item.defect.record} />
                       </div>
                     )}
+                    {item.category && <p className="text-muted-foreground mt-1 text-xs">任务类别 {item.category}</p>}
                     {section === "production" && item.planName && (
                       <p className="text-muted-foreground mt-1 text-xs">生产方案 {item.planName}</p>
                     )}

@@ -49,6 +49,12 @@ test("虚构生产原单按编号、方案与当前状态筛选，展示计划�
     ],
     { status: "assigned", query: "#demo-01", choice: task.planName },
   );
+  const filtered = list("production", [task, { ...task, id: "demo-02", category: "虚构培训" }], {
+    status: "all",
+    query: "类别",
+    choice: "",
+  });
+  assert.match(filtered, /任务类别 虚构类别/);
   assert.match(html, /生产方案 虚构年度方案/);
   assert.match(html, /2026-12-31.*至.*2027-01-03/);
   assert.match(html, /待填报/);
