@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { defectWorkQuery } from "../src/app/dashboard/defects/defect-work";
 import type { Defect } from "../src/app/dashboard/defects/defects";
 import { WorkSummary } from "../src/app/dashboard/defects/work-summary";
-import { WorkTable } from "../src/app/dashboard/defects/work-table";
+import { UnavailableAction, WorkTable } from "../src/app/dashboard/defects/work-table";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -43,6 +43,21 @@ function table(records: Defect[], review: boolean) {
     }),
   );
 }
+
+test("工单和共享清单的未开放操作保留悬停提示、禁用状态和读屏名称", () => {
+  for (const action of ["修改", "删除"] as const) {
+    const toolbar = renderToStaticMarkup(createElement(UnavailableAction, { action }));
+    const icon = renderToStaticMarkup(
+      createElement(UnavailableAction, { action, iconOnly: true, label: `${action}未接入` }),
+    );
+    for (const html of [toolbar, icon]) {
+      assert.ok(html.includes(`title="${action} · 暂未开放"`));
+      assert.match(html, /<button[^>]+ disabled=""/);
+    }
+    assert.ok(toolbar.includes(`aria-label="${action}"`));
+    assert.ok(icon.includes(`aria-label="${action}未接入"`));
+  }
+});
 
 test("管理查询按设备、状态、关键字和发现日期取交集，消缺审核只查待审核单的描述", () => {
   const filters = {

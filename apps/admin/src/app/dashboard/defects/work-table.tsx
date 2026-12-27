@@ -25,7 +25,15 @@ const headers = [
 ];
 const reviewHeaders = ["电站名称", "缺陷描述", "审核类型", "操作"];
 
-export function UnavailableAction({ action, iconOnly = false }: { action: "修改" | "删除"; iconOnly?: boolean }) {
+export function UnavailableAction({
+  action,
+  iconOnly = false,
+  label = action,
+}: {
+  action: "修改" | "删除";
+  iconOnly?: boolean;
+  label?: string;
+}) {
   const Icon = action === "修改" ? Pencil : Trash2;
   return (
     <span title={`${action} · 暂未开放`}>
@@ -34,7 +42,7 @@ export function UnavailableAction({ action, iconOnly = false }: { action: "修�
         disabled
         variant={iconOnly ? "ghost" : "outline"}
         size={iconOnly ? "icon-sm" : "sm"}
-        aria-label={action}
+        aria-label={label}
       >
         <Icon />
         {!iconOnly && action}

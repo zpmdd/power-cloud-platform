@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Eye, Pencil, Trash2 } from "lucide-react";
+import { Eye } from "lucide-react";
 import { Switch } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { FaultHoursCell, FaultHoursNote } from "../defects/current-duration";
 import { StatusLabel } from "../defects/fields";
+import { UnavailableAction } from "../defects/work-table";
 import { type KnowledgeCase, recorded } from "./case-info";
 import { ShareDialog, useSharePreview } from "./case-table";
 import { faultHours, type Query, type WorkRow, workStatus } from "./work-data";
@@ -45,14 +46,8 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
       <Failure failure={failure} onRefresh={refresh} />
       {canWrite && (
         <div className="flex flex-wrap items-center gap-2 border-t px-4 py-2">
-          <Button size="sm" variant="outline" disabled>
-            <Pencil />
-            修改
-          </Button>
-          <Button size="sm" variant="outline" disabled>
-            <Trash2 />
-            删除
-          </Button>
+          <UnavailableAction action="修改" />
+          <UnavailableAction action="删除" />
           <span className="text-muted-foreground text-xs">修改、删除未接入</span>
           <Button size="sm" disabled={blocked || !publish.length} onClick={() => preview(true, publish)}>
             批量共享（{publish.length}）
@@ -205,12 +200,8 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                       </Button>
                       {canWrite && (
                         <>
-                          <Button size="icon-sm" variant="ghost" disabled aria-label="修改未接入">
-                            <Pencil />
-                          </Button>
-                          <Button size="icon-sm" variant="ghost" disabled aria-label="删除未接入">
-                            <Trash2 />
-                          </Button>
+                          <UnavailableAction action="修改" iconOnly label="修改未接入" />
+                          <UnavailableAction action="删除" iconOnly label="删除未接入" />
                         </>
                       )}
                     </div>
