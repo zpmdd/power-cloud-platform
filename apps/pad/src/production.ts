@@ -17,7 +17,7 @@ export type Item = { id: string; label: string } & (
 type Dates = { startDate: string; endDate: string }
 type Results = Record<string, string | number>
 type Event = {
-  action: 'assign' | 'reschedule' | 'submit' | 'return' | 'archive'
+  action: 'assign' | 'reschedule' | 'withdraw' | 'submit' | 'return' | 'archive'
   role: 'operator' | 'reviewer'
   note: string
   at: string
@@ -45,6 +45,10 @@ export interface ProductionTask extends Dates {
   items: Item[]
   itemsIncomplete?: boolean
   status: 'assigned' | 'returned' | 'submitted' | 'archived'
+  readOnly?: boolean
+  withdrawn?: boolean
+  withdrawalUnverified?: boolean
+  originalSchedule?: Dates
   photosUnavailable?: boolean
   version: number
   taskRevision?: string
@@ -63,6 +67,7 @@ export const states = { assigned: '待执行', returned: '已退回', submitted:
 export const steps = {
   assign: '下达',
   reschedule: '调整计划',
+  withdraw: '撤派',
   submit: '提交执行结果',
   return: '审核退回',
   archive: '审核归档',
@@ -83,9 +88,21 @@ export function matchesRevision(task: ProductionTask, version: number, revision?
   return task.version === version ? task.taskRevision === revision : task.taskRevision !== revision
 }
 
+// 撤派不改变原四态。即使仍是待执行，留存或待核的原号都不能继续办理。
+function hasWithdrawal(task: ProductionTask) {
+  return (
+    task.readOnly ||
+    task.withdrawn ||
+    task.withdrawalUnverified ||
+    !!task.originalSchedule ||
+    (Array.isArray(task.history) && task.history.some(event => event?.action === 'withdraw'))
+  )
+}
+
 export function canExecute(task: ProductionTask) {
   return (
     validTaskRevision(task) &&
+    !hasWithdrawal(task) &&
     !task.itemsIncomplete &&
     !task.photosUnavailable &&
     (task.status === 'assigned' || task.status === 'returned')
@@ -243,9 +260,27 @@ function taskProblem(task: ProductionTask) {
   if (!version(task.version) || !Array.isArray(task.history) || task.version !== task.history.length)
     return '流转记录缺失或与版本不符'
   if (!record(task.itemResults)) return '执行结果格式异常'
+  const first = task.history[0]
+  if (
+    hasWithdrawal(task) &&
+    (task.withdrawn !== true ||
+      task.readOnly !== true ||
+      task.withdrawalUnverified ||
+      task.taskRevision !== undefined ||
+      task.approvalRequestId !== undefined ||
+      task.photosUnavailable ||
+      !task.planVersion ||
+      !task.project ||
+      task.description === undefined ||
+      first?.note !== task.planName ||
+      Object.keys(first).length !== 7 ||
+      !datesValid(task.originalSchedule) ||
+      task.history.at(-1)?.action !== 'withdraw')
+  )
+    return '撤派资料待核，无法确认工单状态'
   let status: ProductionTask['status'] = 'assigned'
   let last: Event | undefined
-  let dates: Dates | undefined
+  let dates = task.originalSchedule
   for (const [index, event] of task.history.entries()) {
     if (
       !record(event) ||
@@ -257,6 +292,15 @@ function taskProblem(task: ProductionTask) {
     )
       return '流转记录格式异常'
     if (event.action !== 'submit' && event.itemResults !== undefined) return '未提交的流转记录中含执行结果'
+    if (
+      task.withdrawn &&
+      (event.role !== 'operator' ||
+        (index > 0 &&
+          (!savedText(event.note) ||
+            Date.parse(event.at) < Date.parse(task.history[index - 1].at) ||
+            Object.keys(event).length !== (event.action === 'reschedule' ? 6 : 5))))
+    )
+      return '撤派前的流转记录待核'
     if (index === 0) {
       if (
         event.action !== 'assign' ||
@@ -278,6 +322,15 @@ function taskProblem(task: ProductionTask) {
       )
         return '调期记录异常'
       dates = event.after
+    } else if (event.action === 'withdraw') {
+      if (
+        index !== task.version - 1 ||
+        status !== 'assigned' ||
+        !datesValid(event.before) ||
+        !sameDates(event.before, task) ||
+        event.after !== undefined
+      )
+        return '撤派记录与工单不符'
     } else if (event.action === 'submit') {
       if ((status !== 'assigned' && status !== 'returned') || event.role !== 'operator') return '提交流转异常'
       if (!savedText(event.note) || !validResults(task.items, event.itemResults)) return '提交说明或逐项结果异常'
@@ -415,6 +468,13 @@ export function taskKey(task: ProductionTask, count = task.version) {
   ])
 }
 
+// 两次读取之间可能先调期再撤派，按下一事件的原计划核对当时看到的版本。
+export function matchesWithdrawnTask(task: ProductionTask, prior: ProductionTask) {
+  if (!task.withdrawn || prior.version > task.version) return false
+  const { startDate, endDate } = task.history[prior.version]?.before ?? task
+  return taskKey({ ...task, startDate, endDate }, prior.version) === taskKey(prior)
+}
+
 export function confirmedExecution(task: ProductionTask, previous: number, key: string, input: Execution) {
   if (task.photosUnavailable) return false
   const event = task.history[previous]
@@ -455,7 +515,7 @@ export async function productionList(
   for (const row of data) {
     const reason = taskProblem(row)
     if (reason) issues.push({ id: row.id, reason })
-    else tasks.push(row.photosUnavailable ? withoutPhotos(row) : row)
+    else if (!row.withdrawn) tasks.push(row.photosUnavailable ? withoutPhotos(row) : row)
   }
   report?.(issues)
   return tasks

@@ -11,6 +11,7 @@ import {
   InvalidProductionList,
   initialValues,
   matchesRevision,
+  matchesWithdrawnTask,
   type ProductionIssue,
   type ProductionRequest,
   type ProductionTask,
@@ -257,22 +258,52 @@ export function ProductionBoard({ request, verifyStation, session, station, site
         await verifyStation(signal)
         signal.throwIfAborted()
       }
-      const list = reload ? await productionList(request, signal, setIsolated) : rows
+      let excluded = false
+      const list = reload
+        ? await productionList(request, signal, issues => {
+            setIsolated(issues)
+            excluded = issues.some(issue => issue.id === id)
+          })
+        : rows
       signal.throwIfAborted()
       if (reload) setRows(list)
       if (!id) return
       const row = list.find(task => task.id === id)
-      if (!row) {
+      const prior = current?.id === id ? current : rows.find(task => task.id === id)
+      const missing = `工单 #${id} 已不在可打开的清单中，无法确认当前状态，已关闭详情。原稿仍保留。`
+      if (!row && (excluded || prior?.status !== 'assigned' || prior.approvalRequestId)) {
         clearSelection()
-        setProblem(`工单 #${id} 已不在可打开的清单中，已关闭详情。原稿仍保留。`)
+        setProblem(missing)
         return
       }
-      if (row.photosUnavailable && !current?.photosUnavailable) {
+      if (!row || (row.photosUnavailable && !current?.photosUnavailable)) {
         setCurrent(undefined)
         setStored(undefined)
       }
-      const task = await productionDetail(request, id, signal)
+      // 有效清单缺号不能证明撤派，只按已选原号回读详情，不从本地搜索条件推断。
+      const task = await productionDetail(request, id, signal).catch(error => {
+        if (signal.aborted || row || error instanceof AccessDenied) throw error
+        clearSelection()
+        throw new Error(missing)
+      })
       signal.throwIfAborted()
+      if (task.withdrawn) {
+        setRows(list.filter(item => item.id !== id))
+        if (prior && !matchesWithdrawnTask(task, prior)) {
+          clearSelection()
+          setProblem(`工单 #${id} 与原记录不符，已关闭详情。原稿仍保留。`)
+          return
+        }
+        // 撤派不是执行回执。只读原号草稿，不进入核实提交、更新或清稿流程。
+        setCurrent(task)
+        setStored(drafts.read(task))
+        return
+      }
+      if (!row || prior?.withdrawn) {
+        clearSelection()
+        setProblem(missing)
+        return
+      }
       if (
         (row.photosUnavailable && !task.photosUnavailable) ||
         (!task.photosUnavailable && !matchesRevision(task, row.version, row.taskRevision)) ||
@@ -323,7 +354,8 @@ export function ProductionBoard({ request, verifyStation, session, station, site
   }, [])
 
   const stale = !!draft && !!current && !isCurrentDraft(current, draft)
-  const locked = !!busy || !!problem || offline || stale || !!draft?.pending || (!!stored?.diverged && !draft)
+  const locked =
+    !!current?.readOnly || !!busy || !!problem || offline || stale || !!draft?.pending || (!!stored?.diverged && !draft)
   function edit(input: Execution) {
     if (!current || locked || operation.current || session?.signal.aborted) return
     setNotice('')
@@ -332,7 +364,7 @@ export function ProductionBoard({ request, verifyStation, session, station, site
     setStored(latest.current)
   }
   function discard(version: number) {
-    if (!stored || !current || operation.current || session?.signal.aborted) return
+    if (!stored || !current || current.readOnly || operation.current || session?.signal.aborted) return
     if (stored.diverged) {
       drafts.forget(stored)
       setStored(undefined)

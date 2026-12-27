@@ -233,6 +233,7 @@ export function ProductionSheet({
   const body = submission(task, input)
   const returned = task.status === 'returned'
   const last = task.history.at(-1)
+  const withdrawal = task.withdrawn && last?.action === 'withdraw' ? last : undefined
   function draftStatus() {
     if (temporary) return '仅暂存本页，请勿关闭'
     if (problem) return '请先只读回查'
@@ -260,22 +261,37 @@ export function ProductionSheet({
       <div class="sheet-scroll">
         <header class="task-head">
           <div class="line">
-            <span class={`badge ${task.status}`}>{states[task.status]}</span>
+            <span class={withdrawal ? 'badge' : `badge ${task.status}`}>
+              {withdrawal ? '已撤派 · 只读' : states[task.status]}
+            </span>
             <strong>{productionVersions(task)}</strong>
           </div>
           <h2>{task.title}</h2>
           <p>
+            {withdrawal && '撤派前计划　'}
             {task.startDate} 至 {task.endDate}
           </p>
           <code>#{task.id}</code>
         </header>
         <div class="inspection">
+          {withdrawal && task.originalSchedule && (
+            <aside class="returned-note" role="status">
+              <strong>
+                撤派时间（北京时间）　
+                <time dateTime={withdrawal.at}>
+                  {new Date(withdrawal.at).toLocaleString('zh-CN', { timeZone: 'Etc/GMT-8', hourCycle: 'h23' })}
+                </time>
+              </strong>
+              <p>撤派原因　{withdrawal.note}</p>
+              <p>首派计划　{task.originalSchedule.startDate} 至 {task.originalSchedule.endDate}</p>
+            </aside>
+          )}
           {notice && (
             <p role="status" class="production-notice">
               {notice}
             </p>
           )}
-          {diverged && temporary && (
+          {!withdrawal && diverged && temporary && (
             <aside class="returned-note" role="alert">
               <strong>其他页面已更改或清除了这张工单的草稿</strong>
               <p>本页修改和选图未保存，暂不能提交。请先核对并另存需要的内容，再舍弃本页修改，点「只读回查」。</p>
@@ -320,7 +336,7 @@ export function ProductionSheet({
               <p>直接下达 · 无预审申请记录</p>
             )}
           </section>
-          {retained.map(copy => (
+          {!withdrawal && retained.map(copy => (
             <aside class="old-draft" key={copy.version}>
               {copy.photos?.some(photo => 'dataUrl' in photo) || copy.missingPhotos ? (
                 <strong>第 {copy.version + 1} 版已有执行记录，请核对该轮照片。无法确认提交人。</strong>
@@ -356,27 +372,31 @@ export function ProductionSheet({
               </details>
             </aside>
           ))}
-          {stale && draft && (
+          {(stale || withdrawal) && draft && (
             <aside class="old-draft">
               <strong>
                 {draft.temporary ? `第 ${draft.version} 版仅暂存本页，请勿关闭` : `保留了第 ${draft.version} 版草稿`}
               </strong>
-              <p>工单或版本已变化，请先核对原稿。不会覆盖当前结果。</p>
+              <p>
+                {withdrawal ? '原号草稿仅供核对，不会带入其他工单。' : '工单或版本已变化，请先核对原稿。不会覆盖当前结果。'}
+              </p>
               <Results labels={draft.labels} values={draft.values} />
               <p>原说明　{draft.note || '未填'}</p>
               {!!draft.missingPhotos && <p>本机未保存 {draft.missingPhotos} 张新图。</p>}
               {!!draft.photos?.length && <DraftPictures task={source} photos={draft.photos} />}
-              <button
-                type="button"
-                class="outline"
-                disabled={!!busy || problem || diverged}
-                onClick={() => setConfirm(draft.version)}
-              >
-                舍弃旧稿
-              </button>
+              {!withdrawal && (
+                <button
+                  type="button"
+                  class="outline"
+                  disabled={!!busy || problem || diverged}
+                  onClick={() => setConfirm(draft.version)}
+                >
+                  舍弃旧稿
+                </button>
+              )}
             </aside>
           )}
-          {editable ? (
+          {withdrawal ? null : editable ? (
             <>
               <ExecutionFields task={task} input={input} locked={locked} onEdit={onEdit} />
               <PhotoPicker
