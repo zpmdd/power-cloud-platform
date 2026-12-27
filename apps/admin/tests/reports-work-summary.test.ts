@@ -81,7 +81,7 @@ test("年报站内跨至小计，单站业主含合计，屏幕两位月份且�
     rows[0],
     /rowspan="5">虚构业主一.*rowspan="4">虚构省份.*rowspan="4">虚构站甲.*rowspan="4">5.000.*<td>03<\/td>/i,
   );
-  assert.match(rows[1], /^<td>04<\/td>.*<td>0\.0000<\/td>.*<td>—<\/td>/);
+  assert.match(rows[1], /^<td>04<\/td>.*<td>0\.000<\/td>.*<td>—<\/td>/);
   assert.match(rows[2], /^<td>05<\/td>/);
   assert.match(rows[3], /^<td class="bg-foreground\/10">小计/);
   assert.match(
