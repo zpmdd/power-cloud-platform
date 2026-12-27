@@ -1,7 +1,7 @@
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
-import type { Plan, Role, Task } from "@/lib/power";
+import type { Plan, Role, Station, Task } from "@/lib/power";
 
-import type { Configuration, Standard } from "../standards/shared";
+import type { Configuration, Reference, Standard } from "../standards/shared";
 import { dateProblem, type PlannedTask } from "./plan-dates";
 
 type SitePlan = Configuration & { stationId: string };
@@ -14,9 +14,11 @@ export const detailPath = (stationId: string, id: string) =>
   stationPath(stationId, `standards/plans/${encodeURIComponent(id)}`);
 
 const scopeError = () => new ApiError("方案与当前站点不匹配，请刷新后重试。", 403);
+const incomplete = () => new ApiError("巡检方案目录不完整，请刷新核对。", 409);
 
-async function legacyPlans(role: Role, stationId: string, signal: AbortSignal): Promise<PlanRow[]> {
+async function legacyPlans(role: Role, stationId: string, signal: AbortSignal, directory: boolean): Promise<PlanRow[]> {
   const plans = await jsonRequest<OldPlan[]>(role, stationPath(stationId, "plans"), signal);
+  if (directory && !Array.isArray(plans)) throw incomplete();
   if (!plans.length) return [];
   const tasks = await jsonRequest<Task[]>(role, stationPath(stationId, "tasks"), signal);
   if (
@@ -41,18 +43,66 @@ async function legacyPlans(role: Role, stationId: string, signal: AbortSignal): 
   });
 }
 
-export async function loadPlans(role: Role, stationId: string, signal: AbortSignal): Promise<PlanRow[]> {
+export async function loadPlans(
+  role: Role,
+  stationId: string,
+  signal: AbortSignal,
+  directory = false,
+): Promise<PlanRow[]> {
   type Listing = { stationId: string; items: (SitePlan & Counts)[] };
   let result: Listing;
   try {
     result = await jsonRequest<Listing>(role, stationPath(stationId, "standards/plans"), signal);
   } catch (error) {
     // Only a missing collection indicates a legacy server. Never downgrade a failed detail or write.
-    if (error instanceof ApiError && error.status === 404) return legacyPlans(role, stationId, signal);
+    if (error instanceof ApiError && error.status === 404) return legacyPlans(role, stationId, signal, directory);
     throw error;
   }
+  if (directory && !Array.isArray(result.items)) throw incomplete();
   if (result.stationId !== stationId || result.items.some((row) => row.stationId !== stationId)) throw scopeError();
   return result.items;
+}
+
+// 保留尚未配置的零版方案。按站核对编号，显示名来自工作台站点清单。
+export async function readPlanSite(site: Station, role: Role, signal: AbortSignal) {
+  const plans = await loadPlans(role, site.id, signal, true);
+  const ids = new Set<string>();
+  return plans.map((plan) => {
+    if (
+      typeof plan.id !== "string" ||
+      !plan.id.trim() ||
+      ids.has(plan.id) ||
+      typeof plan.name !== "string" ||
+      !plan.name.trim() ||
+      !Number.isSafeInteger(plan.taskCount) ||
+      !Number.isSafeInteger(plan.executedCount) ||
+      plan.executedCount < 0 ||
+      plan.executedCount > plan.taskCount ||
+      (plan.workPlan !== undefined && typeof plan.workPlan !== "string") ||
+      (plan.enabled !== undefined && typeof plan.enabled !== "boolean")
+    )
+      throw incomplete();
+    if (
+      !("legacy" in plan) &&
+      (!Number.isSafeInteger(plan.version) ||
+        plan.version < 0 ||
+        typeof plan.enabled !== "boolean" ||
+        typeof plan.workPlan !== "string" ||
+        typeof plan.cycle !== "string" ||
+        !plan.cycle.trim() ||
+        (plan.description !== undefined && typeof plan.description !== "string") ||
+        (plan.plannedExecutionCount != null &&
+          (!Number.isSafeInteger(plan.plannedExecutionCount) || plan.plannedExecutionCount < 0)) ||
+        !Array.isArray(plan.bindings) ||
+        !plan.bindings.every(
+          (ref: Reference | null) =>
+            typeof ref?.id === "string" && ref.id.trim() && Number.isSafeInteger(ref.version) && ref.version > 0,
+        ))
+    )
+      throw incomplete();
+    ids.add(plan.id);
+    return { ...plan, stationName: site.name };
+  });
 }
 
 export function detailProblem(plan: SitePlan, details: Details) {

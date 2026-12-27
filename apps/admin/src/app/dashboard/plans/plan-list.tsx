@@ -1,6 +1,6 @@
 "use client";
 
-import { type MouseEventHandler, useEffect, useState } from "react";
+import { type MouseEventHandler, type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { cn } from "cn";
 import { ArrowRight, ChevronDown, ClipboardList, Eye, RotateCw } from "lucide-react";
@@ -11,6 +11,8 @@ import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useResource } from "@/hooks/use-resource";
 import { errorMessage } from "@/lib/api";
+import type { Station } from "@/lib/power";
+import { stationOptions } from "@/lib/station-options";
 
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
@@ -18,14 +20,23 @@ import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { WorkspaceLink } from "../_components/workspace/workspace";
 import { ListTools, useTableRows } from "../organization/list-tools";
+import { useStationBatch } from "../reports/owner-report";
 import { PlanAction, planStates } from "../standards/plan-editor";
 import { Items, Picker } from "../standards/shared";
 import { TaskBoard } from "../tasks/_components/task-board";
-import { StandardTable, StationField, WorkDialog } from "../tasks/_components/work-fields";
+import { StandardTable, WorkDialog } from "../tasks/_components/work-fields";
 import { useWorkSelection } from "../tasks/_components/work-selection";
 import { Assign } from "./assign";
 import { ImportTasks } from "./import-tasks";
-import { canAssign, configurationProblem, type Details, detailPath, loadPlans, type PlanRow } from "./plan-data";
+import {
+  canAssign,
+  configurationProblem,
+  type Details,
+  detailPath,
+  loadPlans,
+  type PlanRow,
+  readPlanSite,
+} from "./plan-data";
 import { PlanSwitch } from "./plan-switch";
 
 type PlanProps = { plan: PlanRow; reload: () => void };
@@ -65,8 +76,8 @@ function Status({ plan }: Pick<PlanProps, "plan">) {
 
 function Preview({ plan, reload }: PlanProps) {
   const workspace = useBusinessView() === "inspection-plans";
-  const { role, station } = useStation();
-  const { data, error } = useResource<Details>(role, "legacy" in plan ? null : detailPath(station.id, plan.id));
+  const { role } = useStation();
+  const { data, error } = useResource<Details>(role, "legacy" in plan ? null : detailPath(plan.stationId, plan.id));
   if ("legacy" in plan) {
     return (
       <div className="space-y-4 p-5">
@@ -139,9 +150,7 @@ function Preview({ plan, reload }: PlanProps) {
   );
 }
 
-function PlanPanel({ plan, reload }: PlanProps) {
-  const { station } = useStation();
-  const workspace = useBusinessView() === "inspection-plans";
+function PlanPanel({ plan, reload, stationName }: PlanProps & { stationName?: string }) {
   return (
     <section className="panel min-w-0 overflow-hidden" aria-label="方案详情">
       <div className="space-y-4 border-b p-4 @xl:p-5">
@@ -156,10 +165,10 @@ function PlanPanel({ plan, reload }: PlanProps) {
           </div>
         </div>
         <dl className="flex flex-wrap gap-x-8 gap-y-3 text-[0.8125rem]">
-          {workspace && (
+          {stationName && (
             <div className="min-w-0 wrap-anywhere">
               <dt className="text-muted-foreground text-xs">电站名称</dt>
-              <dd>{station.name}</dd>
+              <dd>{stationName}</dd>
             </div>
           )}
           <div>
@@ -202,7 +211,7 @@ function planValue(value?: string) {
   return value?.trim() ? `value:${value.trim()}` : "missing";
 }
 
-function filterRows(rows: PlanRow[], filters: Filters) {
+function filterRows<T extends PlanRow>(rows: T[], filters: Filters) {
   const keyword = filters.name.trim().toLowerCase();
   return rows.filter(
     (row) =>
@@ -213,7 +222,17 @@ function filterRows(rows: PlanRow[], filters: Filters) {
   );
 }
 
-function PlanFields({ rows, filters, change }: { rows: PlanRow[]; filters: Filters; change: (next: Filters) => void }) {
+function PlanFields({
+  rows,
+  filters,
+  change,
+  children,
+}: {
+  rows: PlanRow[];
+  filters: Filters;
+  change: (next: Filters) => void;
+  children?: ReactNode;
+}) {
   const workspace = useBusinessView() === "inspection-plans";
   const plans = new Set(rows.map((row) => row.workPlan?.trim() || ""));
   const options: Record<string, string> = { all: "全部工作计划" };
@@ -234,6 +253,7 @@ function PlanFields({ rows, filters, change }: { rows: PlanRow[]; filters: Filte
           change={(workPlan) => change({ ...filters, workPlan })}
         />
       </div>
+      {children}
       <div className="min-w-0 basis-32 space-y-1.5">
         <span className="text-muted-foreground text-xs">{workspace ? "状态" : "派单状态"}</span>
         <Picker
@@ -356,19 +376,271 @@ export function PlanViewButton({
   );
 }
 
+export function DirectoryStationField({
+  sites,
+  value,
+  change,
+}: {
+  sites: Station[];
+  value: string;
+  change: (id: string) => void;
+}) {
+  return (
+    <label className="text-muted-foreground grid min-w-0 flex-1 basis-44 gap-1 text-xs">
+      电站名称
+      <select
+        aria-label="电站名称"
+        title="只筛选巡检方案，不切换工作台电站"
+        className="bg-background text-foreground h-9 max-w-full min-w-0 rounded-md border px-2 text-sm"
+        value={value}
+        onChange={(event) => change(event.currentTarget.value)}
+      >
+        <option value="">请选择</option>
+        {value && !sites.some((site) => site.id === value) && (
+          <option value={value} disabled>
+            原选择已失效
+          </option>
+        )}
+        {sites.map((site) => (
+          <option key={site.id} value={site.id}>
+            {site.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function PlanIdentityCells({ plan }: { plan: PlanRow & { stationName: string } }) {
+  return (
+    <>
+      <td className="min-w-36 wrap-anywhere whitespace-pre-wrap">{workPlanLabel(plan.workPlan)}</td>
+      <td className="min-w-32 wrap-anywhere whitespace-normal" title={plan.stationName}>
+        {plan.stationName}
+      </td>
+      <td className="min-w-36 wrap-anywhere whitespace-normal">
+        {plan.name}
+        <div className="text-muted-foreground text-xs">{plan.id}</div>
+      </td>
+    </>
+  );
+}
+
+function useDirectoryScope() {
+  const { station, stations } = useStation();
+  const options = useMemo(() => stationOptions(stations), [stations]);
+  const available = useMemo(
+    () =>
+      options.sites
+        .filter((site) => options.selectable(site.id))
+        .map((site) => ({ ...site, name: options.label(site) })),
+    [options],
+  );
+  const [stationId, setStationId] = useState("");
+  const [filters, setFilters] = useState(initialFilters);
+  const [position, move] = useState({ page: 1, size: 10 });
+  const [request, setRequest] = useState({ revision: 0, focus: "" });
+  const sites = useMemo(() => {
+    if (!stationId || (available.length === 1 && available[0].id === stationId)) return available;
+    return available.filter((site) => site.id === stationId);
+  }, [available, stationId]);
+  function choose(id: string) {
+    setStationId(id);
+    if (request.focus) setRequest({ ...request, focus: "" });
+  }
+  function refresh(focus = "") {
+    // 新建始终归工作台电站。筛选了别站时，保存后只定位本站回执。
+    if (focus && stationId && stationId !== station.id) {
+      setStationId(station.id);
+      move({ ...position, page: 1 });
+    }
+    setRequest((previous) => ({ revision: previous.revision + 1, focus }));
+  }
+  return { options, available, stationId, choose, sites, filters, setFilters, position, move, request, refresh };
+}
+
+function InspectionPlans() {
+  const scope = useDirectoryScope();
+  // 与分站读取的生命周期对齐。名称、计划、状态过滤及翻页均复用本次已取得的行。
+  const key = JSON.stringify([scope.available, scope.sites, scope.request.revision]);
+  return <InspectionDirectory key={key} scope={scope} />;
+}
+
+function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryScope> }) {
+  const { station, role } = useStation();
+  const { available, options, sites, filters, setFilters, stationId, choose, request } = scope;
+  const { rows: reports, error } = useStationBatch(sites, readPlanSite);
+  const local = (plan: PlanRow) => plan.stationId === station.id;
+  const combined = reports?.flat();
+  const focused = request.focus && combined?.find((plan) => local(plan) && plan.id === request.focus);
+  const issue =
+    error?.replace(/未生成本次合计，请重试。$/, "方案目录未载入，请重试。") ??
+    (request.focus && combined && !focused ? "本站目录暂未找到刚保存的方案，请刷新核对。" : undefined);
+  const rows = sites.length && !issue ? combined : undefined;
+  const visible = filterRows(rows ?? [], filters);
+  const table = useTableRows(visible, {}, scope);
+  const {
+    selected: checked,
+    marked,
+    setChecked,
+    header,
+    checkbox,
+  } = useWorkSelection(visible.filter(local), table.visible.filter(local));
+  const [opened, open] = useState<{ stationId: string; id: string; trigger: HTMLElement }>();
+  const active = opened && table.visible.find((plan) => plan.stationId === opened.stationId && plan.id === opened.id);
+  useEffect(() => {
+    if (!focused) return;
+    setChecked([focused]);
+    setFilters((current) => (filterRows([focused], current).length ? current : initialFilters));
+  }, [focused, setChecked, setFilters]);
+
+  const picked = checked.length === 1 ? checked[0] : undefined;
+  const change = (next: Filters, id = stationId) => {
+    choose(id);
+    setFilters(next);
+    setChecked([]);
+    open(undefined);
+    table.first();
+  };
+  const refresh = () => scope.refresh();
+  const saved = ({ id }: { id: string }) => scope.refresh(id);
+  const canCreate = role === "operator" && options.selectable(station.id);
+  return (
+    <div className="space-y-4">
+      <PageHeading
+        title="巡检方案"
+        detail={
+          canCreate
+            ? `仅可在工作台电站「${options.label(station)}」新建、配置方案和生成任务。其他电站仅供查看。`
+            : "按电站查阅巡检方案 · 只读"
+        }
+      />
+      <section className="panel min-w-0 overflow-hidden">
+        <ListTools
+          label="巡检方案"
+          summary="方案目录"
+          filtering={stationId !== "" || filters.name !== "" || filters.workPlan !== "all" || filters.enabled !== "all"}
+          reset={() => change(initialFilters, "")}
+          refresh={refresh}
+          actions={
+            <>
+              {canCreate && <PlanAction reload={refresh} saved={saved} />}
+              {role === "operator" && checked.length > 0 && (
+                <Button size="sm" variant="ghost" onClick={() => setChecked([])}>
+                  清除已选（{checked.length}）
+                </Button>
+              )}
+              {checked.length > 1 && (
+                <span className="text-muted-foreground text-xs">请只选一个方案进行配置或下达</span>
+              )}
+              {picked && role === "operator" && (
+                <>
+                  <span className="text-muted-foreground min-w-0 text-xs wrap-anywhere">
+                    已选 {picked.name} · {picked.id}
+                  </span>
+                  {!("legacy" in picked) && (
+                    <PlanAction key={picked.id} id={picked.id} saved={saved} reload={refresh} />
+                  )}
+                  {canAssign(role, picked) && <Assign key={`${picked.id}:assign`} plan={picked} reload={refresh} />}
+                </>
+              )}
+            </>
+          }
+        >
+          <PlanFields rows={rows ?? []} filters={filters} change={change}>
+            <DirectoryStationField sites={available} value={stationId} change={(id) => change(filters, id)} />
+          </PlanFields>
+        </ListTools>
+        {available.length < options.sites.length && (
+          <p role="status" className="text-muted-foreground px-4 pb-3 text-sm">
+            部分电站资料待核，目录只包含当前可选电站。
+          </p>
+        )}
+        {!sites.length && <Empty>{stationId ? "所选电站已不可用，请重新选择。" : "当前没有可查阅方案的电站。"}</Empty>}
+        {sites.length > 0 && !rows && <Pending error={issue} reload={refresh} />}
+        {rows && !visible.length && <Empty>{rows.length ? "没有符合条件的方案" : "所选范围暂无巡检方案"}</Empty>}
+        {visible.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="data-table" aria-label="巡检方案目录">
+              <thead>
+                <tr>
+                  {role === "operator" && <th>{header("全选本页方案")}</th>}
+                  <th>生产工作计划</th>
+                  <th>电站名称</th>
+                  <th>名称</th>
+                  <th>计划执行数</th>
+                  <th>执行周期</th>
+                  <th>累计执行数</th>
+                  <th>状态</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {table.visible.map((plan) => (
+                  <tr
+                    key={JSON.stringify([plan.stationId, plan.id])}
+                    className={marked.has(plan) ? "bg-muted/50" : undefined}
+                  >
+                    {role === "operator" && (
+                      <td>{local(plan) ? checkbox(plan, `选择方案 ${plan.name} · ${plan.id}`) : "只读"}</td>
+                    )}
+                    <PlanIdentityCells plan={plan} />
+                    <td>{plannedCount(plan)}</td>
+                    <td>{"legacy" in plan ? "未记录" : plan.cycle}</td>
+                    <td>{plan.executedCount}</td>
+                    <td>
+                      {role === "operator" && local(plan) && !("legacy" in plan) ? (
+                        <PlanSwitch plan={plan} saved={saved} reload={refresh} />
+                      ) : (
+                        <Status plan={plan} />
+                      )}
+                    </td>
+                    <td>
+                      <div className="flex gap-1">
+                        <PlanViewButton
+                          plan={plan}
+                          onClick={(event) =>
+                            open({ stationId: plan.stationId, id: plan.id, trigger: event.currentTarget })
+                          }
+                        />
+                        {local(plan) && !("legacy" in plan) && (
+                          <PlanAction id={plan.id} saved={saved} reload={refresh} />
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {rows && table.pager}
+        <p className="text-muted-foreground border-t p-4 text-xs">
+          计划执行数按周期填写，未填显示为 —。累计执行数为本方案各版本至少提交过一次的任务数，退回重提只计一次。
+        </p>
+      </section>
+      {opened && active && (
+        <WorkDialog
+          title="查看巡检方案详情"
+          description={active.name}
+          trigger={opened.trigger}
+          close={() => open(undefined)}
+        >
+          <PlanPanel plan={active} stationName={active.stationName} reload={refresh} />
+        </WorkDialog>
+      )}
+    </div>
+  );
+}
+
 function StationPlans() {
   const { station, role } = useStation();
-  const entry = useBusinessView();
   const [filters, setFilters] = useState(initialFilters);
   const [selectedId, select] = useState("");
-  const [opened, open] = useState<{ id: string; trigger: HTMLElement }>();
   const [request, setRequest] = useState({ focus: "" });
   const [{ rows, error }, setResult] = useState<{ rows?: PlanRow[]; error?: string }>({});
   const visible = filterRows(rows ?? [], filters);
-  const table = useTableRows(visible, {});
-  const { selected: checked, marked, setChecked, header, checkbox } = useWorkSelection(visible, table.visible);
   function reload(focus = "") {
-    setChecked([]);
     setResult({});
     setRequest({ focus });
   }
@@ -385,7 +657,6 @@ function StationPlans() {
             return;
           }
           select(row.id);
-          if (entry === "inspection-plans") setChecked([row]);
           setFilters((current) => (filterRows([row], current).length ? current : initialFilters));
         }
         setResult({ rows: list });
@@ -395,143 +666,12 @@ function StationPlans() {
       },
     );
     return () => controller.abort();
-  }, [role, station.id, request, entry, setChecked]);
-  const active = opened && visible.find((plan) => plan.id === opened.id);
+  }, [role, station.id, request]);
   const selected = visible.find((plan) => plan.id === selectedId) ?? visible[0];
   function filter(next: Filters) {
     const matches = filterRows(rows ?? [], next);
     select(matches.find((row) => row.id === selected?.id)?.id ?? matches[0]?.id ?? "");
     setFilters(next);
-  }
-
-  if (entry === "inspection-plans") {
-    const picked = checked.length === 1 ? checked[0] : undefined;
-    const change = (next: Filters) => {
-      setFilters(next);
-      setChecked([]);
-      table.first();
-    };
-    const refresh = () => {
-      open(undefined);
-      reload();
-    };
-    const saved = ({ id }: { id: string }) => {
-      open(undefined);
-      reload(id);
-    };
-    return (
-      <div className="space-y-4">
-        <PageHeading
-          title="巡检方案"
-          detail={`${station.name} · ${role === "operator" ? "选择方案后可配置或生成任务" : "只读"}`}
-        />
-        <section className="panel min-w-0 overflow-hidden">
-          <ListTools
-            label="巡检方案"
-            summary="方案目录"
-            filtering={filters.name !== "" || filters.workPlan !== "all" || filters.enabled !== "all"}
-            reset={() => change(initialFilters)}
-            refresh={refresh}
-            actions={
-              <>
-                <PlanAction reload={refresh} saved={saved} />
-                {role === "operator" && checked.length > 0 && (
-                  <Button size="sm" variant="ghost" onClick={() => setChecked([])}>
-                    清除已选（{checked.length}）
-                  </Button>
-                )}
-                {checked.length > 1 && (
-                  <span className="text-muted-foreground text-xs">请只选一个方案进行配置或下达</span>
-                )}
-                {picked && role === "operator" && (
-                  <>
-                    <span className="text-muted-foreground min-w-0 text-xs wrap-anywhere">
-                      已选 {picked.name} · {picked.id}
-                    </span>
-                    {!("legacy" in picked) && (
-                      <PlanAction key={picked.id} id={picked.id} saved={saved} reload={refresh} />
-                    )}
-                    {canAssign(role, picked) && <Assign key={`${picked.id}:assign`} plan={picked} reload={refresh} />}
-                  </>
-                )}
-              </>
-            }
-          >
-            <StationField />
-            <PlanFields rows={rows ?? []} filters={filters} change={change} />
-          </ListTools>
-          {!rows && <Pending error={error} reload={refresh} />}
-          {rows && !visible.length && <Empty>{rows.length ? "没有符合条件的方案" : "当前站点还没有巡检方案"}</Empty>}
-          {visible.length > 0 && (
-            <div className="overflow-x-auto">
-              <table className="data-table" aria-label="巡检方案目录">
-                <thead>
-                  <tr>
-                    {role === "operator" && <th>{header("全选本页方案")}</th>}
-                    <th>生产工作计划</th>
-                    <th>电站名称</th>
-                    <th>名称</th>
-                    <th>计划执行数</th>
-                    <th>执行周期</th>
-                    <th>累计执行数</th>
-                    <th>状态</th>
-                    <th>操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {table.visible.map((plan) => (
-                    <tr key={plan.id} className={marked.has(plan) ? "bg-muted/50" : undefined}>
-                      {role === "operator" && <td>{checkbox(plan, `选择方案 ${plan.name} · ${plan.id}`)}</td>}
-                      <td className="min-w-36 wrap-anywhere whitespace-pre-wrap">{workPlanLabel(plan.workPlan)}</td>
-                      <td className="min-w-32 wrap-anywhere whitespace-normal" title={station.name}>
-                        {station.name}
-                      </td>
-                      <td className="min-w-36 wrap-anywhere whitespace-normal">
-                        {plan.name}
-                        <div className="text-muted-foreground text-xs">{plan.id}</div>
-                      </td>
-                      <td>{plannedCount(plan)}</td>
-                      <td>{"legacy" in plan ? "未记录" : plan.cycle}</td>
-                      <td>{plan.executedCount}</td>
-                      <td>
-                        {role === "operator" && !("legacy" in plan) ? (
-                          <PlanSwitch plan={plan} saved={saved} reload={refresh} />
-                        ) : (
-                          <Status plan={plan} />
-                        )}
-                      </td>
-                      <td>
-                        <div className="flex gap-1">
-                          <PlanViewButton
-                            plan={plan}
-                            onClick={(event) => open({ id: plan.id, trigger: event.currentTarget })}
-                          />
-                          {!("legacy" in plan) && <PlanAction id={plan.id} saved={saved} reload={refresh} />}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {table.pager}
-          <p className="text-muted-foreground border-t p-4 text-xs">
-            计划执行数按周期填写，未填显示为 —。累计执行数为本方案各版本至少提交过一次的任务数，退回重提只计一次。
-          </p>
-        </section>
-        {opened && active && (
-          <WorkDialog
-            title="查看巡检方案详情"
-            description={active.name}
-            trigger={opened.trigger}
-            close={() => open(undefined)}
-          >
-            <PlanPanel plan={active} reload={refresh} />
-          </WorkDialog>
-        )}
-      </div>
-    );
   }
 
   return (
@@ -584,8 +724,9 @@ function StationPlans() {
 }
 
 export function PlanList() {
-  const { role, station } = useStation();
+  const { role, station, actorId } = useStation();
   const entry = useBusinessView();
   if (entry === "inspection-create") return <TaskBoard />;
+  if (entry === "inspection-plans") return <InspectionPlans key={JSON.stringify([role, actorId, station.id])} />;
   return <StationPlans key={`${role}:${station.id}`} />;
 }
