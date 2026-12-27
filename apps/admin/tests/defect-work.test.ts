@@ -9,7 +9,7 @@ import { UnavailableAction, WorkTable } from "../src/app/dashboard/defects/work-
 import assert from "node:assert/strict";
 import test from "node:test";
 
-const stationName = "虚构示范站";
+const stationName = "虚构  示范站 · S1";
 const item: Defect = {
   stationId: "S1",
   id: "DEMO-01",
@@ -83,7 +83,8 @@ test("虚构工单列表按页展示，详情按所选工单分列站名、位�
   const html = table(rows, false);
   assert.equal(html.match(/aria-label="选择工单 /g)?.length, 10);
   assert.match(html, /故障时长（h）[\s\S]+1\.5/);
-  assert.match(html, /title="虚构示范站"/);
+  assert.equal(html.split(`>${stationName}</td>`).length - 1, 10);
+  assert.ok(!html.includes(`title="${stationName}"`));
   assert.match(html, /查看工单 DEMO-1"/);
   const summary = renderToStaticMarkup(
     createElement(WorkSummary, {
@@ -117,5 +118,6 @@ test("消缺审核沿用相同表头展示待审记录和空列表", () => {
   const empty = table([], true);
   assert.match(empty, /全选本页.*电站名称.*缺陷描述.*审核类型.*操作.*暂无数据/);
   const submitted = table([item], true);
+  assert.ok(submitted.includes(`title="${stationName}"`));
   assert.match(submitted, /虚构示例记录.*未提供.*查看工单 DEMO-01/);
 });

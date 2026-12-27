@@ -28,6 +28,15 @@ const reviewHeaders = ["电站名称", "缺陷描述", "审核类型", "操作"]
 
 const subscribeToHydration = () => () => undefined;
 
+// 静态列表保留原始单元格和读屏说明，挂载后才使用页面的浮签和 Portal。
+function useHydrated() {
+  return useSyncExternalStore(
+    subscribeToHydration,
+    () => true,
+    () => false,
+  );
+}
+
 export function UnavailableAction({
   action,
   iconOnly = false,
@@ -39,12 +48,7 @@ export function UnavailableAction({
 }) {
   const Icon = action === "修改" ? Pencil : Trash2;
   const hint = `${action} · 暂未开放`;
-  // 静态列表保留禁用按钮与读屏说明，挂载后才使用页面的浮签和 Portal。
-  const hydrated = useSyncExternalStore(
-    subscribeToHydration,
-    () => true,
-    () => false,
-  );
+  const hydrated = useHydrated();
   const trigger = (
     <span className={iconOnly ? "inline-flex align-middle" : undefined} title={iconOnly ? undefined : hint}>
       <Button
@@ -89,6 +93,23 @@ export function WorkTable({
   const count = visible.filter((item) => checked.has(item.id)).length;
   const cols = review ? reviewHeaders : headers;
   const maintenance = !review && role === "operator" && !readOnly;
+  const hydrated = useHydrated();
+  const stationCell = (
+    <td className="max-w-48 min-w-28 wrap-anywhere whitespace-pre-wrap" title={review ? stationName : undefined}>
+      {stationName}
+    </td>
+  );
+  const stationColumn =
+    review || !hydrated ? (
+      stationCell
+    ) : (
+      <Tooltip>
+        <TooltipTrigger asChild>{stationCell}</TooltipTrigger>
+        <TooltipContent sideOffset={4} className="wrap-anywhere whitespace-pre-wrap">
+          {stationName}
+        </TooltipContent>
+      </Tooltip>
+    );
 
   function toggle(items: Defect[], selected: boolean) {
     const next = new Set(checked);
@@ -146,9 +167,7 @@ export function WorkTable({
                       onChange={(event) => toggle([item], event.target.checked)}
                     />
                   </td>
-                  <td className="max-w-48 min-w-28 wrap-anywhere whitespace-pre-wrap" title={stationName}>
-                    {stationName}
-                  </td>
+                  {stationColumn}
                   {!review && (
                     <td className="max-w-52 min-w-32 wrap-anywhere whitespace-pre-wrap">
                       {item.deviceName || "—"}
