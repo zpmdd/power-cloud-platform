@@ -1,6 +1,6 @@
 import { type ComponentProps, Fragment, type ReactNode, useLayoutEffect, useState } from "react";
 
-import { Eye, PencilLine } from "lucide-react";
+import { Eye, PencilLine, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -16,6 +16,7 @@ import {
   type Incident,
   type Kind,
   type Results,
+  retirementBlock,
   type Tool,
   toolStatuses,
 } from "./records";
@@ -33,6 +34,7 @@ type TableProps = {
   kind: Kind;
   open: (id: string, edit?: boolean) => void;
   onToolView: (view: ToolView) => void;
+  onRetire: (tool: Tool) => void;
   reload: () => void;
   onSelection?: (id?: string) => void;
   children: ReactNode;
@@ -104,11 +106,54 @@ export function EditRecord({ id, open }: { id?: string; open: TableProps["open"]
   );
 }
 
+export function RetireTool({ tool, row, onRetire }: { tool?: Tool; row?: boolean; onRetire: TableProps["onRetire"] }) {
+  const blocked = tool ? retirementBlock(tool) : "请在本页选中一件工器具";
+  const props = {
+    type: "button" as const,
+    disabled: !!blocked,
+    onClick: () => {
+      if (tool && !blocked) onRetire(tool);
+    },
+  };
+  if (row && tool)
+    return (
+      <RecordAction
+        {...props}
+        kind="tools"
+        size="icon-sm"
+        variant="ghost"
+        label={blocked ? `${tool.code} · ${blocked}` : tool.code}
+        title="报废"
+      >
+        <Trash2 />
+      </RecordAction>
+    );
+  return (
+    <>
+      <Button
+        {...props}
+        size="sm"
+        variant="outline"
+        aria-label={tool ? `报废所选工器具 ${tool.code}` : "报废"}
+        title={blocked}
+      >
+        <Trash2 /> 报废
+      </Button>
+      {tool && (
+        <span className="text-muted-foreground text-xs wrap-anywhere" role="status">
+          {tool.code} · {blocked ?? "报废需单独确认，保留台账"}
+        </span>
+      )}
+    </>
+  );
+}
+
 function RecordTable<T extends Tool | Incident>({
   data,
   kind,
   open,
   onToolView,
+  onRetire,
   reload,
   onSelection,
   children,
@@ -123,7 +168,8 @@ function RecordTable<T extends Tool | Incident>({
     operator && ("code" in item || (item.status === "reported" && item.actions.includes("analyze")));
   const available = visible.filter(editable);
   const selected = available.filter((row) => picked.includes(row));
-  const selectedId = selected.length === 1 ? selected[0].id : undefined;
+  const single = selected.length === 1 ? selected[0] : undefined;
+  const selectedId = single?.id;
   useLayoutEffect(() => {
     onSelection?.(selectedId);
   }, [onSelection, selectedId]);
@@ -133,8 +179,11 @@ function RecordTable<T extends Tool | Incident>({
   return (
     <>
       {operator && (
-        <div className="flex items-center gap-2 px-4 pb-3 @xl:px-5">
+        <div className={`flex items-center gap-2 px-4 pb-3 @xl:px-5 ${kind === "tools" ? "flex-wrap" : ""}`}>
           {!onSelection && <EditRecord id={selectedId} open={open} />}
+          {kind === "tools" && (
+            <RetireTool tool={single && "code" in single ? single : undefined} onRetire={onRetire} />
+          )}
           <span className="text-muted-foreground text-xs" aria-live="polite">
             本页已选 {selected.length} 条 · 选择一条{kind === "events" ? "可更正的事件" : "工器具"}后修改
           </span>
@@ -232,6 +281,9 @@ function RecordTable<T extends Tool | Incident>({
                       >
                         <PencilLine />
                       </RecordAction>
+                    )}
+                    {kind === "tools" && editable(item) && "code" in item && (
+                      <RetireTool row tool={item} onRetire={onRetire} />
                     )}
                   </td>
                 </tr>

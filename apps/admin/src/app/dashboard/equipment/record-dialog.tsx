@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
-import { jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
 
 import { useDiscardChanges } from "../_components/discard-changes";
@@ -25,17 +25,23 @@ import { Failure, Pending } from "../_components/state";
 import {
   accidentOptions,
   actionLabels,
+  activeToolStatuses,
   type Detail,
   type EventSnapshot,
   eventTypes,
   type IncidentDetail,
   type Kind,
   mutation,
+  retirementBlock,
+  retirementReceipt,
+  retirementRemarks,
+  retirementTarget,
+  type Tool,
   type ToolDetail,
   toolStatuses,
 } from "./records";
 import { CheckDue, EventStatus } from "./status";
-import { loanActions, loanStates } from "./tool-loan";
+import { loanActions, loanStates, validLoan } from "./tool-loan";
 import { MaterialInputs, readMaterials, ToolMaterials } from "./tool-materials";
 
 function Choice({
@@ -250,7 +256,8 @@ function EventTracking({ event }: { event: IncidentDetail }) {
   );
 }
 
-function ToolEditor({ project, tool }: { project: string; tool?: ToolDetail }) {
+function ToolEditor({ project, tool, retire }: { project: string; tool?: ToolDetail; retire: (tool: Tool) => void }) {
+  const blocked = tool && retirementBlock(tool);
   const fields = [
     ["name", "名称", true],
     ["code", "编号", true],
@@ -262,7 +269,28 @@ function ToolEditor({ project, tool }: { project: string; tool?: ToolDetail }) {
     <>
       <div className="grid gap-4 sm:grid-cols-2">
         <Project project={tool?.project ?? project} />
-        <Choice name="status" label="台账状态" options={toolStatuses} initial={tool?.status ?? "stored"} />
+        <div className="space-y-2">
+          <Choice
+            name="status"
+            label="台账状态"
+            options={tool && tool.status !== "retired" ? activeToolStatuses : toolStatuses}
+            initial={tool?.status ?? "stored"}
+          />
+          {tool &&
+            (blocked ? (
+              <p className="text-muted-foreground text-xs">报废 · {blocked}</p>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-auto max-w-full py-1.5 wrap-anywhere whitespace-normal"
+                onClick={() => retire(tool)}
+              >
+                报废 {tool.code}（单独确认）
+              </Button>
+            ))}
+        </div>
         {fields.map(([name, label, required]) => (
           <div className="space-y-2" key={name}>
             <Label htmlFor={name}>
@@ -312,6 +340,19 @@ function ToolEditor({ project, tool }: { project: string; tool?: ToolDetail }) {
       </div>
       <MaterialInputs />
     </>
+  );
+}
+
+export function RetirementPreview({ tool }: { tool: Tool }) {
+  return (
+    <div className="bg-muted/50 space-y-2 rounded-lg p-3 text-sm wrap-anywhere">
+      <p>
+        {tool.project} · {tool.name} · 编号 {tool.code} · V{tool.version}
+      </p>
+      <p className="font-medium">台账状态 · {toolStatuses[tool.status]} → 报废</p>
+      <p>报废后不能再领用。保留原编号、校验资料、台账版本和领还记录。</p>
+      <p className="whitespace-pre-wrap">原备注 · {tool.remarks || "无"}</p>
+    </div>
   );
 }
 
@@ -404,6 +445,7 @@ type DialogProps = {
   kind: Kind;
   id?: string;
   startEditing?: boolean;
+  retirement?: Tool;
   onCloseAutoFocus?: (event: Event) => void;
   project: string;
   close: () => void;
@@ -415,6 +457,7 @@ export function RecordDialog({
   kind,
   id,
   startEditing = false,
+  retirement: initialRetirement,
   onCloseAutoFocus,
   project,
   close,
@@ -423,6 +466,9 @@ export function RecordDialog({
 }: DialogProps) {
   const { station, role } = useStation();
   const [requestedEdit, setEditing] = useState(startEditing);
+  const [retirement, setRetirement] = useState(initialRetirement);
+  const [reason, setReason] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
   const [dirty, setDirty] = useState(false);
   const { busy, failure, execute } = useOperation();
   const { confirmDiscard, discardDialog } = useDiscardChanges(dirty);
@@ -448,12 +494,29 @@ export function RecordDialog({
     event.actions.includes("analyze") &&
     event.history.every((step, index) => step.action === (index ? "correct" : "report"));
   const editing = requestedEdit && (canEditTool || canCorrect);
-  const canSave = editing ? canEditTool || canCorrect : (!id && role === "operator") || Boolean(event?.actions.length);
+  const retirementIssue =
+    retirement &&
+    (kind !== "tools" ||
+    !editing ||
+    !tool ||
+    !retirementTarget(retirement, tool) ||
+    !tool.loan ||
+    !validLoan(tool, tool.loan.asOf)
+      ? "台账或领用状态与所选记录未能核对，请重新加载。"
+      : retirementBlock(tool));
+  const remarks = retirement && tool ? retirementRemarks(tool, reason) : "";
+  const length = Array.from(remarks).length;
+  const canSave = !retirementIssue && (editing || (!id && role === "operator") || Boolean(event?.actions.length));
   const disabled = busy || !!failure?.conflict;
-  const saveLabel = editing && event ? "保存更正" : "保存记录";
+  const saveDisabled = disabled || (!!retirement && (!confirmed || !reason.trim() || length > 1000));
+  let saveLabel = editing && event ? "保存更正" : "保存记录";
   let title = kind === "events" ? "登记不安全事件" : "新增安全工器具";
   if (id) title = kind === "events" ? "事件详情与跟踪" : "查看工器具";
   if (editing) title = kind === "events" ? "更正事件基本资料" : "维护工器具台账";
+  if (retirement) {
+    title = "维护工器具台账 · 报废确认";
+    saveLabel = "确认报废并保存记录";
+  }
 
   function dismiss() {
     if (!busy) confirmDiscard(close);
@@ -468,13 +531,25 @@ export function RecordDialog({
 
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!canSave || disabled) return;
-    const form = new FormData(e.currentTarget);
+    if (!canSave || saveDisabled) return;
+    const form = retirement ? new FormData() : new FormData(e.currentTarget);
+    if (retirement) {
+      form.set("status", "retired");
+      form.set("remarks", remarks);
+    }
     void execute(async (signal) => {
-      const materials = kind === "tools" ? await readMaterials(form) : {};
+      const materials = kind === "tools" && !retirement ? await readMaterials(form) : {};
       const { path, change } = mutation(kind, form, record, editing);
       Object.assign(change.body, materials);
-      return jsonRequest<Detail>(role, stationPath(station.id, path), signal, change);
+      const url = stationPath(station.id, path);
+      if (!retirement) return jsonRequest<Detail>(role, url, signal, change);
+      try {
+        const result = await jsonRequest<Detail>(role, url, signal, change);
+        if (tool && retirementReceipt(tool, remarks, result)) return result;
+      } catch (error) {
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) throw error;
+      }
+      throw new ApiError("报废结果未核清，请勿重复提交。请重新加载并核对原编号的台账版本。", 409);
     }, saved);
   }
 
@@ -513,7 +588,55 @@ export function RecordDialog({
                 </p>
               )}
               {event && !editing && <EventTracking event={event} />}
-              {kind === "tools" && (!id || editing) && <ToolEditor project={project} tool={tool} />}
+              {kind === "tools" && !retirement && (!id || editing) && (
+                <ToolEditor
+                  project={project}
+                  tool={tool}
+                  retire={(item) =>
+                    confirmDiscard(() => {
+                      setDirty(false);
+                      setRetirement(item);
+                    })
+                  }
+                />
+              )}
+              {retirement &&
+                (retirementIssue ? (
+                  <Failure
+                    failure={{ message: `${retirement.code} · ${retirementIssue}`, conflict: true }}
+                    onRefresh={() => confirmDiscard(refresh)}
+                  />
+                ) : (
+                  <>
+                    <RetirementPreview tool={retirement} />
+                    <div className="space-y-2">
+                      <Label htmlFor="retirementReason">报废原因（必填）</Label>
+                      <Textarea
+                        id="retirementReason"
+                        required
+                        value={reason}
+                        aria-describedby="retirementHint"
+                        onChange={(event) => {
+                          setReason(event.target.value);
+                          setConfirmed(false);
+                        }}
+                      />
+                      <p id="retirementHint" className="text-muted-foreground text-xs">
+                        原因将追加到本版备注，合计 {length}/1000 字。{length > 1000 && "请缩短原因，原备注不会截断。"}
+                      </p>
+                    </div>
+                    <label className="flex items-start gap-2 text-sm wrap-anywhere">
+                      <input
+                        type="checkbox"
+                        required
+                        checked={confirmed}
+                        disabled={!reason.trim() || length > 1000}
+                        onChange={(event) => setConfirmed(event.target.checked)}
+                      />
+                      我已核对编号 {retirement.code} 和原因，确认仅报废这一件工器具。
+                    </label>
+                  </>
+                ))}
               {tool && !editing && <ToolProfile tool={tool} />}
             </fieldset>
             <Failure failure={failure} onRefresh={() => confirmDiscard(refresh)} />
@@ -528,7 +651,7 @@ export function RecordDialog({
                 </Button>
               )}
               {canSave && (
-                <Button type="submit" disabled={disabled}>
+                <Button type="submit" disabled={saveDisabled}>
                   {busy ? "正在保存…" : saveLabel}
                 </Button>
               )}

@@ -36,7 +36,8 @@ export const actionLabels = {
   evaluate: "记录效果评估",
   close: "确认结案",
 };
-export const toolStatuses = { stored: "在库", testing: "送检", retired: "报废" };
+export const activeToolStatuses = { stored: "在库", testing: "送检" };
+export const toolStatuses = { ...activeToolStatuses, retired: "报废" };
 export const dueLabels = {
   overdue: "已逾期",
   today: "今日到期",
@@ -103,6 +104,59 @@ export type Results = {
   projects: string[];
 };
 
+// 台账按版保存备注，没有单独的报废原因字段。原备注随本版保留。
+export function retirementRemarks(tool: Tool, reason: string) {
+  return `${tool.remarks ? `${tool.remarks}\n` : ""}报废原因 · ${reason.trim()}`;
+}
+
+export function retirementBlock(tool: Tool): string | undefined {
+  if (tool.loan?.state === "borrowed") return "已领用，请先归还";
+  if (tool.status === "retired") return "已报废，台账已保留";
+  if (
+    !(tool.loan?.state === "ready" || tool.loan?.state === "blocked") ||
+    !Object.hasOwn(activeToolStatuses, tool.status) ||
+    !tool.id ||
+    !tool.code ||
+    typeof tool.remarks !== "string" ||
+    !Number.isSafeInteger(tool.version) ||
+    tool.version < 1
+  )
+    return "请先核对台账版本和领用状态";
+  return Array.from(retirementRemarks(tool, "")).length >= 1000 ? "原备注没有足够空间追加报废原因" : undefined;
+}
+
+export function retirementTarget(original: Tool, current: ToolDetail) {
+  const last = Array.isArray(current.history) && current.history.at(-1);
+  const fields = [
+    "version",
+    "status",
+    "remarks",
+    "project",
+    "code",
+    "name",
+    "model",
+    "serialNumber",
+    "location",
+    "cycleMonths",
+    "lastCheckDate",
+    "nextCheckDate",
+  ] as const;
+  return (
+    !!last &&
+    original.stationId === current.stationId &&
+    original.id === current.id &&
+    current.history.length === current.version &&
+    fields.every((key) => original[key] === current[key] && last[key] === current[key])
+  );
+}
+
+export function retirementReceipt(tool: ToolDetail, remarks: string, saved: Detail | null) {
+  if (!saved || !("code" in saved) || saved.loan?.state !== "blocked") return false;
+  if (!retirementTarget({ ...tool, version: tool.version + 1, status: "retired", remarks }, saved)) return false;
+  const last = saved.history.at(-1);
+  return last?.role === "operator" && !last.movement && !last.inspectionReport && !last.toolImages;
+}
+
 export function mutation(kind: Kind, form: FormData, current?: Detail, editing = false) {
   const data: Record<string, unknown> = Object.fromEntries(form);
   if (current) data.version = current.version;
@@ -120,8 +174,8 @@ export function mutation(kind: Kind, form: FormData, current?: Detail, editing =
     if (data.project === current.project.replace(/[\r\n]/g, "")) delete data.project;
   }
   if (kind === "tools") {
-    data.cycleMonths = Number(form.get("cycleMonths"));
-    data.lastCheckDate = form.get("lastCheckDate") || null;
+    if (form.has("cycleMonths")) data.cycleMonths = Number(form.get("cycleMonths"));
+    if (form.has("lastCheckDate")) data.lastCheckDate = form.get("lastCheckDate") || null;
   }
   const method = current && (kind === "tools" || editing) ? "PUT" : "POST";
   const base = `equipment/${kind}`;
