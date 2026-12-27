@@ -202,13 +202,20 @@ def _save_standard(db, sid, key, body, role):
     return _append(db, sid, "standard", key or (sid + "-" + uuid4().hex), version, data, role, reason)
 
 
-def _plans(db, sid):
-    configured = {row["id"]: row for row in _current(db, sid, "plan")}
+def _plans(db, sid, *, removed=False):
+    return _plan_directory(sid, _current(db, sid, "plan"), plans(sid, db), removed=removed)
+
+
+def _plan_directory(sid, latest, names, *, removed):
+    # 先合并最新版与原名称，再分目录。提前过滤会把移出版误作未配置的零版。
+    configured = {row["id"]: row for row in latest}
     result = []
-    for plan in plans(sid, db):
+    for plan in names:
         current = configured.get(plan["id"], dict(stationId=sid, version=0, enabled=False,
                                                   cycle="每日", workPlan="", bindings=[]))
-        result.append(dict(current, **plan))
+        row = dict(current, **plan)
+        if removed is None or row.get("removed", False) is removed:
+            result.append(row)
     return result
 
 
@@ -251,10 +258,15 @@ def _create_plan(db, sid, name, data, role, reason):
     return dict(saved, name=plan["name"])
 
 
+def _verify_editable_plan(body, plan):
+    verify_version(body, plan["version"])
+    check(not plan.get("removed"), 409, "巡检方案已移出目录，仅可查阅")
+
+
 def _save_plan(db, sid, current, body, role):
     creating = current is None
     if not creating:
-        verify_version(body, current["version"])
+        _verify_editable_plan(body, current)
     fields = {"workPlan", "cycle", "enabled", "bindings", "reason", "name" if creating else "version"}
     optional = {"description", "plannedExecutionCount"}
     check(body.keys() - optional == fields, 400, "请提交完整方案配置")
@@ -283,7 +295,7 @@ def _save_plan(db, sid, current, body, role):
 
 def _update_references(db, sid, plan, body, role):
     """只替换核对过的引用。不能把未预览的并发修订带入下一版方案。"""
-    verify_version(body, plan["version"])
+    _verify_editable_plan(body, plan)
     check(body.keys() == {"version", "bindings", "reason"}, 400, "仅可提交方案版本、选中引用和变更说明")
     pinned = {ref["id"]: ref["version"] for ref in plan["bindings"]}
     for standard in _bound(db, sid, body["bindings"]):
@@ -312,16 +324,19 @@ def _impact(db, sid, plan, version):
     if selected["version"] > 1:
         previous = _detail(db, sid, plan, selected["version"] - 1)
     updates = []
-    counts = {}
     for ref in selected["bindings"]:
         latest = _versions(db, sid, "standard", ref["id"])
         if latest["version"] > ref["version"]:
             updates.append(latest)
-        counts[(ref["id"], ref["version"])] = 0
+    tasks = (json.loads(row[0]) for row in db.execute("SELECT data FROM tasks WHERE station=?", (sid,)))
+    return dict(plan=selected, previous=previous, updates=updates, **_impact_counts(selected, tasks))
+
+
+def _impact_counts(selected, tasks):
+    counts = {(ref["id"], ref["version"]): 0 for ref in selected["bindings"]}
     total = matched = unversioned = 0
-    for row in db.execute("SELECT data FROM tasks WHERE station=?", (sid,)):
-        task = json.loads(row[0])
-        if task["planId"] != plan["id"]:
+    for task in tasks:
+        if task["planId"] != selected["id"]:
             continue
         total += 1
         assigned = task.get("planVersion")
@@ -336,8 +351,7 @@ def _impact(db, sid, plan, version):
                 and type(item.get("standardVersion")) is int}
         for key in counts.keys() & refs:
             counts[key] += 1
-    return dict(plan=selected, previous=previous, updates=updates,
-                taskCount=total, versionTaskCount=matched, unversionedTaskCount=unversioned,
+    return dict(taskCount=total, versionTaskCount=matched, unversionedTaskCount=unversioned,
                 referenceCounts=[dict(id=k, version=v, taskCount=n) for (k, v), n in counts.items()])
 
 
@@ -391,15 +405,17 @@ def _assigned_month(task):
 
 
 def _plan_list(db, sid, query):
-    params = _filters(query, {"month", "enabled", "q"})
+    params = _filters(query, {"month", "enabled", "q", "removed"})
     month = params.get("month")
     if month:
         check(re.fullmatch(r"[1-9][0-9]{3}-(0[1-9]|1[0-2])", month), 400, "月份无效")
     if "enabled" in params:
         check(params["enabled"] in ("true", "false"), 400, "启用状态无效")
+    removed = params.get("removed", "false")
+    check(removed in ("true", "false"), 400, "移出状态无效")
     word = params.get("q", "").casefold()
     rows = {}
-    for plan in _plans(db, sid):
+    for plan in _plans(db, sid, removed=removed == "true"):
         if "enabled" in params and plan["enabled"] != (params["enabled"] == "true"):
             continue
         if word not in plan["name"].casefold() and word not in plan["workPlan"].casefold():
@@ -437,7 +453,8 @@ def handle(db, method, sid, tail, query, role, body):
     key = path[0]
     kind = "plan" if is_plan else "standard"
     if is_plan:
-        plan = next((p for p in _plans(db, sid) if p["id"] == key), None)
+        # 原号查询也服务已派任务的原版本核对，须涵盖两个目录。
+        plan = next((p for p in _plans(db, sid, removed=None) if p["id"] == key), None)
         check(plan, 404, "巡检方案不存在")
     if method == "PUT" and action == ["references"]:
         return _update_references(db, sid, plan, body, role)

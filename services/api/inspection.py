@@ -34,6 +34,7 @@ def assignment(db, sid, role, body):
     key = body.get("planId")
     check(any(p["id"] == key for p in plans(sid, db)), 400, "方案无效")
     plan = standards.handle(db, "GET", sid, ["plans", key], {}, role, {})
+    check(not plan.get("removed"), 409, "巡检方案已移出目录，请刷新后选择其他方案")
     check(plan["enabled"], 409, "巡检方案已停用，请刷新后选择其他方案")
     check(body.keys() <= {"planId", "planVersion", "plannedDate", "plannedEndDate", "workYear", "occurrence"},
           400, "派单仅接受方案编号、方案版本、计划起止日期、年度和巡检次数，请核对字段名")
