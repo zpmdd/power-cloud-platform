@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Ban, History, Pencil, Plus } from "lucide-react";
+import { FolderMinus, History, Pencil, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -15,7 +15,14 @@ import { Pending } from "../_components/state";
 import { ListTools, useTableRows } from "../organization/list-tools";
 import { CategoryHistory, type CategoryView } from "./category-dialog";
 import { CategoryEditor } from "./category-editor";
-import type { Category, ManagedCategory, RemovedCategory } from "./defects";
+import { CategoryRemoval } from "./category-removal";
+import {
+  type Category,
+  type CategoryRemovalResult,
+  type ManagedCategory,
+  matchesCategoryRemoval,
+  type RemovedCategory,
+} from "./defects";
 import { RemovedCategories } from "./removed-categories";
 import { managedCatalog, useDefectReport } from "./use-defect-report";
 
@@ -57,6 +64,7 @@ export function CategoryWork({ select }: { select: SelectCategory }) {
   const [keyword, setKeyword] = useState("");
   const [directory, setDirectory] = useState("current");
   const [removedKeyword, setRemovedKeyword] = useState("");
+  const [removal, setRemoval] = useState<CategoryRemovalResult>();
   const report = useDefectReport(role, station.id, "");
   const devices = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"), actorId);
   function reload() {
@@ -72,22 +80,56 @@ export function CategoryWork({ select }: { select: SelectCategory }) {
       />
     );
   }
+  const removed = report.data.removedCategories ?? [];
+  const record = removal && removed.find((row) => row.id === removal.request.id);
+  const verified =
+    removal &&
+    report.data.snapshot &&
+    report.data.stationId === removal.request.stationId &&
+    matchesCategoryRemoval(removal.request, record) &&
+    record.at === removal.at;
   const current = (
-    <CategoryList
-      deviceType={deviceType}
-      choose={choose}
-      keyword={keyword}
-      setKeyword={setKeyword}
-      types={[...new Set(devices.data.map((d) => d.type))]}
-      categories={report.data.categories}
-      removedCategories={report.data.removedCategories}
-      readOnly={role !== "operator" || !report.data.snapshot}
-      select={select}
-      reload={reload}
-    />
+    <>
+      {removal &&
+        (verified && record ? (
+          <div role="status" className="mb-3 flex flex-wrap items-center gap-2 text-sm wrap-anywhere">
+            {record.name}（{record.id}）已移出目录 · V{record.version}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setRemovedKeyword(record.id);
+                setDirectory("removed");
+                setRemoval(undefined);
+              }}
+            >
+              按原编号回看
+            </Button>
+          </div>
+        ) : (
+          <p role="alert" className="text-destructive mb-3 text-sm wrap-anywhere">
+            本站目录与类别 {removal.request.id} 的移出回执尚未核对一致。请刷新目录并按原编号核查，勿重复提交。
+          </p>
+        ))}
+      <CategoryList
+        deviceType={deviceType}
+        choose={choose}
+        keyword={keyword}
+        setKeyword={setKeyword}
+        types={[...new Set(devices.data.map((d) => d.type))]}
+        categories={report.data.categories}
+        removedCategories={report.data.removedCategories}
+        readOnly={role !== "operator" || !report.data.snapshot || (!!removal && !verified)}
+        select={select}
+        reload={(result) => {
+          if (result) setRemoval(result);
+          reload();
+        }}
+      />
+    </>
   );
   if (!report.data.snapshot) return current;
-  const removed = report.data.removedCategories ?? [];
   return (
     <Tabs value={directory} onValueChange={setDirectory} className="min-w-0">
       <TabsList aria-label="缺陷类别目录">
@@ -138,10 +180,10 @@ export function CategoryList({
   removedCategories?: RemovedCategory[];
   readOnly: boolean;
   select: SelectCategory;
-  reload: () => void;
+  reload: (result?: CategoryRemovalResult) => void;
 }) {
   const [checked, setChecked] = useState(new Set<string>());
-  const [view, setView] = useState<CategoryView | undefined>(undefined);
+  const [view, setView] = useState<CategoryView | { mode: "remove"; item: ManagedCategory } | undefined>(undefined);
   const managed = managedCatalog(categories) ? categories : undefined;
   const writable = !readOnly && !!managed;
   const counts = new Map<string, number>();
@@ -153,21 +195,21 @@ export function CategoryList({
   );
   const { visible, pager, first } = useTableRows(rows, {});
   const { items, selected, single } = categoryTargets(visible, checked, managed);
-  function disableAction(item: ManagedCategory | undefined, source: "toolbar" | "row") {
+  function removeAction(item: ManagedCategory | undefined, source: "toolbar" | "row") {
     const toolbar = source === "toolbar";
-    const target = writable && !view && item?.enabled ? item : undefined;
+    const target = writable && !view ? item : undefined;
     return (
       <Button
         type="button"
         size="sm"
         variant={toolbar ? "outline" : "ghost"}
         disabled={!target}
-        aria-label={toolbar ? "停用所选类别" : `停用类别 ${item?.name}`}
-        title={toolbar ? "勾选本页一个已启用的类别后停用" : undefined}
-        onClick={() => target && setView({ mode: "toggle", item: target })}
+        aria-label={toolbar ? "将所选类别移出目录" : `将类别 ${item?.name} 移出目录`}
+        title={toolbar ? "勾选本页一个类别后移出目录" : undefined}
+        onClick={() => target && setView({ mode: "remove", item: target })}
       >
-        {toolbar && <Ban />}
-        停用
+        {toolbar && <FolderMinus />}
+        移出目录
       </Button>
     );
   }
@@ -212,7 +254,7 @@ export function CategoryList({
           label="缺陷类别"
           filtering={!!keyword}
           reset={() => filter("")}
-          refresh={reload}
+          refresh={() => reload()}
           onSearch={first}
           summary={
             <>
@@ -236,7 +278,7 @@ export function CategoryList({
                   <Pencil />
                   修改
                 </Button>
-                {disableAction(single, "toolbar")}
+                {removeAction(single, "toolbar")}
               </>
             )
           }
@@ -343,7 +385,7 @@ export function CategoryList({
                       <Button variant="ghost" size="sm" className="text-(--series-primary)" onClick={() => select(row)}>
                         查看记录
                       </Button>
-                      {writable && item && disableAction(item, "row")}
+                      {writable && item && removeAction(item, "row")}
                     </td>
                   </tr>
                 );
@@ -365,6 +407,17 @@ export function CategoryList({
           </p>
         )}
       </section>
+      {view?.mode === "remove" && writable && (
+        <CategoryRemoval
+          item={view.item}
+          close={close}
+          reload={(result) => {
+            close();
+            setChecked(new Set());
+            reload(result);
+          }}
+        />
+      )}
       {view?.mode === "history" ? (
         <Dialog
           open
@@ -378,6 +431,7 @@ export function CategoryList({
         </Dialog>
       ) : (
         view &&
+        view.mode !== "remove" &&
         writable && (
           <CategoryEditor
             initialType={types.includes(deviceType) ? deviceType : undefined}

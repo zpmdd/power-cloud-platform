@@ -134,6 +134,54 @@ export function categoryLabel(item: Category | ManagedCategory, showType = true)
 export const categoryPath = (stationId: string, id: string) =>
   stationPath(stationId, `defects/categories/${encodeURIComponent(id)}`);
 
+type RemovalRequest = ManagedCategory & { stationId: string; confirmed: true; reason: string };
+export type CategoryRemovalResult = { request: RemovalRequest; at: string };
+
+export function categoryRemovalRequest(
+  stationId: string,
+  item: ManagedCategory,
+  confirmed: boolean,
+  reason: string,
+): RemovalRequest | undefined {
+  const why = trimFormText(reason);
+  if (!confirmed || !why || Array.from(why).length > 1000 || !validCategoryRows([item], false)) return;
+  const { id, name, deviceType, limitHours, enabled, version } = item;
+  return { stationId, id, name, deviceType, limitHours, enabled, version, confirmed, reason: why };
+}
+
+export function matchesCategoryRemoval(request: RemovalRequest, row?: RemovedCategory | null): row is RemovedCategory {
+  return (
+    row?.id === request.id &&
+    row.name === request.name &&
+    row.deviceType === request.deviceType &&
+    row.limitHours === request.limitHours &&
+    Number.isSafeInteger(row.version) &&
+    row.version === request.version + 1 &&
+    row.enabled === false &&
+    row.action === "remove" &&
+    row.reason === request.reason &&
+    row.role === "operator" &&
+    instant(row.at) !== null &&
+    row.at.endsWith("+08:00")
+  );
+}
+
+export async function removeCategory(
+  role: Role,
+  request: RemovalRequest,
+  signal: AbortSignal,
+  actorId?: string,
+): Promise<CategoryRemovalResult> {
+  const { stationId, id } = request;
+  requireCurrentActor({ stationId, role, actorId }, signal);
+  const saved = await jsonRequest<RemovedCategory | null>(role, `${categoryPath(stationId, id)}/remove`, signal, {
+    method: "POST",
+    body: request,
+  });
+  if (!matchesCategoryRemoval(request, saved)) throw new ApiError("未能核对类别移出回执。", 409);
+  return { request, at: saved.at };
+}
+
 export function saveCategory(
   role: Role,
   stationId: string,

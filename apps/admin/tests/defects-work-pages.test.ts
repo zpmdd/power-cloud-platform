@@ -2,7 +2,13 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { RemovalSummary } from "../src/app/dashboard/defects/category-removal";
 import { CategoryList, categoryTargets } from "../src/app/dashboard/defects/category-work";
+import {
+  categoryRemovalRequest,
+  matchesCategoryRemoval,
+  type RemovedCategory,
+} from "../src/app/dashboard/defects/defects";
 import { periodCounts, periodCsv } from "../src/app/dashboard/defects/statistics-period";
 import { StatisticsTables } from "../src/app/dashboard/defects/statistics-work";
 import assert from "node:assert/strict";
@@ -33,15 +39,14 @@ test("虚构类别按所选设备类型分页，行首可勾选并显示时限�
   assert.match(html, /全选本页[\s\S]+类别名称[\s\S]+消缺时限（h）[\s\S]+状态[\s\S]+操作/);
   assert.equal(html.match(/aria-label="选择类别 /g)?.length, 10);
   assert.equal(html.match(/role="switch"/g)?.length, 10);
-  const stops = html.match(/<button[^>]*aria-label="停用[^"]*"[^>]*>.*?<\/button>/g) ?? [];
-  assert.equal(stops.length, 11);
-  assert.match(stops[0], /停用所选类别/);
-  assert.match(stops[0], /disabled=""/);
-  assert.match(stops[1], /停用类别 虚构类别0">停用<\/button>/);
-  assert.doesNotMatch(stops[1], /disabled=""/);
-  assert.match(stops[2], /停用类别 虚构类别1/);
-  assert.match(stops[2], /disabled=""/);
-  assert.match(html, /修改类别 虚构类别0.*?类别历史 虚构类别0.*?查看记录.*?停用类别 虚构类别0/);
+  const removals = html.match(/<button[^>]*aria-label="[^"]*移出目录"[^>]*>.*?<\/button>/g) ?? [];
+  assert.equal(removals.length, 11);
+  assert.match(removals[0], /将所选类别移出目录/);
+  assert.match(removals[0], /disabled=""/);
+  assert.match(removals[1], /将类别 虚构类别0 移出目录">移出目录<\/button>/);
+  assert.match(removals[2], /将类别 虚构类别1 移出目录">移出目录<\/button>/);
+  assert.doesNotMatch(removals[1] + removals[2], /disabled=""/);
+  assert.match(html, /修改类别 虚构类别0.*?类别历史 虚构类别0.*?查看记录.*?将类别 虚构类别0 移出目录/);
   assert.match(html, /虚构类别0<\/td><td>24<\/td>/);
   assert.match(html, /第 2 页/);
   assert.doesNotMatch(html, /虚构箱变类别/);
@@ -49,10 +54,31 @@ test("虚构类别按所选设备类型分页，行首可勾选并显示时限�
 
 test("虚构类别按本页单选和操作行分别定位到各自的类别版本", () => {
   const first = { id: "demo-a", name: "虚构接点", deviceType: "线路", limitHours: 24, enabled: true, version: 2 };
-  const second = { ...first, id: "demo-b", name: "虚构导线", version: 3 };
+  const second = { ...first, id: "demo-b", name: "虚构导线", enabled: false, version: 3 };
   const { single, items } = categoryTargets([first, second], new Set([second.id]), [second, first]);
   assert.equal(single, second);
   assert.equal(items.get(first.id), first);
+});
+
+test("虚构类别按原站和原版核对移出信息及下一版回执", () => {
+  const station = { id: "sample-station", name: "虚构示范站" };
+  const item = { id: "demo-line", name: "虚构接点", deviceType: "线路", limitHours: 24, enabled: true, version: 2 };
+  const html = renderToStaticMarkup(createElement(RemovalSummary, { station, item }));
+  assert.match(html, /虚构示范站.*sample-station.*demo-line.*虚构接点.*线路.*24 小时.*已启用.*V2/);
+  const reason = "虚构目录整理";
+  const request = categoryRemovalRequest(station.id, item, true, ` ${reason} `);
+  assert.ok(request);
+  assert.deepEqual(request, { stationId: station.id, ...item, confirmed: true, reason });
+  const receipt: RemovedCategory = {
+    ...item,
+    enabled: false,
+    version: 3,
+    action: "remove",
+    role: "operator",
+    at: "2026-05-02T10:00:00+08:00",
+    reason,
+  };
+  assert.ok(matchesCategoryRemoval(request, receipt));
 });
 
 test("虚构缺陷类别重读后仍按同一设备类型和名称关键字显示新结果", () => {
