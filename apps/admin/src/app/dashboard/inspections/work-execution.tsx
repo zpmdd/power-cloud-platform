@@ -215,7 +215,7 @@ function WorkResults({
           <ExecutionGrid rows={rows} showType={criteria.taskType === "all"} />
           <details className="space-y-3">
             <summary className="cursor-pointer text-sm text-(--series-primary)">
-              查看各站区间合计、执行率及退回明细
+              查看各站区间合计与逐月统计（执行率、当前退回数、累计退回次数）
             </summary>
             {reports.map((r, i) => (
               <div key={r.stationId} className="space-y-3">
