@@ -14,13 +14,14 @@ import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { AssetFilters, Choice } from "./asset-filters";
-import type { Filters, ManualModules } from "./assets";
+import type { Filters } from "./assets";
 import {
   comparisonCSV,
   comparisonStats,
   comparisonTable,
   comparisonTypes,
   distinctStations,
+  type ManualReading,
   type ModuleRegistration,
   moduleColumns,
   type StationStats,
@@ -78,8 +79,9 @@ export function ModuleCounts({
 }: {
   connected: string;
   registration?: ModuleRegistration;
-  manual?: ManualModules | null;
+  manual?: ManualReading;
 }) {
+  const data = manual?.data;
   return (
     <>
       {registration && (
@@ -91,15 +93,14 @@ export function ModuleCounts({
         </td>
       )}
       <td className="text-right whitespace-nowrap text-blue-700 tabular-nums dark:text-blue-300">
-        {manual === undefined ? connected : `接入 ${connected || "—"} 行`}
+        {manual && connected ? `接入 ${connected} 行` : connected}
       </td>
-      {manual !== undefined && (
+      {manual && (
         <td className="space-y-0.5 text-right whitespace-nowrap tabular-nums">
-          <div>手工登记数量 {manual?.quantity == null ? "—" : number(manual.quantity)}</div>
+          <div>手工登记数量 {data?.quantity == null ? "—" : number(data.quantity)}</div>
           <div className="text-muted-foreground text-xs">
-            {!manual && "手工数据未核齐"}
-            {manual?.records === 0 && "无手工记录"}
-            {manual && manual.records > 0 && `已填 ${number(manual.recorded)} / ${number(manual.records)} 行`}
+            {manual.label}
+            {data && data.records > 0 && ` · 已填 ${number(data.recorded)} / ${number(data.records)} 行`}
           </div>
         </td>
       )}
@@ -118,7 +119,7 @@ function RowCells({
   headers: string[];
   typeCount: number;
   registration?: ModuleRegistration;
-  manual?: ManualModules | null;
+  manual?: ManualReading;
 }) {
   return (
     <>
@@ -246,7 +247,7 @@ function Report({
           </tfoot>
         </table>
       </div>
-      {!manual && rows.every((row) => row.total === 0) && (
+      {!manual?.body.some((item) => item.data?.records) && rows.every((row) => row.total === 0) && (
         <Empty>所选站点没有符合条件的设备，仍计入各站全站装机。</Empty>
       )}
     </>

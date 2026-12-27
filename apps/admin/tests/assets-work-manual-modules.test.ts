@@ -36,6 +36,43 @@ function station(id: string, manualModules?: ManualModules): StationStats {
 
 const first = station("甲", { records: 2, recorded: 2, quantity: 70 });
 
+test("虚构整站无手工记录仍显示手工列，站行和合计均保留空数量", () => {
+  const row = {
+    ...station("甲", { records: 0, recorded: 0, quantity: null }),
+    pvModuleCount: null,
+    byType: { 逆变器: 3 },
+  };
+  const table = comparisonTable([row], [], true);
+  const { headers, registrations, manual } = moduleColumns(table, emptyFilters);
+  assert.deepEqual(headers.slice(11, 14), ["组件档案登记（块）", "组件（接入行数）", "组件手工登记数量"]);
+  assert.ok(manual && registrations);
+  for (const [cells, registration, reading] of [
+    [table.body[0], registrations.body[0], manual.body[0]],
+    [table.footer, registrations.footer, manual.footer],
+  ] as const) {
+    const connected = String(cells[table.headers.indexOf("组件")]);
+    assert.equal(connected, "");
+    const html = renderToStaticMarkup(createElement(ModuleCounts, { connected, registration, manual: reading }));
+    assert.match(html, /手工登记数量 —.*无手工记录/);
+    assert.doesNotMatch(html, /已填 0 \/ 0 行|接入 0 行/);
+  }
+  const csv = comparisonCSV(table, emptyFilters);
+  assert.equal(csv.match(/"无手工记录","",0,0,"全部设备"/g)?.length, 2);
+});
+
+test("虚构整站手工数据未返回时不代填数量或覆盖，明确接入零行", () => {
+  const row = { ...station("乙"), byType: { 逆变器: 3, 组件: 0 } };
+  const table = comparisonTable([row], [], true);
+  const { manual } = moduleColumns(table, emptyFilters);
+  assert.ok(manual);
+  assert.equal(manual.footer.label, "本次未返回");
+  const connected = String(table.body[0][table.headers.indexOf("组件")]);
+  const html = renderToStaticMarkup(createElement(ModuleCounts, { connected, manual: manual.body[0] }));
+  assert.match(html, /接入 0 行.*手工登记数量 —.*本次未返回/);
+  const csv = comparisonCSV(table, emptyFilters);
+  assert.equal(csv.match(/"本次未返回","","","","全部设备"/g)?.length, 2);
+});
+
 test("虚构整站档案保留登记零，页面和 CSV 分列已填小计、接入行与手工数量", () => {
   const rows = [
     { ...first, pvModuleCount: 240 },
@@ -99,7 +136,8 @@ test("虚构手工台账按已填行数展示登记进度，数量未齐时仅�
   const summary = manualModuleSummary(table, emptyFilters);
   assert.ok(summary);
   assert.deepEqual(summary.footer, { records: 5, recorded: 3, quantity: null });
-  const html = renderToStaticMarkup(createElement(ModuleCounts, { connected: "2", manual: summary.body[1] }));
+  const { manual } = moduleColumns(table, emptyFilters);
+  const html = renderToStaticMarkup(createElement(ModuleCounts, { connected: "2", manual: manual?.body[1] }));
   assert.match(html, /接入 2 行.*手工登记数量 —.*已填 1 \/ 3 行/);
   assert.ok(comparisonCSV(table, emptyFilters).endsWith(',"",3,5,"全部设备"\r\n'));
 });

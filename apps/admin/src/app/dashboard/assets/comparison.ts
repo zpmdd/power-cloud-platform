@@ -140,6 +140,7 @@ function registration(pvModuleCount: StationStats["pvModuleCount"]): ModuleRegis
 
 // 手工登记按数量统计，单独核对，不能拿接入设备的行数或部件数补缺。
 function checkedModules({ manualModules: data }: StationStats) {
+  if (data === undefined) return;
   if (!data || !count(data.records) || !count(data.recorded) || data.recorded > data.records) return null;
   const { records, recorded, quantity } = data;
   if (records > 0 && recorded === records) {
@@ -159,7 +160,6 @@ export function comparisonTable(rows: StationStats[], types: string[], ledger = 
     const approved = rows.every((row) => row.approvedMW != null)
       ? rows.reduce((total, row) => total + (row.approvedMW ?? 0), 0).toFixed(3)
       : "";
-    const manualModules = rows.map(checkedModules);
     const { sum: blocks, reported } = moduleSummary(rows);
     const coverage = `已登记 ${reported} / ${rows.length} 站`;
     return {
@@ -171,7 +171,7 @@ export function comparisonTable(rows: StationStats[], types: string[], ledger = 
           label: blocks !== null && reported < rows.length ? `已填小计 · ${coverage}` : coverage,
         },
       },
-      manualModules: manualModules.some((data) => data?.records) ? manualModules : undefined,
+      manualModules: rows.map(checkedModules),
       headers: [
         "序号",
         "电站名称",
@@ -245,7 +245,7 @@ function wholeStation(filters: Filters) {
 
 export function manualModuleSummary(table: ComparisonTable, filters: Filters) {
   const body = table.manualModules;
-  if (!body || !wholeStation(filters)) return;
+  if (!Array.isArray(body) || !body.length || !wholeStation(filters)) return;
   const footer: ManualModules = { records: 0, recorded: 0, quantity: 0 };
   for (const data of body) {
     if (!data) return { body, footer: null };
@@ -260,9 +260,25 @@ export function manualModuleSummary(table: ComparisonTable, filters: Filters) {
   return { body, footer };
 }
 
+type ManualResult = ManualModules | null | undefined;
+export type ManualReading = { data: ManualResult; label: string };
+
+function manualReading(data: ManualResult, sites?: ManualResult[]): ManualReading {
+  if (data === undefined || sites?.every((row) => row === undefined)) return { data, label: "本次未返回" };
+  if (!data) return { data, label: sites?.includes(undefined) ? "有站未返回" : "手工数据未核齐" };
+  if (!data.records) return { data, label: "无手工记录" };
+  if (sites?.some((row) => row?.records === 0)) return { data, label: "有站无手工记录" };
+  if (data.recorded < data.records) return { data, label: data.recorded ? "数量未填齐" : "数量未填报" };
+  return { data, label: data.quantity === null ? "数量未核齐" : "数量已填齐" };
+}
+
 export function moduleColumns(table: ComparisonTable, filters: Filters) {
   const registrations = wholeStation(filters) ? table.registrations : undefined;
-  const manual = manualModuleSummary(table, filters);
+  const summary = manualModuleSummary(table, filters);
+  const manual = summary && {
+    body: summary.body.map((data) => manualReading(data)),
+    footer: manualReading(summary.footer, summary.body),
+  };
   const headers = table.headers.flatMap((header) =>
     header === "组件"
       ? [
@@ -282,14 +298,17 @@ export function comparisonCSV(table: ComparisonTable, filters: Filters) {
   const headers = table.headers.map((header) => (header === "组件" ? moduleHeaders.connected : header));
   const moduleIndex = headers.indexOf(moduleHeaders.connected);
   if (registrations) headers.splice(moduleIndex, 0, moduleHeaders.profile, "组件档案登记情况");
-  const extra = manual ? [moduleHeaders.manual, "组件登记覆盖（已填行数）", "组件登记覆盖（台账行数）"] : [];
+  const extra = manual
+    ? ["组件手工登记情况", moduleHeaders.manual, "组件登记覆盖（已填行数）", "组件登记覆盖（台账行数）"]
+    : [];
   const lines = [
     [...headers, ...extra, "设备筛选（不折算全站装机）"],
     ...[...table.body, table.footer].map((row, index) => {
       const footer = index === table.body.length;
-      const data = footer ? manual?.footer : manual?.body[index];
+      const reading = footer ? manual?.footer : manual?.body[index];
+      const data = reading?.data;
       const profile = footer ? registrations?.footer : registrations?.body[index];
-      const values = manual ? [data?.quantity ?? "", data?.recorded ?? "", data?.records ?? ""] : [];
+      const values = reading ? [reading.label, data?.quantity ?? "", data?.recorded ?? "", data?.records ?? ""] : [];
       const cells = [...row, ...values, scope];
       if (profile) cells.splice(moduleIndex, 0, profile.blocks ?? "", profile.label);
       return cells;
