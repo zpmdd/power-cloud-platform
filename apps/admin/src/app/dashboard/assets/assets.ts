@@ -32,7 +32,13 @@ export type Specifications = {
   parameters?: { name: string; value: number; unit: string }[];
   maintenanceRecords?: { id: string; deviceId: string; at: string; title: string; result: string }[];
 };
+export type ModelFile = { id: string; name: string; uploadedAt: string | null };
+export type Parameter = { name: string; value: number | string; unit: string };
 export type Model = Specifications & {
+  productName?: string;
+  modelNote?: string;
+  attachments?: ModelFile[];
+  sampleParameters?: Parameter[];
   model: string;
   type: string;
   manufacturer: string;
@@ -46,6 +52,10 @@ export type Part = {
   name: string;
   model: string;
   serialNumber: string;
+  quantity?: number;
+  unit?: string;
+  manufacturer?: string;
+  properties?: Parameter[];
 };
 export type Point = { x: number; y: number };
 export type Asset = DeviceDetail & {
@@ -62,7 +72,15 @@ export type Asset = DeviceDetail & {
   position: Point | null;
   updatedAt: string | null;
 };
-export type Detail = Asset & Specifications & { components?: Part[] };
+export type Detail = Asset &
+  Specifications & {
+    components?: Part[];
+    lineParameters?: Parameter[];
+    sampleProfile?: {
+      operation: string;
+      purchase: { batch: string; supplier: string; date: string; quantity: number; unit: string };
+    };
+  };
 export type DeviceSection = "components" | "parameters" | "maintenance";
 export type OpenDevice = (id: string, section?: DeviceSection) => void;
 export type Stats = {

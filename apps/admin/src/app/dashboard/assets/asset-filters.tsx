@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 
 import { ChevronRight, Factory, Folder, Layers, LayoutGrid, RotateCcw, Search } from "lucide-react";
 
+import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -301,10 +302,11 @@ export function AssetFilters({
   classes: ModelClass[];
   change: (filters: Filters) => void;
 }) {
+  const modelPage = useBusinessView() === "models";
   const models = Array.from(
     new Set(types.filter((group) => !filters.type || group.type === filters.type).flatMap((group) => group.models)),
   );
-  return (
+  const controls = (
     <div className="flex flex-wrap items-center gap-2 px-4 py-3">
       <Keyword
         label={classes.length ? "编号、间隔编码、名称、型号或厂家" : "编号、名称、型号或厂家"}
@@ -371,5 +373,14 @@ export function AssetFilters({
         重置
       </Button>
     </div>
+  );
+  if (!modelPage) return controls;
+  return (
+    <details className="border-b text-sm">
+      <summary className="cursor-pointer px-4 py-2">
+        设备范围筛选 · {Object.values(filters).some(Boolean) ? "已限定设备范围" : "当前区域全部设备"}
+      </summary>
+      {controls}
+    </details>
   );
 }

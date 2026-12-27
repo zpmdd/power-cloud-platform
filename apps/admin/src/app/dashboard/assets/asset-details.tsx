@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { Layers, MapPin } from "lucide-react";
 
+import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -10,9 +11,11 @@ import { stationPath } from "@/lib/api";
 import { timestamp } from "@/lib/power";
 
 import { FileButton } from "../_components/controls";
+import { PreviewDialog } from "../_components/preview-dialog";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useMenuApplication } from "../_components/workspace/menu-application";
+import type { RegisterRow } from "../devices/registration";
 import { PartTable, RunState } from "./asset-tables";
 import {
   type Area,
@@ -22,13 +25,16 @@ import {
   type Model,
   type ModelClass,
   type OpenDevice,
+  type Parameter,
   positionLabel,
   type Specifications,
 } from "./assets";
 import { BindingPanel } from "./binding-panel";
 import { bindingClass } from "./class-binding";
 import { classLabels } from "./class-catalog";
+import { ComponentExample, ComponentRows } from "./component-specs";
 import { DeviceDefects } from "./device-defects";
+import { ModelFiles } from "./model-files";
 import { ModelLinkedDevices } from "./model-linked-devices";
 import { registrationFor, type SettingsResource } from "./model-registration";
 import { ModelSettingsPanel } from "./model-settings-panel";
@@ -63,7 +69,7 @@ function stationDevices(root: Area) {
   return new Set(areas.flatMap((area) => area.deviceIds ?? []));
 }
 
-function Parameters({ parameters }: Pick<Specifications, "parameters">) {
+function Parameters({ parameters }: { parameters?: Parameter[] }) {
   if (!parameters?.length) {
     return <p className="text-muted-foreground">{parameters ? "暂无型号参数" : "当前服务未提供型号参数"}</p>;
   }
@@ -72,16 +78,18 @@ function Parameters({ parameters }: Pick<Specifications, "parameters">) {
       <table aria-label="型号参数" className="data-table">
         <thead>
           <tr>
+            <th>序号</th>
             <th>参数名称</th>
-            <th className="text-right">数值</th>
-            <th>单位</th>
+            <th>参数值</th>
+            <th>计量单位</th>
           </tr>
         </thead>
         <tbody>
-          {parameters.map((parameter) => (
+          {parameters.map((parameter, index) => (
             <tr key={parameter.name}>
+              <td>{index + 1}</td>
               <td>{parameter.name}</td>
-              <td className="text-right">{parameter.value}</td>
+              <td className="min-w-28 wrap-anywhere whitespace-pre-wrap">{parameter.value}</td>
               <td>{parameter.unit || "—"}</td>
             </tr>
           ))}
@@ -137,21 +145,56 @@ function ModelDetails({
 }) {
   const { station } = useStation();
   const setting = registrationFor(settings.data, station.id, model, "station");
+  const workspace = useBusinessView() === "models";
+  const settingsPanel = <ModelSettingsPanel setting={setting} settings={settings} setBlocked={setBlocked} />;
+  const conflict = setting?.status === "conflict";
+  const supplement = workspace && !conflict ? model.sampleParameters : undefined;
   return (
     <div className="space-y-4">
-      {setting?.status !== "conflict" && (
-        <div className="space-y-1">
-          <h3 className="font-semibold">
-            {model.model} · {model.type}
-          </h3>
-          <p>{model.manufacturer}</p>
-        </div>
-      )}
-      <ModelSettingsPanel setting={setting} settings={settings} setBlocked={setBlocked} />
+      {!conflict &&
+        (workspace ? (
+          <dl className="grid gap-x-5 gap-y-3 sm:grid-cols-2">
+            {[
+              ["型号名称", model.model],
+              ["型号厂家（工商）", model.manufacturer],
+              ["设备类型", model.type],
+              ["设备名称", model.productName],
+              ["备注", model.modelNote],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-muted-foreground text-xs">{label}</dt>
+                <dd className="wrap-anywhere whitespace-pre-wrap">{value?.trim() ? value : "—"}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <div className="space-y-1">
+            <h3 className="font-semibold">
+              {model.model} · {model.type}
+            </h3>
+            <p>{model.manufacturer}</p>
+          </div>
+        ))}
+      {(!workspace || conflict) && settingsPanel}
       <section className="min-w-0 space-y-2">
-        <h3 className="panel-title">型号参数</h3>
-        <Parameters parameters={model.parameters} />
+        <h3 className="panel-title">{workspace ? "设备参数" : "型号参数"}</h3>
+        {supplement?.length ? (
+          <>
+            <p className="text-muted-foreground text-xs">
+              自第 {(model.parameters?.length ?? 0) + 1} 项起为型号独立虚构样本，禁止用于现场作业。
+            </p>
+            <Parameters parameters={[...(model.parameters ?? []), ...supplement]} />
+          </>
+        ) : (
+          <Parameters parameters={model.parameters} />
+        )}
       </section>
+      {workspace && !conflict && (
+        <>
+          <ModelFiles model={model} />
+          {settingsPanel}
+        </>
+      )}
       <section className="min-w-0 space-y-2">
         <h3 className="panel-title">维护记录</h3>
         <Maintenance maintenanceRecords={model.maintenanceRecords} open={open} />
@@ -171,7 +214,7 @@ function ownsRecords(deviceId: string, rows?: { id: string; deviceId: string }[]
   );
 }
 
-function DeviceParts({ device, reload }: { device: Detail; reload: () => void }) {
+function DeviceParts({ device, reload, standalone }: { device: Detail; reload: () => void; standalone: boolean }) {
   const parts = device.components;
   if (parts == null) return <p className="text-muted-foreground">当前服务未提供部件明细</p>;
   if (
@@ -181,11 +224,44 @@ function DeviceParts({ device, reload }: { device: Detail; reload: () => void })
   ) {
     return <Pending error="部件归属或数量与当前设备不一致" reload={reload} />;
   }
+  if (standalone)
+    return (
+      <>
+        <ComponentRows parts={parts} lines={device.lineParameters} />
+        {parts.some((part) => part.manufacturer) && (
+          <p className="text-muted-foreground mt-2 text-xs">部件数量、计量单位和生产厂家取自虚构部件目录。</p>
+        )}
+        <ComponentExample />
+      </>
+    );
   if (!parts.length) return <p className="text-muted-foreground">该设备暂无部件</p>;
   return (
     <div className="overflow-hidden rounded-lg border">
       <PartTable parts={parts} />
     </div>
+  );
+}
+
+function PurchaseInfo({ device }: { device: Detail }) {
+  const purchase = device.sampleProfile?.purchase;
+  if (!purchase) return <Empty>该设备暂无采购资料</Empty>;
+  return (
+    <section className="space-y-3 rounded-lg border p-4">
+      <h3 className="panel-title">采购信息 · 虚构样本</h3>
+      <dl className="grid gap-3 sm:grid-cols-2">
+        {[
+          ["采购批次", purchase.batch],
+          ["供应单位", purchase.supplier],
+          ["采购日期", purchase.date],
+          ["采购数量", `${purchase.quantity} ${purchase.unit}`],
+        ].map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-muted-foreground text-xs">{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
@@ -204,7 +280,16 @@ function DeviceDetails({
   classes: ModelClass[];
   binding: (id: string) => void;
 }) {
-  const { station } = useStation();
+  const { station, role } = useStation();
+  const menu = useMenuApplication();
+  const canRead = standalone && !menu?.status?.checking && menu?.available.some((item) => item.id === "devices");
+  const register = useResource<RegisterRow>(
+    role,
+    canRead ? stationPath(station.id, `assets/register/${encodeURIComponent(device.id)}`) : null,
+  );
+  const row = register.data;
+  const valid = row && row.stationId === station.id && row.id === device.id;
+  const capacity = device.parameters?.find((item) => item.name === "额定容量" || item.name === "额定无功容量");
   const areas = flattenAreas(root);
   const path = device.areaPath
     .slice(1)
@@ -220,8 +305,10 @@ function DeviceDetails({
           ["设备类型", device.type],
           ["型号厂家", device.manufacturer || "未提供"],
           ["设备型号", device.model || "未提供"],
-          ["额定容量/数量", "未提供"],
-          ["备注", "未提供"],
+          ["运行状态", device.sampleProfile ? `${device.sampleProfile.operation}（虚构样本）` : "未提供"],
+          ["额定容量/数量", capacity ? `${capacity.value} ${capacity.unit}（${capacity.name}）` : "未提供"],
+          ["投运日期", valid ? (row.commissionedAt ?? "未记录") : "未提供"],
+          ["备注", valid ? row.note || "—" : "未提供"],
         ]
       : [
           ["间隔编码", device.bayCode ?? "—"],
@@ -243,6 +330,9 @@ function DeviceDetails({
           </div>
         ))}
       </dl>
+      {canRead && !valid && (
+        <Pending error={row ? "登记资料与所选设备不符" : register.error} reload={register.reload} />
+      )}
       <div className="flex flex-wrap gap-2">
         {device.binding && (
           <Button variant="outline" onClick={() => binding(device.id)}>
@@ -295,6 +385,7 @@ export function AssetDetails({
   const [blocked, setBlocked] = useState(false);
   const titles = { model: "设备型号详情", device: "设备台账详情", binding: "模型分类绑定" };
   const isModel = selection.kind === "model";
+  const business = useBusinessView();
   const station = { ...site, deviceIds: stationDevices(root) };
   const path = stationPath(station.id, `assets/${isModel ? "models/" : ""}${encodeURIComponent(selection.id)}`);
   const detail = useResource<Model | Detail>(role, path);
@@ -329,7 +420,7 @@ export function AssetDetails({
           className="@container/details min-w-0 gap-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="panel-title">{standalone ? "运行状态" : `${data.name} · 型号 ${data.model}`}</h3>
+            <h3 className="panel-title">{standalone ? "告警状态" : `${data.name} · 型号 ${data.model}`}</h3>
             <RunState status={data.status} />
           </div>
           {standalone && (
@@ -337,18 +428,14 @@ export function AssetDetails({
           )}
           <TabsList
             aria-label="设备台账详情"
-            className={
-              standalone
-                ? "grid w-full grid-cols-2 gap-1 group-data-horizontal/tabs:h-auto @sm/details:grid-cols-4"
-                : "grid w-full grid-cols-3 gap-1 group-data-horizontal/tabs:h-auto @sm/details:grid-cols-5"
-            }
+            className="grid w-full grid-cols-3 gap-1 group-data-horizontal/tabs:h-auto @sm/details:grid-cols-5"
           >
             {!standalone && <TabsTrigger value="record">台账资料</TabsTrigger>}
             <TabsTrigger value="components">设备部件</TabsTrigger>
-            {standalone && <TabsTrigger value="defects">缺陷记录</TabsTrigger>}
             <TabsTrigger value="parameters">型号参数</TabsTrigger>
-            <TabsTrigger value="maintenance">维修记录</TabsTrigger>
-            {!standalone && <TabsTrigger value="defects">缺陷记录</TabsTrigger>}
+            {standalone && <TabsTrigger value="purchase">采购信息</TabsTrigger>}
+            <TabsTrigger value="maintenance">{standalone ? "维修信息" : "维修记录"}</TabsTrigger>
+            <TabsTrigger value="defects">缺陷记录</TabsTrigger>
           </TabsList>
           {!standalone && (
             <TabsContent value="record" className="grid min-w-0 grid-cols-1 gap-4">
@@ -363,11 +450,16 @@ export function AssetDetails({
             </TabsContent>
           )}
           <TabsContent value="components" className="min-w-0">
-            <DeviceParts device={data} reload={detail.reload} />
+            <DeviceParts device={data} reload={detail.reload} standalone={standalone} />
           </TabsContent>
           <TabsContent value="parameters" className="min-w-0">
             <Parameters parameters={data.parameters} />
           </TabsContent>
+          {standalone && (
+            <TabsContent value="purchase">
+              <PurchaseInfo device={data} />
+            </TabsContent>
+          )}
           <TabsContent value="maintenance" className="min-w-0">
             {ownsRecords(data.id, data.maintenanceRecords) ? (
               <Maintenance maintenanceRecords={data.maintenanceRecords} />
@@ -414,6 +506,28 @@ export function AssetDetails({
       )}
     </>
   );
+  if (isModel && business === "models") {
+    return (
+      <PreviewDialog
+        title="查看设备型号"
+        onClose={() => {
+          if (!blocked) close();
+        }}
+      >
+        <div className="bg-card space-y-4 p-4 text-sm">
+          <p className="text-muted-foreground text-xs wrap-anywhere">
+            {station.name} · {selection.id} · 虚构型号资料
+          </p>
+          {content}
+          <div className="flex justify-end border-t pt-3">
+            <Button variant="outline" disabled={blocked} onClick={close}>
+              关闭
+            </Button>
+          </div>
+        </div>
+      </PreviewDialog>
+    );
+  }
   if (standalone) {
     return (
       <section aria-label="设备台账详情" className="panel col-span-full min-w-0 space-y-4 p-4 text-sm">

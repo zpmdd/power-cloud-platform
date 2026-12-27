@@ -19,6 +19,7 @@ import { MapDevicePicker } from "./map-device-picker";
 import { ModelDeviceList, type ModelListing, matchModelDevices } from "./model-device-list";
 import { registrationFor, type SettingsResource } from "./model-registration";
 import { RegistrationLabel, SettingsUnavailable } from "./model-settings-panel";
+import { ModelWorkspace } from "./model-workspace";
 
 export { RunState };
 
@@ -276,16 +277,31 @@ export function Models({
   showDevices: (code: string) => void;
 }) {
   const { role, station } = useStation();
+  const workspace = useBusinessView() === "models";
   const models = useResource<ModelListing[]>(role, path);
   const [page, setPage] = useState(1);
   function reload() {
     models.reload();
     devices.reload();
   }
-  if (models.data === undefined || devices.data === undefined)
-    return <Pending error={models.error ?? devices.error} reload={reload} />;
-  const matched = matchModelDevices(models.data, devices.data, station.id);
-  if (!matched) return <Pending error="型号与当前筛选的设备清单不一致，请重新读取。" reload={reload} />;
+  const catalog = models.data;
+  const entries = devices.data;
+  const loaded = catalog !== undefined && entries !== undefined;
+  const matched = loaded ? matchModelDevices(catalog, entries, station.id) : undefined;
+  const error = loaded && !matched ? "型号与当前筛选的设备清单不一致，请重新读取。" : (models.error ?? devices.error);
+  if (workspace)
+    return (
+      <ModelWorkspace
+        rows={matched}
+        stationId={station.id}
+        settings={settings}
+        open={open}
+        showDevices={showDevices}
+        error={error}
+        reload={reload}
+      />
+    );
+  if (!matched) return <Pending error={error} reload={reload} />;
   if (!matched.length) return <Empty>该区域没有符合筛选条件的型号</Empty>;
   const total = matched.length;
   const pages = Math.ceil(total / modelsPerPage);

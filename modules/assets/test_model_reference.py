@@ -1,0 +1,17 @@
+"""内存中的虚构型号参数表，不连接数据库。"""
+from base64 import b64decode
+from unittest import TestCase
+
+from modules.assets import catalog, model_reference
+
+
+class ReferenceTest(TestCase):
+    def test_sample_sheet(self):
+        model = dict(model="DEMO-01", **model_reference.model_info("DEMO-01", "逆变器"))
+        parameters = catalog.details(model["model"], [])["parameters"]
+        sheet = model_reference.data_sheet("虚构站", model, parameters)
+        self.assertEqual(sheet["model"], model["model"])
+        self.assertEqual(sheet["id"], model["attachments"][0]["id"])
+        self.assertEqual(dict(sheet["fields"])["额定功率"], "100 kW")
+        self.assertTrue(b64decode(sheet["pdfBase64"]).startswith(b"%PDF-"))
+        self.assertIn("MPPT 电压范围", [row["name"] for row in model["sampleParameters"]])

@@ -1,0 +1,268 @@
+import { useState } from "react";
+
+import { ChevronLeft, ChevronRight, Eye } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+
+import { PageNumbers } from "../_components/page-numbers";
+import { Pending } from "../_components/state";
+import { ListTools } from "../organization/list-tools";
+import { Choice, Keyword } from "./asset-filters";
+import type { Model } from "./assets";
+import { ModelDeviceList, type ModelRow } from "./model-device-list";
+import { registrationFor, type SettingsResource } from "./model-registration";
+import { RegistrationLabel, SettingsUnavailable } from "./model-settings-panel";
+
+export function matchesKeyword(model: Model, keyword: string, conflict = false) {
+  const text = keyword.trim().toLowerCase();
+  return (
+    model.model.toLowerCase().includes(text) || (!conflict && (model.manufacturer || "").toLowerCase().includes(text))
+  );
+}
+
+export function ModelWorkspace({
+  rows,
+  stationId,
+  settings,
+  open,
+  showDevices,
+  reload,
+  error,
+}: {
+  rows?: ModelRow[];
+  stationId: string;
+  settings: SettingsResource;
+  open: (model: Model) => void;
+  showDevices: (model: string) => void;
+  reload: () => void;
+  error?: string;
+}) {
+  const [type, setType] = useState("");
+  const [keyword, setKeyword] = useState("");
+  const [checked, setChecked] = useState<string[]>([]);
+  const [size, setSize] = useState(4);
+  const [page, setPage] = useState(1);
+  if (!rows) return <Pending error={error} reload={reload} />;
+  const items = rows.map((row) => ({
+    ...row,
+    setting: registrationFor(settings.data, stationId, row.model, "filtered"),
+  }));
+  const types = new Set(
+    items.flatMap(({ model, setting }) => (setting?.status === "conflict" || !model.type ? [] : [model.type])),
+  );
+  const filtered = items.filter(({ model, setting }) => {
+    const conflict = setting?.status === "conflict";
+    return (!type || (!conflict && model.type === type)) && matchesKeyword(model, keyword, conflict);
+  });
+  const pages = Math.max(1, Math.ceil(filtered.length / size));
+  const current = Math.min(page, pages);
+  const visible = filtered.slice((current - 1) * size, current * size);
+  const ids = visible.map(({ model }) => model.model);
+  const selected = ids.filter((id) => checked.includes(id)).length;
+  function resetPage() {
+    setPage(1);
+    setChecked([]);
+  }
+  function toggle(ids: string[], on: boolean) {
+    setChecked((previous) => (on ? [...new Set([...previous, ...ids])] : previous.filter((id) => !ids.includes(id))));
+  }
+  return (
+    <>
+      <ListTools
+        label="设备型号"
+        summary={`设备型号 · ${filtered.length} 条 · 已选 ${checked.length} 条`}
+        filtering={Boolean(type || keyword.trim())}
+        reset={() => {
+          setKeyword("");
+          setType("");
+          resetPage();
+        }}
+        onSearch={() => setPage(1)}
+        refresh={() => {
+          setChecked([]);
+          reload();
+          settings.reload();
+        }}
+      >
+        <Choice
+          label="设备类型"
+          value={type}
+          options={[...types].map((name) => [name, name])}
+          change={(value) => {
+            setType(value);
+            resetPage();
+          }}
+        />
+        <Keyword
+          label="关键字（型号/厂家）"
+          value={keyword}
+          change={(value) => {
+            setKeyword(value);
+            resetPage();
+          }}
+        />
+      </ListTools>
+      <p className="text-muted-foreground px-4 pb-3 text-xs">
+        仅列本站当前设备范围关联的型号。勾选可跨页保留，修改查询条件清空选择。登记状态只影响后续登记。
+      </p>
+      {(settings.error !== undefined || (settings.data !== undefined && items.some((row) => !row.setting))) && (
+        <SettingsUnavailable settings={settings} />
+      )}
+      <div className="overflow-x-auto">
+        <table aria-label="设备型号" className="data-table">
+          <thead>
+            <tr>
+              <th>
+                <input
+                  type="checkbox"
+                  aria-label="全选当前页型号"
+                  checked={selected > 0 && selected === ids.length}
+                  ref={(box) => {
+                    if (box) box.indeterminate = selected > 0 && selected < ids.length;
+                  }}
+                  disabled={!ids.length}
+                  onChange={(e) => toggle(ids, e.target.checked)}
+                />
+              </th>
+              <th>型号厂家（工商）</th>
+              <th>型号名称</th>
+              <th>设备类型</th>
+              <th>设备名称</th>
+              <th>备注</th>
+              <th>本站登记</th>
+              <th>匹配设备 / 编号</th>
+              <th className="text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {!visible.length && (
+              <tr>
+                <td colSpan={9} className="text-muted-foreground text-center">
+                  当前范围没有符合条件的型号
+                </td>
+              </tr>
+            )}
+            {visible.map(({ model, members, setting }) => {
+              const code = model.model;
+              const conflict = setting?.status === "conflict";
+              return (
+                <tr key={code} data-state={checked.includes(code) ? "selected" : undefined}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`选择型号 ${code}`}
+                      checked={checked.includes(code)}
+                      onChange={(e) => toggle([code], e.target.checked)}
+                    />
+                  </td>
+                  <td>{conflict ? "待核对" : model.manufacturer || "—"}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="font-medium text-(--series-primary) hover:underline"
+                      aria-haspopup="dialog"
+                      onClick={() => open(model)}
+                    >
+                      {code}
+                    </button>
+                  </td>
+                  <td>{conflict ? "待核对" : model.type || "—"}</td>
+                  <td>{conflict ? "待核对" : (model.productName ?? "—")}</td>
+                  <td className="max-w-64 min-w-32 wrap-anywhere whitespace-pre-wrap">
+                    {conflict ? "待核对" : (model.modelNote ?? "—")}
+                  </td>
+                  <td>
+                    <RegistrationLabel setting={setting} settings={settings} />
+                  </td>
+                  <td className="min-w-32 whitespace-normal">
+                    <ModelDeviceList members={members} />
+                  </td>
+                  <td className="text-right">
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-haspopup="dialog"
+                        title="查看"
+                        aria-label={`查看设备型号 ${code}`}
+                        onClick={() => open(model)}
+                      >
+                        <Eye />
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => showDevices(code)}>
+                        查看设备（{model.deviceCount}）
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <nav
+        aria-label="设备型号分页"
+        className="text-muted-foreground flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3 text-xs tabular-nums"
+      >
+        <span role="status">共 {filtered.length} 条</span>
+        <select
+          aria-label="每页条数"
+          className="bg-background h-8 rounded-md border px-2"
+          value={size}
+          onChange={(e) => {
+            setSize(Number(e.target.value));
+            setPage(1);
+          }}
+        >
+          {[4, 10, 20, 50].map((n) => (
+            <option key={n} value={n}>
+              {n} 条/页
+            </option>
+          ))}
+        </select>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="上一页"
+          disabled={current === 1}
+          onClick={() => setPage(current - 1)}
+        >
+          <ChevronLeft />
+        </Button>
+        <PageNumbers current={current} pages={pages} onChange={setPage} />
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="下一页"
+          disabled={current === pages}
+          onClick={() => setPage(current + 1)}
+        >
+          <ChevronRight />
+        </Button>
+        <form
+          key={current}
+          className="flex items-center gap-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setPage(Number(new FormData(e.currentTarget).get("page")));
+          }}
+        >
+          <Input
+            name="page"
+            type="number"
+            min={1}
+            max={pages}
+            required
+            defaultValue={current}
+            aria-label="前往页码"
+            className="h-8 w-16"
+          />
+          <Button size="sm" variant="outline" type="submit">
+            前往
+          </Button>
+        </form>
+      </nav>
+    </>
+  );
+}

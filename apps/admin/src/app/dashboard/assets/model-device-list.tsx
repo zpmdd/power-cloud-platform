@@ -17,7 +17,7 @@ import { searchDevicePage } from "./asset-device-page";
 import type { Asset, Model } from "./assets";
 
 export type ModelListing = Omit<Model, "deviceIds"> & { deviceIds?: string[] | null };
-type ModelRow = { model: Model; members: Asset[] };
+export type ModelRow = { model: Model; members: Asset[] };
 
 function hasText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;

@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from domain import Problem, station_allowed, station_by_id, STATIONS, check, devices, now, verify_version
 from modules.sites import station_attributes, station_capacities
 
-from . import catalog, model_groups, model_settings, register
+from . import catalog, model_groups, model_reference, model_settings, register
 
 
 # 虚构区域按父节点在前排列。所有点都相对同一张站内示意图。
@@ -97,7 +97,9 @@ def _station_assets(db, station):
             SELECT station AS stationId, id, device AS deviceId, name, model,
                    serial AS serialNumber
             FROM assets_components WHERE station=? ORDER BY id""", (sid,)):
-        parts[row["deviceId"]].append(dict(row))
+        part = dict(row)
+        model_reference.part_info(part)
+        parts[row["deviceId"]].append(part)
     # 从设备出发，按主键取其最新绑定，避免逐条扫描历史版本。
     positions = {r["device"]: r for r in db.execute("""
         SELECT p.*, b.model_class, b.version AS binding_version
@@ -121,7 +123,7 @@ def _station_assets(db, station):
             node = areas[node]["parentId"]
         marked = pos["x"] is not None
         items[did] = dict(
-            dev, areaId=aid, areaName=areas[aid]["name"], areaPath=path[::-1],
+            dev, **model_reference.device_info(dev), areaId=aid, areaName=areas[aid]["name"], areaPath=path[::-1],
             bayCode=f"{sid}-BAY-{did.removeprefix(sid + '-')}",
             binding=dict(modelClassId=pos["model_class"], version=pos["binding_version"]),
             manufacturer=_CATALOG.get(dev["type"], ("", ()))[0],
@@ -203,6 +205,8 @@ def _models(rows):
                                             deviceCount=0, deviceIds=[]))
         entry["deviceIds"].append(row["id"])
         entry["deviceCount"] += 1
+    for entry in models.values():
+        entry.update(model_reference.model_info(entry["model"], entry["type"]))
     return models
 
 
@@ -273,11 +277,15 @@ def handle(db, method, sid, tail, query, role, body):
         if len(tail) == 3 and tail[1:] == ["binding", "history"]:
             check(tail[0] in items, 404, "设备不存在")
             return catalog.binding_history(db, sid, tail[0])
-        if len(tail) == 2 and tail[0] == "models":
+        if tail[:1] == ["models"] and (len(tail) == 2 or tail[2:] == ["attachments", "sheet"]):
             models = _models(items.values())
             check(tail[1] in models, 404, "型号不存在")
             model = models[tail[1]]
-            return dict(model, **catalog.details(model["model"], model["deviceIds"]))
+            detail = catalog.details(model["model"], model["deviceIds"])
+            if len(tail) == 4:
+                check(model["attachments"], 404, "型号没有该附件")
+                return model_reference.data_sheet(sid, model, detail["parameters"])
+            return dict(model, **detail)
         if len(tail) == 2 and tail[0] == "components":
             for dev in items.values():
                 for part in dev["components"]:

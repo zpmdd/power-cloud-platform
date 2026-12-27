@@ -1,0 +1,85 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { ComponentRows } from "../src/app/dashboard/assets/component-specs";
+import { ModelWorkspace, matchesKeyword } from "../src/app/dashboard/assets/model-workspace";
+import assert from "node:assert/strict";
+import test from "node:test";
+
+test("虚构型号与厂家按关键字匹配，首屏保留选择、翻页和查看入口", () => {
+  const rows = Array.from({ length: 5 }, (_, index) => {
+    const code = `DEMO-${index + 1}`;
+    const id = `虚构设备${index + 1}`;
+    const model = {
+      model: code,
+      manufacturer: "虚构设备厂家",
+      type: "虚构仪表",
+      productName: "虚构辐照计",
+      modelNote: "虚构型号备注",
+      deviceCount: 1,
+      deviceIds: [id],
+    };
+    const device = {
+      ...model,
+      id,
+      name: id,
+      stationId: "虚构站",
+      status: "normal" as const,
+      attachmentId: "",
+      areaId: "虚构区",
+      areaName: "虚构区",
+      areaPath: ["虚构区"],
+      componentCount: 0,
+      marked: false,
+      locked: false,
+      version: 1,
+      position: null,
+      updatedAt: null,
+    };
+    return { model, members: [device] };
+  });
+  assert.ok(matchesKeyword(rows[0].model, " demo-1 "));
+  assert.ok(matchesKeyword(rows[1].model, "设备厂家"));
+  const noop = () => undefined;
+  const html = renderToStaticMarkup(
+    createElement(ModelWorkspace, {
+      rows,
+      stationId: "虚构站",
+      settings: { reload: noop, replace: noop },
+      open: noop,
+      showDevices: noop,
+      reload: noop,
+    }),
+  );
+  assert.match(html, /全选当前页型号/);
+  assert.equal(html.match(/选择型号 DEMO-/g)?.length, 4);
+  assert.match(html, /查看设备型号 DEMO-4/);
+  assert.match(html, /第 2 页/);
+  assert.match(html, /虚构型号备注/);
+});
+
+test("虚构部件和线路资料共用名称与值列，数量、单位和厂家各自保留", () => {
+  const html = renderToStaticMarkup(
+    createElement(ComponentRows, {
+      parts: [
+        {
+          id: "虚构部件",
+          name: "虚构套管",
+          model: "虚构型号",
+          deviceId: "虚构设备",
+          serialNumber: "虚构序列",
+          quantity: 3,
+          unit: "支",
+          manufacturer: "虚构配件厂",
+          properties: [{ name: "生产日期", value: "2025-03", unit: "" }],
+        },
+      ],
+      lines: [{ name: "线路长度（公里）", value: 1.2, unit: "km" }],
+    }),
+  );
+  assert.match(html, /部件型号\/参数值/);
+  assert.match(html, /生产日期.*2025-03/);
+  assert.match(html, /部件<\/td><td>3<\/td><td>支<\/td><td>虚构配件厂/);
+  assert.match(html, /线路长度（公里）.*1\.2.*参数.*km/);
+});
