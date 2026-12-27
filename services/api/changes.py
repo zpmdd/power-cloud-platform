@@ -291,6 +291,8 @@ def _changes(sid, resource, tail, result):
     elif resource == "defects":
         if tail[:1] == ["categories"]:
             label = "新增缺陷类别" if len(tail) == 1 else "修订缺陷类别"
+            if result.get("action") == "remove":
+                label = "移出缺陷类别"
             yield "defect", label, result["id"], result["version"]
         else:
             yield _event("defect", DEFECT_ACTIONS, result)

@@ -703,6 +703,9 @@ def handle(db, method, sid, tail, query, role, body):
         if method == "GET" and len(tail) == 3 and tail[2] == "history":
             check(not query, 400, "分类历史不接受筛选项")
             return categories.history(db, sid, tail[1])
+        if method == "POST" and len(tail) == 3 and tail[2] == "remove":
+            check(not query, 400, "分类维护不接受查询参数")
+            return categories.remove(db, sid, tail[1], role, body)
         if (method == "POST" and len(tail) == 1) or (method == "PUT" and len(tail) == 2):
             check(not query, 400, "分类维护不接受查询参数")
             return categories.save(db, sid, tail[1] if method == "PUT" else None, role, body)

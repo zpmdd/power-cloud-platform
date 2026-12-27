@@ -91,6 +91,33 @@ def _text(value, limit, label):
     return value.strip()
 
 
+def _append(db, sid, role, fields):
+    revision = dict(fields, role=role, at=now())
+    result = db.execute(_INSERT, dict(revision, stationId=sid))
+    check(result.rowcount == 1, 409, "缺陷类别已变更，请刷新")
+    return revision
+
+
+def _removal_fields(sid, category_id, item, body):
+    check(body.keys() == {*_FIELDS, "stationId", "confirmed", "reason"} and body["confirmed"] is True,
+          400, "请核对本站类别完整版本并确认移出目录")
+    verify_version(body, item["version"])
+    check(type(body["enabled"]) is bool and type(body["limitHours"]) is int,
+          400, "请核对类别启用状态和消缺时限")
+    # 同一初始编号可出现在不同站。确认内容只用于核对，新版沿用本站原值。
+    check(body["stationId"] == sid and item["id"] == category_id
+          and all(body[key] == item[key] for key in _FIELDS),
+          409, "电站或缺陷类别已变更，请刷新后重新确认")
+    return dict(item, enabled=False, version=item["version"] + 1, action=_REMOVED,
+                reason=_text(body["reason"], 1000, "移出原因"))
+
+
+def remove(db, sid, category_id, role, body):
+    check(role == "operator", 403, "仅运行员可维护缺陷类别")
+    item = get(db, sid, category_id)
+    return _append(db, sid, role, _removal_fields(sid, category_id, item, body))
+
+
 def save(db, sid, category_id, role, body):
     check(role == "operator", 403, "仅运行员可维护缺陷类别")
     if category_id is None:
@@ -119,7 +146,5 @@ def save(db, sid, category_id, role, body):
     duplicate = any(c["id"] != category_id and c["deviceType"] == item["deviceType"]
                     and c["name"].casefold() == item["name"].casefold() for c in _latest(db, sid))
     check(not duplicate, 409, "该设备类型已有同名类别，请检查现行目录及移出记录")
-    result = db.execute(_INSERT, dict(item, stationId=sid, action=action, reason=reason,
-                                     role=role, at=now()))
-    check(result.rowcount == 1, 409, "缺陷类别已变更，请刷新")
+    _append(db, sid, role, dict(item, action=action, reason=reason))
     return item

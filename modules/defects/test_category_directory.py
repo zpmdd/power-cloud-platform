@@ -7,6 +7,17 @@ from modules.defects import categories
 
 
 class CategoryDirectoryTest(unittest.TestCase):
+    def test_removal_preserves_confirmed_category_and_previous_status(self):
+        for enabled in (True, False):
+            original = dict(id="sample", name="虚构分类", deviceType="虚构设备", limitHours=4,
+                            enabled=enabled, version=2)
+            current = original.copy()
+            confirmation = dict(original, stationId="example", confirmed=True, reason=" 虚构分类整理 ")
+            fields = categories._removal_fields("example", "sample", current, confirmation)
+            self.assertEqual(fields, dict(original, version=3, enabled=False, action="remove",
+                                          reason="虚构分类整理"))
+            self.assertEqual(current, original)
+
     def test_current_directory_keeps_disabled_items(self):
         active = dict(id="sample-a", name="虚构甲类", deviceType="虚构设备", limitHours=3,
                       enabled=True, version=1)
