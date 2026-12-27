@@ -1,3 +1,9 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { OriginalPdf } from "../src/app/dashboard/training/photo-originals";
+import { readingPosition } from "../src/app/dashboard/training/read-pdf";
 import { hasPhotoList, type PhotoDetail, uploadedOriginals } from "../src/app/dashboard/training/training-photo";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -50,4 +56,39 @@ test("同一条虚构培训的图片和 PDF 原件按版本合排，生成摘要
     uploadedOriginals(item).map((row) => row.name),
     ["虚构图片.jpg", "虚构培训记录.pdf", "虚构图片乙.jpg"],
   );
+});
+
+test("上传原件独立使用可聚焦的连续阅读区，加载时不以生成摘要或浏览器插件占位", () => {
+  const html = renderToStaticMarkup(
+    createElement(OriginalPdf, {
+      file: new Blob([], { type: "application/pdf" }),
+      url: "blob:demo",
+      name: "虚构培训记录.pdf",
+    }),
+  );
+  assert.match(html, /href="\/pdfjs\/web\/pdf_viewer.css"/);
+  assert.match(html, /role="document" aria-label="培训 PDF 原件 虚构培训记录.pdf" tabindex="0"/i);
+  assert.match(html, /role="status">正在加载 PDF 原件/);
+  assert.doesNotMatch(html, /<object|生成摘要/);
+});
+
+test("虚构原件首屏、跨页、第二页正文和末尾随放大还原保留阅读位置", () => {
+  const panel = { scrollTop: 0, clientHeight: 400, scrollHeight: 1220 };
+  const second = { offsetTop: 610, offsetHeight: 600 };
+  const first = readingPosition(panel, { offsetTop: 0, offsetHeight: 600 });
+  panel.scrollTop = 510;
+  const between = readingPosition(panel, second);
+  panel.scrollTop = 760;
+  const inside = readingPosition(panel, second);
+  panel.scrollTop = 820;
+  const end = readingPosition(panel, second);
+
+  Object.assign(panel, { clientHeight: 700, scrollHeight: 2420 });
+  Object.assign(second, { offsetTop: 1210, offsetHeight: 1200 });
+  assert.deepEqual([first(), between(), inside(), end()], [0, 1035, 1510, 1720]);
+  panel.scrollTop = inside();
+  const restore = readingPosition(panel, second);
+  Object.assign(panel, { clientHeight: 400, scrollHeight: 1220 });
+  Object.assign(second, { offsetTop: 610, offsetHeight: 600 });
+  assert.equal(restore(), 760);
 });

@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Download, Eye } from "lucide-react";
+import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
 
 import { Button } from "@/components/ui/button";
 import { useOperation } from "@/hooks/use-resource";
@@ -9,6 +10,7 @@ import { timestamp } from "@/lib/power";
 import { PreviewDialog } from "../_components/preview-dialog";
 import { ImagePreview } from "./image-preview";
 import type { PhotoSession } from "./photo-requests";
+import { readPdf } from "./read-pdf";
 import { useTrainingOpener } from "./return-focus";
 import { type PhotoDetail, type TrainingPhoto, uploadedOriginals } from "./training-photo";
 
@@ -38,7 +40,6 @@ function Preview({
   failure?: string;
 }) {
   const [url, setUrl] = useState<string>();
-  const [loading, setLoading] = useState(true);
   useEffect(() => {
     if (blob === "loading") return;
     const next = URL.createObjectURL(blob);
@@ -55,7 +56,6 @@ function Preview({
   if (blob !== "loading" && blob.type !== "application/pdf") {
     return url ? <ImagePreview src={url} name={name} close={close} download={download} /> : null;
   }
-  const supported = typeof navigator !== "undefined" && navigator.pdfViewerEnabled;
   return (
     <PreviewDialog title={name} onClose={close} actions={download}>
       {failure && (
@@ -63,25 +63,107 @@ function Preview({
           {failure}
         </p>
       )}
-      {!failure && (!url || (supported && loading)) && (
+      {!failure && !url && (
         <p className="p-3 text-sm" role="status">
           正在读取并加载 PDF 原件…
         </p>
       )}
-      {url && !supported && <p className="p-4">浏览器未启用 PDF 阅读器，请下载原件查看。</p>}
-      {url && supported && (
-        <object
-          type="application/pdf"
-          data={`${url}#view=FitH&navpanes=0`}
-          className="h-full min-h-64 w-full"
-          aria-label={`培训 PDF 原件 ${name}`}
-          onLoad={() => setLoading(false)}
-          onError={() => setLoading(false)}
-        >
-          <p className="p-4">此浏览器无法预览，请下载原件查看。</p>
-        </object>
-      )}
+      {url && blob !== "loading" && <OriginalPdf file={blob} url={url} name={name} />}
     </PreviewDialog>
+  );
+}
+
+export function OriginalPdf({ file, url, name }: { file: Blob; url: string; name: string }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [styled, setStyled] = useState(false);
+  const [mode, setMode] = useState<"continuous" | "native" | "failed">("continuous");
+  const [viewer, setViewer] = useState<PDFViewer>();
+  const [page, setPage] = useState(1);
+  const native = typeof navigator !== "undefined" && navigator.pdfViewerEnabled;
+
+  useEffect(() => {
+    const container = panel.current;
+    if (!styled || !container || mode !== "continuous") return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const failed = () => {
+      if (!signal.aborted) setMode("failed");
+    };
+    void readPdf(container, file, signal, setPage, failed)
+      .then((reader) => {
+        if (!signal.aborted) setViewer(reader);
+      })
+      .catch(failed);
+    return () => controller.abort();
+  }, [file, mode, styled]);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <link
+        rel="stylesheet"
+        href="/pdfjs/web/pdf_viewer.css"
+        onLoad={() => ("CSSScopeRule" in window ? setStyled(true) : setMode("failed"))}
+        onError={() => setMode("failed")}
+      />
+      <div className="bg-background flex flex-wrap items-center gap-2 border-b p-2">
+        {mode === "continuous" && viewer && (
+          <>
+            <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => viewer.previousPage()}>
+              上一页
+            </Button>
+            <span className="text-xs tabular-nums" aria-live="polite">
+              第 {page} / {viewer.pagesCount} 页
+            </span>
+            <Button size="sm" variant="outline" disabled={page >= viewer.pagesCount} onClick={() => viewer.nextPage()}>
+              下一页
+            </Button>
+          </>
+        )}
+        {mode === "continuous" && !viewer && <p role="status">正在加载 PDF 原件…</p>}
+        {mode === "failed" && (
+          <p role="alert">连续阅读不可用，{native ? "已切换至浏览器预览。" : "请下载原件查看。"}</p>
+        )}
+        {native && mode !== "failed" && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto"
+            onClick={() => {
+              setViewer(undefined);
+              setPage(1);
+              setMode(mode === "continuous" ? "native" : "continuous");
+            }}
+          >
+            {mode === "continuous" ? "浏览器预览" : "连续阅读"}
+          </Button>
+        )}
+      </div>
+      {mode === "continuous" ? (
+        <div className="relative min-h-0 flex-1">
+          <div
+            ref={panel}
+            className="training-pdf absolute inset-2 [scrollbar-gutter:stable] overflow-auto overscroll-contain [overflow-anchor:none]"
+            role="document"
+            aria-label={`培训 PDF 原件 ${name}`}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: 键盘用户需要聚焦文档区，才能使用翻页键连续阅读。
+            tabIndex={0}
+          >
+            <div className="pdfViewer" />
+          </div>
+        </div>
+      ) : (
+        native && (
+          <object
+            type="application/pdf"
+            data={`${url}#view=FitH&navpanes=0`}
+            className="min-h-0 w-full flex-1"
+            aria-label={`培训 PDF 原件 ${name}`}
+          >
+            <p className="p-4">此浏览器无法预览，请下载原件查看。</p>
+          </object>
+        )
+      )}
+    </div>
   );
 }
 

@@ -15,6 +15,14 @@
 
 两份 Noto 的包内许可文件相同，因此共用一份正文并保留原有的 Google Inc. 标记。Geist 同时保留各字库署名和包内许可声明。
 
+## 培训 PDF 原件阅读器
+
+浏览器使用 `pdfjs-dist@6.5.438`（Apache-2.0）。主许可见 [runtime.txt](public/licenses/runtime.txt)，并随构建生成的 `public/pdfjs/LICENSE` 保留。交付时请保留整个 `public/pdfjs/` 目录。
+
+- 阅读器样式来自 `web/pdf_viewer.css`。生成时保留版权头，标明修改，将根选择器和规则限制在培训阅读区域。相对引用的图像随 `web/images/` 提供。
+- 字符映射、字体、色彩配置和图像解码组件随附各自声明，见 `cmaps/LICENSE`、`standard_fonts/LICENSE_*`、`iccs/LICENSE`、`wasm/LICENSE_*`。本阅读器未启用 PDF 脚本执行，未复制 QuickJS 组件。
+- 锁文件内的 `@napi-rs/canvas` 及平台包来自 PDF.js 的可选依赖，浏览器阅读区使用浏览器画布。
+
 ## 前端运行依赖
 
 [汇编](public/licenses/runtime.txt)按来源列出包名、版本和包内文件路径。正文一致的文件共用一段，保留不同版权行。包含 Lucide 的 ISC 声明、Feather 衍生图标列表与 MIT 条款、tslib 的版权通知、Radix 工具中的署名和 cn 的来源说明。

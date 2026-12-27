@@ -6,3 +6,6 @@ next-env.d.ts
 
 # Local Next.js CLI guidance generated during development
 /AGENTS.md
+
+# Generated from the locked PDF.js package for offline preview
+/public/pdfjs/
