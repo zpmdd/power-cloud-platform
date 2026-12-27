@@ -12,6 +12,7 @@ _FIELDS = {
     "bayCode": ("设备间隔编码", 64), "name": ("设备名称", 80),
     "type": ("设备类型", 40), "model": ("设备型号", 80), "manufacturer": ("型号厂家", 80),
 }
+_KINDS = ("collector", "outgoing")
 
 
 def initialize(db):
@@ -61,26 +62,59 @@ def _profile(fields, old=None):
     return values
 
 
-def _records(db, sid, items):
-    # 只按当前有效的归属建目录。同名集电、送出线路分开，方阵共用所属线路档案。
-    records = {}
+def _line_keys(items):
+    # 整站每台设备只取当前归属。同名集电、送出线路分开，方阵共用所属线路档案。
     for dev in items.values():
         target = dev["plantAssignment"]["target"]
-        if target and target["kind"] in ("collector", "outgoing"):
-            kind, name = target["kind"], target["lineName"]
-            records[kind, name] = dict(stationId=sid, kind=kind, lineName=name, version=0, profile=None)
+        if target and target["kind"] in _KINDS:
+            yield target["kind"], target["lineName"]
+
+
+def _records(db, sid, items, *, without_members=False):
     rows = db.execute("""
-        SELECT kind, line_name, version, data FROM assets_plant_lines AS r
+        SELECT kind, line_name, version, data, role, at FROM assets_plant_lines AS r
         WHERE station=? AND version=(SELECT MAX(v.version) FROM assets_plant_lines AS v
             WHERE v.station=r.station AND v.kind=r.kind AND v.line_name=r.line_name)
+        ORDER BY kind, line_name
     """, (sid,))
-    for kind, name, version, data in rows:
+    return _directory(sid, items, rows, without_members=without_members)
+
+
+def _directory(sid, items, rows, *, without_members=False):
+    if without_members:
+        current = set(_line_keys(items))
+        return {(kind, name): _saved(sid, kind, name, version, data, role, at)
+                for kind, name, version, data, role, at in rows if (kind, name) not in current}
+    records = {(kind, name): dict(stationId=sid, kind=kind, lineName=name, version=0, profile=None)
+               for kind, name in _line_keys(items)}
+    for kind, name, version, data, _, _ in rows:
         if (kind, name) in records:
             records[kind, name].update(version=version, profile=json.loads(data))
     return records
 
 
+def _saved(sid, kind, name, version, data, role, at):
+    return dict(stationId=sid, kind=kind, lineName=name, version=version,
+                profile=json.loads(data), role=role, at=at)
+
+
+def _history(db, sid, query):
+    check(query.keys() == {"view", "kind", "lineName"} and query["view"] == ["history"]
+          and len(query["kind"]) == len(query["lineName"]) == 1, 400, "请按线路种类和原线路名查询历史")
+    kind, name = query["kind"][0], query["lineName"][0]
+    check(kind in _KINDS and name == name.strip() and 1 <= len(name) <= 40, 400, "请核对线路种类和原线路名")
+    rows = db.execute("""
+        SELECT kind, line_name, version, data, role, at FROM assets_plant_lines
+        WHERE station=? AND kind=? AND line_name=? ORDER BY version DESC
+    """, (sid, kind, name))
+    return [_saved(sid, *row) for row in rows]
+
+
 def handle(db, method, sid, query, role, body, items):
+    if method == "GET" and query:
+        if query == {"view": ["withoutMembers"]}:
+            return list(_records(db, sid, items, without_members=True).values())
+        return _history(db, sid, query)
     check(not query, 400, "线路档案不接受筛选条件")
     check(method in ("GET", "PUT"), 404, "线路档案请求无效")
     records = _records(db, sid, items)
