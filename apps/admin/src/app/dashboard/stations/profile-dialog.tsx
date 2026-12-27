@@ -55,10 +55,11 @@ function ProfileHistory({ stationId }: { stationId: string }) {
   );
 }
 
-function ProfileFacts({ profile }: { profile: SiteProfile }) {
+export function ProfileFacts({ profile }: { profile: SiteProfile }) {
   const facts = [
     ["能源类型", profile.energyType],
     ...profileFacts(profile),
+    ["生产部", profile.productionDepartment ?? "未提供"],
     ["项目部", profile.project],
     ...(profile.trial && profile.projectId ? [["项目部编号", profile.projectId]] : []),
     ["业主", profile.owner],

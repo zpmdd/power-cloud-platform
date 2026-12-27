@@ -38,6 +38,7 @@ import { assetsViewFor, isStationView, stationViews } from "./assets-view";
 import { validCatalog, versioned } from "./class-catalog";
 import { ClassControls } from "./class-controls";
 import { initialDisplay, PositionEditor } from "./position-editor";
+import { StationBasics } from "./station-basics";
 import { StationComparison } from "./station-comparison";
 import { StationRecords } from "./station-records";
 
@@ -360,7 +361,7 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
             )}
             {view === "basics" && (
               <TabsContent value="basics">
-                <Empty>{station.name} · 暂无可展示的基础数据</Empty>
+                <StationBasics />
               </TabsContent>
             )}
             {recordSection && (

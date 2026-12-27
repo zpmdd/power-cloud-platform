@@ -22,6 +22,7 @@ export type SiteProfile = ProfileVersion & {
   voltageLevel?: string | null;
   serviceMode?: string | null;
   project: string;
+  productionDepartment?: string | null;
   owner: string;
   constructionDate: string;
   gridDate: string;

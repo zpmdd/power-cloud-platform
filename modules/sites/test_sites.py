@@ -44,6 +44,7 @@ class SiteTests(unittest.TestCase):
             self.assertEqual((current["stationId"], current["name"], current["capacityMW"]),
                              (sid, site["name"], site["capacityMW"]))
             self.assertEqual(current["deviceCount"], len(list(domain.devices(sid))))
+            self.assertEqual(current["productionDepartment"], sites.production_department(sid))
             self.assertEqual(current["energyType"], "光伏")
             self.assertTrue(current["project"] and current["owner"])
             dates = [date.fromisoformat(current[field]) for field in
