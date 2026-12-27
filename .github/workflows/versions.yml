@@ -1,0 +1,43 @@
+name: Number main commits
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: main-version-tags
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Publish missing first-parent versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t commits < <(git rev-list --first-parent --reverse HEAD)
+          declare -A existing=()
+          while read -r tag sha; do
+            existing[$tag]=$sha
+          done < <(git for-each-ref --format='%(refname:strip=2) %(objectname)' 'refs/tags/v*')
+
+          refs=()
+          for i in "${!commits[@]}"; do
+            tag="v$((i + 1))"
+            sha=${commits[$i]}
+            if [[ -z ${existing[$tag]:-} ]]; then
+              refs+=("$sha:refs/tags/$tag")
+            elif [[ ${existing[$tag]} != "$sha" ]]; then
+              echo "::error::$tag already points to another commit"
+              exit 1
+            fi
+          done
+          for ((offset=0; offset<${#refs[@]}; offset+=100)); do
+            git push --atomic origin "${refs[@]:offset:100}"
+          done
