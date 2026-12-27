@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useState } from "react";
 
-import { ChevronRight, Copy, PencilLine, Trash2 } from "lucide-react";
+import { Ban, ChevronRight, Copy, PencilLine, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
@@ -18,6 +18,44 @@ import {
 import type { ProjectFocus } from "./standard-editor";
 
 type Summary = Catalog["items"][number];
+export type StopTarget = { standard: Summary; trigger: HTMLButtonElement };
+
+export function StopReferenceButton({
+  standard,
+  row,
+  stop,
+}: {
+  standard?: Summary;
+  row?: boolean;
+  stop?: (target: StopTarget) => void;
+}) {
+  const label = standard
+    ? `停止新引用 · ${row ? "本行" : "所选"} · ${standard.name} · ${standard.id} · V${standard.version}`
+    : "停止新引用";
+  const title = standard ? label : "请先选择一条巡检标准";
+  return (
+    <Button
+      type="button"
+      size={row ? "icon-sm" : "sm"}
+      variant={row ? "ghost" : "outline"}
+      aria-haspopup="dialog"
+      aria-label={label}
+      title={standard?.referenceStopped ? "已停止新引用" : title}
+      disabled={
+        !stop ||
+        !standard?.id.trim() ||
+        !standard.name.trim() ||
+        standard.referenceStopped ||
+        !Number.isSafeInteger(standard.version) ||
+        standard.version < 1
+      }
+      onClick={(event) => standard && stop?.({ standard, trigger: event.currentTarget })}
+    >
+      <Ban />
+      {!row && "停止新引用"}
+    </Button>
+  );
+}
 
 function grouped<T>(rows: T[], name: (row: T) => string) {
   const groups = new Map<string, T[]>();
@@ -37,6 +75,7 @@ export function StandardTree({
   select,
   edit,
   copy,
+  stop,
 }: {
   rows: Summary[];
   selected: string;
@@ -44,6 +83,7 @@ export function StandardTree({
   select: (id: string) => void;
   edit?: (row: Summary) => void;
   copy?: (row: Summary) => void;
+  stop?: (target: StopTarget) => void;
 }) {
   const groups = grouped(rows, (row) => row.groupName ?? row.deviceType);
   const [expanded, setExpanded] = useState(() =>
@@ -57,7 +97,7 @@ export function StandardTree({
           <tr>
             <th>名称</th>
             <th className="w-18">巡检类型</th>
-            <th className={copy ? "w-21 text-center" : "w-13 text-center"}>操作</th>
+            <th className={copy ? "w-30 text-center" : "w-13 text-center"}>操作</th>
           </tr>
         </thead>
         <tbody className="[overflow-wrap:anywhere] whitespace-normal">
@@ -125,6 +165,7 @@ export function StandardTree({
                                 <Copy />
                               </Button>
                             )}
+                            {!row.referenceStopped && <StopReferenceButton row standard={row} stop={stop} />}
                           </div>
                         ) : (
                           <span className="text-muted-foreground text-xs">只读</span>

@@ -21,7 +21,8 @@ import { PlanList } from "./plans";
 import { Preview, type PreviewTarget } from "./preview";
 import { type Catalog, Picker, referenceStatus, type Standard } from "./shared";
 import { type ProjectFocus, type StandardEdit, StandardEditor } from "./standard-editor";
-import { ProjectTable, StandardTree } from "./standard-tables";
+import { ProjectTable, StandardTree, StopReferenceButton, type StopTarget } from "./standard-tables";
+import { StopReferences } from "./stop-references";
 
 type PlanChoice = { id: string; label: string; textValue: string };
 const allPlans = { id: "all", label: "全部巡检方案", textValue: "全部巡检方案" };
@@ -55,6 +56,7 @@ function Library() {
     { mode: "new" } | { mode: "edit" | "copy"; id: string; version: number; focus?: ProjectFocus } | undefined
   >(undefined);
   const [preview, setPreview] = useState<PreviewTarget>();
+  const [stopping, setStopping] = useState<StopTarget>();
   const filters = new URLSearchParams();
   if (search) filters.set("q", search);
   if (device !== "all") filters.set("deviceType", device);
@@ -83,6 +85,7 @@ function Library() {
   const linked = plans?.filter((row) => row.bindings.some((ref) => ref.id === summary?.id)) ?? [];
   const writable = role === "operator";
   const maintainable = writable && !current?.referenceStopped;
+  const stop = writable && !editing && !preview && !stopping && (!summary || current) ? setStopping : undefined;
 
   function select(id: string) {
     setEditing(undefined);
@@ -134,13 +137,16 @@ function Library() {
           onOpenChange={setFiltersOpen}
           filtered={filters.size > 0}
           pending={q.trim() !== search}
-          refresh={edit || preview ? undefined : reload}
+          refresh={edit || preview || stopping ? undefined : reload}
           actions={
             writable && (
-              <Button size="sm" disabled={!data?.deviceTypes.length} onClick={() => setEditing({ mode: "new" })}>
-                <Plus />
-                新增标准
-              </Button>
+              <>
+                <Button size="sm" disabled={!data?.deviceTypes.length} onClick={() => setEditing({ mode: "new" })}>
+                  <Plus />
+                  新增标准
+                </Button>
+                <StopReferenceButton standard={summary} stop={stop} />
+              </>
             )
           }
         >
@@ -205,6 +211,7 @@ function Library() {
               select={select}
               edit={writable ? editStandard : undefined}
               copy={writable ? copyStandard : undefined}
+              stop={stop}
             />
           ) : (
             <Empty>
@@ -319,6 +326,14 @@ function Library() {
         )}
       </section>
       {preview && <Preview target={preview} close={() => setPreview(undefined)} onChanged={reload} />}
+      {writable && stopping && stopping.standard.stationId === station.id && (
+        <StopReferences
+          {...stopping}
+          stale={!data?.items.includes(stopping.standard)}
+          close={() => setStopping(undefined)}
+          reload={reload}
+        />
+      )}
       {data && writable && edit && (
         <StandardEditor
           edit={edit}
