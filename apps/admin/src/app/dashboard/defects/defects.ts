@@ -31,6 +31,7 @@ type ReportDetails = {
   discoveredBy?: string;
   affectedPowerKw?: number;
   safetyMeasures?: string;
+  reportReviewType?: string;
 };
 
 export type HistoricalResult = {
@@ -188,15 +189,23 @@ export function lossForReview(item: Detail): { amount?: number; error?: string }
 export const detailPath = (stationId: string, id: string) =>
   stationPath(stationId, `defects/${encodeURIComponent(id)}`);
 
-export function reportDetails(person: string, power: string, measures: string): ReportDetails | null {
+export function parseReviewType(value: string) {
+  const text = trimFormText(value);
+  return [...text].length <= 80 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(text) ? text : null;
+}
+
+export function reportDetails(person: string, power: string, measures: string, reviewType = ""): ReportDetails | null {
   const discoveredBy = trimFormText(person);
   const kw = power.trim();
   const safetyMeasures = trimFormText(measures);
+  const reportReviewType = parseReviewType(reviewType);
+  if (reportReviewType === null) return null;
   if (kw && !/^\d{1,12}(?:\.\d{1,3})?$/.test(kw)) return null;
   return {
     ...(discoveredBy && { discoveredBy }),
     ...(kw && { affectedPowerKw: Number(kw) }),
     ...(safetyMeasures && { safetyMeasures }),
+    ...(reportReviewType && { reportReviewType }),
   };
 }
 
@@ -243,7 +252,7 @@ export function reportDefect(
   actorId?: string | null,
 ) {
   requireCurrentActor({ stationId, role, actorId }, signal);
-  return jsonRequest<Detail>(role, stationPath(stationId, "defects"), signal, { method: "POST", body: report });
+  return jsonRequest<Detail | null>(role, stationPath(stationId, "defects"), signal, { method: "POST", body: report });
 }
 
 type Event = Detail["history"][number];
@@ -387,6 +396,7 @@ export async function changeDefect(
     updated.discoveredBy !== item.discoveredBy ||
     updated.affectedPowerKw !== item.affectedPowerKw ||
     updated.safetyMeasures !== item.safetyMeasures ||
+    updated.reportReviewType !== item.reportReviewType ||
     (updated.discoveredAt ?? null) !== (item.discoveredAt ?? null) ||
     updated.version !== item.version + 1
   ) {

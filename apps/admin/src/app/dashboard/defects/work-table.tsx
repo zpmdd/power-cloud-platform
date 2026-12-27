@@ -108,6 +108,7 @@ export function WorkTable({
           </thead>
           <tbody>
             {visible.map((item) => {
+              const reviewType = item.reportReviewType?.trim() ? item.reportReviewType : undefined;
               const canProcess = !readOnly && Boolean(permission(role, item.status));
               return (
                 <tr key={item.id} className={checked.has(item.id) ? "bg-(--series-primary)/8" : undefined}>
@@ -139,17 +140,23 @@ export function WorkTable({
                     <div title={item.id} className="text-muted-foreground mt-1 text-xs select-all">
                       #{item.id}
                     </div>
-                    {(item.discoveredBy || item.affectedPowerKw != null || item.safetyMeasures) && (
+                    {(item.discoveredBy ||
+                      item.affectedPowerKw != null ||
+                      item.safetyMeasures ||
+                      (!review && reviewType)) && (
                       <details className="mt-1 space-y-1 text-xs">
                         <summary className="cursor-pointer text-(--series-primary)">报缺补充信息</summary>
                         {item.discoveredBy && <div>发现人 · {item.discoveredBy}</div>}
                         {item.affectedPowerKw != null && <div>影响发电功率 · {powerText(item.affectedPowerKw)} kW</div>}
+                        {!review && reviewType && <div>审核类型（原单摘录） · {reviewType}</div>}
                         {item.safetyMeasures && <div>安全措施 · {item.safetyMeasures}</div>}
                       </details>
                     )}
                   </td>
                   {review ? (
-                    <td className="text-muted-foreground">未提供</td>
+                    <td className="max-w-52 min-w-24 wrap-anywhere whitespace-pre-wrap">
+                      {reviewType || <span className="text-muted-foreground">未提供</span>}
+                    </td>
                   ) : (
                     <>
                       <td className="max-w-44 min-w-20 wrap-anywhere whitespace-pre-wrap">

@@ -32,13 +32,22 @@ export function defectWorkQuery(review: boolean, filters: typeof initial, byName
   return queryFor({ status: "submitted", [byName ? "keyword" : "description"]: filters.keyword });
 }
 
-// 服务的关键字还会命中描述、位置和类别。按报缺时的设备名称、类型收窄后再分页。
-export function reviewDeviceRows(records: Defect[], keyword: string, deviceType = "") {
+export function reviewTypeOptions(records: Defect[]) {
+  const types = new Set<string>();
+  for (const item of records) {
+    if (item.status === "submitted" && item.reportReviewType?.trim()) types.add(item.reportReviewType);
+  }
+  return [...types];
+}
+
+// 服务的关键字还会命中描述、位置和类别。按报缺时的设备和原单摘录收窄后再分页。
+export function reviewDeviceRows(records: Defect[], keyword: string, deviceType = "", reviewType = "") {
   const name = keyword.trim().toLowerCase();
-  if (!name && !deviceType) return records;
+  if (!name && !deviceType && !reviewType) return records;
   return records.filter(
     (item) =>
       (!deviceType || item.deviceType === deviceType) &&
+      (!reviewType || item.reportReviewType === reviewType) &&
       (!name || (item.deviceName || "").toLowerCase().includes(name)),
   );
 }
@@ -58,6 +67,7 @@ export function DefectWork({
   const stationName = stationOptions(stations).label(station);
   const [filters, setFilters] = useState(initial);
   const [byName, setByName] = useState(false);
+  const [reviewType, setReviewType] = useState("");
   const reviewLabel = byName ? "设备名称" : "缺陷描述";
   const [creating, create] = useState<{ allowDiscovery: boolean } | null>(null);
   const detailPanel = useRef<HTMLDivElement>(null);
@@ -74,8 +84,10 @@ export function DefectWork({
   const mismatch = devices.data?.some((device) => device.stationId !== undefined && device.stationId !== station.id);
   const available = mismatch ? [] : (devices.data ?? []);
   const wrongStatus = review && data?.items.some((item) => item.status !== "submitted");
+  const pending = review && !wrongStatus ? (data?.items ?? []) : [];
+  const reviewTypes = reviewTypeOptions(pending);
   const deviceTypes = review
-    ? (wrongStatus ? [] : (data?.items ?? [])).flatMap((item) => (item.deviceType?.trim() ? [item.deviceType] : []))
+    ? pending.flatMap((item) => (item.deviceType?.trim() ? [item.deviceType] : []))
     : available.map((device) => device.type);
   const types = [...new Set(deviceTypes)].map((name) => ({ id: name, name }));
   const unsupported = report.error === "筛选项无效" && (filters.discoveredFrom || filters.discoveredTo);
@@ -109,11 +121,12 @@ export function DefectWork({
       >
         <ListTools
           label={review ? "消缺审核" : "缺陷故障"}
-          filtering={review ? Boolean(filters.keyword.trim() || filters.deviceType) : Boolean(query)}
+          filtering={review ? Boolean(filters.keyword.trim() || filters.deviceType || reviewType) : Boolean(query)}
           summary={review ? "待审核工单" : "缺陷列表"}
           reset={() => {
             setFilters(initial);
             setByName(false);
+            setReviewType("");
             report.reload();
           }}
           onSearch={report.reload}
@@ -189,10 +202,26 @@ export function DefectWork({
             />
           </div>
           {review ? (
-            <label className="flex items-center gap-2 text-sm">
-              审核类型
-              <select aria-label="审核类型" disabled className="text-muted-foreground h-8 rounded-md border px-2">
-                <option>暂未提供</option>
+            <label className="flex min-w-0 items-center gap-2 text-sm">
+              <span className="shrink-0">审核类型</span>
+              <select
+                aria-label="审核类型"
+                className="bg-background h-8 max-w-56 min-w-0 rounded-md border px-2 whitespace-pre"
+                value={reviewType}
+                title={reviewType || "按本站待审核工单的原单摘录筛选"}
+                onChange={(event) => setReviewType(event.target.value)}
+              >
+                <option value="">全部审核类型</option>
+                {reviewType && !reviewTypes.includes(reviewType) && (
+                  <option hidden disabled value={reviewType}>
+                    {reviewType}（{data ? "暂无匹配" : "待核对"}）
+                  </option>
+                )}
+                {reviewTypes.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
               </select>
             </label>
           ) : (
@@ -217,9 +246,11 @@ export function DefectWork({
         {!dateError && (!data || error) && <Pending error={error} reload={reload} />}
         {!dateError && !error && data && (
           <WorkTable
-            key={review ? filters.deviceType : ""}
+            key={review ? JSON.stringify([filters.deviceType, reviewType]) : ""}
             records={
-              review ? reviewDeviceRows(data.items, byName ? filters.keyword : "", filters.deviceType) : data.items
+              review
+                ? reviewDeviceRows(data.items, byName ? filters.keyword : "", filters.deviceType, reviewType)
+                : data.items
             }
             review={review}
             stationName={stationName}

@@ -19,7 +19,15 @@ import { type Device, validReading } from "@/lib/power";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
-import { type Detail, levels, queryFor, reportDefect, reportDetails, validReportCategories } from "./defects";
+import {
+  type Detail,
+  levels,
+  parseReviewType,
+  queryFor,
+  reportDefect,
+  reportDetails,
+  validReportCategories,
+} from "./defects";
 import { Choice, optionsFor } from "./fields";
 
 export function ReportDialog({
@@ -46,6 +54,7 @@ export function ReportDialog({
   const [discoveredBy, setDiscoveredBy] = useState("");
   const [power, setPower] = useState("");
   const [measures, setMeasures] = useState("");
+  const [reviewType, setReviewType] = useState("");
   const [location, setLocation] = useState("");
   const [shutdown, setShutdown] = useState(false);
   const [loss, setLoss] = useState("");
@@ -60,7 +69,9 @@ export function ReportDialog({
   const options = validReportCategories(categories.data, legacy) ? categories.data : undefined;
   const category = options?.find((entry) => entry.id === categoryId);
   const validLoss = loss === "" || validReading(loss);
-  const details = reportDetails(discoveredBy, power, measures);
+  const details = reportDetails(discoveredBy, power, measures, reviewType);
+  const invalidType = !details && parseReviewType(reviewType) === null;
+  const invalidPower = !details && !invalidType;
   const canSave =
     role === "operator" &&
     !busy &&
@@ -73,7 +84,17 @@ export function ReportDialog({
     deviceId !== initialDevice ||
     level !== "general" ||
     loss !== "" ||
-    Boolean(categoryId || description || discoveredAt || discoveredBy || power || measures || location || shutdown);
+    Boolean(
+      categoryId ||
+        description ||
+        discoveredAt ||
+        discoveredBy ||
+        power ||
+        measures ||
+        reviewType ||
+        location ||
+        shutdown,
+    );
   const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, "关闭后将清除本次尚未提交的报缺信息。");
   const notice = busy ? "正在提交报缺，请稍候。" : "请先提交报缺或放弃本次填写。";
   useScopeChangeNotice(busy || dirty ? notice : undefined, {
@@ -105,8 +126,9 @@ export function ReportDialog({
             if (!canSave) return;
             void execute(
               async (signal) => {
+                let result: Detail | null;
                 try {
-                  return await reportDefect(
+                  result = await reportDefect(
                     role,
                     station.id,
                     signal,
@@ -128,6 +150,20 @@ export function ReportDialog({
                   if (error instanceof ApiError && error.status === 409) return error;
                   throw error;
                 }
+                if (
+                  !result ||
+                  result.reportReviewType !== details.reportReviewType ||
+                  (details.reportReviewType &&
+                    (!result.id ||
+                      result.stationId !== station.id ||
+                      result.deviceId !== deviceId ||
+                      result.categoryId !== categoryId ||
+                      result.status !== "reported" ||
+                      result.version !== 1))
+                ) {
+                  throw new ApiError("未能核对报缺回执，请关闭后刷新列表核对，勿重复提交。", 409);
+                }
+                return result;
               },
               (result) => {
                 if (result instanceof ApiError) {
@@ -267,12 +303,12 @@ export function ReportDialog({
                 inputMode="decimal"
                 value={power}
                 disabled={busy}
-                aria-invalid={!details}
-                aria-describedby={!details ? "report-power-error" : undefined}
+                aria-invalid={invalidPower}
+                aria-describedby={invalidPower ? "report-power-error" : undefined}
                 placeholder="最多三位小数，未知留空"
                 onChange={(event) => setPower(event.target.value)}
               />
-              {!details && (
+              {invalidPower && (
                 <p id="report-power-error" role="alert" className="text-destructive text-xs">
                   请输入非负数，整数部分最多 12 位，最多三位小数。
                 </p>
@@ -305,6 +341,27 @@ export function ReportDialog({
               />
               设备已停机
             </Label>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="report-review-type">审核类型（原单摘录，选填）</Label>
+            <Textarea
+              id="report-review-type"
+              rows={1}
+              className="min-h-9"
+              value={reviewType}
+              disabled={busy}
+              aria-invalid={invalidType}
+              aria-describedby="report-review-type-hint"
+              onChange={(event) => setReviewType(event.target.value)}
+            />
+            <p id="report-review-type-hint" className="text-muted-foreground text-xs">
+              仅摘录虚构原单上的单行文字，最多 80 字。无原单或未注明请留空，仅供展示和筛选。
+            </p>
+            {invalidType && (
+              <p role="alert" className="text-destructive text-xs">
+                请核对原文，去除首尾空白后限单行 1 至 80 字。
+              </p>
+            )}
           </div>
           <div className="space-y-2">
             <Label htmlFor="report-safety">安全措施（选填）</Label>
