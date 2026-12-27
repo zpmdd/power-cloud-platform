@@ -292,11 +292,43 @@ def initial_for_retry(db, sid, plan_id, body):
     return expected
 
 
-def save(db, sid, role, body, plan_id=None):
+def stop_source(plan, saved):
+    """停止新派只沿用完整原版，不用目录投影重建或补齐原件。"""
+    require_available(plan)
+    message = "方案原版与当前编排不一致或内容不完整，请核对"
+    check(saved and report_snapshot(saved) == report_snapshot(plan), 409, message)
+    try:
+        check(type(saved["version"]) is int and saved["version"] > 0, 409, message)
+        check(all(saved[k] == value for k, value in _values(saved).items()), 409, message)
+        tasks = saved.get("workTasks", [])
+        retired = saved.get("retiredWorkTaskIds", [])
+        check(isinstance(tasks, list) and isinstance(retired, list), 409, message)
+        ids = [task["id"] for task in tasks] + retired
+        check(all(isinstance(key, str) and key.strip() for key in ids) and len(ids) == len(set(ids)),
+              409, message)
+        for task in tasks:
+            check(task == dict(_work_values(task), id=task["id"]), 409, message)
+    except (Problem, KeyError, TypeError):
+        raise Problem(409, message) from None
+    return saved
+
+
+def _stopped_revision(plan):
+    return dict(plan, version=plan["version"] + 1, enabled=False)
+
+
+def save(db, sid, role, body, plan_id=None, *, read_impact=None):
     check(role == "operator", 403, "无生产方案维护权限")
     editing = plan_id is not None
     work_change = editing and isinstance(body, dict) and "workTask" in body
-    if work_change:
+    stopping = editing and isinstance(body, dict) and "action" in body
+    if stopping:
+        fields = {"action", "stationId", "id", "name", "version", "confirmed", "reason", "impactSnapshot"}
+        check(body.keys() == fields and body["action"] == "stopDispatch" and body["confirmed"] is True
+              and read_impact is not None, 400, "请单独确认整份生产方案停止新派")
+        check(isinstance(body["impactSnapshot"], str) and re.fullmatch("[a-f0-9]{64}", body["impactSnapshot"]),
+              400, "请先核对停止新派的影响范围")
+    elif work_change:
         check(body.keys() == {"workTask", "version", "reason"}, 400, "请单独修订方案内工作任务")
     else:
         _check_fields(body, editing)
@@ -308,9 +340,17 @@ def save(db, sid, role, body, plan_id=None):
         check(type(body["version"]) is int, 400, "方案版本须为整数")
         check(body["version"] == old_version, 409, "方案已变更，请刷新")
         check(available(previous), 409, "生产方案已停止新派，仅供查阅")
-        reason = text(body["reason"], "修改原因")
-        if work_change:
+        reason = text(body["reason"], "停止新派原因" if stopping else "修改原因")
+        if stopping:
+            check(body["stationId"] == sid == previous["stationId"] and body["id"] == plan_id == previous["id"]
+                  and body["name"] == previous["name"], 409, "所选生产方案与本站原件不符，请刷新核对")
+            impact = read_impact(db, previous)
+            check(impact["impactSnapshot"] is not None, 409, "方案关联数量尚未核清，请核对原单")
+            check(body["impactSnapshot"] == impact["impactSnapshot"], 409, "方案影响范围已变化，请重新核对")
+            plan = _stopped_revision(impact["plan"])
+        elif work_change:
             plan = revise_work_task(previous, body["workTask"])
+        if stopping or work_change:
             _record(db, plan, role, reason)
             return plan
     else:
