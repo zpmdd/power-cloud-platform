@@ -347,9 +347,17 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
   const table = useTableRows(rows, {
     角色名称: (item) => item.name,
     权限字符: (item) => item.code,
+    显示顺序: (item) => String(item.displayOrder ?? ""),
     创建时间: (item) => item.createdAt,
   });
-  const { picker, shown } = useDirectoryColumns("角色", ["角色名称", "权限字符", "分配状态", "创建时间", "数据范围"]);
+  const { picker, shown } = useDirectoryColumns("角色", [
+    "角色名称",
+    "权限字符",
+    "显示顺序",
+    "分配状态",
+    "创建时间",
+    "数据范围",
+  ]);
   const selection = useDirectorySelection(table.visible, setEditing, !!readOnly);
   const sheet = data.fictional === true ? localDirectoryCsv(table.visible, shown("分配状态")) : undefined;
   return (
@@ -423,7 +431,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
         <SearchBox value={keyword} change={setKeyword} label="搜索动作或标识" />
       </ListTools>
       <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
-        当前目录未提供独立的显示顺序。
+        显示顺序取自档案，横线表示未记录。
         {sheet && `本地 CSV 仅含本页内置虚构名称${shown("分配状态") ? "和分配状态" : ""}，不按勾选范围导出。`}
         {sheet && sheet.count < table.visible.length && `已略过 ${table.visible.length - sheet.count} 条非内置名称。`}
       </p>
@@ -434,6 +442,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
               {selection.header}
               {table.heading("角色名称")}
               {shown("权限字符") && table.heading("权限字符")}
+              {shown("显示顺序") && table.heading("显示顺序")}
               {shown("分配状态") && <th>分配状态</th>}
               {shown("创建时间") && table.heading("创建时间")}
               {shown("数据范围") && <th>数据范围</th>}
@@ -446,6 +455,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
                 {selection.cell(item)}
                 <td className="font-medium">{item.name}</td>
                 {shown("权限字符") && <td className="font-mono text-xs">{item.code}</td>}
+                {shown("显示顺序") && <td className="tabular-nums">{item.displayOrder ?? "—"}</td>}
                 {shown("分配状态") && (
                   <td>
                     <State enabled={item.assignable} />

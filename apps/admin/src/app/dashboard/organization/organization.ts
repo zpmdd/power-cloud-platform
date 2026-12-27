@@ -12,6 +12,7 @@ export type Profile = Named & {
 export const scopes = { ALL: "全部", SUBTREE: "本级及以下", SELF: "本级", CUSTOM: "自定义" };
 export type ProfileRole = Named & {
   code: string;
+  displayOrder?: number | null;
   scope: keyof typeof scopes;
   departmentIds: string[];
   assignable: boolean;
