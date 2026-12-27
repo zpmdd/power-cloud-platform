@@ -29,7 +29,9 @@ import {
   matches,
   queryFor,
   rangeError,
+  useDailyTimes,
 } from "../metering/daily-range";
+import { dailyTimeNote, TimeCells, TimeHeaders } from "../metering/daily-times";
 import { amount, availableDays, type Reading, type Target, type Unit } from "../metering/metering";
 import { ReadingDialog } from "../metering/reading-dialog";
 import { ListTools, useTableRows } from "../organization/list-tools";
@@ -131,6 +133,7 @@ function ProductionList() {
   );
   const mismatch = result.data !== undefined && !matches(result.data, station.id, filters);
   const data = mismatch ? undefined : result.data;
+  const timing = useDailyTimes(query, data?.snapshot);
   const days = data?.days.slice().reverse() ?? [];
   const { visible, pager, first } = useTableRows(days, {});
   const selectedRow = selected.length === 1 ? selected[0] : undefined;
@@ -216,6 +219,7 @@ function ProductionList() {
                   filters={filters}
                   unit={unit}
                   snapshot={data.snapshot}
+                  timing={timing}
                   empty={!days.length}
                   refresh={reload}
                 />
@@ -267,7 +271,7 @@ function ProductionList() {
           />
         </ListTools>
         <p className="text-muted-foreground px-4 pb-3 text-xs">
-          填报日期为北京时间的日报所属日，最多查询 366 天。导出包含筛选结果的所有页。缺报显示为 —，零值照实展示。
+          {dailyTimeNote}最多查询 366 天。导出包含筛选结果的所有页。缺报显示为 —，零值照实展示。
           {writable && " 选中一条可修改或补录独立日报。删除规则待确认。"}
         </p>
         {error && (
@@ -297,7 +301,8 @@ function ProductionList() {
                         />
                       </th>
                       <th>电站名称</th>
-                      <th>填报日期</th>
+                      <th>填报日期（所属日）</th>
+                      <TimeHeaders />
                       <th>总辐射量计量方式</th>
                       <th className="text-right">日发电量（{unit}）</th>
                       <th className="text-right">日上网电量（{unit}）</th>
@@ -324,6 +329,7 @@ function ProductionList() {
                         </td>
                         <td>{stationName}</td>
                         <td>{row.date}</td>
+                        <TimeCells times={timing.times?.[row.date]} />
                         <td className="max-w-48 [overflow-wrap:anywhere] whitespace-normal">
                           {detailText(row.details, "irradiationMethod", unit)}
                         </td>

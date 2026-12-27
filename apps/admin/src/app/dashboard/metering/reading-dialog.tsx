@@ -74,7 +74,8 @@ export function ChangeList({ changes, unit }: { changes: Change[]; unit: Unit })
               <strong className="text-sm text-(--series-primary)">
                 V{entry.version} · {entry.before ? "修订" : "新增"}
               </strong>
-              {roles[entry.role].name} · {timestamp(entry.at)}
+              {roles[entry.role].name}
+              {entry.at && ` · ${timestamp(entry.at)}`}
             </div>
             {(Object.keys(entry.after) as (keyof ChangedValues)[])
               .filter(

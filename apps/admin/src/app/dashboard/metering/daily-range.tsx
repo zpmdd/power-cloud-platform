@@ -13,6 +13,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { Choice } from "./controls";
 import { DailyTable } from "./daily-range-table";
+import { dailyTimeNote, type TimesByDate } from "./daily-times";
 import type { Reading, Target, Unit } from "./metering";
 
 export const limitOptions = { all: "全部限电状态", true: "限电", false: "未限电", null: "未填状态" };
@@ -59,7 +60,21 @@ export function matches(result: DailyResult | null, stationId: string, { startDa
   );
 }
 
+type TimeReport = { stationId: string; snapshot: string; times: TimesByDate };
+
+export function useDailyTimes(query: string, snapshot?: string) {
+  const { role, station } = useStation();
+  const path = isSnapshot(snapshot)
+    ? stationPath(station.id, `metering/daily/times?${query}&snapshot=${snapshot}`)
+    : null;
+  const { data, error, errorStatus } = useResource<TimeReport>(role, path);
+  const times = data?.stationId === station.id && data.snapshot === snapshot ? data.times : undefined;
+  const loading = Boolean(path && data === undefined && !error);
+  return { times, loading, conflict: errorStatus === 409 || (data !== undefined && !times) };
+}
+
 type DailyExportProps = {
+  timing: ReturnType<typeof useDailyTimes>;
   unit: Unit;
   snapshot?: string;
   empty: boolean;
@@ -69,15 +84,16 @@ type DailyExportProps = {
 export function DailyExport(props: DailyExportProps) {
   const { station, role } = useStation();
   const { busy, failure, execute } = useOperation({ readOnly: true });
-  const { unit, snapshot, empty, refresh } = props;
+  const { unit, snapshot, empty, refresh, timing } = props;
   const wholeMonth = "month" in props;
   const ready = isSnapshot(snapshot);
-  const disabled = busy || !ready || (wholeMonth && empty);
+  const disabled = busy || !ready || timing.loading || timing.conflict || (wholeMonth && empty);
   function save() {
     if (disabled) return;
     const query = wholeMonth ? `month=${props.month}` : queryFor(props.filters);
     const scale = unit === "万 kWh" ? "wan" : "kwh";
-    const path = stationPath(station.id, `metering/daily/export?${query}&unit=${scale}&snapshot=${snapshot}`);
+    const extra = timing.times ? "&includeTimes=1" : "";
+    const path = stationPath(station.id, `metering/daily/export?${query}&unit=${scale}&snapshot=${snapshot}${extra}`);
     const name = wholeMonth
       ? `${props.month}-合并生产日报`
       : `生产日报-${props.filters.startDate}至${props.filters.endDate}-${limitOptions[props.filters.limit]}`;
@@ -106,6 +122,24 @@ export function DailyExport(props: DailyExportProps) {
           当前服务无法核对查询结果的版本，暂不能导出{wholeMonth ? "整月" : "区间"}日报。
         </p>
       )}
+      {timing.loading && (
+        <span role="status" className="text-xs">
+          正在读取填报时刻…
+        </span>
+      )}
+      {timing.conflict ? (
+        <Button size="sm" variant="outline" onClick={refresh}>
+          日报已更新，刷新列表
+        </Button>
+      ) : (
+        ready &&
+        !timing.loading &&
+        !timing.times && (
+          <span role="status" className="text-muted-foreground text-xs">
+            暂未取得填报时刻，导出仅含原有列。
+          </span>
+        )
+      )}
       <Failure failure={failure} onRefresh={refresh} />
     </div>
   );
@@ -132,6 +166,7 @@ export function DailyRange({ heading, month, calendarDays, unit, open }: Props) 
   );
   const mismatch = result.data !== undefined && !matches(result.data, station.id, filters);
   const days = mismatch ? undefined : result.data?.days;
+  const timing = useDailyTimes(query, mismatch ? undefined : result.data?.snapshot);
   function change(patch: Partial<Filters>) {
     setFilters({ ...filters, ...patch });
     setSubmitted(false);
@@ -220,6 +255,7 @@ export function DailyRange({ heading, month, calendarDays, unit, open }: Props) 
               <p className="text-foreground font-medium tabular-nums">
                 {filters.startDate} 至 {filters.endDate} · {limitOptions[filters.limit]} · {days.length} 条 · {unit}
               </p>
+              <p>{dailyTimeNote}</p>
               <p>缺报显示为“—”，实报零值保留。两种日报都未报的日期不列出，限电状态按填报值筛选。</p>
               {role === "operator" && days.length > 0 && (
                 <p>补录和修订以行内日期为准，保存后返回 {month} 的日报列表。</p>
@@ -229,13 +265,14 @@ export function DailyRange({ heading, month, calendarDays, unit, open }: Props) 
               key={query + unit}
               filters={filters}
               snapshot={result.data?.snapshot}
+              timing={timing}
               unit={unit}
               empty={!days.length}
               refresh={result.reload}
             />
           </div>
           {days.length ? (
-            <DailyTable rows={days} unit={unit} open={open} refresh={result.reload} />
+            <DailyTable times={timing.times} rows={days} unit={unit} open={open} refresh={result.reload} />
           ) : (
             <Empty>
               {filters.limit === "all" ? "该站在此区间暂无日报" : "没有符合当前限电状态的日报"}。

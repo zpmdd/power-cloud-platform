@@ -16,11 +16,12 @@ import { stationOptions } from "@/lib/station-options";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { DailyValues, detailText, lossKeys, lossLabels } from "./daily-details";
+import { type DailyTimes, dailyTimeNote } from "./daily-times";
 import { amount, dailyFields, flag, labels, type Reading, type Unit } from "./metering";
 import { type Change, ChangeList } from "./reading-dialog";
 
 type Source = { name: string; history: Change[] } | null;
-type Detail = { day: Reading; sources: { generation: Source; independent: Source } };
+type Detail = { day: Reading; times?: DailyTimes; sources: { generation: Source; independent: Source } };
 
 function SourceHistory({
   source,
@@ -112,7 +113,7 @@ export function DailyDetail({
   const data = result.data;
   const detail =
     data?.stationId === station.id && data.day?.date === row.date && data.sources
-      ? { day: data.day, sources: data.sources }
+      ? { day: data.day, sources: data.sources, times: data.times }
       : undefined;
   const mismatch = data !== undefined && !detail;
   const changed =
@@ -128,7 +129,7 @@ export function DailyDetail({
         <DialogHeader>
           <DialogTitle>查看生产日报</DialogTitle>
           <DialogDescription>
-            按北京时间的日报日期查看。缺报显示为 —，实报零值保留。调度限负荷与设备故障损失单独填报，不与原读数自动相加。
+            {dailyTimeNote}缺报显示为 —，实报零值保留。调度限负荷与设备故障损失单独填报，不与原读数自动相加。
           </DialogDescription>
         </DialogHeader>
         {changed && (
@@ -138,7 +139,12 @@ export function DailyDetail({
         )}
         {detail ? (
           <>
-            <DailyValues day={detail.day} stationName={stationOptions(stations).label(station)} unit={unit} />
+            <DailyValues
+              day={detail.day}
+              times={detail.times}
+              stationName={stationOptions(stations).label(station)}
+              unit={unit}
+            />
             <DayValues detail={detail} unit={unit} />
           </>
         ) : (

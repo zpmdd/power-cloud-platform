@@ -6,15 +6,18 @@ import { Button } from "@/components/ui/button";
 
 import { useStation } from "../_components/scope";
 import { DailyDetail } from "./daily-detail";
+import { TimeCells, TimeHeaders, type TimesByDate } from "./daily-times";
 import { amount, flag, type Reading, type Target, type Unit } from "./metering";
 
 export function DailyTable({
   rows,
+  times,
   unit,
   open,
   refresh,
 }: {
   rows: Reading[];
+  times?: TimesByDate;
   unit: Unit;
   open: (target: Target) => void;
   refresh: () => void;
@@ -27,7 +30,8 @@ export function DailyTable({
         <table className="data-table" aria-label={`生产日报，单位${unit}`}>
           <thead>
             <tr>
-              <th>日报日期</th>
+              <th>填报日期（所属日）</th>
+              <TimeHeaders />
               <th className="text-right">发电量</th>
               <th className="text-right">上网电量</th>
               <th className="text-right">下网电量</th>
@@ -52,6 +56,7 @@ export function DailyTable({
                     {row.date}
                   </button>
                 </td>
+                <TimeCells times={times?.[row.date]} />
                 <td className="text-right">
                   {amount(row.generationKwh, unit)}
                   {row.generationVersion !== null && (

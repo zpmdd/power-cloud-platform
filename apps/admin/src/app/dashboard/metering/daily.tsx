@@ -9,8 +9,9 @@ import { Empty } from "../_components/state";
 import { WorkspaceLink } from "../_components/workspace/workspace";
 import { Choice, CsvButton } from "./controls";
 import { detailLabel, lossKeys } from "./daily-details";
-import { DailyExport, DailyRange, limitOptions } from "./daily-range";
+import { DailyExport, DailyRange, limitOptions, useDailyTimes } from "./daily-range";
 import { DailyTable } from "./daily-range-table";
+import { dailyTimeNote, timeLabels, timeValues } from "./daily-times";
 import { decimal, flag, type Monthly, type Target, type Unit } from "./metering";
 
 type Props = {
@@ -58,6 +59,7 @@ export function Daily(props: Props) {
 
 function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: ReactNode }) {
   const { role } = useStation();
+  const timing = useDailyTimes(`month=${data.month}`, data.snapshot);
   const [day, setDay] = useState("all");
   const [limit, setLimit] = useState("all");
   const dates = Array.from({ length: data.calendarDays }, (_, i) => `${data.month}-${String(i + 1).padStart(2, "0")}`);
@@ -92,7 +94,7 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
               name={`${data.month}-生产日报筛选`}
               label="导出筛选 CSV"
               headers={[
-                "日期",
+                "填报日期（日报所属日，东八区）",
                 `发电量（${unit}）`,
                 `上网电量（${unit}）`,
                 `下网电量（${unit}）`,
@@ -103,8 +105,9 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
                 "发电日报版本",
                 "独立电量日报版本",
                 ...losses.map((key) => detailLabel(key, unit)),
+                ...(timing.times ? Object.values(timeLabels) : []),
               ]}
-              rows={rows.map((row) => [
+              rows={(timing.loading || timing.conflict ? [] : rows).map((row) => [
                 row.date,
                 decimal(row.generationKwh, unit),
                 decimal(row.exportKwh, unit),
@@ -116,6 +119,7 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
                 row.generationVersion,
                 row.version,
                 ...losses.map((key) => decimal(row.details?.[key] ?? null, unit)),
+                ...(timing.times ? timeValues(timing.times[row.date]) : []),
               ])}
             />
           )}
@@ -123,6 +127,7 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
             key={`${day}:${limit}:${unit}`}
             month={data.month}
             snapshot={data.snapshot}
+            timing={timing}
             unit={unit}
             empty={!data.days.length}
             refresh={refresh}
@@ -131,7 +136,7 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
       </div>
       <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs @xl:px-5">
         <span>
-          独立日报已报 {existing.size} / {data.calendarDays} 天。留空为缺报，实报为零显示数值。
+          {dailyTimeNote}独立日报已报 {existing.size} / {data.calendarDays} 天。缺报显示为 —，实报零值保留。
         </span>
         <Button size="sm" variant="ghost" asChild className="text-(--series-primary)">
           <WorkspaceLink href="/dashboard/daily">
@@ -158,7 +163,7 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
         )}
       </div>
       {rows.length ? (
-        <DailyTable rows={rows} unit={unit} open={open} refresh={refresh} />
+        <DailyTable times={timing.times} rows={rows} unit={unit} open={open} refresh={refresh} />
       ) : (
         <Empty>
           {data.days.length ? "没有符合当前筛选的日报" : "该站当月暂无日报"}

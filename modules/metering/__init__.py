@@ -4,7 +4,7 @@ import csv
 import io
 import json
 import re
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from random import Random
 
@@ -268,7 +268,65 @@ def _daily_detail(db, sid, day):
     return dict(stationId=sid, day=record, sources=dict(generation=generation, independent=independent))
 
 
-def _daily_export(sid, rows, label, unit):
+TIME_COLUMNS = {
+    "generationFirstAt": "发电日报首次填报（东八区）",
+    "generationRevisedAt": "发电日报最近修订（东八区）",
+    "independentFirstAt": "独立电量日报首次填报（东八区）",
+    "independentRevisedAt": "独立电量日报最近修订（东八区）",
+}
+
+
+def _local_time(at):
+    if not at:
+        return None
+    try:
+        stamp = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        if stamp.tzinfo:
+            return stamp.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+    except (ValueError, OverflowError):
+        pass
+    return None
+
+
+def _project_times(days, generation, independent):
+    # 仅初版证明首次填报。旧日报可能只留有修订，不能把最早一次修订当作首报。
+    versions = {day["date"]: day for day in days}
+    times = {day: dict.fromkeys(TIME_COLUMNS) for day in versions}
+    for history, source, field in ((generation, "generation", "generationVersion"),
+                                   (independent, "independent", "version")):
+        for day, version, at in history:
+            current = versions.get(day, {}).get(field)
+            if current is not None and (version == 1 or version == current):
+                key = "FirstAt" if version == 1 else "RevisedAt"
+                times[day][source + key] = _local_time(at)
+    return times
+
+
+def _daily_times(db, sid, days):
+    if not days:
+        return {}
+    bounds = (sid, days[0]["date"], days[-1]["date"])
+    generation = []
+    if "generation_history" in db.tables():
+        generation.extend(db.execute("""
+            SELECT period, version, at FROM generation_history
+            WHERE station=? AND period BETWEEN ? AND ? AND version=1 AND beforeKwh IS NULL
+        """, bounds))
+    generation.extend(db.execute("""
+        SELECT r.day, r.version, r.at FROM revisions r
+        JOIN daily d ON d.station=r.station AND d.day=r.day AND d.version=r.version
+        WHERE r.station=? AND r.day BETWEEN ? AND ? AND r.version>1
+    """, bounds))
+    independent = db.execute("""
+        SELECT r.period, r.version, r.at FROM metering_daily r
+        WHERE r.station=? AND r.period BETWEEN ? AND ? AND r.role IS NOT NULL
+          AND (r.version=1 OR r.version=(SELECT MAX(m.version) FROM metering_daily m
+                                         WHERE m.station=r.station AND m.period=r.period))
+    """, bounds)
+    return _project_times(days, generation, independent)
+
+
+def _daily_export(sid, rows, label, unit, times=None):
     def amount(value):
         if value is None or unit == "kwh":
             return value
@@ -286,11 +344,16 @@ def _daily_export(sid, rows, label, unit):
     if keys.intersection(LOSS_COLUMNS):
         columns = DETAIL_COLUMNS
     header.extend(title + suffix if key in KWH_DETAILS else title for key, title in columns.items())
+    if times is not None:
+        header[1] = "填报日期（日报所属日，东八区）"
+        header.extend(TIME_COLUMNS.values())
     writer.writerow(header)
     for row in rows:
         details = row.get("details", {})
         extra = [amount(details.get(key)) if key in KWH_DETAILS else _csv_cell(details.get(key))
                  for key in columns]
+        if times is not None:
+            extra.extend(times[row["date"]][key] for key in TIME_COLUMNS)
         writer.writerow([sid, row["date"], amount(row["generationKwh"]), amount(row["exportKwh"]),
                          amount(row["importKwh"]), amount(row["auxiliaryKwh"]),
                          {True: "限电", False: "未限电", None: ""}[row["limited"]],
@@ -431,14 +494,18 @@ def handle(db, method, sid, tail, query, role, body):
     if tail == ["annual"]:
         check(method == "GET", 405, "年报仅支持查询")
         return _annual(db, sid, query)[0]
-    if tail in (["daily"], ["daily", "export"]):
+    if tail in (["daily"], ["daily", "times"], ["daily", "export"]):
         check(method == "GET", 405, "合并日报仅支持查询和导出")
         if tail == ["daily"]:
             return _daily_range(db, sid, query)
         filters = query.copy()
         requested = filters.pop("snapshot", None)
-        unit = _param(filters, "unit", "kwh", r"kwh|wan")
-        filters.pop("unit", None)
+        export = tail == ["daily", "export"]
+        if export:
+            unit = _param(filters, "unit", "kwh", r"kwh|wan")
+            filters.pop("unit", None)
+            include_times = filters.pop("includeTimes", None)
+            check(include_times in (None, ["1"]), 400, "填报时间导出参数无效")
         if set(filters) <= {"month"}:
             report = _monthly(db, sid, filters)
             label = f"{report['month']}-daily"
@@ -447,7 +514,10 @@ def handle(db, method, sid, tail, query, role, body):
             flag = filters.get("curtailed", ["all"])[0]
             label = f"{report['startDate']}-{report['endDate']}-daily-{flag}"
         check_snapshot(requested, report["snapshot"])
-        return _daily_export(sid, report["days"], label, unit)
+        if not export:
+            return dict(stationId=sid, snapshot=report["snapshot"], times=_daily_times(db, sid, report["days"]))
+        times = _daily_times(db, sid, report["days"]) if include_times else None
+        return _daily_export(sid, report["days"], label, unit, times)
     if tail[0] in FIELDS and (len(tail) == 2 or tail[2:] == ["history"]):
         check(not query)
         kind, period = tail[:2]
@@ -459,7 +529,9 @@ def handle(db, method, sid, tail, query, role, body):
             check(method == "GET", 405, "历史仅支持查询")
             return _history(db, sid, kind, period)
         if kind == "daily" and method == "GET":
-            return _daily_detail(db, sid, period)
+            detail = _daily_detail(db, sid, period)
+            detail["times"] = _daily_times(db, sid, [detail["day"]])[period]
+            return detail
         check(method in ("POST", "PUT"), 405, "请新增或修订记录")
         return _save(db, sid, kind, period, role, method, body)
     raise Problem(404, "资源不存在")

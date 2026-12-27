@@ -3,6 +3,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { trimFormText } from "@/lib/service-text";
 
+import { type DailyTimes, timeLabels, timeValues } from "./daily-times";
 import { amount, type DailyDetails, decimal, parseReading, type Reading, type Unit } from "./metering";
 
 type DetailKey = keyof DailyDetails;
@@ -133,11 +134,23 @@ export function limitedLabel(value: boolean | null) {
   return value ? "是" : "否";
 }
 
-export function DailyValues({ day, stationName, unit }: { day: Reading; stationName: string; unit: Unit }) {
+export function DailyValues({
+  day,
+  stationName,
+  unit,
+  times,
+}: {
+  day: Reading;
+  stationName: string;
+  unit: Unit;
+  times?: DailyTimes;
+}) {
+  const values = timeValues(times);
   const field = (key: DetailKey) => [detailLabel(key, unit), detailText(day.details, key, unit)];
   const rows = [
     ["电站名称", stationName],
     ["填报日期", day.date],
+    ...Object.values(timeLabels).map((label, index) => [label, values[index]]),
     field("weather"),
     field("irradiationMethod"),
     field("irradiationMJPerM2"),
