@@ -98,26 +98,40 @@ export function planTarget(row: PlanRow, history: boolean): Target {
   };
 }
 
-// 只对整数做拆分与拼接，避免浮点运算截掉最低的 1 kWh。
+// 小数读数先还原为整数个 0.1 kWh，万 kWh 仅在十分位非零时追加第五位。
 export function decimal(value: Kwh, unit: Unit) {
   if (value === null) return "";
-  if (unit === "kWh") return String(value);
-  const magnitude = Math.abs(value);
+  let magnitude = Math.abs(value);
+  let digit = 0;
+  if (!Number.isInteger(magnitude)) {
+    const tenths = Math.round(magnitude * 10);
+    magnitude = Math.floor(tenths / 10);
+    digit = tenths % 10;
+  }
+  const sign = value < 0 && (magnitude || digit) ? "-" : "";
+  if (unit === "kWh") return `${sign}${magnitude}${digit ? `.${digit}` : ""}`;
   const fraction = String(magnitude % 10000).padStart(4, "0");
-  return `${(value < 0 ? "-" : "") + Math.floor(magnitude / 10000)}.${fraction}`;
+  return `${sign}${Math.floor(magnitude / 10000)}.${fraction}${digit || ""}`;
 }
 
 export function amount(value: Kwh, unit: Unit) {
   return decimal(value, unit).replace(/\d+/, (digits) => Number(digits).toLocaleString("zh-CN")) || "—";
 }
 
-export function parseReading(value: string, unit: Unit): Kwh | undefined {
+export function readingDigits(unit: Unit, field?: Field) {
+  const grid = field === "exportKwh" || field === "importKwh";
+  return (unit === "万 kWh" ? 4 : 0) + (grid ? 1 : 0);
+}
+
+export function parseReading(value: string, unit: Unit, field?: Field): Kwh | undefined {
   if (!value) return null;
+  const match = /^(\d{1,10})(?:\.(\d{1,5}))?$/.exec(value);
+  if (!match) return;
+  const [, integer, fraction = ""] = match;
   const wan = unit === "万 kWh";
-  if (!(wan ? /^\d{1,6}(?:\.\d{1,4})?$/ : /^\d{1,10}$/).test(value)) return;
-  const [integer, fraction = ""] = value.split(".");
-  const kwh = wan ? Number(integer + fraction.padEnd(4, "0")) : Number(integer);
-  return kwh <= 1_000_000_000 ? kwh : undefined;
+  if ((wan && integer.length > 6) || fraction.length > readingDigits(unit, field)) return;
+  const tenths = Number(integer + fraction.padEnd(wan ? 5 : 1, "0"));
+  return tenths <= 10_000_000_000 ? tenths / 10 : undefined;
 }
 
 export function rate(value: number | null) {

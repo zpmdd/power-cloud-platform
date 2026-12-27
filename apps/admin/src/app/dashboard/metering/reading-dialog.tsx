@@ -32,6 +32,7 @@ import {
   flag,
   labels,
   parseReading,
+  readingDigits,
   type Target,
   type Unit,
   type Values,
@@ -48,6 +49,10 @@ export type Change = {
 };
 
 type ReadingKey = Exclude<keyof ChangedValues, "details">;
+
+function precisionHint(digits: number) {
+  return digits ? `最多 ${digits} 位小数` : "仅限整数";
+}
 
 function display(key: ReadingKey, values: ChangedValues | null, unit: Unit) {
   if (key === "limited") return flag(values?.limited ?? null);
@@ -138,7 +143,7 @@ export function ReadingDialog({
   const values: Values = {};
   let invalid = !isPlan && Object.keys(errors).length > 0;
   for (const field of fields) {
-    values[field] = parseReading(inputs[field], unit);
+    values[field] = parseReading(inputs[field], unit, field);
     if (values[field] === undefined) invalid = true;
   }
   if (!isPlan) values.limited = status === "unknown" ? null : status === "true";
@@ -156,7 +161,9 @@ export function ReadingDialog({
     role === "operator" && !busy && !failure?.conflict && reason.trim() && !invalid && changed && hasValue;
   const name = isPlan ? "上网计划" : "生产日报";
   const action = target.version === null ? "新增" : "修订";
-  const hint = unit === "万 kWh" ? "0 至 100000，最多四位小数" : "0 至 1000000000 的整数";
+  const range = unit === "万 kWh" ? "0 至 100000" : "0 至 1000000000";
+  const hint = precisionHint(readingDigits(unit));
+  const previewUnit = unit === "万 kWh" ? "kWh" : "万 kWh";
   return (
     <Dialog
       open
@@ -227,12 +234,15 @@ export function ReadingDialog({
               </div>
             )}
             <p className="text-muted-foreground text-xs">
-              电量请输入{hint}。
-              {!isPlan && "留空表示缺报，填 0 表示实报为零。仅保存独立日报，日发电量请在发电日报中填报或修订。"}
+              电量范围为 {range} {unit}。
+              {isPlan
+                ? `计划电量${hint}。`
+                : `上网和下网电量${precisionHint(readingDigits(unit, "exportKwh"))}，其他电量${hint}。留空表示缺报，填 0 表示实报为零。仅保存独立日报，日发电量请在发电日报中填报或修订。`}
             </p>
             <div className={`grid gap-3 ${isPlan ? "" : "sm:grid-cols-2"}`}>
               {fields.map((field) => {
                 const value = values[field];
+                const digits = readingDigits(unit, field);
                 const error = value === undefined || (isPlan && value === null);
                 return (
                   <div key={field} className="space-y-1.5">
@@ -241,7 +251,7 @@ export function ReadingDialog({
                     </Label>
                     <Input
                       id={field}
-                      inputMode={unit === "万 kWh" ? "decimal" : "numeric"}
+                      inputMode={digits ? "decimal" : "numeric"}
                       value={inputs[field]}
                       aria-invalid={error}
                       disabled={busy}
@@ -249,9 +259,15 @@ export function ReadingDialog({
                       required={isPlan}
                       onChange={(event) => setInputs({ ...inputs, [field]: event.target.value })}
                     />
-                    {error && <p className="text-destructive text-xs">请输入{hint}</p>}
-                    {!error && value !== null && unit === "万 kWh" && (
-                      <p className="text-muted-foreground text-xs tabular-nums">{amount(value ?? null, "kWh")} kWh</p>
+                    {error && (
+                      <p className="text-destructive text-xs">
+                        请输入 {range}，{precisionHint(digits)}。
+                      </p>
+                    )}
+                    {value != null && digits > 0 && (
+                      <p className="text-muted-foreground text-xs tabular-nums">
+                        {amount(value, previewUnit)} {previewUnit}
+                      </p>
                     )}
                   </div>
                 );
