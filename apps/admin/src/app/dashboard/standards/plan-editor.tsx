@@ -32,6 +32,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
   const plan = impact?.plan;
   const [name, setName] = useState(plan?.name ?? "");
   const [workPlan, setWorkPlan] = useState(plan?.workPlan ?? "");
+  const [description, setDescription] = useState(plan?.description ?? "");
   const [cycle, setCycle] = useState(plan?.cycle ?? cycles[0]);
   const [enabled, setEnabled] = useState(plan?.enabled ?? false);
   const [standards, setStandards] = useState(plan?.standards ?? []);
@@ -43,11 +44,12 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
       !bindings.some((ref) => ref.id === row.id),
   );
   const duplicate = !plan && catalog.plans.some((row) => row.name.toLowerCase() === name.trim().toLowerCase());
-  const fields = { workPlan: workPlan.trim(), cycle, enabled, bindings };
+  const fields = { workPlan: workPlan.trim(), description: description.trim(), cycle, enabled, bindings };
   const proposal = plan && { ...plan, ...fields, version: plan.version + 1 };
   const changed =
     !plan ||
     fields.workPlan !== plan.workPlan ||
+    fields.description !== (plan.description ?? "") ||
     cycle !== plan.cycle ||
     enabled !== plan.enabled ||
     JSON.stringify(bindings) !== JSON.stringify(plan.bindings);
@@ -108,6 +110,15 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
           )}
         </div>
       )}
+      <div className="space-y-1.5">
+        <Label htmlFor="inspection-description">方案描述（可选）</Label>
+        <Input
+          id="inspection-description"
+          maxLength={300}
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+      </div>
       <div className="space-y-1.5">
         <Label htmlFor="work-plan">生产工作计划（演示名称）</Label>
         <Input

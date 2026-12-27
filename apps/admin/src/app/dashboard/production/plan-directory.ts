@@ -25,6 +25,7 @@ export function inspectionPlans(data: InspectionListing | undefined, stationId: 
       plan.version < 0 ||
       typeof plan.enabled !== "boolean" ||
       typeof plan.workPlan !== "string" ||
+      (plan.description !== undefined && typeof plan.description !== "string") ||
       typeof plan.cycle !== "string" ||
       !Array.isArray(plan.bindings) ||
       !plan.bindings.every(
@@ -62,7 +63,7 @@ export function directoryRows(
 // 只比对巡检方案配置与有序引用，工单累计数不属于目录版本。
 export function inspectionSnapshot(plans: Configuration[]) {
   return JSON.stringify(
-    plans.map(({ stationId, id, version, name, enabled, cycle, workPlan, bindings }) => [
+    plans.map(({ stationId, id, version, name, enabled, cycle, workPlan, description, bindings }) => [
       stationId,
       id,
       version,
@@ -70,6 +71,7 @@ export function inspectionSnapshot(plans: Configuration[]) {
       enabled,
       cycle,
       workPlan,
+      description ?? "",
       bindings.map((ref) => [ref.id, ref.version]),
     ]),
   );
@@ -112,7 +114,17 @@ export function directoryCsv(rows: DirectoryRow[]) {
         "",
         "",
       ];
-    return [...base, "", "", "", "", "", plan.workPlan, plan.enabled ? "启用" : "停用", plan.bindings.length];
+    return [
+      ...base,
+      plan.description ?? "",
+      "",
+      "",
+      "",
+      "",
+      plan.workPlan,
+      plan.enabled ? "启用" : "停用",
+      plan.bindings.length,
+    ];
   });
   return `\uFEFF${[header, ...lines].map((line) => line.map(cell).join(",")).join("\r\n")}\r\n`;
 }

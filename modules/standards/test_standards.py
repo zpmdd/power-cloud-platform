@@ -222,6 +222,15 @@ class StandardsTest(unittest.TestCase):
         self.assertEqual(self.call("plans/S1-P1")["standards"], [original])
         self.assertEqual(server.route(self.db, "GET", url, "reviewer", {}), [task])
 
+    def test_plan_description_is_independent_of_work_and_revision_reason(self):
+        plan = self.call("plans", "POST", new_plan(description="虚构说明"))
+        path = "plans/" + plan["id"]
+        config_body = {k: plan[k] for k in ("version", "workPlan", "cycle", "enabled", "bindings")}
+        revised = self.call(path, "PUT", dict(config_body, description="虚构月检", reason="补充文字"))
+        self.call(path, "PUT", dict(config_body, version=revised["version"], enabled=True, reason="虚构启用"))
+        live = self.call(path)
+        self.assertEqual((live["description"], live["workPlan"], live["reason"]), ("虚构月检", plan["workPlan"], "虚构启用"))
+
     def test_area_assignment_uses_plan_standard_version(self):
         areas = ["虚构甲区", "虚构乙区"]
         standard = self.call("", "POST", draft(inspectionType="区域", inspectionAreas=areas, items=[item()]))

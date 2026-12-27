@@ -62,6 +62,7 @@ export function InspectionDetails({ plan, close }: { plan: Configuration; close:
             {station.name} · {plan.id} · {plan.enabled ? "启用" : "停用"} · {plan.cycle}
           </DialogDescription>
         </DialogHeader>
+        <p className="text-sm wrap-anywhere">计划描述　{plan.description ?? "—"}</p>
         <p className="text-sm wrap-anywhere whitespace-pre-wrap">关联工作计划　{plan.workPlan || "未填写"}</p>
         {!data && <Pending {...resource} />}
         {issue && (

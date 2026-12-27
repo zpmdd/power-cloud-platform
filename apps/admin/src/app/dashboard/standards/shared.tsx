@@ -55,6 +55,7 @@ export type Configuration = Plan &
     enabled: boolean;
     cycle: string;
     workPlan: string;
+    description?: string;
     bindings: Reference[];
   };
 export type PlanDetail = Configuration & { standards: Standard[] };
@@ -267,7 +268,7 @@ export type EditorActions = {
   saved: (record: Reference & { name: string }) => void;
 };
 
-type ExpectedPlan = Pick<Configuration, "version" | "enabled" | "cycle" | "workPlan" | "bindings"> &
+type ExpectedPlan = Pick<Configuration, "version" | "enabled" | "cycle" | "workPlan" | "bindings" | "description"> &
   ({ id: string } | { name: string });
 
 function matchesPlan(record: Configuration | null, expected: ExpectedPlan, stationId: string): record is Configuration {
@@ -280,6 +281,7 @@ function matchesPlan(record: Configuration | null, expected: ExpectedPlan, stati
     record.cycle === expected.cycle &&
     typeof record.workPlan === "string" &&
     record.workPlan.trim() === expected.workPlan.trim() &&
+    (record.description ?? "") === (expected.description ?? "") &&
     Array.isArray(record.bindings) &&
     record.bindings.length === expected.bindings.length &&
     expected.bindings.every(

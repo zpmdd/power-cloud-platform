@@ -174,6 +174,10 @@ function PlanPanel({ plan, reload }: PlanProps) {
             </div>
           )}
           <div className="min-w-0">
+            <dt className="text-muted-foreground text-xs">描述</dt>
+            <dd className="mt-1 wrap-anywhere">{"legacy" in plan ? "—" : (plan.description ?? "—")}</dd>
+          </div>
+          <div className="min-w-0">
             <dt className="text-muted-foreground text-xs">生产工作计划</dt>
             <dd className="mt-1 [overflow-wrap:anywhere] whitespace-pre-wrap">{workPlanLabel(plan.workPlan)}</dd>
           </div>

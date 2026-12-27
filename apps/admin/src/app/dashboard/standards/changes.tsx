@@ -97,6 +97,8 @@ export function PlanDiff({
   const rows: Change[] = [];
   if (before.enabled !== after.enabled)
     rows.push(["派单状态", before.enabled ? "启用" : "停用", after.enabled ? "启用" : "停用"]);
+  if ((before.description ?? "") !== (after.description ?? ""))
+    rows.push(["方案描述", before.description ?? "", after.description ?? ""]);
   if (before.workPlan !== after.workPlan) rows.push(["生产工作计划", before.workPlan, after.workPlan]);
   if (before.cycle !== after.cycle) rows.push(["执行周期", before.cycle, after.cycle]);
   const describe = (plan: Configuration, id: string) => {

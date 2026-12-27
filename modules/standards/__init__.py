@@ -246,14 +246,17 @@ def _save_plan(db, sid, current, body, role):
     if not creating:
         verify_version(body, current["version"])
     fields = {"workPlan", "cycle", "enabled", "bindings", "reason", "name" if creating else "version"}
-    check(body.keys() == fields, 400, "请提交完整方案配置")
+    check(body.keys() - {"description"} == fields, 400, "请提交完整方案配置")
     check(type(body["enabled"]) is bool, 400, "方案启用状态无效")
     check(body["cycle"] in ("每日", "每周", "每月", "每季", "每年"), 400, "请选择执行周期")
     _bound(db, sid, body["bindings"])
     data = dict(bindings=body["bindings"], enabled=body["enabled"], cycle=body["cycle"],
                 workPlan=_text(body["workPlan"], "生产工作计划"))
+    description = _text(body.get("description", (current or {}).get("description", "")), "方案描述", 300, optional=True)
+    if description:
+        data["description"] = description
     if not creating:
-        check(any(current[k] != v for k, v in data.items()), 400, "方案配置未变更")
+        check(any(current.get(k) != data.get(k) for k in data.keys() | {"description"}), 400, "方案配置未变更")
     reason = _text(body["reason"], "变更说明", 200)
     if creating:
         return _create_plan(db, sid, body["name"], data, role, reason)

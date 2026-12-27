@@ -23,6 +23,7 @@ const production: Plan = {
 const inspection: Configuration = {
   ...common,
   workPlan: "虚构关联计划",
+  description: "虚构月检说明",
   cycle: "每月",
   enabled: true,
   version: 2,
@@ -65,6 +66,10 @@ test("目录导出取全部匹配行并分列生产说明、巡检工作计划�
   const csv = directoryCsv(rows);
   const lines = csv.trim().split("\r\n");
   assert.equal(lines.length, 13);
-  assert.ok(lines.some((line) => line.includes('"巡检任务","2"') && line.includes('"虚构关联计划","启用"')));
+  assert.ok(
+    lines.some(
+      (line) => line.includes('"巡检任务","2","每月","虚构月检说明"') && line.includes('"虚构关联计划","启用"'),
+    ),
+  );
   assert.ok(lines.some((line) => line.includes('"虚构生产10"') && line.includes('"生产任务","3","逐月","虚构说明"')));
 });

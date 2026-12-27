@@ -79,8 +79,8 @@ export function detailProblem(plan: SitePlan, details: Details) {
   return null;
 }
 
-export function statusRevision({ id, version, workPlan, cycle, bindings, enabled }: Configuration) {
-  const body = { version, workPlan, cycle, bindings, enabled: !enabled };
+export function statusRevision({ id, version, workPlan, cycle, bindings, enabled, description }: Configuration) {
+  const body = { version, workPlan, cycle, bindings, enabled: !enabled, ...(description && { description }) };
   return { body, expectedPlan: { ...body, id, version: version + 1 } };
 }
 

@@ -286,9 +286,7 @@ export function WorkPlans({
                           <p className="text-muted-foreground text-xs">{row.plan.enabled ? "启用" : "停用"}</p>
                         )}
                       </td>
-                      <td className="wrap-anywhere whitespace-pre-wrap">
-                        {row.type === "production" ? row.plan.description || "—" : "—"}
-                      </td>
+                      <td className="wrap-anywhere whitespace-pre-wrap">{row.plan.description || "—"}</td>
                     </>
                   )}
                   <td>
@@ -325,7 +323,7 @@ export function WorkPlans({
           {items
             ? "每个生产方案对应一项当前任务。执行月份为允许开始的月份，已派工单详见下方记录。"
             : "导出包含全部匹配方案。生产与巡检分开配置、下达。"}
-          {allowInspection && " 巡检仅列已保存版本，关联工作计划见详情，巡检方案没有独立描述。"}
+          {allowInspection && " 巡检仅列已保存版本，关联工作计划见详情。"}
         </p>
       </section>
       {allowInspection && preview && <InspectionDetails plan={preview} close={() => setPreview(undefined)} />}
