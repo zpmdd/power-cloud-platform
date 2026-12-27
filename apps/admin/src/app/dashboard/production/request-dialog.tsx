@@ -173,7 +173,8 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
   }));
   const [planId, setPlanId] = useState(initial.planId);
   const options = plans.filter(
-    (item) => item.stationId === station.id && item.version !== undefined && item.items.length,
+    (item) =>
+      item.stationId === station.id && item.enabled !== false && item.version !== undefined && item.items.length,
   );
   const plan = options.find((item) => item.id === planId);
   const [dates, setDates] = useState<Schedule>(initial.dates);
@@ -280,8 +281,8 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
             {access?.outdated && request.status !== "approved" && (
               <p role="alert" className="text-destructive">
                 {request.status === "returned"
-                  ? "原方案版本已变化，运行员需核对最新执行内容后重送。"
-                  : "送审版本与当前方案不一致，不能通过。请由审核员退回后按最新方案重送。"}
+                  ? "原方案已变更或不可新派，请核对可用方案与执行内容后重送。"
+                  : "送审方案已变更或不可新派，不能通过。请由审核员退回后再核对可用方案。"}
               </p>
             )}
           </div>

@@ -12,18 +12,26 @@ import { WorkDispatchScope } from "./cross-dialog";
 import { sameDates } from "./dispatch-dates";
 import { DispatchDialog } from "./dispatch-dialog";
 import { draft, ItemEditor, PlanEditor, readDraft } from "./plan-editor";
-import { type Item, type Plan, type ProductionTask, scheduleError, versionedPlans } from "./production";
+import {
+  currentWorkTasks,
+  type Item,
+  type Plan,
+  type ProductionTask,
+  scheduleError,
+  versionedPlans,
+} from "./production";
 import { ScheduleFields, workDispatchDates } from "./schedule-fields";
 import { ExecutionItems } from "./work-plans";
 
 type Props = {
   plans: Plan[];
+  catalog: Plan[];
   currentProject?: string;
   issued: (tasks: ProductionTask[]) => void;
   refresh: () => void;
 };
 
-export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) {
+export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }: Props) {
   const { station, role, month } = useStation();
   const [planId, setPlanId] = useState("");
   const initialDates = workDispatchDates(month, planId);
@@ -31,7 +39,8 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
   const [dialog, setDialog] = useState<"edit" | "assign">();
   const [workTaskId, setWorkTaskId] = useState("");
   const source = plans.find((row) => row.id === planId && row.stationId === station.id);
-  const selectedTask = source?.workTasks?.find((task) => task.id === workTaskId);
+  const tasks = source ? currentWorkTasks(source) : [];
+  const selectedTask = tasks.find((task) => task.id === workTaskId);
   let plan = source;
   if (workTaskId) {
     plan = undefined;
@@ -41,7 +50,7 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
     }
   }
   const operator = role === "operator";
-  const editable = operator && versionedPlans(plans);
+  const editable = operator && versionedPlans(catalog);
   const canAssign = operator && (!workTaskId || (editable && !!currentProject));
   const [year, setYear] = useState(month.slice(0, 4));
   const [changes, setChanges] = useState<Partial<Pick<Plan, "title" | "category" | "cycle">>>({});
@@ -87,7 +96,8 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
     setDates(initialDates);
   }
   let notice = editable ? "本次填写只保存在新工单。" : "按所选方案生成任务。";
-  if (!plans.length) notice = "本站暂无生产方案。";
+  if (!plans.length) notice = "本站暂无可新派的生产方案。";
+  if (workTaskId && !selectedTask) notice = "原追加任务已不在当前编排，请重新选择。";
   if (plan && !plan.items.length) notice = "请先维护方案执行项。";
   const single = (
     <>
@@ -122,7 +132,7 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
             ))}
           </select>
         </div>
-        {source && !!source.workTasks?.length && (
+        {source && (tasks.length > 0 || !!workTaskId) && (
           <div className="col-span-full min-w-0 space-y-2">
             <Label htmlFor="dispatch-work">方案内工作任务</Label>
             <select
@@ -133,7 +143,12 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
               onChange={(event) => switchWork(planId, event.target.value)}
             >
               <option value="">主任务 · {source.title}</option>
-              {source.workTasks.map((task) => (
+              {workTaskId && !selectedTask && (
+                <option disabled value={workTaskId}>
+                  原任务已不在编排 · {workTaskId}
+                </option>
+              )}
+              {tasks.map((task) => (
                 <option key={task.id} value={task.id}>
                   {task.category} · {task.title} · {task.id}
                 </option>
@@ -285,7 +300,7 @@ export function WorkDispatch({ plans, currentProject, issued, refresh }: Props) 
         )}
       </div>
       {editable && plan && source && dialog === "edit" && (
-        <PlanEditor plan={source} task={selectedTask} plans={plans} saved={refresh} close={close} refresh={refresh} />
+        <PlanEditor plan={source} task={selectedTask} plans={catalog} saved={refresh} close={close} refresh={refresh} />
       )}
       {canAssign && plan && dialog === "assign" && (
         <DispatchDialog

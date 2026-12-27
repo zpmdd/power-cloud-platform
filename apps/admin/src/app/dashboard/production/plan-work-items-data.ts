@@ -1,4 +1,12 @@
-import { hasTaskFlow, type Item, type Plan, type ProductionTask, productionStatus, revisionIssue } from "./production";
+import {
+  currentWorkTasks,
+  hasTaskFlow,
+  type Item,
+  type Plan,
+  type ProductionTask,
+  productionStatus,
+  revisionIssue,
+} from "./production";
 import { photoIssue } from "./production-photos";
 import { taskItemIssue, validFrozenItems } from "./task-items";
 
@@ -100,7 +108,7 @@ function totals(rows: PlanWorkRow[]): PlanCounts | undefined {
 
 // 未指定任务时看全方案，编排中的主任务用 null，追加任务用原编号，跨版本不按标题合并。
 export function planWorkRows(plan: Plan, tasks: ProductionTask[], counts?: PlanCounts | null, taskId?: string | null) {
-  const rows: PlanWorkRow[] = [plan, ...(plan.workTasks ?? [])].map((work) => {
+  const rows: PlanWorkRow[] = [plan, ...currentWorkTasks(plan)].map((work) => {
     const valid = validFrozenItems(work.items);
     return {
       key: work === plan ? `template:${plan.id}` : `work:${work.id}`,

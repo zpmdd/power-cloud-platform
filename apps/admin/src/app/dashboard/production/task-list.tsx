@@ -19,6 +19,7 @@ import { ImportDialog } from "./import-dialog";
 import { ListExport } from "./list-export";
 import { type ApprovalRequest, requestPath } from "./preapproval";
 import {
+  availablePlans,
   type Criteria,
   hasTaskFlow,
   hasTaskHistory,
@@ -160,6 +161,7 @@ export function TaskList({
   const byPeriod = (business || maintenance) && !locatedId && (period.from !== "" || period.to !== "");
   const dateError = byPeriod ? periodError(period) : "";
   const enhanced = versionedPlans(data.plans);
+  const candidates = availablePlans(data);
   const checkOrigins =
     mode === "execute" && enhanced && rows.some((task) => task.stationId === station.id && task.approvalRequestId);
   const requests = useResource<ApprovalRequest[]>(role, checkOrigins ? requestPath(station.id) : null);
@@ -379,13 +381,13 @@ export function TaskList({
           <Button
             size="sm"
             variant="outline"
-            disabled={!data.plans.some((plan) => plan.items.length)}
+            disabled={!candidates.some((plan) => plan.items.length && plan.months.length)}
             onClick={() => setImportOpen(true)}
           >
             <FileUp />
             导入
           </Button>
-          <CreateByPlanButton plans={data.plans} currentProject={currentProject} refresh={refresh} issued={issued} />
+          <CreateByPlanButton plans={candidates} currentProject={currentProject} refresh={refresh} issued={issued} />
         </>
       )}
       {adjustList && (

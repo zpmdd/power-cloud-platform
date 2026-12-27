@@ -109,7 +109,7 @@ export function DirectoryExport({ rows, production, inspection, disabled, refres
       if (!plans || inspectionSnapshot(plans) !== inspection)
         throw new ApiError("巡检方案目录已变化，请刷新核对后再导出。", 409);
     }
-    return directoryCsv(rows);
+    return directoryCsv(rows, current?.availablePlanIds);
   }
   function save(csv: string) {
     const link = document.createElement("a");

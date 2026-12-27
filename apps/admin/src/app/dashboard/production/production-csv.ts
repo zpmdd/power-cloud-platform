@@ -25,10 +25,11 @@ export type ImportReport = {
 
 export type CheckedImport = { csv: string; report: ImportReport };
 
-export function planExportPath(stationId: string, query: string, category: string) {
+export function planExportPath(stationId: string, query: string, category: string, scope?: "all" | "available") {
   const filters = new URLSearchParams();
   if (query.trim()) filters.set("q", query.trim());
   if (category) filters.set("category", category);
+  if (scope) filters.set("scope", scope);
   return `${planPath(stationId)}/export${filters.size ? `?${filters}` : ""}`;
 }
 

@@ -12,7 +12,7 @@ import { RemovedPlans } from "../plans/removed-plans";
 import { PlanAction } from "../standards/plan-editor";
 import type { Configuration } from "../standards/shared";
 import { Filter, SearchField } from "./filters";
-import { planTypes, selectedInspectionRemoval } from "./plan-directory";
+import { dispatchStatus, planTypes, selectedInspectionRemoval } from "./plan-directory";
 import { InspectionDetails } from "./plan-directory-actions";
 import { instruction, type Plan, type WorkTask } from "./production";
 import type { WorkRow } from "./work-tasks";
@@ -62,6 +62,7 @@ export function ExecutionItems({ plan, actions }: { plan?: Pick<Plan, "items">; 
 type Props = {
   items: boolean;
   plans: Plan[];
+  available: ReadonlySet<Plan>;
   rows: WorkRow[];
   planType: string;
   filterType: (value: string) => void;
@@ -85,6 +86,7 @@ type Props = {
 export function WorkPlans({
   items,
   plans,
+  available,
   rows,
   planType,
   filterType,
@@ -113,7 +115,9 @@ export function WorkPlans({
   const single = checked.length === 1 ? rows.find((row) => row.key === checked[0]) : undefined;
   const label = items ? "工作任务列表" : "生产计划方案";
   const chosen = planId ? plans.find((p) => p.id === planId) : undefined;
-  const planOptions = items ? plans.map((p): [string, string] => [p.id, p.name]) : [];
+  const planOptions = items
+    ? plans.map((p): [string, string] => [p.id, available.has(p) ? p.name : `${p.name}（${dispatchStatus(p, false)}）`])
+    : [];
   const planLabel = planId ? (chosen?.name ?? "原方案已不在当前清单") : "全部方案";
   if (planId && !chosen) planOptions.push([planId, planLabel]);
   const createInspection = canCreateInspection && planType !== "production";
@@ -143,7 +147,7 @@ export function WorkPlans({
           actions={
             <>
               {addTask && (
-                <Button size="sm" disabled={!chosen} onClick={addTask}>
+                <Button size="sm" disabled={!chosen || !available.has(chosen)} onClick={addTask}>
                   <Plus />
                   新增任务
                 </Button>
@@ -162,7 +166,7 @@ export function WorkPlans({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={!single}
+                  disabled={!single || !shown.includes(single) || !available.has(single.plan)}
                   onClick={() => {
                     if (single) edit(single.plan, single.task);
                   }}
@@ -302,6 +306,9 @@ export function WorkPlans({
                         {row.plan.description || "暂无说明"}
                       </RowInfo>
                     )}
+                    {row.type === "production" && !available.has(row.plan) && (
+                      <p className="text-muted-foreground text-xs">{dispatchStatus(row.plan, false)} · 只读</p>
+                    )}
                     {items && (
                       <p className="text-muted-foreground text-xs">
                         {!planId && `${row.plan.name} · `}
@@ -331,7 +338,7 @@ export function WorkPlans({
                     </>
                   )}
                   <td>
-                    {row.type === "production" && edit ? (
+                    {row.type === "production" && edit && available.has(row.plan) ? (
                       <Button
                         size="icon-sm"
                         variant="ghost"

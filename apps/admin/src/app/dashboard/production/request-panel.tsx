@@ -21,7 +21,7 @@ import {
   requestPlanTitle,
   requestStates,
 } from "./preapproval";
-import { type Production, type ProductionTask, projectName, taskLabel, taskTab } from "./production";
+import { availablePlans, type Production, type ProductionTask, projectName, taskLabel, taskTab } from "./production";
 import { RequestDialog } from "./request-dialog";
 import { TaskDialog } from "./task-dialog";
 
@@ -143,7 +143,8 @@ export function RequestPanel({
   // 使用本次读取的行对象。即使刷新后编号相同，也不能把旧勾选套到新版。
   const eligible = new Set(batch && unique ? rows.filter((row) => pendingApproval(row, station.id)) : []);
   const checked = Array.from(eligible).filter((row) => selection.has(row));
-  const stale = checked.some((row) => !canIssue(row, production.plans));
+  const candidates = availablePlans(production);
+  const stale = checked.some((row) => !canIssue(row, candidates));
   return (
     <section className="panel overflow-hidden">
       <div className="space-y-3 p-4 @xl:px-5">
@@ -275,7 +276,7 @@ export function RequestPanel({
             <tbody>
               {rows.map((row) => {
                 const latest = Array.isArray(row.history) ? row.history.at(-1) : undefined;
-                const access = availableActions(role, station.id, row, production.plans);
+                const access = availableActions(role, station.id, row, candidates);
                 let action = "详情";
                 if (access.review) action = "预审";
                 if (access.resubmit) action = "修改重送";
@@ -329,7 +330,7 @@ export function RequestPanel({
                         {requestStates[row.status]}
                       </span>
                       {row.status === "pending" && access.outdated && (
-                        <p className="text-destructive mt-2 text-xs">方案版本有变</p>
+                        <p className="text-destructive mt-2 text-xs">方案已变更或不可新派，仅可退回</p>
                       )}
                       {row.taskId && (
                         <Button
@@ -397,7 +398,7 @@ export function RequestPanel({
         <RequestDialog
           source={selected}
           currentProject={currentProject}
-          plans={production.plans}
+          plans={candidates}
           saved={saved}
           close={() => setSelected(undefined)}
           refresh={refresh}

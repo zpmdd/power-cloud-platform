@@ -4,7 +4,14 @@ import { stripServiceText, trimFormText } from "@/lib/service-text";
 
 import { filled, hasApprovalHistory, sameItems, sameSnapshot } from "./approval-history";
 import { type ApprovalRequest, requestPath } from "./preapproval";
-import { hasTaskHistory, type Plan, type Production, type ProductionTask, taskPath } from "./production";
+import {
+  availablePlans,
+  hasTaskHistory,
+  type Plan,
+  type Production,
+  type ProductionTask,
+  taskPath,
+} from "./production";
 
 export type BatchAction = "approve" | "return";
 export type ApprovalBatch = {
@@ -35,6 +42,7 @@ export function canIssue(row: ApprovalRequest, plans: Plan[]) {
   const plan = found[0];
   return (
     found.length === 1 &&
+    plan.enabled !== false &&
     plan.version === row.planVersion &&
     plan.name === row.planName &&
     plan.title === row.title &&
@@ -196,7 +204,8 @@ export async function reviewApprovalBatch(
   const path = `${requestPath(stationId)}/review`;
   let receipt: ApprovalBatch;
   if (mode === "submit") {
-    if (action === "approve" && !requests.every((row) => canIssue(row, production.plans))) return conflict;
+    const candidates = availablePlans(production);
+    if (action === "approve" && !requests.every((row) => canIssue(row, candidates))) return conflict;
     try {
       await verifyRequests(signal, role, batch, true);
     } catch (error) {

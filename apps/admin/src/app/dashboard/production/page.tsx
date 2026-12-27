@@ -27,6 +27,7 @@ import { NewPlanApprovalButton } from "./plan-editor";
 import { PlanPanel } from "./plan-panel";
 import { type ApprovalRequest, requestPath } from "./preapproval";
 import {
+  availablePlans,
   emptyPlanFilters,
   hasTaskHistory,
   type Production,
@@ -96,6 +97,7 @@ export default function Page() {
         }
       : undefined;
   const versioned = data && versionedPlans(data.plans);
+  const candidates = data ? availablePlans(data) : [];
   const approvals = useResource<ApprovalRequest[]>(role, versioned ? requestPath(station.id) : null);
   const requests = Array.isArray(approvals.data)
     ? approvals.data.filter((row) => row?.stationId === station.id)
@@ -248,7 +250,7 @@ export default function Page() {
           {data && !record && versioned && role === "operator" && view !== "create" && (
             <CreateByPlanButton
               key={station.id}
-              plans={data.plans}
+              plans={candidates}
               currentProject={currentProject}
               refresh={refresh}
               issued={issued}
@@ -332,7 +334,8 @@ export default function Page() {
             <TabsContent value="dispatch" className="min-w-0">
               <WorkDispatch
                 key={JSON.stringify([station.id, role, actorId, username, month])}
-                plans={data.plans}
+                plans={candidates}
+                catalog={data.plans}
                 currentProject={currentProject}
                 issued={planIssued}
                 refresh={refresh}
@@ -342,6 +345,8 @@ export default function Page() {
           <TabsContent value="plans">
             <PlanPanel
               plans={data.plans}
+              availablePlanIds={data.availablePlanIds}
+              requests={requests}
               plansSnapshot={data.plansSnapshot}
               filters={planFilters}
               changeFilters={setPlanFilters}

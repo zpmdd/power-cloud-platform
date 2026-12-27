@@ -96,7 +96,13 @@ function cell(value: string | number) {
   return `"${prefix}${text.replaceAll('"', '""')}"`;
 }
 
-export function directoryCsv(rows: DirectoryRow[]) {
+export function dispatchStatus(plan: Plan, available: boolean) {
+  if (plan.enabled === false) return "已停止新派";
+  return available ? "可新派" : "不在可新派范围";
+}
+
+export function directoryCsv(rows: DirectoryRow[], availablePlanIds?: string[]) {
+  const available = availablePlanIds && new Set(availablePlanIds);
   const header = [
     "电站编号",
     "方案编号",
@@ -112,6 +118,7 @@ export function directoryCsv(rows: DirectoryRow[]) {
     "巡检工作计划",
     "巡检状态",
     "引用标准数",
+    "生产派用状态",
   ];
   const lines = rows.map(({ plan, type }) => {
     const base = [plan.stationId, plan.id, plan.name, planTypes[type], plan.version ?? "", plan.cycle];
@@ -126,6 +133,7 @@ export function directoryCsv(rows: DirectoryRow[]) {
         "",
         "",
         "",
+        dispatchStatus(plan, available?.has(plan.id) ?? true),
       ];
     return [
       ...base,
@@ -137,6 +145,7 @@ export function directoryCsv(rows: DirectoryRow[]) {
       plan.workPlan,
       plan.enabled ? "启用" : "停用",
       plan.bindings.length,
+      "",
     ];
   });
   return `\uFEFF${[header, ...lines].map((line) => line.map(cell).join(",")).join("\r\n")}\r\n`;

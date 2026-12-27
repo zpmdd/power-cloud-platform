@@ -26,7 +26,7 @@ import {
   validBatchNote,
 } from "./approval-batch";
 import { type ApprovalRequest, displayApprovalNote } from "./preapproval";
-import type { Production } from "./production";
+import { availablePlans, type Production } from "./production";
 import { PlanItems } from "./request-dialog";
 
 export function ApprovalBatchResult({ receipt }: { receipt: ApprovalBatch }) {
@@ -72,6 +72,7 @@ export function ApprovalBatchDialog({ production, requests, action, saved, close
   const uncertain = issue?.kind === "unknown" || !!failure;
   const locked = uncertain || issue?.kind === "conflict";
   const returning = action === "return";
+  const candidates = availablePlans(production);
   const dirty = busy || !!note || locked;
   const { confirmDiscard, discardDialog } = useDiscardChanges(
     dirty,
@@ -135,8 +136,8 @@ export function ApprovalBatchDialog({ production, requests, action, saved, close
               </p>
               <PlanItems plan={row} />
               <p className="whitespace-pre-wrap">送审说明　{displayApprovalNote(row.note)}</p>
-              {!canIssue(row, production.plans) && (
-                <p className="text-destructive text-xs">送审方案与当前目录不一致，请退回后重新提请。</p>
+              {!canIssue(row, candidates) && (
+                <p className="text-destructive text-xs">送审方案已变更或不可新派，请退回后核对可用方案。</p>
               )}
             </li>
           ))}

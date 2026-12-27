@@ -3,7 +3,14 @@ import { useState } from "react";
 import { ChevronRight, ClipboardCheck, FileUp, History, Layers, PencilLine, Plus, Send } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
 import { isSnapshot } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
@@ -15,12 +22,14 @@ import { useBusinessView } from "../_components/workspace/business-view";
 import { DispatchDialog } from "./dispatch-dialog";
 import { Filter, SearchField } from "./filters";
 import { ImportDialog } from "./import-dialog";
-import { type DirectoryFilters, directoryRows, inspectionSnapshot, workPlanId } from "./plan-directory";
+import { readablePlan } from "./new-plan-approval";
+import { type DirectoryFilters, directoryRows, dispatchStatus, inspectionSnapshot, workPlanId } from "./plan-directory";
 import { DirectoryExport, useInspectionDirectory } from "./plan-directory-actions";
 import { PlanEditor } from "./plan-editor";
 import { PlanWorkItems } from "./plan-work-items";
 import type { ApprovalRequest } from "./preapproval";
 import {
+  availablePlans,
   emptyPlanFilters,
   instruction,
   type Plan,
@@ -35,9 +44,10 @@ import {
 import { planExportPath } from "./production-csv";
 import { RequestDialog } from "./request-dialog";
 import { WorkPlans } from "./work-plans";
-import { taskRows } from "./work-tasks";
+import { selectedWork, taskRows } from "./work-tasks";
 
-type Props = Pick<Production, "plans" | "plansSnapshot" | "tasks"> & {
+type Props = Pick<Production, "plans" | "plansSnapshot" | "tasks" | "availablePlanIds"> & {
+  requests?: ApprovalRequest[];
   filters: DirectoryFilters;
   changeFilters: (filters: DirectoryFilters) => void;
   currentProject?: string;
@@ -55,7 +65,7 @@ function monthsOf(plan: Pick<Plan, "months">) {
   return plan.months.length === 12 ? "每月" : `${plan.months.join("、")} 月`;
 }
 
-function planDownload(stationId: string, { plans, plansSnapshot, filters }: Props) {
+function planDownload(stationId: string, { plans, plansSnapshot, filters, availablePlanIds }: Props) {
   if (plansSnapshot === undefined) {
     return { path: "", notice: "当前服务未提供方案清单快照，无法核对版本，暂不能导出 CSV。" };
   }
@@ -72,7 +82,7 @@ function planDownload(stationId: string, { plans, plansSnapshot, filters }: Prop
   if (category !== category.trim()) {
     return { path: "", notice: "类别首尾含空白，无法按当前条件导出，请重新选择类别。" };
   }
-  const path = planExportPath(stationId, query, category);
+  const path = planExportPath(stationId, query, category, availablePlanIds === undefined ? undefined : "all");
   return { path: `${path}${path.includes("?") ? "&" : "?"}snapshot=${plansSnapshot}`, notice: "" };
 }
 
@@ -97,14 +107,16 @@ export function PlanPanel(props: Props) {
   const target = plans.find((row) => row.id === workPlan);
   const [taskId, setTaskId] = useState(itemsFirst ? props.initialTaskId : undefined);
   const [selected, setSelected] = useState(itemsFirst && filters.planId !== undefined ? "" : initialId);
-  const [dialog, setDialog] = useState<
-    "task" | "new" | "edit" | "history" | "assign" | "batch" | "request" | "import" | null
-  >(null);
+  const [dialog, setDialog] = useState<"task" | "new" | "edit" | "assign" | "batch" | "request" | "import" | null>(
+    null,
+  );
   const close = () => setDialog(null);
   const versioned = versionedPlans(plans);
   const descriptions = supportsDescriptions(plans);
   const editable = role === "operator" && versioned;
-  const hasImportPlan = plans.some((item) => item.stationId === station.id && item.items.length > 0);
+  const candidates = availablePlans({ stationId: station.id, plans, availablePlanIds: props.availablePlanIds });
+  const available = new Set(candidates);
+  const hasImportPlan = candidates.some((item) => item.items.length && item.months.length);
   const rows =
     catalog && !(showInspection && inspection.pending) ? directoryRows(plans, inspection.plans ?? [], filters) : [];
   let matches: Plan[];
@@ -117,8 +129,8 @@ export function PlanPanel(props: Props) {
         [plan.name, plan.title, plan.description ?? ""].some((value) => value.includes(query.trim())),
     );
   const plan = matches.find((row) => row.id === selected) ?? (directory ? undefined : matches[0]);
-  const activeTask = plan?.workTasks?.find((row) => row.id === taskId);
-  const work = activeTask ?? plan;
+  const { activeTask, work } = selectedWork(plan, taskId);
+  const canUse = !!plan && !!work && available.has(plan);
   function select(id: string, task?: WorkTask) {
     setSelected(id);
     setTaskId(task?.id);
@@ -149,6 +161,7 @@ export function PlanPanel(props: Props) {
         <WorkPlans
           items={itemsFirst}
           plans={plans}
+          available={available}
           rows={itemsFirst ? taskRows(plans, workPlan, query) : rows}
           planType={planType}
           allowInspection={inspection.visible}
@@ -157,7 +170,7 @@ export function PlanPanel(props: Props) {
             select("");
             changeFilters({ ...filters, planType });
           }}
-          active={plan}
+          active={work ? plan : undefined}
           activeTask={activeTask}
           select={select}
           addTask={itemsFirst && editable && props.workTaskSupport ? () => setDialog("task") : undefined}
@@ -246,7 +259,9 @@ export function PlanPanel(props: Props) {
                   导入生产任务 CSV
                 </Button>
                 <p className="text-muted-foreground text-xs">
-                  {hasImportPlan ? "直接下达，不走可选执行前预审。" : "请先在本站维护含执行项的生产方案。"}
+                  {hasImportPlan
+                    ? "样表仅列可新派的主任务。导入直接下达，不走执行前预审。"
+                    : "暂无含执行项的可新派生产方案。"}
                 </p>
               </div>
             )}
@@ -267,6 +282,7 @@ export function PlanPanel(props: Props) {
                   )}
                   <span className="text-muted-foreground block text-xs">
                     {row.category} · {row.cycle} · {row.items.length} 个执行项
+                    {!available.has(row) && ` · ${dispatchStatus(row, false)}`}
                   </span>
                 </span>
                 <ChevronRight aria-hidden className="text-muted-foreground size-4 shrink-0" />
@@ -284,6 +300,12 @@ export function PlanPanel(props: Props) {
           )}
         </section>
       )}
+      {plan && taskId && !work && (
+        <div className="p-4 text-sm wrap-anywhere">
+          <p role="status">原追加任务 {taskId} 已不在当前编排，请重新选择。</p>
+          {plan.version !== undefined && <PlanHistory plan={plan} />}
+        </div>
+      )}
       {plan && work && (
         <section className="min-w-0 space-y-5 p-4 @xl:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -295,13 +317,9 @@ export function PlanPanel(props: Props) {
               </p>
               {versioned && <p className="text-muted-foreground text-xs">方案编号　{plan.id}</p>}
             </div>
-            {plan.version !== undefined && (
-              <Button size="sm" variant="ghost" onClick={() => setDialog("history")}>
-                <History />
-                版本记录
-              </Button>
-            )}
+            {plan.version !== undefined && <PlanHistory key={plan.id} plan={plan} />}
           </div>
+          <PlanScope plan={plan} requests={props.requests} available={canUse} />
           {descriptions && (
             <div className="space-y-1 text-sm">
               <h3 className="font-medium">方案说明</h3>
@@ -312,10 +330,11 @@ export function PlanPanel(props: Props) {
           )}
           {activeTask && (
             <p className="text-muted-foreground text-sm wrap-anywhere">
-              方案内任务编号　{activeTask.id} · 请在工作任务下达中选择本任务。批量、导入和执行前预审使用主任务。
+              方案内任务编号　{activeTask.id} · {canUse && "可在工作任务下达中选择本任务。"}
+              批量、导入和执行前预审使用主任务。
             </p>
           )}
-          {!activeTask && role === "operator" && (
+          {canUse && !activeTask && role === "operator" && (
             <div className="flex flex-wrap gap-2">
               <Button disabled={!plan.items.length} onClick={() => setDialog("assign")}>
                 <Send />
@@ -341,27 +360,26 @@ export function PlanPanel(props: Props) {
               )}
             </div>
           )}
-          {!activeTask && editable && requestSaved && (
+          {canUse && !activeTask && editable && requestSaved && (
             <p className="text-muted-foreground text-xs leading-5">
               可直接下达，也可提请执行前预审。预审通过后才生成工单。
             </p>
           )}
           <PlanWorkItems plan={plan} tasks={tasks} taskId={itemsFirst ? (activeTask?.id ?? null) : undefined} />
-          {dialog === "history" && <PlanHistory plan={plan} close={close} />}
-          {editable && requestSaved && dialog === "request" && (
+          {canUse && editable && requestSaved && dialog === "request" && (
             <RequestDialog
               source={plan}
-              plans={plans}
+              plans={candidates}
               currentProject={currentProject}
               close={close}
               refresh={refresh}
               saved={requestSaved}
             />
           )}
-          {(dialog === "assign" || dialog === "batch") && role === "operator" && (
+          {canUse && (dialog === "assign" || dialog === "batch") && role === "operator" && (
             <DispatchDialog
               plan={plan}
-              plans={plans}
+              plans={candidates}
               currentProject={currentProject}
               batch={dialog === "batch"}
               issued={issued}
@@ -374,10 +392,10 @@ export function PlanPanel(props: Props) {
       {editable && dialog === "import" && (
         <ImportDialog currentProject={currentProject} close={close} refresh={refresh} imported={imported} />
       )}
-      {editable && target && props.workTaskSupport && dialog === "task" && (
+      {editable && target && available.has(target) && props.workTaskSupport && dialog === "task" && (
         <PlanEditor plan={target} task="new" plans={plans} close={close} refresh={refresh} saved={planSaved} />
       )}
-      {editable && (dialog === "new" || dialog === "edit") && (
+      {editable && (dialog === "new" || (dialog === "edit" && canUse)) && (
         <PlanEditor
           plan={dialog === "edit" ? plan : undefined}
           task={itemsFirst && dialog === "edit" ? (activeTask ?? "main") : undefined}
@@ -391,62 +409,136 @@ export function PlanPanel(props: Props) {
   );
 }
 
-function PlanHistory({ plan, close }: { plan: Plan; close: () => void }) {
-  const { role, station } = useStation();
-  const resource = useResource<PlanRevision[]>(role, `${planPath(station.id, plan.id)}/history`);
+export function PlanScope({
+  plan,
+  requests,
+  available,
+}: {
+  plan: Plan;
+  requests?: ApprovalRequest[];
+  available: boolean;
+}) {
+  const pending = requests?.filter(
+    (row) => row.stationId === plan.stationId && row.planId === plan.id && row.status === "pending",
+  );
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-    >
+    <div className="text-muted-foreground space-y-1 text-sm wrap-anywhere">
+      {!available && <p>{dispatchStatus(plan, available)} · 整份方案只读，已下达工单仍按原件办理。</p>}
+      {!!plan.retiredWorkTaskIds?.length && (
+        <p>已退出编排的追加任务编号　{plan.retiredWorkTaskIds.join("、")}。原内容见退出前的方案版本。</p>
+      )}
+      {pending?.length ? (
+        <details>
+          <summary className="cursor-pointer">全方案待预审 {pending.length} 条 · 未下达</summary>
+          {pending.map((row) => (
+            <p key={row.id}>
+              申请 #{row.id} · 申请 V{row.version} · 引用方案 V{row.planVersion}
+              {(!available || row.planVersion !== plan.version) && " · 原申请保留，仅可退回"}
+            </p>
+          ))}
+        </details>
+      ) : (
+        <p>全方案待预审　{pending ? "0 条" : "未取得"}</p>
+      )}
+    </div>
+  );
+}
+
+function PlanHistory({ plan }: { plan: Plan }) {
+  const { role, station } = useStation();
+  const [open, setOpen] = useState(false);
+  const stopped = plan.enabled === false;
+  const resource = useResource<(PlanRevision | null)[]>(
+    role,
+    open || stopped ? `${planPath(station.id, plan.id)}/history` : null,
+    String(plan.version),
+  );
+  const history = resource.data;
+  const valid =
+    Array.isArray(history) &&
+    history.every(
+      (entry): entry is PlanRevision =>
+        entry !== null &&
+        readablePlan(entry.plan) &&
+        entry.plan.stationId === station.id &&
+        entry.plan.id === plan.id &&
+        entry.version === entry.plan.version &&
+        Number.isSafeInteger(entry.version) &&
+        entry.version > 0,
+    );
+  const current = valid
+    ? history.find((entry) => entry.version === plan.version && entry.plan.enabled === false)
+    : undefined;
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="ghost">
+          <History />
+          版本记录
+        </Button>
+      </DialogTrigger>
+      {stopped && (
+        <p className="basis-full text-sm wrap-anywhere whitespace-pre-wrap">
+          停用原因　
+          {history === undefined && !resource.error ? "读取中…" : current?.reason || "未取得，请核对版本记录"}
+        </p>
+      )}
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>方案版本记录</DialogTitle>
           <DialogDescription className="pr-6 [overflow-wrap:anywhere]">
-            {station.name} · {plan.name}
+            {station.name} · {plan.name} · {plan.id}
           </DialogDescription>
         </DialogHeader>
-        {!resource.data && <Pending {...resource} />}
-        {resource.data?.length === 0 && <Empty>暂无方案版本记录</Empty>}
-        {resource.data
-          ?.slice()
-          .reverse()
-          .map((entry) => (
-            <details
-              key={entry.version}
-              open={entry.version === plan.version}
-              className="min-w-0 space-y-2 border-t pt-3 [overflow-wrap:anywhere]"
-            >
-              <summary className="cursor-pointer font-medium">
-                V{entry.version} · {entry.plan.name}
-              </summary>
-              <p className="text-muted-foreground text-xs">
-                {entry.role ? roles[entry.role].name : "初始版本"}
-                {entry.at && ` · ${timestamp(entry.at)}`}
-              </p>
-              {entry.reason && <p className="whitespace-pre-wrap">{entry.reason}</p>}
-              <p className="whitespace-pre-wrap">方案说明　{entry.plan.description || "未记录"}</p>
-              {[entry.plan, ...(entry.plan.workTasks ?? [])].map((item) => (
-                <div key={item.id} className="space-y-1 border-t pt-2">
-                  <p className="text-muted-foreground text-xs">
-                    {item === entry.plan ? "主任务" : `任务编号　${item.id}`}
-                  </p>
-                  <p className="whitespace-pre-wrap">
-                    {item.title} · {item.category} · {item.cycle} · {monthsOf(item)}
-                  </p>
-                  <ul className="text-muted-foreground space-y-1 text-xs">
-                    {item.items.map((field) => (
-                      <li key={field.id}>
-                        {field.label} · {instruction(field)}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </details>
-          ))}
+        {history === undefined && <Pending {...resource} />}
+        {history !== undefined && !valid && (
+          <Pending error="方案记录与本站原编号或版本不符，请重读。" reload={resource.reload} />
+        )}
+        {valid && history.length === 0 && <Empty>暂无方案版本记录</Empty>}
+        {valid &&
+          history
+            .slice()
+            .reverse()
+            .map((entry) => (
+              <details
+                key={entry.version}
+                open={entry.version === plan.version}
+                className="min-w-0 space-y-2 border-t pt-3 [overflow-wrap:anywhere]"
+              >
+                <summary className="cursor-pointer font-medium">
+                  V{entry.version} · {entry.plan.name}
+                  {entry.plan.enabled === false && " · 已停止新派"}
+                </summary>
+                <p className="text-muted-foreground text-xs">
+                  {entry.role ? roles[entry.role].name : "初始版本"}
+                  {entry.at && ` · ${timestamp(entry.at)}`}
+                </p>
+                {entry.reason && <p className="whitespace-pre-wrap">{entry.reason}</p>}
+                {!!entry.plan.retiredWorkTaskIds?.length && (
+                  <p>已退出编排　{entry.plan.retiredWorkTaskIds.join("、")}</p>
+                )}
+                <p className="whitespace-pre-wrap">
+                  方案说明　{entry.plan.description ? entry.plan.description : "未记录"}
+                </p>
+                {[entry.plan, ...(entry.plan.workTasks ?? [])].map((item) => (
+                  <div key={item === entry.plan ? "main" : `task:${item.id}`} className="space-y-1 border-t pt-2">
+                    <p className="text-muted-foreground text-xs">
+                      {item === entry.plan ? "主任务" : `任务编号　${item.id}`}
+                    </p>
+                    <p className="whitespace-pre-wrap">
+                      {item.title} · {item.category} · {item.cycle} · {monthsOf(item)}
+                    </p>
+                    <ul className="text-muted-foreground space-y-1 text-xs">
+                      {item.items.map((field) => (
+                        <li key={field.id}>
+                          {field.label} · {instruction(field)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </details>
+            ))}
       </DialogContent>
     </Dialog>
   );

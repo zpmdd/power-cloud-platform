@@ -60,7 +60,7 @@ export function availableActions(role: Role, stationId: string, request: Approva
   const current = plans.find((plan) => plan.stationId === stationId && plan.id === request.planId);
   const review = sameStation && role === "reviewer" && request.status === "pending";
   const resubmit = sameStation && role === "operator" && request.status === "returned";
-  const outdated = !current?.version || current.version !== request.planVersion;
+  const outdated = !current?.version || current.enabled === false || current.version !== request.planVersion;
   return { review, resubmit, outdated, approve: review && !outdated };
 }
 

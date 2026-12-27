@@ -3,9 +3,15 @@ import type { Role } from "@/lib/power";
 
 import { sameItems } from "./approval-history";
 import type { DirectoryRow } from "./plan-directory";
-import { type Plan, type PlanFields, planPath, type WorkTask } from "./production";
+import { currentWorkTasks, type Plan, type PlanFields, planPath, type WorkTask } from "./production";
 
 export type WorkRow = DirectoryRow & { task?: WorkTask; span?: number };
+
+// 只有明确选主任务才使用顶层字段。旧追加号退出后，原选择和编辑目标一并失效。
+export function selectedWork(plan?: Plan, taskId?: string) {
+  const activeTask = plan && taskId ? currentWorkTasks(plan).find((row) => row.id === taskId) : undefined;
+  return { activeTask, work: taskId ? activeTask : plan };
+}
 
 // 主任务沿用方案原有字段。先限定方案和标题，再按方案内类别计算合并行数。
 export function taskRows(plans: Plan[], planId: string, query: string) {
@@ -14,7 +20,7 @@ export function taskRows(plans: Plan[], planId: string, query: string) {
   for (const plan of plans) {
     if (planId && plan.id !== planId) continue;
     const groups = new Map<string, WorkRow[]>();
-    for (const task of [undefined, ...(plan.workTasks ?? [])]) {
+    for (const task of [undefined, ...currentWorkTasks(plan)]) {
       const work = task ?? plan;
       if (!work.title.includes(keyword)) continue;
       const group = groups.get(work.category) ?? [];

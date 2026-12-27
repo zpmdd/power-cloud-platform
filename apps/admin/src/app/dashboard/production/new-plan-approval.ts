@@ -15,6 +15,9 @@ export function readablePlan(plan: Plan | null) {
     !!plan &&
     typeof plan.name === "string" &&
     typeof plan.title === "string" &&
+    (plan.enabled === undefined || typeof plan.enabled === "boolean") &&
+    (plan.retiredWorkTaskIds === undefined ||
+      (Array.isArray(plan.retiredWorkTaskIds) && plan.retiredWorkTaskIds.every(filled))) &&
     (plan.workTasks === undefined ||
       (Array.isArray(plan.workTasks) &&
         plan.workTasks.every(

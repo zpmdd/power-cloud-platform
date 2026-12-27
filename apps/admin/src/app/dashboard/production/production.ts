@@ -21,8 +21,15 @@ type Work = {
   description?: string;
 };
 export type WorkTask = Pick<Work, "id" | "title" | "category" | "cycle" | "items"> & { months: number[] };
-export type Plan = Work & { name: string; months: number[]; version?: number; workTasks?: WorkTask[] };
-export type PlanFields = Omit<Plan, "id" | "stationId" | "version" | "workTasks">;
+export type Plan = Work & {
+  name: string;
+  months: number[];
+  version?: number;
+  workTasks?: WorkTask[];
+  enabled?: boolean;
+  retiredWorkTaskIds?: string[];
+};
+export type PlanFields = Omit<Plan, "id" | "stationId" | "version" | "workTasks" | "enabled" | "retiredWorkTaskIds">;
 export type PlanRevision = { version: number; role: Role | null; at: string | null; reason: string; plan: Plan };
 export type Schedule = { startDate: string; endDate: string };
 export type DispatchItem = Schedule & { planId: string; planVersion: number };
@@ -76,6 +83,7 @@ export type ProductionTask = Work &
 export type Production = {
   stationId: string;
   plans: Plan[];
+  availablePlanIds?: string[];
   plansSnapshot?: string | null;
   tasks: ProductionTask[];
   newPlanApproval?: boolean;
@@ -242,6 +250,23 @@ export function instruction(item: Item) {
 
 export function planPath(stationId: string, id?: string) {
   return stationPath(stationId, id ? `production/plans/${encodeURIComponent(id)}` : "production/plans");
+}
+
+// 旧目录没有可派号集合。新派只取同次站点目录中可用的当前版，历史与整目录快照仍用原清单。
+export function availablePlans({
+  stationId,
+  plans,
+  availablePlanIds,
+}: Pick<Production, "stationId" | "plans" | "availablePlanIds">) {
+  const ids =
+    availablePlanIds === undefined ? undefined : new Set(Array.isArray(availablePlanIds) ? availablePlanIds : []);
+  return plans.filter((plan) => plan.stationId === stationId && plan.enabled !== false && (!ids || ids.has(plan.id)));
+}
+
+export function currentWorkTasks(plan: Plan) {
+  const tasks = plan.workTasks ?? [];
+  const retired = plan.retiredWorkTaskIds;
+  return retired?.length ? tasks.filter((task) => !retired.includes(task.id)) : tasks;
 }
 
 // Only the station overview includes template versions. Older servers keep the single-task flow.
