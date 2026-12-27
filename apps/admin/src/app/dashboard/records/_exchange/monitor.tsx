@@ -17,6 +17,7 @@ import {
   matchingInbox,
   type Overview,
   type Publication,
+  referencesWithdrawnTask,
 } from "./protocol";
 
 function Table({ label, headers, children }: { label: string; headers: string[]; children: ReactNode }) {
@@ -52,6 +53,7 @@ function Time({ value }: { value: string }) {
 
 function Links({ data, message: m }: { data: Overview; message: Message }) {
   const current = "recordId" in m ? findCandidate(data, m.kind, m.recordId) : null;
+  const withdrawn = referencesWithdrawnTask(data, m);
   const day = "date" in m ? data.days.find((d) => d.date === m.date) : null;
   return (
     <>
@@ -81,7 +83,10 @@ function Links({ data, message: m }: { data: Overview; message: Message }) {
           {"deviceId" in m && (
             <>
               <p>缺陷 {m.defectId ?? "未关联"}</p>
-              <p>巡检 {m.taskId ?? "未关联"}</p>
+              <p>
+                巡检 {m.taskId ?? "未关联"}
+                {withdrawn && "（已撤派，仅留原号）"}
+              </p>
             </>
           )}
           {m.correctsId && <p>纠正原消息 {m.correctsId}</p>}
@@ -95,6 +100,7 @@ function Links({ data, message: m }: { data: Overview; message: Message }) {
               接收快照 V{m.recordVersion} · {m.expectedValue}
             </p>
             <p>推送值 {m.value ?? "已拒收，不留原值"}</p>
+            {withdrawn && <p className="text-muted-foreground text-xs">工单已撤派，仅展示引用时的版本和状态。</p>}
             {current && (
               <p className="text-muted-foreground text-xs">
                 当前业务原值 V{current.recordVersion} · {current.value}
@@ -164,13 +170,17 @@ function Delivery({ p, writer }: { p: Publication; writer?: Writer }) {
 
 type Props = { data: Overview; writer?: Writer; openMessage: (m: Message, timely?: boolean) => void };
 
-function Correction({ writer, openMessage, m }: { writer?: Writer; openMessage: Props["openMessage"]; m: Message }) {
+function Correction({ data, writer, openMessage, m }: Props & { m: Message }) {
+  if (referencesWithdrawnTask(data, m)) return <p>原工单已撤派，不能按原关联纠正。</p>;
   return (
-    writer && (
-      <Button size="sm" variant="outline" disabled={writer.disabled} onClick={() => openMessage(m)}>
-        {"recordId" in m ? "纠正推送" : "纠正读数"}
-      </Button>
-    )
+    <>
+      <p>待纠正</p>
+      {writer && (
+        <Button size="sm" variant="outline" disabled={writer.disabled} onClick={() => openMessage(m)}>
+          {"recordId" in m ? "纠正推送" : "纠正读数"}
+        </Button>
+      )}
+    </>
   );
 }
 
@@ -191,10 +201,7 @@ export function Messages({ data, writer, openMessage }: Props) {
             <td>
               {corrected && <p>已恢复 · {corrected.messageNo}</p>}
               {!corrected && m.status === "rejected" && (
-                <>
-                  <p>待纠正</p>
-                  <Correction writer={writer} openMessage={openMessage} m={m} />
-                </>
+                <Correction data={data} writer={writer} openMessage={openMessage} m={m} />
               )}
               {replay && writer && (
                 <div className="flex flex-wrap gap-2">
@@ -332,7 +339,7 @@ export function Alerts({ data, writer, openMessage }: Props) {
                 {a.kind === "delay" && a.status === "open" && (
                   <>
                     <p>待同来源、同类的及时消息。重放不会恢复。</p>
-                    {writer && (
+                    {writer && !referencesWithdrawnTask(data, m) && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -346,10 +353,7 @@ export function Alerts({ data, writer, openMessage }: Props) {
                 )}
                 {a.kind === "delay" && a.status === "recovered" && <p>已收到及时消息</p>}
                 {a.kind === "message" && a.status === "open" && (
-                  <>
-                    <p>待纠正</p>
-                    <Correction m={m} writer={writer} openMessage={openMessage} />
-                  </>
+                  <Correction data={data} m={m} writer={writer} openMessage={openMessage} />
                 )}
                 {a.kind === "message" && a.status === "recovered" && <p>原拒收回执已保留</p>}
               </td>

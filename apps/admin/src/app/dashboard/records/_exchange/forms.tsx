@@ -85,6 +85,8 @@ function EnergyFields({ data, draft, change, disabled, locked }: Fields<EnergyDr
   const update = (fields: Partial<EnergyDraft>) => change({ ...draft, ...fields });
   const day = data.days.find((d) => d.date === draft.date);
   const defects = data.defects.filter((d) => d.deviceId === draft.deviceId);
+  const missingTask = draft.taskId !== null && !data.tasks.some((t) => t.id === draft.taskId);
+  const emptyTask = data.tasks.length ? "不关联" : "暂无巡检工单";
   if (!data.days.length || !data.devices.length)
     return <Empty>采集电量需要本站已有的日报和设备，请补齐后刷新，或选择其他类别。</Empty>;
   return (
@@ -114,13 +116,29 @@ function EnergyFields({ data, draft, change, disabled, locked }: Fields<EnergyDr
         />
         <Picker
           label="本站巡检工单（可选）"
-          value={draft.taskId ?? ""}
-          empty={data.tasks.length ? "不关联" : "暂无巡检工单"}
+          value={missingTask ? "" : (draft.taskId ?? "")}
+          empty={missingTask ? undefined : emptyTask}
           options={data.tasks.map((t) => [t.id, t.id])}
           disabled={locked}
           change={(id) => update({ taskId: id || null })}
         />
       </div>
+      {missingTask && (
+        <div role="status" className="flex flex-wrap items-center gap-2">
+          原巡检工单 {draft.taskId} 已不在本站可选范围。
+          {!draft.correctsId && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={locked}
+              onClick={() => update({ taskId: null })}
+            >
+              改为不关联
+            </Button>
+          )}
+        </div>
+      )}
       {day && day.version !== draft.dailyVersion && (
         <div role="alert" className="flex flex-wrap items-center gap-2">
           日报从 V{draft.dailyVersion} 变更为 V{day.version}，请核对上方电量。
@@ -164,21 +182,24 @@ function EnergyFields({ data, draft, change, disabled, locked }: Fields<EnergyDr
 function RecordFields({ data, draft, change, disabled, locked }: Fields<BusinessSample>) {
   const rows = data.candidates?.filter((c) => c.kind === draft.kind) ?? [];
   const current = findCandidate(data, draft.kind, draft.recordId);
+  const missingTask = draft.kind === "inspection" && draft.recordId && !current;
   const stale = current && current.recordVersion !== draft.recordVersion;
   const selectRecord = (id: string) => {
     const row = rows.find((c) => c.recordId === id);
     if (row) change({ ...draft, recordId: row.recordId, recordVersion: row.recordVersion, value: row.value });
   };
-  if (!rows.length) return <Empty>本站暂无可关联的{categories[draft.kind]}，可切换类别或刷新演练。</Empty>;
+  if (!rows.length && !missingTask)
+    return <Empty>本站暂无可关联的{categories[draft.kind]}，可切换类别或刷新演练。</Empty>;
   return (
     <>
       <Picker
         label={`关联${categories[draft.kind]}`}
-        value={draft.recordId}
+        value={missingTask ? "" : draft.recordId}
         options={rows.map((c) => [c.recordId, `${c.recordId} · V${c.recordVersion} · ${c.value}`])}
         disabled={locked}
         change={selectRecord}
       />
+      {missingTask && <p role="status">原巡检工单 {draft.recordId} 已不在本站可选范围。</p>}
       {current && (
         <div className="bg-muted/50 grid gap-2 rounded-lg p-3 @lg:grid-cols-2">
           <p>

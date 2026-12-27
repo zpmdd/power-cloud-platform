@@ -232,7 +232,10 @@ export default function Exchange() {
       ) : (
         <>
           {draftNotice}
-          <Pending error={raw === undefined ? error : "采集与共享数据与本站或关联记录不符，请重试。"} reload={reload} />
+          <Pending
+            error={raw === undefined ? error : "本站采集与共享数据或关联原件未核清，请刷新核对。"}
+            reload={reload}
+          />
         </>
       )}
       {discardDialog}

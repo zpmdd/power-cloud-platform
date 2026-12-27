@@ -65,6 +65,7 @@ export type Overview = {
   serverTime?: string;
   delayThresholdSeconds?: number;
   candidates?: Candidate[];
+  withdrawnTaskRefs?: { energy: string[]; inspection: Omit<Candidate, "kind">[] };
   sources: string[];
   subscribers: string[];
   devices: { id: string; name: string }[];
@@ -112,8 +113,10 @@ export function findCandidate(data: Overview, kind: Kind, recordId: string) {
   return data.candidates?.find((c) => c.kind === kind && c.recordId === recordId);
 }
 
+const recordIdValid = (id: string) => text(id) && /^[a-zA-Z0-9_-]{1,80}$/.test(id);
+
 function validOriginal(data: Overview, kind: Kind, id: string, value: string) {
-  if (!text(id) || !/^[a-zA-Z0-9_-]{1,80}$/.test(id) || !text(value)) return false;
+  if (!recordIdValid(id) || !text(value)) return false;
   switch (kind) {
     case "station":
       return id === data.stationId && ["active", "inactive"].includes(value);
@@ -130,6 +133,45 @@ function validOriginal(data: Overview, kind: Kind, id: string, value: string) {
     default:
       return false;
   }
+}
+
+// 只核对本站总览已有的引用。电量没有工单版本，巡检必须逐版匹配原值。
+function validWithdrawnTaskRefs(data: Overview) {
+  const refs = data.withdrawnTaskRefs;
+  if (refs === undefined) return true;
+  if (!refs || !Array.isArray(refs.energy) || !Array.isArray(refs.inspection) || Object.keys(refs).length !== 2)
+    return false;
+  const active = new Set(data.tasks.map((t) => t.id));
+  const retained = (id: string) => recordIdValid(id) && !active.has(id);
+  return (
+    unique(refs.energy) &&
+    refs.energy.every((id) => retained(id) && data.messages.some((m) => m.kind === "energy" && m.taskId === id)) &&
+    refs.inspection.every(
+      (r) =>
+        r &&
+        Object.keys(r).length === 3 &&
+        retained(r.recordId) &&
+        positive(r.recordVersion) &&
+        r.value === "assigned" &&
+        data.messages.some(
+          (m) => m.kind === "inspection" && m.recordId === r.recordId && m.recordVersion === r.recordVersion,
+        ),
+    ) &&
+    unique(refs.inspection.map((r) => `${r.recordId}:${r.recordVersion}`))
+  );
+}
+
+export function referencesWithdrawnTask(data: Overview, m: Message) {
+  const refs = data.withdrawnTaskRefs;
+  if (!refs || m.stationId !== data.stationId) return false;
+  if ("recordId" in m)
+    return (
+      m.kind === "inspection" &&
+      refs.inspection.some(
+        (r) => r.recordId === m.recordId && r.recordVersion === m.recordVersion && r.value === m.expectedValue,
+      )
+    );
+  return m.taskId !== null && refs.energy.includes(m.taskId);
 }
 
 export function sameLinks(m: Message, other: Message | Sample) {
@@ -179,18 +221,35 @@ export function validMessage(data: Overview, m: Message) {
     return false;
   const rejected = m.status === "rejected";
   if (rejected ? !text(m.reason) || m.correctsId !== null : m.status !== "accepted" || m.reason !== null) return false;
+  // 写回执也走此校验。历史依据只供原消息及其同号回执使用，不供新消息引用。
+  const retained =
+    referencesWithdrawnTask(data, m) &&
+    data.messages.some(
+      (old) =>
+        old.id === m.id &&
+        old.messageNo === m.messageNo &&
+        sameLinks(old, m) &&
+        (!("recordId" in m) || ("recordId" in old && old.recordVersion === m.recordVersion)),
+    );
   if ("recordId" in m) {
-    if ("kwh" in m || "deviceId" in m || "dailyKwh" in m || !validOriginal(data, m.kind, m.recordId, m.expectedValue))
-      return false;
-    const current = findCandidate(data, m.kind, m.recordId);
     if (
-      !current ||
+      "kwh" in m ||
+      "deviceId" in m ||
+      "dailyKwh" in m ||
       !positive(m.recordVersion) ||
-      m.recordVersion > current.recordVersion ||
-      (m.recordVersion === current.recordVersion && m.expectedValue !== current.value) ||
       m.value !== (rejected ? null : m.expectedValue)
     )
       return false;
+    if (!retained) {
+      const current = findCandidate(data, m.kind, m.recordId);
+      if (
+        !current ||
+        !validOriginal(data, m.kind, m.recordId, m.expectedValue) ||
+        m.recordVersion > current.recordVersion ||
+        (m.recordVersion === current.recordVersion && m.expectedValue !== current.value)
+      )
+        return false;
+    }
   } else {
     if ((m.kind !== undefined && m.kind !== "energy") || "value" in m || "expectedValue" in m) return false;
     const day = data.days.find((d) => d.date === m.date);
@@ -206,7 +265,7 @@ export function validMessage(data: Overview, m: Message) {
     if (
       !data.devices.some((d) => d.id === m.deviceId) ||
       (m.defectId !== null && !data.defects.some((d) => d.id === m.defectId && d.deviceId === m.deviceId)) ||
-      (m.taskId !== null && !data.tasks.some((t) => t.id === m.taskId))
+      (m.taskId !== null && !retained && !data.tasks.some((t) => t.id === m.taskId))
     )
       return false;
   }
@@ -372,6 +431,7 @@ export function validOverview(value: unknown, sid: string, extended?: boolean): 
   if (
     extended ||
     data.candidates !== undefined ||
+    data.withdrawnTaskRefs !== undefined ||
     data.serverTime !== undefined ||
     data.delayThresholdSeconds !== undefined
   ) {
@@ -388,7 +448,8 @@ export function validOverview(value: unknown, sid: string, extended?: boolean): 
           validOriginal(data, c.kind, c.recordId, c.value),
       ) ||
       !unique(data.candidates.map((c) => `${c.kind}:${c.recordId}`)) ||
-      messages.some((m) => m.kind === undefined || m.at > String(data.serverTime))
+      messages.some((m) => m.kind === undefined || m.at > String(data.serverTime)) ||
+      !validWithdrawnTaskRefs(data)
     )
       return false;
   }
