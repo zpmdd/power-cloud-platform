@@ -315,45 +315,50 @@ function ToolEditor({ project, tool }: { project: string; tool?: ToolDetail }) {
   );
 }
 
-function ToolProfile({ tool }: { tool: ToolDetail }) {
-  const fields = [
-    ["项目部", tool.project],
-    ["名称", tool.name],
-    ["编号", tool.code],
-    ["台账状态", toolStatuses[tool.status]],
-    ["规格型号", tool.model],
-    ["出厂编号", tool.serialNumber],
-    ["存放位置", tool.location],
-    ["检验周期（月）", tool.cycleMonths],
-    ["最后一次校验日期", tool.lastCheckDate],
-    ["下次校验日期", tool.nextCheckDate],
-  ];
+export function ToolProfile({ tool }: { tool: ToolDetail }) {
+  const grid = "grid grid-cols-1 gap-3 @sm:grid-cols-2 @lg:grid-cols-3";
+  function field(label: string, value: string | number | null) {
+    return (
+      <div className="min-w-0 space-y-1 last:col-span-full">
+        <dt className="text-muted-foreground text-xs">{label}</dt>
+        <dd className="tabular-nums">{value ? value : "—"}</dd>
+      </div>
+    );
+  }
   return (
     <>
-      <dl className="bg-muted/50 grid grid-cols-2 gap-3 rounded-lg p-3 [overflow-wrap:anywhere]">
-        {fields.map(([label, value]) => (
-          <div key={label} className="space-y-1">
-            <dt className="text-muted-foreground text-xs">{label}</dt>
-            <dd className="tabular-nums">{value || "—"}</dd>
-          </div>
-        ))}
-        <div className="col-span-2">
-          <dt className="sr-only">到期提示</dt>
-          <dd>
-            <CheckDue tool={tool} />
-          </dd>
-        </div>
-        {tool.loan && (
-          <div className="col-span-2 space-y-1">
-            <dt className="text-muted-foreground text-xs">领用演练</dt>
+      <div className="bg-muted/50 @container space-y-3 rounded-lg p-3 wrap-anywhere">
+        <dl aria-label="工器具基本信息" className={grid}>
+          {field("项目部", tool.project)}
+          {field("名称", tool.name)}
+          {field("编号", tool.code)}
+          {field("规格型号", tool.model)}
+          {field("检验周期（月）", tool.cycleMonths)}
+          {field("出厂编号", tool.serialNumber)}
+          {field("存放位置", tool.location)}
+        </dl>
+        <dl aria-label="台账与校验状态" className={`${grid} border-t pt-3`}>
+          {field("台账状态", toolStatuses[tool.status])}
+          {field("最后一次校验日期", tool.lastCheckDate)}
+          {field("下次校验日期", tool.nextCheckDate)}
+          <div className="col-span-full">
+            <dt className="sr-only">到期提示</dt>
             <dd>
-              {loanStates[tool.loan.state]}
-              {tool.loan.state === "blocked" && ` · ${tool.loan.reason}`}
-              {tool.loan.state === "borrowed" && ` · ${tool.loan.borrower} · ${timestamp(tool.loan.borrowedAt)}`}
+              <CheckDue tool={tool} />
             </dd>
           </div>
-        )}
-      </dl>
+          {tool.loan && (
+            <div className="col-span-full space-y-1">
+              <dt className="text-muted-foreground text-xs">领用演练</dt>
+              <dd>
+                {loanStates[tool.loan.state]}
+                {tool.loan.state === "blocked" && ` · ${tool.loan.reason}`}
+                {tool.loan.state === "borrowed" && ` · ${tool.loan.borrower} · ${timestamp(tool.loan.borrowedAt)}`}
+              </dd>
+            </div>
+          )}
+        </dl>
+      </div>
       <ToolMaterials tool={tool} />
       <section className="space-y-2">
         <h3 className="font-medium">校验日期与台账版本</h3>
