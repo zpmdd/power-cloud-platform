@@ -81,8 +81,16 @@ def _snapshot(sid, filters, submitted):
     return report_snapshot(dict(stationId=sid, filters=normalized, records=records))
 
 
+def _in_year(reports, filters):
+    if "year" not in filters:
+        return reports
+    prefix = filters["year"] + "-"
+    return [report for report in reports if report["month"].startswith(prefix)]
+
+
 def history_view(sid, reports, filters):
     """记录列表含草稿，完成情况只计已提交月表的匹配项目。"""
+    reports = _in_year(reports, filters)
     records, categories, months, submitted = [], {}, [], []
     summary = dict(_counts(), reportCount=0)
     compare = any(key in filters for key in ITEM_FILTERS)
@@ -118,8 +126,11 @@ def history_view(sid, reports, filters):
             summary["reportCount"] += 1
             submitted.append((report, items))
     summary["categories"] = [_finish(group) for group in categories.values()]
-    return dict(stationId=sid, options=_options(reports, months), reports=records, summary=_finish(summary),
+    view = dict(stationId=sid, options=_options(reports, months), reports=records, summary=_finish(summary),
                 snapshot=_snapshot(sid, filters, submitted))
+    if "year" in filters:
+        view["year"] = filters["year"]
+    return view
 
 
 def _cell(value):
@@ -135,7 +146,7 @@ def _cell(value):
 
 def export_csv(sid, reports, filters, requested=None):
     submitted = [(report, matching_items(report, filters))
-                 for report in reports if report["status"] == "submitted"]
+                 for report in _in_year(reports, filters) if report["status"] == "submitted"]
     if requested is not None:
         check_snapshot(requested, _snapshot(sid, filters, submitted))
     check(filters.get("status") != "draft", 409, "草稿尚未提交，无法导出")
@@ -153,5 +164,6 @@ def export_csv(sid, reports, filters, requested=None):
             writer.writerow([_cell(value) for value in values])
             count += 1
     check(count, 404, "没有符合条件的已提交检查项")
-    suffix = "-" + filters["month"] if "month" in filters else ""
+    period = filters.get("month") or filters.get("year")
+    suffix = "-" + period if period else ""
     return f"{sid}-checklists{suffix}.csv", "text/csv", "\ufeff" + output.getvalue()

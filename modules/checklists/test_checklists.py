@@ -404,6 +404,22 @@ class ChecklistsTest(unittest.TestCase):
             for invalid in ("q=", "q=+", "q=a&q=b", "q=" + "x" * 121):
                 self.rejected(400, path + "?" + invalid)
 
+    def test_history_year_across_december_and_january(self):
+        saved = {}
+        for month in ("2026-12", "2027-01"):
+            form = self.call("form?month=" + month)
+            saved[month] = self.call("reports", dict(month=month, templateVersion=form["templateVersion"],
+                                                       action="submit", answers=self.answers(form)))
+        january = saved["2027-01"]
+        query = urlencode(dict(year="2027", project=january["project"], reviewStatus="pending",
+                               itemId=january["items"][0]["id"]))
+        view = self.call("history?" + query)
+        self.assertEqual((view["year"], view["options"]["months"]), ("2027", ["2027-01"]))
+        self.assertEqual([r["id"] for r in self.call("reports?" + query)], [january["id"]])
+        self.assertEqual((view["summary"]["reportCount"], view["summary"]["total"]), (1, 1))
+        rows = self.read_csv(self.call("export?" + query + "&snapshot=" + view["snapshot"]))
+        self.assertEqual([row["年月"] for row in rows], ["2027-01"])
+
     def test_category_counts_and_export_reconcile_across_months(self):
         original = self.call("form?month=2026-10")
         category = original["items"][0]["categoryId"]

@@ -190,7 +190,10 @@ def _report(row):
 
 
 def _report_filters(query):
-    filters = _filters(query, "month", "status", "reviewStatus", "project", *ITEM_FILTERS)
+    filters = _filters(query, "month", "year", "status", "reviewStatus", "project", *ITEM_FILTERS)
+    if "year" in filters:
+        check("month" not in filters, 400, "请选择所属年份或月份其中一项")
+        check(re.fullmatch(r"[1-9][0-9]{3}", filters["year"]), 400, "所属年份应为 1000 至 9999 的四位年份")
     if "month" in filters:
         _month(filters["month"])
     if "status" in filters:
@@ -206,6 +209,9 @@ def _reports(db, sid, filters, detail=False, include_reviews=True):
         if key in filters:
             where.append(key + "=?")
             params.append(filters[key])
+    if "year" in filters:
+        where.append("month BETWEEN ? AND ?")
+        params.extend((filters["year"] + "-01", filters["year"] + "-12"))
     rows = db.execute("SELECT * FROM checklists_reports WHERE " + " AND ".join(where)
                       + " ORDER BY month DESC", params)
     records = []
@@ -306,7 +312,8 @@ def handle(db, method, sid, tail, query, role, body):
             return _reports(db, sid, _report_filters(query))
         if tail == ["history"]:
             filters = _report_filters(query)
-            return history_view(sid, _reports(db, sid, {}, detail=True), filters)
+            scope = {"year": filters["year"]} if "year" in filters else {}
+            return history_view(sid, _reports(db, sid, scope, detail=True), filters)
         if tail == ["export"]:
             params = query.copy()
             requested = params.pop("snapshot", None)

@@ -23,7 +23,7 @@
 | --- | --- |
 | GET /form?month=2026-11 | 读取该月详情，无记录则返回可填模板。模块根路径同此接口。默认 2026-11 |
 | GET /department?month=2026-11 | 必传一个年月。返回本站的 `stationId,month,projectId,project,occupied`。占用标志只表示该项目部该月已有月检，无其他站点或月检明细 |
-| GET /reports | 已保存的整表摘要数组，年月倒序。支持下方七个历史筛选条件 |
+| GET /reports | 已保存的整表摘要数组，年月倒序。支持下方历史筛选条件 |
 | GET /reports/{id} | 按站内记录编号查询详情，含各项的历史名称、类别、版本、结果与备注 |
 | POST /reports | 首次保存或直接提交，传 `month,templateVersion,action,answers`，返回详情 |
 | PUT /reports/{id} | 续填或提交已有草稿，传 `version,action,answers`，返回详情 |
@@ -74,7 +74,11 @@
 | GET /export | 按相同筛选导出已提交的匹配项目，每个项目每月一行。可传 `snapshot` 核对查询版本。没有可导出数据返回 404 |
 | GET /reports/{id}/export | 按站内记录编号导出该月全部提交项目，不传筛选参数。草稿返回 409 |
 
-列表、历史和筛选导出都支持组合 `project`（项目部全名）、`month=YYYY-MM`、`status=draft|submitted`、`categoryId`、`itemId`、`q`。关键词 `q` 最多 120 字，按当月保存的项目名或类别名做不区分大小写的子串查询，备注和当前目录不参与匹配。项目、类别及关键词须命中同一条历史明细。省略筛选表示不限，筛选导出始终排除草稿，显式要求导出草稿返回 409。
+列表、历史和筛选导出都支持组合 `project`（项目部全名）、`month=YYYY-MM` 或 `year=YYYY`、`status=draft|submitted`、`categoryId`、`itemId`、`q`。关键词 `q` 最多 120 字，按当月保存的项目名或类别名做不区分大小写的子串查询，备注和当前目录不参与匹配。项目、类别及关键词须命中同一条历史明细。省略筛选表示不限，筛选导出始终排除草稿，显式要求导出草稿返回 409。
+
+整年检索是按月检索的补充。`GET /reports`、`GET /history`、`GET /export` 接受四位所属年 `year`（1000 至 9999），只按原表 `month` 的 1 至 12 月取数。创建、提交和复核时间不影响所属年。与 `month` 同传返回 400，清空时省略两者即可查询全部年月。填报模板与单表查询仍按原接口。
+
+例如 `GET /history?year=2026` 仅在本次响应顶层回显 `"year":"2026"`，选项、列表及已提交分类汇总取自该年度。将相同筛选与返回的 `snapshot` 传给 `GET /export` 即可按查询版本下载。年度导出文件名含所属年，明细保留所属年月。未传 `year` 时沿用原响应、文件名和快照口径。
 
 - 可在 `/reports`、`/history` 和 `/export` 加入 `reviewStatus=pending|returned|confirmed`，分别筛选待复核、待补充、已复核。该条件与填报状态、月份、类别、项目等同时生效。只有已提交且可核实复核摘要的原表会命中。草稿没有复核阶段。历史记录返回的 `options.reviewStatuses` 列出支持的阶段，旧服务缺此字段时后台保留原查询方式。
 - 使用 `categoryId`、`itemId`、`q` 中任一条件时，`/history` 的每份记录增返 `matchingItems`，字段与详情的 `items` 相同，只含当月符合条件的项目。按项目编号可对照各月原名、所属类别、版本、结果和备注。按当月名称查询则仅保留曾用该名称的记录。未使用这三项条件时仍只返回摘要与匹配计数。
