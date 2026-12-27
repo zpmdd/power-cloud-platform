@@ -70,7 +70,8 @@ export function monthQualification(
   if (!row || row.month !== month) return;
   const { recorded, qualified, completed } = row;
   const archived = data.byStatus?.archived;
-  if (!count(archived) || archived > data.total || !count(completed) || completed > archived) return;
+  if (archived === undefined || !count(archived) || archived > data.total || !count(completed) || completed > archived)
+    return;
   if (!count(recorded) || recorded > completed) return;
   if (recorded ? qualified !== null && count(qualified) && qualified <= recorded : qualified === null) return row;
 }
