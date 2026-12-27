@@ -41,16 +41,17 @@ function fields(row: WorkRow, order: Detail) {
   return renderToStaticMarkup(createElement(DefectFields, { row, order, stationName: "虚构站点" }));
 }
 
-test("虚构共享管理选中设备类型、状态和共享状态后仍有框外名称", () => {
+test("虚构知识中心与共享管理选中筛选值后保留框外名称和原列宽", () => {
   for (const [label, id, name] of [
     ["设备类型", sample.deviceType, sample.deviceType],
     ["状态", "archived", "已归档"],
     ["共享状态", "true", "已共享"],
   ]) {
+    const width = label === "设备类型" ? "w-40" : undefined;
     const html = renderToStaticMarkup(
-      createElement(WorkChoice, { label, value: id, options: [{ id, name }], onChange: () => undefined }),
+      createElement(WorkChoice, { label, width, value: id, options: [{ id, name }], onChange: () => undefined }),
     );
-    assert.ok(html.includes(`>${label}</span><div`));
+    assert.ok(html.includes(`>${label}</span><div class="${width ?? "w-36"} min-w-0">`));
     assert.ok(html.includes(`aria-label="${label}"`));
     assert.ok(html.includes(`title="${name}"`));
   }

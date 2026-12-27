@@ -25,21 +25,13 @@ import { childrenOf, deviceTypes, emptyQuery, matchesQuery, type Query, type Wor
 import { WorkDetail } from "./work-detail";
 import { WorkTable } from "./work-table";
 
-export function WorkChoice({
-  showLabel = true,
-  width = "w-36",
-  ...props
-}: ComponentProps<typeof Choice> & { showLabel?: boolean; width?: "w-36" | "w-40" }) {
-  const field = (
-    <div className={`${width} ${showLabel ? "min-w-0" : "max-w-full"}`}>
-      <Choice {...props} />
-    </div>
-  );
-  if (!showLabel) return field;
+export function WorkChoice({ width = "w-36", ...props }: ComponentProps<typeof Choice> & { width?: "w-36" | "w-40" }) {
   return (
     <div className="flex max-w-full min-w-0 items-center gap-2 text-sm">
       <span className="shrink-0">{props.label}</span>
-      {field}
+      <div className={`${width} min-w-0`}>
+        <Choice {...props} />
+      </div>
     </div>
   );
 }
@@ -169,7 +161,6 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
         >
           {manage && <StationChoice />}
           <WorkChoice
-            showLabel={manage}
             width="w-40"
             label="设备类型"
             value={query.deviceType}
