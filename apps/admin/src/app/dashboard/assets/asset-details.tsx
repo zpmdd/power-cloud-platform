@@ -38,7 +38,7 @@ import { ComponentExample, ComponentRows } from "./component-specs";
 import { DeviceDefects } from "./device-defects";
 import { ModelFiles } from "./model-files";
 import { ModelLinkedDevices } from "./model-linked-devices";
-import { registrationFor, type SettingsResource } from "./model-registration";
+import { registeredNameText, registrationFor, type SettingsResource } from "./model-registration";
 import { ModelSettingsPanel } from "./model-settings-panel";
 
 export type Selection =
@@ -158,7 +158,8 @@ function ModelDetails({
           <dl className="grid gap-x-5 gap-y-3 sm:grid-cols-2">
             {[
               ["型号名称", model.model],
-              ["型号厂家（工商）", model.manufacturer],
+              ["型号厂家（工商）", registeredNameText(setting, settings)],
+              ["目录厂家", model.manufacturer],
               ["设备类型", model.type],
               ["设备名称", model.productName],
               ["备注", model.modelNote],
