@@ -14,9 +14,9 @@ import type { Configuration } from "../standards/shared";
 import { Filter, SearchField } from "./filters";
 import { dispatchStatus, planTypes, selectedInspectionRemoval } from "./plan-directory";
 import { InspectionDetails } from "./plan-directory-actions";
-import { stopTarget } from "./plan-stop";
-import { StopDialog, type StopTarget, StopTrigger } from "./plan-stop-dialog";
-import { instruction, type Plan, type WorkTask } from "./production";
+import { retireTarget, stopTarget } from "./plan-stop";
+import { RetireTrigger, StopDialog, type StopTarget, StopTrigger } from "./plan-stop-dialog";
+import { currentWorkTasks, instruction, type Plan, type WorkTask } from "./production";
 import type { WorkRow } from "./work-tasks";
 
 export function ExecutionItems({ plan, actions }: { plan?: Pick<Plan, "items">; actions?: ReactNode }) {
@@ -66,6 +66,7 @@ type Props = {
   plans: Plan[];
   available: ReadonlySet<Plan>;
   stopSupported: boolean;
+  onRetired?: (plan: Plan, task: WorkTask) => void;
   rows: WorkRow[];
   planType: string;
   filterType: (value: string) => void;
@@ -91,6 +92,7 @@ export function WorkPlans({
   plans,
   available,
   stopSupported,
+  onRetired,
   rows,
   planType,
   filterType,
@@ -118,7 +120,16 @@ export function WorkPlans({
   const shown = items ? rows : visible;
   const all = !!shown.length && shown.every((row) => checked.includes(row.key));
   const single = checked.length === 1 ? rows.find((row) => row.key === checked[0]) : undefined;
-  const selected = stopSupported ? stopTarget(checked, shown, station.id, available) : undefined;
+  const selected = stopSupported || onRetired ? stopTarget(checked, shown, station.id, available) : undefined;
+  const retiring = onRetired ? retireTarget(checked, shown, station.id, available) : undefined;
+  function stale(target: StopTarget) {
+    const { plan, task, row } = target;
+    if (!available.has(plan)) return true;
+    if (task && !onRetired) return true;
+    if (!task && !stopSupported && (!onRetired || currentWorkTasks(plan).length)) return true;
+    if (row) return !shown.some((entry) => entry.type === "production" && entry.plan === plan && entry.task === task);
+    return task ? retiring?.plan !== plan || retiring.task !== task : selected !== plan;
+  }
   const label = items ? "工作任务列表" : "生产计划方案";
   const chosen = planId ? plans.find((p) => p.id === planId) : undefined;
   const planOptions = items
@@ -182,6 +193,10 @@ export function WorkPlans({
                 </Button>
               )}
               {stopSupported && single?.type !== "inspection" && <StopTrigger plan={selected} open={setStopping} />}
+              {onRetired && <RetireTrigger target={retiring} open={setStopping} />}
+              {onRetired && selected && !currentWorkTasks(selected).length && (
+                <StopTrigger wholePlan plan={selected} open={setStopping} />
+              )}
               {inspectionActions && (
                 <div className="flex flex-wrap items-center gap-1.5 border-l pl-2">
                   <span className="text-muted-foreground text-xs">巡检方案</span>
@@ -363,6 +378,21 @@ export function WorkPlans({
                     {stopSupported && row.type === "production" && available.has(row.plan) && (
                       <StopTrigger row plan={stopTarget(row, shown, station.id, available)} open={setStopping} />
                     )}
+                    {onRetired && row.type === "production" && available.has(row.plan) && row.task && (
+                      <RetireTrigger row target={retireTarget(row, shown, station.id, available)} open={setStopping} />
+                    )}
+                    {onRetired &&
+                      row.type === "production" &&
+                      available.has(row.plan) &&
+                      !row.task &&
+                      !currentWorkTasks(row.plan).length && (
+                        <StopTrigger
+                          row
+                          wholePlan
+                          plan={stopTarget(row, shown, station.id, available)}
+                          open={setStopping}
+                        />
+                      )}
                     {inspectionActions && row.type === "inspection" && (
                       <RemovePlan row plan={row.plan} reload={refresh} />
                     )}
@@ -382,7 +412,7 @@ export function WorkPlans({
         {!items && pager}
         <p className="text-muted-foreground px-4 py-2 text-xs">
           {items
-            ? "选择生产计划方案后可按权限新增任务。执行月份为允许开始的月份，任务随方案一起保存版本。"
+            ? "选择生产计划方案后可按权限新增任务。执行月份为允许开始的月份，任务随方案一起保存版本。主任务无独立编号，用于默认下达、批量、导入及预审，可修订，不能单独退出。"
             : "导出包含全部匹配方案。生产与巡检分开配置、下达。"}
           {allowInspection && " 巡检仅列已保存版本，关联工作计划见详情。"}
           {inspectionActions && " 已移出的巡检方案可按原编号查阅。仅暂停新派请使用巡检方案页的状态开关。"}
@@ -392,16 +422,14 @@ export function WorkPlans({
       {stopping && (
         <StopDialog
           target={stopping}
-          stale={
-            !stopSupported ||
-            (stopping.row
-              ? !available.has(stopping.plan) ||
-                !shown.some((row) => row.type === "production" && row.plan === stopping.plan)
-              : stopping.plan !== selected)
-          }
+          stale={stale(stopping)}
           close={() => setStopping(undefined)}
-          refresh={() => {
+          refresh={(verified) => {
             setStopping(undefined);
+            if (verified && stopping.action === "retireWorkTask") {
+              setChecked([]);
+              onRetired?.(stopping.plan, stopping.task);
+            }
             refresh();
           }}
         />

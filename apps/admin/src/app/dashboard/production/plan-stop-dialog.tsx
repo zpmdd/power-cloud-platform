@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 
-import { CircleStop } from "lucide-react";
+import { CircleStop, ListMinus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -20,20 +20,23 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
-import { type StopImpact, stopDispatch, stopScope } from "./plan-stop";
+import { type PlanChange, type StopImpact, savePlanChange, stopScope } from "./plan-stop";
 import { type Plan, planPath } from "./production";
 
-export type StopTarget = { plan: Plan; row: boolean; trigger: HTMLButtonElement };
+export type StopTarget = PlanChange & { plan: Plan; row: boolean; trigger: HTMLButtonElement };
 
 export function StopTrigger({
   plan,
   row = false,
+  wholePlan = false,
   open,
 }: {
   plan?: Plan;
   row?: boolean;
+  wholePlan?: boolean;
   open: (target: StopTarget) => void;
 }) {
+  const label = wholePlan ? "停止整份方案新派" : "停止新派";
   return (
     <Button
       type="button"
@@ -44,13 +47,43 @@ export function StopTrigger({
       disabled={!plan}
       aria-label={
         plan
-          ? `停止新派 · ${row ? "本行" : "所选"}生产方案 · ${plan.name} · ${plan.id}`
-          : "停止新派 · 请选择本页一份可派生产方案"
+          ? `${label} · ${row ? "本行" : "所选"}生产方案 · ${plan.name} · ${plan.id}`
+          : `${label} · 请选择本页一份可派生产方案`
       }
-      onClick={(event) => plan && open({ plan, row, trigger: event.currentTarget })}
+      onClick={(event) => plan && open({ action: "stopDispatch", plan, row, trigger: event.currentTarget })}
     >
       <CircleStop />
-      停止新派
+      {label}
+    </Button>
+  );
+}
+
+export function RetireTrigger({
+  target,
+  row = false,
+  open,
+}: {
+  target?: Extract<PlanChange, { action: "retireWorkTask" }> & { plan: Plan };
+  row?: boolean;
+  open: (target: StopTarget) => void;
+}) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant={row ? "ghost" : "outline"}
+      className="text-destructive"
+      aria-haspopup="dialog"
+      disabled={!target}
+      aria-label={
+        target
+          ? `退出编排 · ${row ? "本行" : "所选"}追加任务 · ${target.plan.id} · V${target.plan.version} · ${target.task.title} · ${target.task.id}`
+          : "退出编排 · 请选择一条可用的追加任务"
+      }
+      onClick={(event) => target && open({ ...target, row, trigger: event.currentTarget })}
+    >
+      <ListMinus />
+      退出编排
     </Button>
   );
 }
@@ -58,22 +91,37 @@ export function StopTrigger({
 type Scope = NonNullable<ReturnType<typeof stopScope>>;
 
 export function StopSummary({ impact, scope }: { impact: StopImpact; scope: Scope }) {
-  const { plan, itemCount, workTaskCount } = impact;
+  const { plan, itemCount, workTaskCount, workTaskId } = impact;
+  const retiring = plan.workTasks?.find((task) => task.id === workTaskId);
   const { orders, requests } = scope;
   return (
     <div className="bg-muted/60 space-y-3 rounded-lg p-3 text-sm tabular-nums">
+      {retiring && (
+        <div className="space-y-1 border-b pb-2">
+          <p className="font-medium">
+            本次仅退出　{retiring.title} · {retiring.id}
+          </p>
+          <p>
+            {retiring.category} · {retiring.cycle} · 执行月份 {retiring.months.join("、")} 月 · {retiring.items.length}{" "}
+            个执行项
+          </p>
+          <p>下列数量均按整份方案统计，工单和待预审申请不能据此归到本条任务。</p>
+        </div>
+      )}
       <div>
         <p className="font-medium">
-          整份方案 · {workTaskCount} 项任务 · {itemCount} 个执行项
+          整份方案{retiring && "（退出前）"} · {workTaskCount} 项任务 · {itemCount} 个执行项
         </p>
         <p>
-          主任务　{plan.title} · {plan.items.length} 个执行项
+          {retiring && "保留"}主任务　{plan.title} · {plan.items.length} 个执行项
         </p>
-        {plan.workTasks?.map((task) => (
-          <p key={task.id}>
-            追加任务　{task.title} · {task.id} · {task.items.length} 个执行项
-          </p>
-        ))}
+        {plan.workTasks
+          ?.filter((task) => task.id !== workTaskId)
+          .map((task) => (
+            <p key={task.id}>
+              {retiring && "保留"}追加任务　{task.title} · {task.id} · {task.items.length} 个执行项
+            </p>
+          ))}
       </div>
       <div>
         <p className="font-medium">各版工单 · 全部月份</p>
@@ -95,6 +143,7 @@ export function StopSummary({ impact, scope }: { impact: StopImpact; scope: Scop
         {requests?.map((request) => (
           <p key={request.id}>
             申请 {request.id} · 申请 V{request.version} · 引用方案 V{request.planVersion}
+            {retiring && ` · 原计划 ${request.startDate} 至 ${request.endDate}`}
           </p>
         ))}
       </div>
@@ -111,9 +160,12 @@ export function StopDialog({
   target: StopTarget;
   stale: boolean;
   close: () => void;
-  refresh: () => void;
+  refresh: (verified?: true) => void;
 }) {
   const { plan, trigger, row } = target;
+  const retiring = target.action === "retireWorkTask";
+  const action = retiring ? "退出编排" : "停止新派";
+  const endpoint = retiring ? `retire-impact?workTaskId=${encodeURIComponent(target.task.id)}` : "stop-impact";
   const { station, role, actorId } = useStation();
   const reasonId = useId();
   const [input, setInput] = useState("");
@@ -122,18 +174,18 @@ export function StopDialog({
   const changed = stale || plan.stationId !== station.id || role !== "operator";
   const resource = useResource<StopImpact>(
     role,
-    changed ? null : `${planPath(station.id, plan.id)}/stop-impact`,
+    changed ? null : `${planPath(station.id, plan.id)}/${endpoint}`,
     JSON.stringify([actorId, plan.version]),
   );
   const impact = resource.data;
-  const scope = impact && stopScope(plan, impact);
+  const scope = impact && stopScope(plan, impact, target);
   const reload = changed || (impact !== undefined && !scope?.snapshot) || failure?.conflict;
   const reason = trimFormText(input);
   const dirty = !!input || confirmed;
   const valid = !!reason && Array.from(input).length <= 1000;
   const blocked = busy || reload || !scope?.snapshot;
-  const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, "放弃本次停止新派的原因和确认？");
-  useScopeChangeNotice(busy || dirty ? "请先完成或取消停止新派。" : undefined, { month: true, navigation: true });
+  const { confirmDiscard, discardDialog } = useDiscardChanges(dirty, `放弃本次${action}的原因和确认？`);
+  useScopeChangeNotice(busy || dirty ? `请先完成或取消${action}。` : undefined, { month: true, navigation: true });
 
   function cancel() {
     if (!busy) confirmDiscard(reload ? refresh : close);
@@ -148,9 +200,10 @@ export function StopDialog({
         onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
       >
         <DialogHeader className="pr-6">
-          <DialogTitle>停止整份生产方案新派</DialogTitle>
+          <DialogTitle>{retiring ? "追加任务退出编排" : "停止整份生产方案新派"}</DialogTitle>
           <DialogDescription>
-            {station.name} · {plan.stationId} · {row ? "本行" : "所选"}生产方案
+            {station.name} · {plan.stationId} · {row ? "本行" : "所选"}
+            {retiring ? "追加任务" : "生产方案"}
           </DialogDescription>
         </DialogHeader>
         <p className="font-medium whitespace-pre-wrap">
@@ -168,12 +221,15 @@ export function StopDialog({
         {!changed &&
           impact === undefined &&
           (resource.errorStatus === 404 ? (
-            <p role="alert">当前服务未提供本方案的停止新派依据，暂不能办理。</p>
+            <p role="alert">当前服务未提供本方案的{action}依据，暂不能办理。</p>
           ) : (
             <Pending {...resource} />
           ))}
         <p className="text-muted-foreground text-sm">
-          整份方案将留版只读，主任务和全部追加任务一起停止新派。单张、批量、导入、项目部下达及新预审均不再选用本方案。已派工单仍按原件办理，不自动撤派。旧待审申请保留，只能按原流程退回。
+          {retiring
+            ? "方案将新增一版，仅本条追加任务退出后续编排。原任务与执行项仍可按旧版查看。主任务继续用于默认下达、批量、导入和预审。"
+            : "整份方案将留版只读，主任务和全部追加任务一起停止新派。单张、批量、导入、项目部下达及新预审均不再选用本方案。"}
+          已派工单仍按原件办理，不自动撤派。旧待审申请保留，只能按原流程退回。
         </p>
         <form
           className="grid gap-4"
@@ -181,17 +237,19 @@ export function StopDialog({
             event.preventDefault();
             if (blocked || !confirmed || !valid || !impact) return;
             void execute(
-              (signal) => stopDispatch(signal, role, actorId, impact, { selected: plan, reason, confirmed }),
+              (signal) => savePlanChange(signal, role, actorId, impact, target, reason, confirmed),
               (version) => {
-                toast.success("生产方案已停止新派", { description: `${plan.name} · ${plan.id} · V${version}` });
-                refresh();
+                toast.success(retiring ? "追加任务已退出编排" : "生产方案已停止新派", {
+                  description: `${plan.name} · ${plan.id} · V${version}${retiring ? ` · 任务 ${target.task.id}` : ""}`,
+                });
+                refresh(true);
               },
             );
           }}
         >
           <fieldset disabled={blocked} className="grid gap-3 text-sm">
             <label htmlFor={reasonId} className="grid gap-1.5">
-              停止新派原因（必填，最多 1,000 字）
+              {action}原因（必填，最多 1,000 字）
               <Textarea id={reasonId} required value={input} onChange={(event) => setInput(event.target.value)} />
             </label>
             {!!input && !valid && (
@@ -206,7 +264,9 @@ export function StopDialog({
                 checked={confirmed}
                 onChange={(event) => setConfirmed(event.target.checked)}
               />
-              我已核对本站方案编号、版本、任务和影响范围，确认停止整份方案新派。
+              {retiring
+                ? `我已核对方案版本与影响范围，确认仅让追加任务 ${target.task.id} 退出编排。`
+                : "我已核对本站方案编号、版本、任务和影响范围，确认停止整份方案新派。"}
             </label>
           </fieldset>
           <Failure failure={failure} onRefresh={cancel} />
@@ -215,7 +275,7 @@ export function StopDialog({
               {reload ? "关闭并刷新" : "取消"}
             </Button>
             <Button type="submit" variant="destructive" disabled={blocked || !valid || !confirmed}>
-              {busy ? "正在提交并核对…" : "确认停止新派"}
+              {busy ? "正在提交并核对…" : `确认${action}`}
             </Button>
           </DialogFooter>
         </form>

@@ -3,7 +3,12 @@ import type { Configuration, Reference } from "../standards/shared";
 import type { Plan, PlanFilters } from "./production";
 
 export const planTypes = { production: "生产任务", inspection: "巡检任务" };
-export type DirectoryFilters = PlanFilters & { planType?: string; planId?: string };
+export type DirectoryFilters = PlanFilters & {
+  planType?: string;
+  planId?: string;
+  // 仅用于清单重读后按原号回看，不参与筛选和现行任务选择。
+  lastRetired?: { planId: string; taskId: string; version: number };
+};
 export type DirectoryRow =
   | { key: string; type: "production"; plan: Plan }
   | { key: string; type: "inspection"; plan: Configuration };

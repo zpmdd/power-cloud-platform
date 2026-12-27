@@ -105,7 +105,7 @@ export function PlanPanel(props: Props) {
   const showInspection = inspection.visible && planType !== "production";
   const workPlan = itemsFirst ? workPlanId(plans, initialId, filters) : "";
   const target = plans.find((row) => row.id === workPlan);
-  const [taskId, setTaskId] = useState(itemsFirst ? props.initialTaskId : undefined);
+  const [taskId, setTaskId] = useState(itemsFirst && filters.planId === undefined ? props.initialTaskId : undefined);
   const [selected, setSelected] = useState(itemsFirst && filters.planId !== undefined ? "" : initialId);
   const [dialog, setDialog] = useState<"task" | "new" | "edit" | "assign" | "batch" | "request" | "import" | null>(
     null,
@@ -138,6 +138,10 @@ export function PlanPanel(props: Props) {
   const taskNotice = props.workTaskSupport ? "" : "当前服务仅支持方案主任务。";
   const inspectionVersion = showInspection && inspection.plans ? inspectionSnapshot(inspection.plans) : undefined;
   const productionVersion = showProduction ? (props.plansSnapshot ?? undefined) : undefined;
+  const canRevise = editable && Array.isArray(props.availablePlanIds) && isSnapshot(productionVersion);
+  const prior = itemsFirst && !plan ? filters.lastRetired : undefined;
+  const revised =
+    prior && matches.find((row) => row.id === prior.planId && row.retiredWorkTaskIds?.includes(prior.taskId));
   const productionNotice = showProduction ? download.notice : "";
   let inspectionNotice = showInspection ? inspection.notice : "";
   if (planType === "inspection" && !inspection.visible) inspectionNotice = "当前菜单未提供巡检方案，请重置条件。";
@@ -162,7 +166,23 @@ export function PlanPanel(props: Props) {
           items={itemsFirst}
           plans={plans}
           available={available}
-          stopSupported={catalog && editable && Array.isArray(props.availablePlanIds) && isSnapshot(productionVersion)}
+          stopSupported={catalog && canRevise}
+          onRetired={
+            itemsFirst && canRevise && props.workTaskSupport
+              ? (parent, task) => {
+                  close();
+                  select("");
+                  // 固定原查询（含“全部”），避免重载时又选中上次保存的任务或主任务。
+                  changeFilters({
+                    ...filters,
+                    planId: workPlan,
+                    lastRetired: parent.version
+                      ? { planId: parent.id, taskId: task.id, version: parent.version }
+                      : undefined,
+                  });
+                }
+              : undefined
+          }
           rows={itemsFirst ? taskRows(plans, workPlan, query) : rows}
           planType={planType}
           allowInspection={inspection.visible}
@@ -178,12 +198,14 @@ export function PlanPanel(props: Props) {
           query={query}
           search={(query) => {
             select("");
-            changeFilters(itemsFirst ? { ...filters, query, planId: workPlan } : { ...filters, query });
+            changeFilters(
+              itemsFirst ? { ...filters, query, planId: workPlan, lastRetired: undefined } : { ...filters, query },
+            );
           }}
           planId={workPlan}
           filterPlan={(id) => {
             select("");
-            changeFilters({ ...filters, planId: id });
+            changeFilters({ ...filters, planId: id, lastRetired: undefined });
           }}
           refresh={refresh}
           reset={() => {
@@ -300,6 +322,14 @@ export function PlanPanel(props: Props) {
             </Empty>
           )}
         </section>
+      )}
+      {prior && revised && (
+        <div className="flex flex-wrap items-center gap-2 p-4 text-sm wrap-anywhere">
+          <p role="status">
+            {revised.name} · {prior.planId} · 追加任务 {prior.taskId} 已退出编排。请重新选择当前任务。
+          </p>
+          <PlanHistory plan={revised} initialVersion={prior.version} />
+        </div>
       )}
       {plan && taskId && !work && (
         <div className="p-4 text-sm wrap-anywhere">
@@ -445,7 +475,7 @@ export function PlanScope({
   );
 }
 
-function PlanHistory({ plan }: { plan: Plan }) {
+function PlanHistory({ plan, initialVersion }: { plan: Plan; initialVersion?: number }) {
   const { role, station } = useStation();
   const [open, setOpen] = useState(false);
   const stopped = plan.enabled === false;
@@ -475,7 +505,7 @@ function PlanHistory({ plan }: { plan: Plan }) {
       <DialogTrigger asChild>
         <Button size="sm" variant="ghost">
           <History />
-          版本记录
+          {initialVersion ? `查看退出前版本 V${initialVersion}` : "版本记录"}
         </Button>
       </DialogTrigger>
       {stopped && (
@@ -503,7 +533,7 @@ function PlanHistory({ plan }: { plan: Plan }) {
             .map((entry) => (
               <details
                 key={entry.version}
-                open={entry.version === plan.version}
+                open={entry.version === (initialVersion ?? plan.version)}
                 className="min-w-0 space-y-2 border-t pt-3 [overflow-wrap:anywhere]"
               >
                 <summary className="cursor-pointer font-medium">

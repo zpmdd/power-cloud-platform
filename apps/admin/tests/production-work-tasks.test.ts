@@ -4,6 +4,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { directoryRows } from "../src/app/dashboard/production/plan-directory";
 import { PlanScope } from "../src/app/dashboard/production/plan-panel";
+import {
+  matchesPlanChange,
+  retireTarget,
+  type StopImpact,
+  stopScope,
+  stopTarget,
+} from "../src/app/dashboard/production/plan-stop";
+import { RetireTrigger, StopSummary, StopTrigger } from "../src/app/dashboard/production/plan-stop-dialog";
 import { type ApprovalRequest, availableActions } from "../src/app/dashboard/production/preapproval";
 import { availablePlans, type Plan, type WorkTask } from "../src/app/dashboard/production/production";
 import { selectedWork, taskRows } from "../src/app/dashboard/production/work-tasks";
@@ -54,6 +62,65 @@ const original: Plan = {
   months: [2],
   items: [{ id: "demo-item", type: "text", label: "虚构说明" }],
 };
+
+test("虚构追加任务按所选和本行原号退出，整案影响与跨月待审分列，旧版执行项可查", () => {
+  const first: WorkTask = {
+    id: "demo-a",
+    title: "虚构同名任务",
+    category: "虚构维护",
+    cycle: "每月",
+    months: [2, 3],
+    items: [{ id: "demo-note", type: "text", label: "虚构原记录" }],
+  };
+  const second = { ...first, id: "demo-b", items: [{ ...first.items[0], label: "虚构补充记录" }] };
+  const plan = { ...original, version: 4, workTasks: [first, second], retiredWorkTaskIds: ["demo-earlier"] };
+  const other = { ...plan, id: "demo-other", name: "虚构其他方案", workTasks: [first] };
+  const catalog = [other, plan];
+  const visible = taskRows(catalog, "", "同名");
+  const available = new Set(catalog);
+  const selected = retireTarget([visible[1].key], visible, plan.stationId, available);
+  const row = retireTarget(visible[2], visible, plan.stationId, available);
+  assert.ok(selected && row);
+  const button = (target: typeof row, rowButton: boolean) =>
+    renderToStaticMarkup(createElement(RetireTrigger, { target, row: rowButton, open: () => undefined }));
+  assert.match(button(selected, false), /所选追加任务 · demo-main · V4 · 虚构同名任务 · demo-a/);
+  assert.match(button(row, true), /本行追加任务 · demo-main · V4 · 虚构同名任务 · demo-b/);
+  const impact: StopImpact = {
+    plan,
+    workTaskId: second.id,
+    workTaskCount: 3,
+    itemCount: 3,
+    counts: { issued: 4, effective: 3, withdrawn: 1, executed: 2 },
+    inProgressCount: 1,
+    pending: [{ id: "demo-pending", version: 2, planVersion: 3, startDate: "2027-02-28", endDate: "2027-03-04" }],
+    pendingCount: 1,
+    impactSnapshot: "b".repeat(64),
+  };
+  const scope = stopScope(row.plan, impact, row);
+  assert.ok(scope?.snapshot);
+  const html = renderToStaticMarkup(createElement(StopSummary, { impact, scope }));
+  assert.match(html, /本次仅退出.*demo-b.*每月 · 执行月份 2、3 月 · 1 个执行项/);
+  assert.match(html, /整份方案（退出前） · 3 项任务 · 3 个执行项.*保留主任务.*保留追加任务.*demo-a/);
+  assert.match(html, /累计下达 4 张.*引用方案 V3 · 原计划 2027-02-28 至 2027-03-04/);
+  const next = { ...plan, version: 5, workTasks: [first], retiredWorkTaskIds: ["demo-earlier", second.id] };
+  assert.ok(matchesPlanChange(plan, row, next));
+  assert.equal(selectedWork(plan, second.id).work?.items[0].label, "虚构补充记录");
+  assert.equal(selectedWork(next, second.id).work, undefined);
+  assert.equal(selectedWork(next, first.id).work, first);
+});
+
+test("虚构仅余主任务时显示独立的整案确认入口", () => {
+  const plan = { ...original, workTasks: [], retiredWorkTaskIds: ["demo-before"] };
+  const visible = taskRows([plan], plan.id, "");
+  const target = stopTarget(visible[0], visible, plan.stationId, new Set([plan]));
+  assert.equal(target, plan);
+  assert.match(
+    renderToStaticMarkup(
+      createElement(StopTrigger, { plan: target, wholePlan: true, row: true, open: () => undefined }),
+    ),
+    /停止整份方案新派/,
+  );
+});
 
 test("虚构生产整目录保留停止版和原待审号，新派候选取本站可用号并兼容旧版", () => {
   const stopped = { ...original, enabled: false, version: 2 };
