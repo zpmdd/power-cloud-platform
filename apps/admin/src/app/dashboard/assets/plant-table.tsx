@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { type ComponentProps, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { LocateFixed, LockKeyhole, LockKeyholeOpen, MapPin, MapPinPen, PencilLine } from "lucide-react";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOperation } from "@/hooks/use-resource";
 
 import { useStation } from "../_components/scope";
@@ -437,6 +438,27 @@ function ChangeDialog({
   );
 }
 
+export function PlantAction({
+  action,
+  deviceName,
+  classification,
+  title,
+  ...props
+}: ComponentProps<typeof Button> & { action: "查看" | RecordAction; deviceName: string; classification?: boolean }) {
+  const label = action === "查看" ? `${deviceName} 台账详情` : `${action} ${deviceName}`;
+  if (classification || props.disabled || action === "登记投运状态") {
+    return <Button {...props} aria-label={label} title={title} />;
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button {...props} aria-label={label} />
+      </TooltipTrigger>
+      <TooltipContent side="top">{action}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function PlantTable(props: Props) {
   const { visible, pager } = useTableRows(props.devices, {});
   const start = props.devices.indexOf(visible[0]);
@@ -703,27 +725,30 @@ function PageRows({
                   )}
                   <td>
                     {operations && (
-                      <Button
+                      <PlantAction
                         size="sm"
                         variant="outline"
-                        aria-label={`${item.name} 台账详情`}
+                        action="查看"
+                        deviceName={item.name}
                         onClick={() => open(item.id)}
                       >
                         查看
-                      </Button>
+                      </PlantAction>
                     )}
                     {operator && (
-                      <Button
+                      <PlantAction
                         size="icon-sm"
                         variant="ghost"
                         className="text-(--series-secondary)"
                         title={blocked || action}
-                        aria-label={`${action} ${item.name}`}
+                        action={action}
+                        deviceName={item.name}
+                        classification={classification}
                         disabled={!!blocked}
                         onClick={(event) => edit(item, action, event.currentTarget)}
                       >
                         {operations ? <PencilLine /> : <MapPinPen />}
-                      </Button>
+                      </PlantAction>
                     )}
                     {item.marked && (
                       <Button
