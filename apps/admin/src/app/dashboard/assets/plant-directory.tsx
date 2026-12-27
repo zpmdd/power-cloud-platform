@@ -2,13 +2,14 @@ import { type CSSProperties, type PointerEvent, useEffect, useId, useRef, useSta
 
 import { ChevronRight, Folder, GripVertical, PanelLeftClose, PanelLeftOpen, RotateCcw } from "lucide-react";
 
+import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
 
 import { validPositions } from "./area-frames";
 import { type Area, type Asset, flattenAreas } from "./assets";
 import { directoryWidth, dragWidth, keyWidth } from "./directory-width";
 import { isLineNode } from "./plant-lines";
-import { areaBranch, findPlantNode, type PlantNode, plantNodes, validAssignment } from "./plant-nodes";
+import { areaBranch, findPlantNode, modelYard, type PlantNode, plantNodes, validAssignment } from "./plant-nodes";
 import { StationDirectory } from "./station-directory";
 
 export function plantDirectory(root: Area | undefined, rows?: Asset[], error?: string) {
@@ -38,12 +39,21 @@ export function plantDirectory(root: Area | undefined, rows?: Asset[], error?: s
 
 type TreeProps = { nodes: PlantNode[]; selected: string; choose: (node: PlantNode) => void };
 
-function PlantBranch({ node, selected, choose }: Omit<TreeProps, "nodes"> & { node: PlantNode }) {
+function PlantBranch({
+  node,
+  selected,
+  choose,
+  yard,
+}: Omit<TreeProps, "nodes"> & { node: PlantNode; yard?: ReturnType<typeof modelYard> }) {
+  const yardRow = node === yard?.node ? yard : undefined;
   const containsSelection = !!findPlantNode(node.children, selected);
-  const [open, setOpen] = useState(containsSelection);
+  const yardSelected = !!yardRow && selected === node.key;
+  const collapse = node === yard?.collapse;
+  const [open, setOpen] = useState(containsSelection || yardSelected);
   useEffect(() => {
-    if (containsSelection) setOpen(true);
-  }, [containsSelection]);
+    if (collapse) setOpen(false);
+    else if (containsSelection || yardSelected) setOpen(true);
+  }, [collapse, containsSelection, yardSelected]);
   const id = useId();
   return (
     <li>
@@ -66,7 +76,10 @@ function PlantBranch({ node, selected, choose }: Omit<TreeProps, "nodes"> & { no
           type="button"
           title={node.note}
           aria-pressed={selected === node.key}
-          onClick={() => choose(node)}
+          onClick={() => {
+            if (yardSelected) setOpen(true);
+            choose(node);
+          }}
           className="hover:bg-muted min-w-0 flex-1 rounded-md px-1 py-1.5 text-left wrap-anywhere aria-pressed:bg-(--series-primary)/10 aria-pressed:text-(--series-primary)"
         >
           {node.name}
@@ -81,9 +94,23 @@ function PlantBranch({ node, selected, choose }: Omit<TreeProps, "nodes"> & { no
       </div>
       {node.children.length > 0 && (
         <ul hidden={!open} id={id} className="ml-2 border-l">
-          {node.children.map((child) => (
+          {(yardRow?.children ?? node.children).map((child) => (
             <PlantBranch key={child.key} node={child} selected={selected} choose={choose} />
           ))}
+          {yardRow && (
+            <li>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                className="h-auto w-full justify-start py-1.5 text-left whitespace-normal aria-pressed:bg-(--series-primary)/10 aria-pressed:text-(--series-primary)"
+                aria-pressed={selected === yardRow.total.key}
+                onClick={() => choose(yardRow.total)}
+              >
+                集电线路成员合计 {yardRow.total.members?.length} 台
+              </Button>
+            </li>
+          )}
         </ul>
       )}
     </li>
@@ -162,6 +189,8 @@ export function PlantDirectory({
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [width, setWidth] = useState(directoryWidth.initial);
+  const business = useBusinessView();
+  const yard = business === "classifications" || business === "positions" ? modelYard(nodes, selected) : undefined;
   const id = useId();
   return (
     <aside
@@ -201,7 +230,7 @@ export function PlantDirectory({
           {choose && nodes.length > 0 && (
             <ul className="ml-1 border-l">
               {nodes.map((node) => (
-                <PlantBranch key={node.key} node={node} selected={selected} choose={choose} />
+                <PlantBranch key={node.key} node={node} selected={selected} choose={choose} yard={yard} />
               ))}
             </ul>
           )}

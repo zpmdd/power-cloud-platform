@@ -145,6 +145,19 @@ export function plantNodes(root: Area, rows: Asset[]) {
   return nodes;
 }
 
+// 厂站模型直列具名线路。合计仍指向原分组，保留原分区和厂区各自的直属设备。
+export function modelYard(nodes: PlantNode[], selected: string) {
+  const yard = nodes.find((node) => node.children[0]?.preset?.kind === "collector");
+  if (!yard) return;
+  const [total, ...areas] = yard.children;
+  return {
+    node: yard,
+    children: [...total.children, ...areas],
+    total,
+    collapse: selected === yard.key ? nodes.find((node) => node.children[0]?.preset?.kind === "primary") : undefined,
+  };
+}
+
 export function findPlantNode(items: PlantNode[], key: string): PlantNode | undefined {
   for (const item of items) {
     if (item.key === key) return item;

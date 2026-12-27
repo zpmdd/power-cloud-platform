@@ -1,6 +1,7 @@
 import type { Area, Asset, PlantTarget } from "../src/app/dashboard/assets/assets";
 import {
   findPlantNode,
+  modelYard,
   nodeDevices,
   plantNodes,
   plantTarget,
@@ -72,6 +73,14 @@ test("虚构同型号台账按登记电压、站用电和二次设备分开，�
   assert.deepEqual(secondary.members, ["丁"]);
   assert.deepEqual(findPlantNode(nodes, "demo-A11")?.members, ["戊"]);
   assert.deepEqual(nodes[0].members, []);
+  const yard = modelYard(nodes, "demo-A11");
+  assert.ok(yard);
+  assert.deepEqual(
+    yard.children.map((child) => child.key),
+    ["demo-A11"],
+  );
+  assert.deepEqual(yard.total.members, []);
+  assert.equal(yard.collapse, undefined);
 });
 
 test("虚构集电线路按名称区分同名方阵，送出线路独立，台账归属与原分区合计不重不漏", () => {
@@ -88,6 +97,17 @@ test("虚构集电线路按名称区分同名方阵，送出线路独立，台�
   const nodes = plantNodes(root, rows);
   const collector = nodes[1].children[0];
   assert.equal(collector.children.length, 2);
+  const yard = modelYard(nodes, "demo-A1");
+  assert.ok(yard);
+  assert.equal(yard.collapse, nodes[0]);
+  assert.equal(yard.node, nodes[1]);
+  assert.deepEqual(nodeDevices(rows, yard.node), []);
+  assert.deepEqual(yard.children, [...collector.children, nodes[1].children[1]]);
+  assert.equal(yard.total, collector);
+  assert.deepEqual(
+    nodeDevices(rows, yard.total).map((row) => row.id),
+    ["丙", "丁", "戊"],
+  );
   assert.deepEqual(findPlantNode(nodes, targetKey(first))?.members, ["丙", "戊"]);
   assert.deepEqual(findPlantNode(nodes, targetKey(second))?.members, ["丁"]);
   assert.deepEqual(nodes[2].children[0].members, ["乙"]);
