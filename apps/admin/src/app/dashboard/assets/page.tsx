@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { ChartNoAxesCombined, X } from "lucide-react";
 import { toast } from "sonner";
@@ -10,13 +10,14 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { number } from "@/lib/power";
+import { number, type Station } from "@/lib/power";
 
 import type { ModelSetting } from "../_components/asset-model";
 import { PageHeading } from "../_components/controls";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import type { BusinessView } from "../_components/workspace/business";
+import { validPositions } from "./area-frames";
 import { AssetDetails, type Selection } from "./asset-details";
 import { AreaTree, AssetFilters, ClassTree } from "./asset-filters";
 import { AssetStats } from "./asset-stats";
@@ -37,6 +38,9 @@ import {
 import { assetsViewFor, isStationView, stationViews } from "./assets-view";
 import { validCatalog, versioned } from "./class-catalog";
 import { ClassControls } from "./class-controls";
+import { PlantDirectory, usePlantDirectory } from "./plant-directory";
+import { findPlantNode, nodeDevices } from "./plant-nodes";
+import { PlantTable } from "./plant-table";
 import { initialDisplay, PositionEditor } from "./position-editor";
 import { StationBasics } from "./station-basics";
 import { StationComparison } from "./station-comparison";
@@ -61,17 +65,52 @@ function stationList(rows: (Asset | null)[] | null, stationId: string): rows is 
   return Array.isArray(rows) && rows.every((row) => row?.stationId === stationId && !!row.id);
 }
 
+// 切换工作台站点会重建 StationContent。只在这份授权清单内传递一次显式选站意图。
+const pendingStation = new WeakMap<Station[], { business: BusinessView; id: string }>();
+
 export default function AssetsPage() {
   const business = useBusinessView();
-  return <AssetsWorkspace key={business} business={business} />;
+  return <Entry key={business} business={business} />;
 }
 
-function AssetsWorkspace({ business }: { business?: BusinessView }) {
+function Entry({ business }: { business?: BusinessView }) {
+  const { station, stations, update, changeNotice } = useStation();
+  const title = business && directoryTitles[business];
+  const [entered, setEntered] = useState(() => {
+    const target = pendingStation.get(stations);
+    return target?.id === station.id && target.business === business;
+  });
+  useLayoutEffect(() => {
+    pendingStation.delete(stations);
+  }, [stations]);
+  function pick(id: string) {
+    if (changeNotice || !business || !stations.some((item) => item.id === id)) return;
+    if (id === station.id) return setEntered(true);
+    pendingStation.set(stations, { business, id });
+    update({ stationId: id });
+  }
+  if (title && !entered)
+    return (
+      <div className="space-y-5">
+        <PageHeading title={title} detail="从授权目录选择电站，展开箭头仅切换下级目录。" />
+        <div className="grid items-start gap-4 @5xl:grid-cols-[auto_minmax(0,1fr)]">
+          <PlantDirectory title={title} pick={pick} />
+          <div className="panel min-h-48">
+            <Empty>请选择电站</Empty>
+          </div>
+        </div>
+      </div>
+    );
+  return <AssetsWorkspace business={business} pick={pick} />;
+}
+
+function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (id: string) => void }) {
   const { role, station, stations, username } = useStation();
   const operations = business === "operations";
   const directoryTitle = business && directoryTitles[business];
   const base = stationPath(station.id, "assets");
   const [areaId, setAreaId] = useState(station.id);
+  const [nodeKey, setNodeKey] = useState(station.id);
   const [view, setView] = useState<string>(() => assetsViewFor(business));
   const [comparing, setComparing] = useState(business === "asset-statistics");
   const stationView = operations && isStationView(view);
@@ -80,6 +119,7 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
   const [deviceTabs, setDeviceTabs] = useState<string[]>([]);
   const [filters, setFilters] = useState(emptyFilters);
   const [selected, setSelected] = useState("");
+  const [showNeighbors, setShowNeighbors] = useState(false);
   const [dialog, setDialog] = useState<Selection | undefined>(undefined);
   const standalone = operations && dialog?.kind === "device";
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -109,12 +149,17 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
   }, [dialog]);
 
   const areas = useResource<Area>(role, comparing ? null : `${base}/areas`);
+  const { nodes, notice } = usePlantDirectory(directoryTitle ? areas.data : undefined);
+  const node = findPlantNode(nodes, nodeKey);
   const types = useResource<AssetType[]>(role, comparing ? null : `${base}/types`);
   const settings = useResource<ModelSetting[]>(role, view === "models" && !comparing ? `${base}/model-settings` : null);
-  const query = assetQuery(areaId, view === "parts" || stationView ? emptyFilters : filters);
+  const located = showNeighbors && view === "map";
+  const query = assetQuery(areaId, view === "parts" || stationView || located ? emptyFilters : filters);
   const list = useResource<Asset[]>(
     role,
-    comparing || view === "stats" || view === "basics" || recordSection ? null : base + query,
+    comparing || view === "stats" || view === "basics" || recordSection || (node?.unavailable && view === deviceView)
+      ? null
+      : base + query,
   );
   // Keep the saved area outline stable when a device filter hides some or all of its points.
   const areaQuery = assetQuery(areaId, emptyFilters);
@@ -123,6 +168,8 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
   const positions = query === areaQuery ? list : unfiltered;
   const stats = useResource<Stats>(role, !comparing && view === "stats" ? `${base}/stats${query}` : null);
   const devices = list.data && stationList(list.data, station.id) ? list.data : undefined;
+  const tableRows = node?.unavailable ? [] : devices && nodeDevices(devices, node);
+  const nodeMissing = directoryTitle && nodeKey !== station.id && !node;
   const current = selected ? devices?.find((item) => item.id === selected) : devices?.[0];
 
   // Older station services have no classification endpoint. Keep the tree available across empty filters.
@@ -177,17 +224,20 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
 
   function filter(next: Filters) {
     if (!canLeavePosition()) return;
+    setShowNeighbors(false);
     setSelected("");
     setFilters(next);
   }
 
-  function choose(id: string) {
+  function choose(id: string, key = id) {
     if (!canLeavePosition()) return;
+    setShowNeighbors(false);
     setSelected("");
     setAreaId(id);
+    setNodeKey(key);
     if (directoryTitle) {
-      if (id === station.id) setFilters(emptyFilters);
-      setView(assetsViewFor(business, id === station.id));
+      if (key !== nodeKey || key === station.id) setFilters(emptyFilters);
+      setView(assetsViewFor(business, key === station.id));
     }
   }
 
@@ -206,17 +256,20 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
 
   function locate(id: string, target: "map" | "positions" = "positions") {
     if (!canLeavePosition()) return;
+    setShowNeighbors(Boolean(directoryTitle && target === "map"));
     setDialog(undefined);
     setSelected(id);
-    setDisplay((previous) => ({ ...previous, markers: true }));
+    setDisplay((previous) => ({
+      ...previous,
+      markers: true,
+      zoom: directoryTitle && target === "map" ? Math.max(200, previous.zoom) : previous.zoom,
+    }));
     setView(target);
   }
 
   const root = areas.data;
-  const areaName =
-    directoryTitle && root && areaId !== root.id
-      ? flattenAreas(root).find((item) => item.id === areaId)?.name
-      : undefined;
+  const tableArea = root && flattenAreas(root).find((item) => item.id === areaId);
+  const areaName = node?.name ?? (directoryTitle && root && areaId !== root.id ? tableArea?.name : undefined);
   const tabs = stationView
     ? stationViews
     : views.map(([key, label]) => {
@@ -237,7 +290,12 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
     (root && (root.id !== station.id || !matchesStationName(station.name, root.name))) ||
     (stats.data &&
       (stats.data.stationId !== station.id || !matchesStationName(station.name, stats.data.stationName))) ||
-    (list.data !== undefined && !devices)
+    (list.data !== undefined && !devices) ||
+    (directoryTitle &&
+      root &&
+      devices &&
+      view === deviceView &&
+      (!tableArea || !validPositions(root, tableArea, devices)))
   ) {
     return <Pending error="台账数据与当前站点不匹配" reload={refresh} />;
   }
@@ -248,6 +306,11 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
         detail={`${station.name} · 装机 ${number(station.capacityMW)} MW · 设备与点位均为虚构样例${role !== "operator" ? " · 只读" : ""}`}
         reload={standalone ? undefined : refresh}
       >
+        {directoryTitle && !standalone && node && showsMap && (
+          <Button variant="outline" onClick={() => canLeavePosition() && setView(deviceView)}>
+            返回节点清单
+          </Button>
+        )}
         {operations && !standalone && (
           <Button
             variant="outline"
@@ -313,17 +376,33 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
         </div>
       )}
       {root && groups && (
-        <div className="grid items-start gap-4 @5xl:grid-cols-[13rem_minmax(0,1fr)]">
+        <div
+          className={
+            directoryTitle
+              ? "grid items-start gap-4 @5xl:grid-cols-[auto_minmax(0,1fr)]"
+              : "grid items-start gap-4 @5xl:grid-cols-[13rem_minmax(0,1fr)]"
+          }
+        >
           <div className="min-w-0 space-y-4" hidden={standalone}>
-            <AreaTree
-              root={root}
-              selected={areaId}
-              choose={choose}
-              blocked={switchNotice}
-              directoryTitle={directoryTitle}
-            />
-            {!stationView && view !== "parts" && classes.length > 0 && (
-              <div className="hidden @5xl:block">
+            {directoryTitle ? (
+              <PlantDirectory
+                title={directoryTitle}
+                nodes={nodes}
+                selected={nodeKey}
+                notice={notice}
+                blocked={switchNotice}
+                pick={(id) => (id === station.id ? choose(id) : pick(id))}
+                choose={(item) => choose(item.areaId, item.key)}
+              />
+            ) : (
+              <AreaTree root={root} selected={areaId} choose={choose} blocked={switchNotice} />
+            )}
+            {!stationView && !node?.unavailable && view !== "parts" && classes.length > 0 && (
+              <div
+                className={
+                  directoryTitle ? "hidden w-60 peer-data-[collapsed=true]:hidden @5xl:block" : "hidden @5xl:block"
+                }
+              >
                 <ClassTree
                   classes={classes}
                   selected={filters.modelClassId}
@@ -340,10 +419,14 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
                 opener.current = event.target.closest("button");
               }
             }}
-            onValueChange={(next) => canLeavePosition() && setView(next)}
+            onValueChange={(next) => {
+              if (!canLeavePosition()) return;
+              setShowNeighbors(false);
+              setView(next);
+            }}
             className={standalone ? "hidden" : "panel @container gap-0 overflow-hidden"}
           >
-            <div className="overflow-x-auto border-b px-3 pt-2 pb-1">
+            <div hidden={node?.unavailable && view === deviceView} className="overflow-x-auto border-b px-3 pt-2 pb-1">
               <TabsList
                 variant="line"
                 aria-label={stationView ? "站内视图" : "设备台账视图"}
@@ -359,6 +442,12 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
             {areaName && view === deviceView && (
               <h2 className="panel-title px-4 pt-3 [overflow-wrap:anywhere]">{areaName}</h2>
             )}
+            {node?.note && view === deviceView && (
+              <p className="text-muted-foreground px-4 py-2 text-xs">{node.note}</p>
+            )}
+            {node?.members && view !== deviceView && (
+              <p className="text-muted-foreground px-4 py-2 text-xs">分组仅筛选节点清单。当前视图按原站内区域显示。</p>
+            )}
             {view === "basics" && (
               <TabsContent value="basics">
                 <StationBasics />
@@ -369,10 +458,15 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
                 <StationRecords key={recordSection} section={recordSection} />
               </TabsContent>
             )}
-            {!stationView && view !== "parts" && (
+            {located && (
+              <p className="text-muted-foreground px-4 py-2 text-xs">
+                正在定位设备并显示同区域点位。返回清单后保留原筛选。
+              </p>
+            )}
+            {!stationView && !located && view !== "parts" && !node?.unavailable && (
               <AssetFilters filters={filters} change={filter} types={groups} classes={classes} />
             )}
-            {(view === deviceView || view === "stats") && !missingClass && versioned(classes) && (
+            {(view === deviceView || view === "stats") && !node?.unavailable && !missingClass && versioned(classes) && (
               <ClassControls
                 rows={classes}
                 selected={filters.modelClassId}
@@ -389,24 +483,41 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
               />
             )}
             <TabsContent value={deviceView}>
-              {devices ? (
+              {nodeMissing && <Empty>{notice ?? "原节点不在本站目录，请重新选取。"}</Empty>}
+              {!nodeMissing && !tableRows && <Pending {...list} />}
+              {!nodeMissing && tableRows && (
                 <>
-                  <DeviceTable
-                    devices={devices}
-                    open={open}
-                    locate={locate}
-                    onMap={(id) => locate(id, "map")}
-                    classes={classes}
-                    binding={(id) => setDialog({ kind: "binding", id })}
-                  />
-                  <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs tabular-nums">
-                    <span>共 {devices.length} 台设备</span>
-                    <span>告警 {devices.filter((item) => item.status === "warning").length} 台</span>
-                    <span>未标注 {devices.filter((item) => !item.marked).length} 台</span>
-                  </div>
+                  {business === "classifications" || business === "positions" ? (
+                    <PlantTable
+                      key={JSON.stringify([nodeKey, query])}
+                      devices={tableRows}
+                      classes={classes}
+                      classification={business === "classifications"}
+                      unavailable={node?.unavailable}
+                      open={open}
+                      locate={locate}
+                      binding={(id) => setDialog({ kind: "binding", id })}
+                      reportEdit={setPositionNotice}
+                      refresh={refreshAssignments}
+                    />
+                  ) : (
+                    <DeviceTable
+                      devices={tableRows}
+                      open={open}
+                      locate={locate}
+                      onMap={(id) => locate(id, "map")}
+                      classes={classes}
+                      binding={(id) => setDialog({ kind: "binding", id })}
+                    />
+                  )}
+                  {!node?.unavailable && (
+                    <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs tabular-nums">
+                      <span>共 {tableRows.length} 台设备</span>
+                      <span>告警 {tableRows.filter((item) => item.status === "warning").length} 台</span>
+                      <span>未标注 {tableRows.filter((item) => !item.marked).length} 台</span>
+                    </div>
+                  )}
                 </>
-              ) : (
-                <Pending {...list} />
               )}
             </TabsContent>
             <TabsContent value="models">
@@ -446,6 +557,7 @@ function AssetsWorkspace({ business }: { business?: BusinessView }) {
                 )}
                 {devices && (
                   <PositionEditor
+                    illustrated={Boolean(directoryTitle)}
                     key={JSON.stringify([station.id, areaId, current?.id, current?.version])}
                     mode={mode}
                     asset={current}

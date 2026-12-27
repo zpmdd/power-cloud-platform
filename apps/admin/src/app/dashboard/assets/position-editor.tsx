@@ -1,4 +1,4 @@
-import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, type PointerEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
 import {
@@ -40,10 +40,12 @@ import {
 } from "./assets";
 import { MapDevicePicker } from "./map-device-picker";
 import { focusMapDevice, MapGroup } from "./map-groups";
+import { SketchBackground } from "./map-sketch";
 
 export const initialDisplay = { zoom: 100, markers: true, areas: true, boundary: true, controls: true };
 type Display = typeof initialDisplay;
 type GridProps = {
+  illustrated?: boolean;
   mode: "map" | "positions";
   asset?: Asset;
   devices: Asset[];
@@ -71,6 +73,7 @@ function centerGrid(frame: HTMLDivElement | null, plane: HTMLDivElement | null, 
 
 function StationGrid({
   mode,
+  illustrated,
   asset,
   devices,
   select,
@@ -96,6 +99,34 @@ function StationGrid({
   const viewport = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const focus = useRef<Point | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
+  const dragged = useRef<boolean>(false);
+  const canPan = illustrated && zoom > 100;
+  const sketch = frames?.some((frame) => frame.polygon);
+  function startPan(event: PointerEvent<HTMLButtonElement>) {
+    dragged.current = false;
+    const box = viewport.current;
+    if (!canPan || !box || !event.isPrimary || event.button !== 0) return;
+    drag.current = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      left: box.scrollLeft,
+      top: box.scrollTop,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  function pan(event: PointerEvent<HTMLButtonElement>) {
+    const box = viewport.current;
+    const start = drag.current;
+    if (!box || !start || start.id !== event.pointerId) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (!dragged.current && Math.hypot(dx, dy) < 5) return;
+    dragged.current = true;
+    box.scrollLeft = start.left - dx;
+    box.scrollTop = start.top - dy;
+  }
   function selectPin(id: string) {
     const panel = grid.current?.closest('[role="tabpanel"]');
     select(id);
@@ -158,7 +189,9 @@ function StationGrid({
             )),
       );
 
+  const editHint = place && visible ? "点击网格预览位置，按回车预览中心点" : "站内位置示意图，放大后可拖动查看";
   function pick(event: MouseEvent<HTMLButtonElement>) {
+    if (dragged.current && event.detail !== 0) return;
     const point =
       event.detail === 0
         ? { x: 0.5, y: 0.5 }
@@ -269,6 +302,7 @@ function StationGrid({
             backgroundSize: "10% 10%",
           }}
         >
+          {sketch && <SketchBackground />}
           {["0%", "50%", "100%"].map((label) => (
             <span key={label} className="pointer-events-none" aria-hidden>
               <span className="absolute top-full mt-5 -translate-x-1/2" style={{ left: label }}>
@@ -287,12 +321,20 @@ function StationGrid({
               points={groups ? [...groups, ...anchors] : anchors}
             />
           )}
-          {(reading || (place && visible)) && (
+          {(reading || (place && visible) || canPan) && (
             <button
               type="button"
-              aria-label={reading ? "点击网格读取相对位置，按回车读取中心点" : "点击网格预览位置，按回车预览中心点"}
-              onClick={pick}
-              className="focus-visible:ring-ring absolute inset-0 size-full cursor-crosshair! focus-visible:ring-2"
+              aria-label={reading ? "点击网格读取相对位置，按回车读取中心点" : editHint}
+              onClick={reading || (place && visible) ? pick : undefined}
+              onPointerDown={startPan}
+              onPointerMove={pan}
+              onLostPointerCapture={() => {
+                drag.current = null;
+              }}
+              className={cn(
+                "focus-visible:ring-ring absolute inset-0 size-full focus-visible:ring-2",
+                canPan ? "cursor-grab! touch-none select-none active:cursor-grabbing!" : "cursor-crosshair!",
+              )}
             />
           )}
           {groups?.map((group, index) => (
@@ -348,6 +390,17 @@ function StationGrid({
                   style={{ left: `${asPercent(point.x)}%`, top: `${asPercent(point.y)}%` }}
                 >
                   {code}
+                  {illustrated && (selected || (zoom >= 150 && !overlaps.some((other) => other.item === device))) && (
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "bg-card/95 text-foreground pointer-events-none absolute top-full mt-1 max-w-32 truncate rounded-sm px-1.5 text-[0.6875rem] whitespace-nowrap shadow-sm",
+                        selected && "bg-primary text-primary-foreground",
+                      )}
+                    >
+                      {device.name}
+                    </span>
+                  )}
                   {(control || overlaps.some((other) => other.item === device)) && (
                     <span
                       aria-hidden
@@ -415,6 +468,7 @@ function StationGrid({
           </p>
         )
       )}
+      {canPan && <p className="text-muted-foreground text-center text-xs">拖动图面空白处平移，点击比例恢复全图。</p>}
       <ReferenceKey
         {...reference}
         clear={() => setProbe(undefined)}
@@ -515,7 +569,7 @@ export function PositionEditor({
   // 设备清单与区域点位可能来自不同次读取。核对通过前只显示独立图层，不挂载位置编辑器。
   const frames =
     !positions.error && positions.data
-      ? buildAreaFrames(props.root, selectedArea, positions.data, props.devices)
+      ? buildAreaFrames(props.root, selectedArea, positions.data, props.devices, props.illustrated)
       : undefined;
   const grid = { ...props, selectedArea, frames };
   if (frames && props.asset && props.mode === "positions") {

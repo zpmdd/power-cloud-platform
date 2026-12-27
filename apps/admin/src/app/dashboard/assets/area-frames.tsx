@@ -1,9 +1,11 @@
 import { cn } from "cn";
+import { MapPin } from "lucide-react";
 
 import { type Area, type Asset, asPercent, flattenAreas, type Point } from "./assets";
+import { sketchArea } from "./map-sketch";
 
 type Bounds = { left: number; top: number; right: number; bottom: number };
-type Frame = { area: Area; bounds?: Bounds; count: number; color: string };
+type Frame = { area: Area; bounds?: Bounds; count: number; color: string; polygon?: string };
 
 const margin = 0.08;
 const colors = ["text-(--series-secondary)", "text-violet-700 dark:text-violet-300", "text-(--series-muted)"];
@@ -39,7 +41,7 @@ export function validPositions(root: Area, selected: Area, devices: (Asset | nul
   );
 }
 
-export function buildAreaFrames(root: Area, selected: Area, saved: Asset[], devices: Asset[]) {
+export function buildAreaFrames(root: Area, selected: Area, saved: Asset[], devices: Asset[], illustrated = false) {
   if (saved.length !== selected.deviceCount || !validPositions(root, selected, saved)) return;
   const byId = new Map(saved.map((device) => [device.id, device]));
   if (
@@ -70,6 +72,7 @@ export function buildAreaFrames(root: Area, selected: Area, saved: Asset[], devi
     );
     for (const child of children) frame.count += child.count;
     frame.bounds = outline(points, children);
+    if (illustrated) Object.assign(frame, sketchArea(root.id, area));
     return frame;
   }
   visit(selected, "text-(--series-primary)");
@@ -91,7 +94,7 @@ export function AreaFrames({
   const labels: Point[] = [];
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0">
-      {frames.map(({ area, bounds, color }) => {
+      {frames.map(({ area, bounds, color, polygon }) => {
         if (!bounds || (focus && focus !== area.id)) return null;
         const { left, top, right, bottom } = bounds;
         const parent = area.children.length > 0;
@@ -103,6 +106,31 @@ export function AreaFrames({
             !points.some((p) => Math.abs(p.x * size.width - x) < 54 && Math.abs(p.y * size.height - line) < 24),
         );
         if (y !== undefined) labels.push({ x, y });
+        if (polygon)
+          return (
+            <div key={area.id} className={color}>
+              <svg aria-hidden className="absolute inset-0 size-full" viewBox="0 0 100 100" preserveAspectRatio="none">
+                <polygon
+                  points={polygon}
+                  stroke="currentColor"
+                  fill="currentColor"
+                  fillOpacity={focus ? 0.16 : 0.06}
+                  vectorEffect="non-scaling-stroke"
+                  strokeWidth={focus ? 3 : 1.75}
+                  strokeDasharray={parent ? "6 3" : undefined}
+                />
+              </svg>
+              {size.width > 0 && y !== undefined && (
+                <span
+                  className="bg-card/95 absolute inline-flex -translate-x-1/2 -translate-y-1/2 items-center gap-0.5 rounded-sm px-1 font-semibold shadow-xs"
+                  style={{ left: x, top: y }}
+                >
+                  <MapPin className="size-3 fill-emerald-500 text-emerald-800 dark:text-emerald-100" />
+                  {area.name}
+                </span>
+              )}
+            </div>
+          );
         return (
           <div
             key={area.id}
@@ -135,15 +163,15 @@ export function AreaFrames({
 }
 
 export function AreaKey({ frames, focus, change }: { frames: Frame[]; focus: string; change: (id: string) => void }) {
-  const multiple = frames.filter((entry) => entry.bounds).length > 1;
+  const fixed = frames.some((entry) => entry.polygon);
   return (
     <div className="mt-3 space-y-2 border-t pt-2 text-xs">
       <div className="flex flex-wrap items-center gap-1.5">
-        {frames.map(({ area, count, color }) => (
+        {frames.map(({ area, count, color, bounds }) => (
           <button
             key={area.id}
             type="button"
-            disabled={!count}
+            disabled={!bounds}
             aria-pressed={focus === area.id}
             onClick={() => change(focus === area.id ? "" : area.id)}
             className="enabled:hover:bg-muted aria-pressed:bg-muted aria-pressed:border-foreground/30 flex max-w-full items-center gap-1 rounded border border-transparent px-1.5 py-1 disabled:cursor-default"
@@ -154,7 +182,7 @@ export function AreaKey({ frames, focus, change }: { frames: Frame[]; focus: str
                 "size-3 shrink-0 rounded-sm border-2 border-current",
                 area.children.length > 0 && "border-dashed",
                 color,
-                !count && "opacity-35",
+                !bounds && "opacity-35",
               )}
             />
             <span className="truncate">{area.name}</span>
@@ -164,9 +192,10 @@ export function AreaKey({ frames, focus, change }: { frames: Frame[]; focus: str
       </div>
       <p className="text-muted-foreground leading-relaxed">
         {frames.length === 0 && "当前区域没有下级区域。"}
-        {multiple ? "点区域名定位并单看该框，再点恢复全图。" : "有标注时可点区域名定位，再点恢复全图。"}
-        标注台数包含下级。示意框按已保存的点位和下级框向外留出网格宽高的
-        {asPercent(margin)}%，到图边为止。无标注不画框。筛选设备或预览位置不改变示意范围。
+        点区域名定位，再点恢复全图。标注台数包含下级。
+        {fixed
+          ? "多边形为本地虚构区域示意，绿色图钉标出区域名称。调整设备位置不改变区域归属或轮廓。"
+          : `示意框按已保存的点位和下级框向外留出网格宽高的${asPercent(margin)}%，到图边为止。无标注不画框。筛选设备或预览位置不改变示意范围。`}
       </p>
     </div>
   );

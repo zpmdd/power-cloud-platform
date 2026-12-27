@@ -2,7 +2,7 @@ import { type ReactNode, useId, useState } from "react";
 
 import { Check, ChevronRight, MapPinned } from "lucide-react";
 
-import { regionLabels } from "@/lib/station-options";
+import { regionLabels, stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../_components/scope";
 import { groupStations } from "./station-regions";
@@ -44,18 +44,74 @@ export function StationDirectory({
   blocked,
   title = "电站概览",
   onCurrent,
+  pick,
+  selected,
   children,
 }: {
   blocked?: string;
   title?: string;
   onCurrent?: () => void;
+  pick?: (id: string) => void;
+  selected?: string;
   children?: ReactNode;
 }) {
   const { station, stations, update, changeNotice } = useStation();
-  const [expanded, setExpanded] = useState(Boolean(children));
+  const [expanded, setExpanded] = useState(Boolean(pick ?? children));
+  const [openStation, setOpenStation] = useState(true);
   const id = useId();
   const tree = groupStations(stations);
   const guard = blocked ?? changeNotice;
+  const options = stationOptions(stations);
+  const currentSelected = pick ? selected === station.id : true;
+  function entry(site: typeof station, name: string) {
+    const current = site.id === station.id;
+    const active = current && currentSelected;
+    return (
+      <li key={site.id}>
+        <div className="flex items-center">
+          {current && children && pick && (
+            <button
+              type="button"
+              className="hover:bg-muted rounded p-1"
+              aria-expanded={openStation}
+              aria-label={`${openStation ? "折叠" : "展开"}${name}`}
+              onClick={() => setOpenStation(!openStation)}
+            >
+              <ChevronRight aria-hidden className={openStation ? "size-3.5 rotate-90" : "size-3.5"} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="hover:bg-muted flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-2 text-left disabled:cursor-default disabled:opacity-75 aria-pressed:bg-(--series-primary)/10 aria-pressed:text-(--series-primary)"
+            aria-pressed={active}
+            title={guard}
+            disabled={Boolean(guard) || !options.selectable(site.id) || (current && !onCurrent && !pick)}
+            onClick={() => {
+              if (guard) return;
+              if (pick) {
+                setOpenStation(true);
+                pick(site.id);
+              } else if (current) onCurrent?.();
+              else update({ stationId: site.id });
+            }}
+          >
+            <span className="flex-1 [overflow-wrap:anywhere]">{name}</span>
+            {active && <Check aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
+          </button>
+        </div>
+        {current && <div hidden={!openStation}>{children}</div>}
+      </li>
+    );
+  }
+  if (pick && (tree.kind !== "ready" || !station.region)) {
+    return (
+      <div className="text-sm">
+        <h2 className="panel-title mr-8">{title}</h2>
+        <p className="text-muted-foreground text-xs">地区资料未提供或有冲突，请直接选择电站。</p>
+        <ul>{options.sites.map((site) => entry(site, options.label(site)))}</ul>
+      </div>
+    );
+  }
   if (tree.kind === "legacy") return children ?? null;
   if (tree.kind === "conflict" || !station.region) {
     return (
@@ -68,12 +124,12 @@ export function StationDirectory({
 
   const current = station.region;
   const provinceLabel = regionLabels(tree.provinces);
-  const stationLabel = regionLabels([...new Map(stations.map((s) => [s.id, s])).values()]);
   return (
     <div className="mt-2 text-[0.8125rem]">
       <button
         type="button"
         className="hover:bg-muted flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left"
+        style={{ paddingRight: pick ? "2.25rem" : undefined }}
         aria-expanded={expanded}
         aria-controls={id}
         onClick={() => setExpanded(!expanded)}
@@ -81,9 +137,11 @@ export function StationDirectory({
         <MapPinned aria-hidden className="text-muted-foreground size-4 shrink-0" />
         <span className="min-w-0 flex-1">
           <span className="block font-medium">{title}</span>
-          <span className="text-muted-foreground block text-xs [overflow-wrap:anywhere]">
-            {current.province.name} / {current.city.name}
-          </span>
+          {(!pick || selected) && (
+            <span className="text-muted-foreground block text-xs [overflow-wrap:anywhere]">
+              {current.province.name} / {current.city.name}
+            </span>
+          )}
         </span>
         <ChevronRight aria-hidden className={expanded ? "size-4 shrink-0 rotate-90" : "size-4 shrink-0"} />
       </button>
@@ -94,7 +152,7 @@ export function StationDirectory({
         className={children ? "mt-1 @max-5xl:max-h-72 @max-5xl:overflow-y-auto" : "mt-1 max-h-72 overflow-y-auto"}
       >
         {tree.provinces.map((province) => {
-          const active = province.id === current.province.id;
+          const active = (!pick || Boolean(selected)) && province.id === current.province.id;
           const cities = Array.from(province.cities.values());
           const cityLabel = regionLabels(cities);
           return (
@@ -106,26 +164,7 @@ export function StationDirectory({
                   count={city.stations.length}
                   active={active && city.id === current.city.id}
                 >
-                  {city.stations.map((site) => (
-                    <li key={site.id}>
-                      <button
-                        type="button"
-                        className="hover:bg-muted flex w-full items-start gap-1.5 rounded-md px-1.5 py-2 text-left disabled:cursor-default disabled:opacity-75 aria-pressed:bg-(--series-primary)/10 aria-pressed:text-(--series-primary)"
-                        aria-pressed={site.id === station.id}
-                        title={guard}
-                        disabled={Boolean(guard) || (site.id === station.id && !onCurrent)}
-                        onClick={() => {
-                          if (guard) return;
-                          if (site.id === station.id) onCurrent?.();
-                          else update({ stationId: site.id });
-                        }}
-                      >
-                        <span className="flex-1 [overflow-wrap:anywhere]">{stationLabel(site)}</span>
-                        {site.id === station.id && <Check aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
-                      </button>
-                      {site.id === station.id && children}
-                    </li>
-                  ))}
+                  {city.stations.map((site) => entry(site, options.label(site)))}
                 </RegionBranch>
               ))}
             </RegionBranch>
