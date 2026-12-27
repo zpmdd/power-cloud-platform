@@ -73,6 +73,18 @@ class ProductionTest(unittest.TestCase):
             self.reject(409, action, dict(action=name, version=5, note="重复操作"), role)
         self.assertEqual(request(self.db, path, role="manager"), done)
 
+    def test_individual_assignment_preserves_plan_and_returns_task_fields(self):
+        source = production.templates.current(self.db, "S1", "S1-PP1")
+        work = dict(year="2027", title="核对虚构资料", category="资料复查", cycle="逐季",
+                    remark="本次补充虚构记录", extraItems=[dict(id="extra1", type="text", label="补充说明")])
+        task = self.assign(planVersion=source["version"], project=production.sites.station_project("S1"),
+                           work=work, startDate="2026-12-30", endDate="2027-01-03", requestId="demo-individual")
+        saved = request(self.db, "tasks/" + task["id"])
+        self.assertEqual((saved["workYear"], saved["dispatchRemark"]), ("2027", work["remark"]))
+        self.assertEqual([saved[k] for k in ("title", "category", "cycle")], ["核对虚构资料", "资料复查", "逐季"])
+        self.assertEqual(saved["items"], source["items"] + work["extraItems"])
+        self.assertEqual(production.templates.current(self.db, "S1", "S1-PP1"), source)
+
     def test_single_text_and_plan_snapshot(self):
         task = self.assign()
         self.db.execute("UPDATE production_plans SET title='新任务',items='[]' WHERE id='S1-PP1'")

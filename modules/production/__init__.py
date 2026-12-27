@@ -80,7 +80,7 @@ def _decode_task(row):
     if (isinstance(history, list) and history and isinstance(history[0], dict)
             and history[0].get("action") == "assign"):
         assigned = history[0]
-        for key in ("planVersion", "approvalRequestId", "description", "project"):
+        for key in ("planVersion", "approvalRequestId", "description", "project", "workYear", "dispatchRemark"):
             if key in assigned:
                 data[key] = assigned[key]
     return data
@@ -194,6 +194,8 @@ def _issue(db, role, task, *, approval_id=None):
         task["project"] = sites.assigned_project(db, task["stationId"])
         event["approvalRequestId"] = approval_id
     event["project"] = task["project"]
+    if "workYear" in task:
+        event.update(workYear=task["workYear"], dispatchRemark=task["dispatchRemark"])
     task["history"].append(event)
     check(valid_task_items(task), 409, "下达时的生产执行项不完整，请核实方案")
     # 下达时保存工作内容及执行项，后续查询不依赖模板现值。
@@ -272,6 +274,11 @@ def _dispatch(db, sid, role, body, *, batch, from_csv=False):
         for row in report["rows"]:
             if row["errors"]:
                 raise Problem(409, f"第 {row['line']} 行，{row['errors'][0]}，请重新预检")
+    elif not batch and "work" in data:
+        check("planVersion" in data and "project" in data, 400, "请核对方案版本和本站项目部")
+        work = data.pop("work")
+        base = _plan_snapshot(db, sid, data, project)
+        snapshots = [templates.dispatch_work(base, work)]
     else:
         snapshots = _batch(rows, prepare) if batch else [_plan_snapshot(db, sid, data, project)]
     tasks = [_draft(sid, snapshot, i) for i, snapshot in enumerate(snapshots, 1)]

@@ -203,6 +203,20 @@ def _values(body, previous_description=""):
                 months=sorted(months), items=_items(body["items"]))
 
 
+def dispatch_work(snapshot, work):
+    """单次下达可补充执行项，不替换方案中已有的要求。"""
+    fields = {"year", "title", "category", "cycle", "remark", "extraItems"}
+    check(isinstance(work, dict) and work.keys() == fields, 400, "请核对本次下达的任务字段")
+    check(isinstance(work["year"], str) and re.fullmatch(r"[1-9][0-9]{3}", work["year"]),
+          400, "请填写四位年度")
+    check(isinstance(work["remark"], str) and len(work["remark"]) <= 1000, 400, "备注最多 1000 字")
+    check(isinstance(work["extraItems"], list), 400, "请核对新增执行项")
+    return dict(snapshot, workYear=work["year"], dispatchRemark=work["remark"].strip(),
+                title=text(work["title"], "工作任务"), category=_plan_text(work["category"], "任务类别"),
+                cycle=_plan_text(work["cycle"], "执行周期"),
+                items=_items(snapshot["items"] + work["extraItems"]))
+
+
 def initial_for_retry(db, sid, plan_id, body):
     """同一请求只对照创建时的快照。后来改名、修订或重提均不改变首次响应中的方案。"""
     _check_fields(body, False)
