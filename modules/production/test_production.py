@@ -85,6 +85,29 @@ class ProductionTest(unittest.TestCase):
         self.assertEqual(saved["items"], source["items"] + work["extraItems"])
         self.assertEqual(production.templates.current(self.db, "S1", "S1-PP1"), source)
 
+    def test_assign_one_work_task_keeps_issued_snapshot(self):
+        original = production.templates.current(self.db, "S1", "S1-PP1")
+        entry = dict(title="核对虚构巡查记录", category="资料核对", cycle="每月", months=[11],
+                     items=[dict(id="check1", type="text", label="核对结果")])
+
+        def revise(version, work):
+            body = dict(version=version, workTask=work, reason="调整虚构任务")
+            return production.handle(self.db, "PUT", "S1", ["plans", original["id"]], {}, "operator", body)
+
+        plan = revise(original["version"], entry)
+        selected = plan["workTasks"][0]
+        work = dict(year="2027", remark="虚构演示", extraItems=[],
+                    **{key: entry[key] for key in ("title", "category", "cycle")})
+        task = self.assign(planVersion=plan["version"], project=production.sites.station_project("S1"),
+                           startDate="2026-11-01", endDate="2026-11-30", workTaskId=selected["id"], work=work)
+        revised = revise(plan["version"], dict(selected, title="下批虚构记录复查"))
+        self.assertEqual(production.templates.current(self.db, "S1", original["id"]), revised)
+        self.assertEqual(revised["items"], original["items"])
+        saved = request(self.db, "tasks/" + task["id"])
+        self.assertEqual((saved["workTaskId"], saved["planVersion"], saved["workYear"]),
+                         (selected["id"], plan["version"], "2027"))
+        self.assertEqual((saved["title"], saved["items"]), (entry["title"], entry["items"]))
+
     def test_single_text_and_plan_snapshot(self):
         task = self.assign()
         self.db.execute("UPDATE production_plans SET title='新任务',items='[]' WHERE id='S1-PP1'")
