@@ -35,6 +35,7 @@ import {
 } from "./records";
 import { CheckDue, EventStatus } from "./status";
 import { loanActions, loanStates } from "./tool-loan";
+import { MaterialInputs, readMaterials, ToolMaterials } from "./tool-materials";
 
 function Choice({
   label,
@@ -277,7 +278,7 @@ function ToolEditor({ project, tool }: { project: string; tool?: ToolDetail }) {
           />
         </div>
         <div className="space-y-2">
-          <Label htmlFor="lastCheckDate">上次校验日期（选填）</Label>
+          <Label htmlFor="lastCheckDate">最后一次校验日期（选填）</Label>
           <Input
             id="lastCheckDate"
             name="lastCheckDate"
@@ -294,21 +295,22 @@ function ToolEditor({ project, tool }: { project: string; tool?: ToolDetail }) {
         <Label htmlFor="remarks">备注（选填）</Label>
         <Textarea id="remarks" name="remarks" maxLength={1000} defaultValue={tool?.remarks} />
       </div>
+      <MaterialInputs />
     </>
   );
 }
 
 function ToolProfile({ tool }: { tool: ToolDetail }) {
   const fields = [
+    ["项目部", tool.project],
     ["名称", tool.name],
     ["编号", tool.code],
-    ["项目部", tool.project],
     ["台账状态", toolStatuses[tool.status]],
     ["规格型号", tool.model],
     ["出厂编号", tool.serialNumber],
     ["存放位置", tool.location],
-    ["检验周期", `${tool.cycleMonths} 个月`],
-    ["上次校验日期", tool.lastCheckDate],
+    ["检验周期（月）", tool.cycleMonths],
+    ["最后一次校验日期", tool.lastCheckDate],
     ["下次校验日期", tool.nextCheckDate],
   ];
   return (
@@ -336,13 +338,8 @@ function ToolProfile({ tool }: { tool: ToolDetail }) {
             </dd>
           </div>
         )}
-        {tool.remarks && (
-          <div className="col-span-2 space-y-1">
-            <dt className="text-muted-foreground text-xs">备注</dt>
-            <dd className="whitespace-pre-wrap">{tool.remarks}</dd>
-          </div>
-        )}
       </dl>
+      <ToolMaterials tool={tool} />
       <section className="space-y-2">
         <h3 className="font-medium">校验日期与台账版本</h3>
         <div className="max-h-56 divide-y overflow-y-auto rounded-lg border px-3">
@@ -386,15 +383,16 @@ function ToolProfile({ tool }: { tool: ToolDetail }) {
 type DialogProps = {
   kind: Kind;
   id?: string;
+  startEditing?: boolean;
   project: string;
   close: () => void;
   saved: (record: Detail) => void;
   refresh: () => void;
 };
 
-export function RecordDialog({ kind, id, project, close, saved, refresh }: DialogProps) {
+export function RecordDialog({ kind, id, startEditing = false, project, close, saved, refresh }: DialogProps) {
   const { station, role } = useStation();
-  const [editing, setEditing] = useState(false);
+  const [requestedEdit, setEditing] = useState(startEditing);
   const [dirty, setDirty] = useState(false);
   const { busy, failure, execute } = useOperation();
   const { confirmDiscard, discardDialog } = useDiscardChanges(dirty);
@@ -419,11 +417,12 @@ export function RecordDialog({ kind, id, project, close, saved, refresh }: Dialo
     event?.status === "reported" &&
     event.actions.includes("analyze") &&
     event.history.every((step, index) => step.action === (index ? "correct" : "report"));
+  const editing = requestedEdit && (canEditTool || canCorrect);
   const canSave = editing ? canEditTool || canCorrect : (!id && role === "operator") || Boolean(event?.actions.length);
   const disabled = busy || !!failure?.conflict;
   const saveLabel = editing && event ? "保存更正" : "保存记录";
   let title = kind === "events" ? "登记不安全事件" : "新增安全工器具";
-  if (id) title = kind === "events" ? "事件详情与跟踪" : "工器具详情";
+  if (id) title = kind === "events" ? "事件详情与跟踪" : "查看工器具";
   if (editing) title = kind === "events" ? "更正事件基本资料" : "维护工器具台账";
 
   function dismiss() {
@@ -440,8 +439,13 @@ export function RecordDialog({ kind, id, project, close, saved, refresh }: Dialo
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!canSave || disabled) return;
-    const { path, change } = mutation(kind, new FormData(e.currentTarget), record, editing);
-    void execute((signal) => jsonRequest<Detail>(role, stationPath(station.id, path), signal, change), saved);
+    const form = new FormData(e.currentTarget);
+    void execute(async (signal) => {
+      const materials = kind === "tools" ? await readMaterials(form) : {};
+      const { path, change } = mutation(kind, form, record, editing);
+      Object.assign(change.body, materials);
+      return jsonRequest<Detail>(role, stationPath(station.id, path), signal, change);
+    }, saved);
   }
 
   return (
@@ -451,7 +455,10 @@ export function RecordDialog({ kind, id, project, close, saved, refresh }: Dialo
         if (!open) dismiss();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-2xl"
+        showCloseButton={!busy}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
@@ -469,6 +476,11 @@ export function RecordDialog({ kind, id, project, close, saved, refresh }: Dialo
           <form onChange={() => setDirty(true)} onSubmit={submit} className="min-w-0 space-y-4">
             <fieldset disabled={disabled} className="min-w-0 space-y-4">
               {kind === "events" && (!id || (editing && canCorrect)) && <EventEditor project={project} event={event} />}
+              {event && requestedEdit && !canCorrect && (
+                <p role="status" className="text-muted-foreground text-sm">
+                  当前事件已不可更正，请核对处理进度。
+                </p>
+              )}
               {event && !editing && <EventTracking event={event} />}
               {kind === "tools" && (!id || editing) && <ToolEditor project={project} tool={tool} />}
               {tool && !editing && <ToolProfile tool={tool} />}

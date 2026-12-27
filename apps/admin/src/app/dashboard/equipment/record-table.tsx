@@ -1,0 +1,198 @@
+import { Fragment, type ReactNode, useState } from "react";
+
+import { Eye, PencilLine } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { timestamp } from "@/lib/power";
+
+import { useStation } from "../_components/scope";
+import { useTableRows } from "../organization/list-tools";
+import { eventStatuses, eventTypes, type Incident, type Kind, type Results, type Tool, toolStatuses } from "./records";
+import { CheckDue, EventStatus } from "./status";
+import { LoanCell } from "./tool-loans";
+
+type TableProps = {
+  data?: Results;
+  kind: Kind;
+  open: (id: string, edit?: boolean) => void;
+  reload: () => void;
+  children: ReactNode;
+};
+
+export function Records(props: TableProps) {
+  const { station } = useStation();
+  const rows = props.data?.items ?? [];
+  if (props.kind === "events")
+    return (
+      <RecordTable<Incident>
+        {...props}
+        rows={rows.filter((item) => "description" in item)}
+        fields={{
+          项目部: (item) => item.project,
+          电站名称: () => station.name,
+          类型: (item) => eventTypes[item.type],
+          事件描述: (item) => item.description,
+          发生时间: (item) => timestamp(item.occurredAt),
+          发现时间: (item) => (item.foundAt ? timestamp(item.foundAt) : "未知"),
+          完成时间: (item) => (item.completedAt ? timestamp(item.completedAt) : ""),
+          状态: (item) => eventStatuses[item.status],
+        }}
+      />
+    );
+  return (
+    <RecordTable<Tool>
+      {...props}
+      rows={rows.filter((item) => "code" in item)}
+      fields={{
+        项目部: (item) => item.project,
+        名称: (item) => item.name,
+        编号: (item) => item.code,
+        规格型号: (item) => item.model,
+        存放位置: (item) => item.location,
+        "检验周期（月）": (item) => String(item.cycleMonths),
+        最后一次校验日期: (item) => item.lastCheckDate ?? "",
+        下次校验日期: (item) => item.nextCheckDate ?? "",
+        台账状态: (item) => toolStatuses[item.status],
+      }}
+    />
+  );
+}
+
+function RecordTable<T extends Tool | Incident>({
+  data,
+  kind,
+  open,
+  reload,
+  children,
+  rows,
+  fields,
+}: TableProps & { rows: T[]; fields: Record<string, (item: T) => string> }) {
+  const { role } = useStation();
+  const { visible, heading, pager } = useTableRows(rows, fields);
+  const [picked, setPicked] = useState<T[]>([]);
+  if (!data) return null;
+  const operator = role === "operator";
+  const editable = (item: T) =>
+    operator && ("code" in item || (item.status === "reported" && item.actions.includes("analyze")));
+  const available = visible.filter(editable);
+  const selected = available.filter((row) => picked.includes(row));
+  const all = available.length > 0 && selected.length === available.length;
+  const loans = kind === "tools" && data.supportsLoans;
+  return (
+    <>
+      {operator && (
+        <div className="flex items-center gap-2 px-4 pb-3 @xl:px-5">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={selected.length !== 1}
+            onClick={() => open(selected[0].id, true)}
+          >
+            <PencilLine /> 修改
+          </Button>
+          <span className="text-muted-foreground text-xs" aria-live="polite">
+            本页已选 {selected.length} 条 · 选择一条{kind === "events" ? "可更正的事件" : "工器具"}后修改
+          </span>
+        </div>
+      )}
+      <div className="overflow-x-auto">
+        <table
+          className="data-table [&_td]:px-2.5 [&_th]:px-2.5"
+          aria-label={kind === "events" ? "不安全事件" : "安全工器具台账"}
+        >
+          <thead>
+            <tr>
+              {operator && (
+                <th>
+                  <input
+                    type="checkbox"
+                    aria-label="全选本页可修改记录"
+                    checked={all}
+                    ref={(box) => {
+                      if (box) box.indeterminate = selected.length > 0 && !all;
+                    }}
+                    disabled={!available.length}
+                    onChange={() => setPicked(all ? [] : available)}
+                  />
+                </th>
+              )}
+              {Object.keys(fields).map((name) => (
+                <Fragment key={name}>{heading(name)}</Fragment>
+              ))}
+              {kind === "tools" && <th>到期提示</th>}
+              {loans && <th>领用演练</th>}
+              <th className="bg-muted sticky right-0 border-l text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map((item) => {
+              const label = "code" in item ? item.code : item.description;
+              const tracking = "actions" in item && item.actions.length > 0;
+              const checked = selected.includes(item);
+              return (
+                <tr key={item.id}>
+                  {operator && (
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`选择 ${label}`}
+                        disabled={!editable(item)}
+                        checked={checked}
+                        onChange={() =>
+                          setPicked(checked ? selected.filter((row) => row !== item) : [...selected, item])
+                        }
+                      />
+                    </td>
+                  )}
+                  {Object.entries(fields).map(([name, value]) => (
+                    <td key={name}>
+                      {name === "状态" && "description" in item ? (
+                        <EventStatus status={item.status} />
+                      ) : (
+                        <div className="max-w-60 truncate tabular-nums" title={value(item)}>
+                          {value(item) || "—"}
+                        </div>
+                      )}
+                    </td>
+                  ))}
+                  {"code" in item && (
+                    <td>
+                      <CheckDue tool={item} />
+                    </td>
+                  )}
+                  {loans && "code" in item && <LoanCell tool={item} reload={reload} />}
+                  <td className="bg-card sticky right-0 border-l text-right">
+                    <Button
+                      variant="ghost"
+                      className="text-(--series-primary)"
+                      size="sm"
+                      title={tracking ? "处理跟踪" : "查看"}
+                      aria-label={`${tracking ? "处理跟踪" : "查看"} ${label}`}
+                      onClick={() => open(item.id)}
+                    >
+                      <Eye />
+                      {tracking ? "处理跟踪" : "查看"}
+                    </Button>
+                    {editable(item) && (
+                      <Button
+                        title="修改"
+                        aria-label={`修改 ${label}`}
+                        size="icon-sm"
+                        variant="ghost"
+                        onClick={() => open(item.id, true)}
+                      >
+                        <PencilLine />
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {!rows.length && children}
+      {pager}
+    </>
+  );
+}

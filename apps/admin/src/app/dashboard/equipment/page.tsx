@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { timestamp } from "@/lib/power";
+import { stationOptions } from "@/lib/station-options";
 
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
@@ -21,20 +21,10 @@ import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { EventExport } from "./event-export";
 import { RecordImports } from "./imports";
 import { RecordDialog } from "./record-dialog";
-import {
-  type Detail,
-  dueLabels,
-  eventStatuses,
-  eventTypes,
-  type Incident,
-  type Kind,
-  type Results,
-  type Tool,
-  toolStatuses,
-} from "./records";
-import { CheckDue, EventStatus } from "./status";
+import { Records } from "./record-table";
+import { type Detail, dueLabels, eventStatuses, eventTypes, type Kind, type Results, toolStatuses } from "./records";
 import { demoRule, loanStates, validLoan } from "./tool-loan";
-import { LoanCell, LoanRecords } from "./tool-loans";
+import { LoanRecords } from "./tool-loans";
 
 const blankDiscovery = { foundFrom: "", foundTo: "", allMonths: false };
 const blank = { project: "", category: "", status: "", loanStatus: "", q: "", ...blankDiscovery };
@@ -86,130 +76,16 @@ function Filter({
   );
 }
 
-function EventCells({ item }: { item: Incident }) {
-  return (
-    <>
-      <td>
-        <p className="max-w-60 truncate font-medium @4xl:max-w-xs" title={item.description}>
-          {item.description}
-        </p>
-        <p className="text-muted-foreground mt-1 max-w-60 truncate text-xs">
-          {eventTypes[item.type]} · {item.project}
-        </p>
-      </td>
-      <td className="hidden tabular-nums @xl:table-cell">
-        发生 {timestamp(item.occurredAt).slice(0, 16)}
-        <p className="text-muted-foreground mt-1 text-xs">
-          发现 {item.foundAt ? timestamp(item.foundAt).slice(0, 16) : "未知"}
-        </p>
-      </td>
-      <td className="hidden @3xl:table-cell">{item.completedAt ? timestamp(item.completedAt).slice(0, 16) : "—"}</td>
-      <td>
-        <EventStatus status={item.status} />
-      </td>
-    </>
-  );
-}
-
-function ToolCells({ item }: { item: Tool }) {
-  return (
-    <>
-      <td>
-        <p className="max-w-44 truncate font-medium" title={item.name}>
-          {item.name}
-        </p>
-        <p className="text-muted-foreground mt-1 max-w-44 truncate text-xs">
-          {item.code} · {toolStatuses[item.status]}
-        </p>
-      </td>
-      <td className="hidden @3xl:table-cell">
-        <p className="max-w-44 truncate">{item.project}</p>
-        <p className="text-muted-foreground mt-1 max-w-44 truncate text-xs">{item.location || "—"}</p>
-      </td>
-      <td className="hidden max-w-36 truncate @5xl:table-cell">{item.model || "—"}</td>
-      <td className="hidden @xl:table-cell">
-        {item.lastCheckDate ?? "—"}
-        <p className="text-muted-foreground mt-1 text-xs">周期 {item.cycleMonths} 个月</p>
-      </td>
-      <td>
-        <p className="mb-1 font-medium">{item.nextCheckDate ?? "—"}</p>
-        <CheckDue tool={item} />
-      </td>
-    </>
-  );
-}
-
-function Records({
-  kind,
-  data,
-  open,
-  reload,
-}: {
-  kind: Kind;
-  data: Results;
-  open: (id: string) => void;
-  reload: () => void;
-}) {
-  return (
-    <div className="overflow-x-auto">
-      <table className="data-table" aria-label={kind === "events" ? "不安全事件" : "安全工器具台账"}>
-        <thead>
-          <tr>
-            {kind === "events" ? (
-              <>
-                <th>事件描述 / 类型与项目部</th>
-                <th className="hidden @xl:table-cell">发生时间 / 发现时间</th>
-                <th className="hidden @3xl:table-cell">完成时间</th>
-                <th>处理状态</th>
-              </>
-            ) : (
-              <>
-                <th>名称 / 编号与状态</th>
-                <th className="hidden @3xl:table-cell">项目部 / 存放位置</th>
-                <th className="hidden @5xl:table-cell">规格型号</th>
-                <th className="hidden @xl:table-cell">上次校验 / 检验周期</th>
-                <th>下次校验</th>
-                {data.supportsLoans && <th>领用演练</th>}
-              </>
-            )}
-            <th className="text-right">操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.items.map((item) => (
-            <tr key={item.id}>
-              {"description" in item ? <EventCells item={item} /> : <ToolCells item={item} />}
-              {data.supportsLoans && "code" in item && <LoanCell tool={item} reload={reload} />}
-              <td className="text-right">
-                <Button
-                  variant="ghost"
-                  className="text-(--series-primary)"
-                  size="sm"
-                  aria-label={
-                    "description" in item
-                      ? `${item.actions.length ? "处理跟踪" : "详情"} ${item.description}`
-                      : `详情 ${item.code}`
-                  }
-                  onClick={() => open(item.id)}
-                >
-                  {"actions" in item && item.actions.length ? "处理跟踪" : "详情"}
-                </Button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 export default function EquipmentPage() {
-  const { station, role, month, update } = useStation();
+  const { station, stations, role, month, update, changeNotice } = useStation();
+  const { sites, label, selectable } = stationOptions(stations);
   const entry = useBusinessView();
   const [kind, setKind] = useState<Kind>(entry === "tools" ? "tools" : "events");
   const tabs = useSafetyTabs("equipment", kind, (value) => setKind(value === "events" ? "events" : "tools"));
   const [filters, setFilters] = useState({ events: blank, tools: blank });
-  const [dialog, setDialog] = useState<{ id?: string; revision: number } | undefined>(undefined);
+  const [dialog, setDialog] = useState<{ id?: string; startEditing?: boolean; revision: number } | undefined>(
+    undefined,
+  );
   const events = kind === "events";
   const current = filters[kind];
   const params = new URLSearchParams();
@@ -315,7 +191,7 @@ export default function EquipmentPage() {
         {role === "operator" && (
           <Button onClick={() => setDialog({ revision: 0 })}>
             <Plus />
-            {events ? "登记事件" : "新增工器具"}
+            {events ? "新增事件" : "新增工器具"}
           </Button>
         )}
       </PageHeading>
@@ -331,7 +207,13 @@ export default function EquipmentPage() {
           </TabsTrigger>
         </TabsList>
         <TabsContent key={kind} value={kind} className="panel overflow-hidden">
-          <div className="flex flex-wrap items-center gap-2 px-4 py-3.5 @xl:px-5">
+          <form
+            className="flex flex-wrap items-center gap-2 px-4 py-3.5 @xl:px-5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!invalidRange) list.reload();
+            }}
+          >
             <Filter
               label="项目部"
               userNamed
@@ -339,6 +221,28 @@ export default function EquipmentPage() {
               value={current.project}
               change={(project) => filter({ project })}
             />
+            {events && (
+              <Select
+                value={station.id}
+                disabled={Boolean(changeNotice)}
+                onValueChange={(id) => {
+                  if (!changeNotice && selectable(id)) update({ stationId: id });
+                }}
+              >
+                <SelectTrigger aria-label="电站名称" title={label(station)} className="max-w-48">
+                  <SelectValue>
+                    <span className="truncate">{label(station)}</span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  {sites.map((site) => (
+                    <SelectItem key={site.id} value={site.id} disabled={!selectable(site.id)}>
+                      {label(site)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             <Filter
               label={events ? "类型" : "到期情况"}
               value={current.category}
@@ -371,7 +275,11 @@ export default function EquipmentPage() {
                 onChange={(event) => filter({ q: event.target.value })}
               />
             </div>
+            <Button type="submit" size="sm" disabled={invalidRange}>
+              <Search /> 搜索
+            </Button>
             <Button
+              type="button"
               variant="ghost"
               size="sm"
               onClick={() => filter(blank)}
@@ -380,7 +288,7 @@ export default function EquipmentPage() {
               <RotateCcw />
               重置
             </Button>
-          </div>
+          </form>
           {events && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pb-3.5 text-sm @xl:px-5">
               <label htmlFor="found-from" className="flex items-center gap-2">
@@ -461,27 +369,31 @@ export default function EquipmentPage() {
                 {events && <EventExport rows={data.items} />}
                 {!events && data.supportsLoans && <LoanRecords />}
               </div>
-              {data.items.length ? (
-                <Records kind={kind} data={data} open={(id) => setDialog({ id, revision: 0 })} reload={list.reload} />
-              ) : (
-                <Empty>
-                  {events ? emptyEvents : "没有符合条件的工器具"}
-                  {events && !byDiscovery && month !== "2026-11" && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        filter(blank);
-                        update({ month: "2026-11" });
-                      }}
-                    >
-                      查看 2026 年 11 月样例
-                    </Button>
-                  )}
-                </Empty>
-              )}
             </>
           )}
+          <Records
+            key={params.toString()}
+            kind={kind}
+            data={data}
+            open={(id, startEditing) => setDialog({ id, startEditing, revision: 0 })}
+            reload={list.reload}
+          >
+            <Empty>
+              暂无数据 · {events ? emptyEvents : "没有符合条件的工器具"}
+              {events && !byDiscovery && month !== "2026-11" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    filter(blank);
+                    update({ month: "2026-11" });
+                  }}
+                >
+                  查看 2026 年 11 月样例
+                </Button>
+              )}
+            </Empty>
+          </Records>
         </TabsContent>
       </Tabs>
       {dialog && (
@@ -489,6 +401,7 @@ export default function EquipmentPage() {
           key={dialog.revision}
           kind={kind}
           id={dialog.id}
+          startEditing={dialog.startEditing}
           project={current.project || (data?.projects.length === 1 ? data.projects[0] : "")}
           close={() => setDialog(undefined)}
           saved={saved}

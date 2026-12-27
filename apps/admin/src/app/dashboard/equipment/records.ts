@@ -81,7 +81,9 @@ export type Tool = Common &
     );
   };
 export type Movement = { action: "borrow" | "return"; loanId: string; borrower: string; note: string };
-export type ToolDetail = Tool & { history: (Revision & ToolFields & { movement?: Movement })[] };
+export type ToolDetail = Tool & {
+  history: (Revision & ToolFields & { movement?: Movement; toolImages?: string[]; inspectionReport?: string })[];
+};
 export type Detail = IncidentDetail | ToolDetail;
 export type Results = {
   stationId: string;

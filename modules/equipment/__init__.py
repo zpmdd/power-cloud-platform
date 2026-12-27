@@ -8,6 +8,8 @@ from uuid import uuid4
 from database import IntegrityError
 from domain import Problem, check, now, station_allowed, verify_version
 
+from modules.evidence.images import decode
+
 from . import loans
 
 
@@ -159,6 +161,23 @@ def _add_months(day, count):
     return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
 
 
+def _tool_materials(body, last):
+    # 仅在提交图片的版本存一份，领还和普通维护不能产生新的检验记录。
+    images = body.get("toolImages", [])
+    check(isinstance(images, list) and len(images) <= 2, 400, "每次可追加至多两张工器具图片")
+    materials = {"toolImages": images} if images else {}
+    if "inspectionReport" in body:
+        check(last, 400, "登记检验材料时请填写对应的校验日期")
+        materials["inspectionReport"] = body["inspectionReport"]
+        images = [*images, body["inspectionReport"]]
+    size = 0
+    for url in images:
+        _, _, data = decode({"name": "图片", "dataUrl": url})
+        size += len(data)
+        check(size <= 40 * 1024, 400, "每次追加的图片合计不能超过 40 KiB")
+    return materials
+
+
 def _tool(sid, ident, body, at, previous=None):
     fields = {"project", "name", "code", "model", "location", "serialNumber", "remarks",
               "status", "cycleMonths", "lastCheckDate"}
@@ -166,7 +185,7 @@ def _tool(sid, ident, body, at, previous=None):
         verify_version(body, previous["version"])
         body = {**{key: previous[key] for key in fields}, **body}
         fields.add("version")
-    check(body.keys() <= fields)
+    check(body.keys() <= fields | {"toolImages", "inspectionReport"})
     cycle = body.get("cycleMonths")
     check(type(cycle) is int and 1 <= cycle <= 120, 400, "检验周期须为 1 至 120 的整数月")
     last = body.get("lastCheckDate")
@@ -189,9 +208,10 @@ def _tool(sid, ident, body, at, previous=None):
                   remarks=_text(body, "remarks", "备注", 1000, False),
                   cycleMonths=cycle, lastCheckDate=last, nextCheckDate=next_day)
     history = previous["history"] if previous else []
-    check(not previous or any(previous[k] != v for k, v in detail.items()), 400, "台账内容没有变化")
+    materials = _tool_materials(body, last)
+    check(not previous or materials or any(previous[k] != v for k, v in detail.items()), 400, "台账内容没有变化")
     version = len(history) + 1
-    history.append(dict(version=version, role="operator", at=at, **detail))
+    history.append(dict(version=version, role="operator", at=at, **detail, **materials))
     return dict(id=ident, stationId=sid, version=version, history=history, **detail)
 
 
