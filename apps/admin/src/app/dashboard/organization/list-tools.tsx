@@ -91,7 +91,7 @@ export function ListTools({
       >
         <div className="flex flex-wrap items-center gap-2">
           {children}
-          <Button type="submit" size="sm" title="条件即时生效，定位到筛选结果">
+          <Button type="submit" size="sm" title="按当前条件查看结果">
             <Search /> 搜索
           </Button>
           <Button type="button" variant="outline" size="sm" onClick={reset}>
