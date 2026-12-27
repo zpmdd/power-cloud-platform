@@ -16,6 +16,8 @@ import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { CreateDialog } from "./_components/create-dialog";
 import { DetailDialog } from "./_components/detail-dialog";
 import { HazardImportDialog, HazardTemplate } from "./_components/hazard-import";
+import { activePlans } from "./_components/inspection-cancellation";
+import { CancelInspectionDialog, InspectionArchive } from "./_components/inspection-dialogs";
 import { ProjectReport } from "./_components/project-report";
 import { Records } from "./_components/records";
 import { SafetyReport } from "./_components/report";
@@ -72,7 +74,14 @@ export default function SafetyPage() {
       weeks.find((item) => item.start.startsWith(month)) ??
       weeks[0]
     ).value;
-  const inspections = useResource<Inspection[]>(role, safetyPath(station.id, "inspections"));
+  const includeCancellation = role === "operator" && (ledgerFirst || reportFirst);
+  const plans = useResource<Inspection[]>(
+    role,
+    safetyPath(station.id, includeCancellation ? activePlans : "inspections"),
+  );
+  const legacy = includeCancellation && plans.errorStatus === 400;
+  const original = useResource<Inspection[]>(role, legacy ? safetyPath(station.id, "inspections") : null);
+  const inspections = legacy ? original : plans;
   const hazards = useResource<Hazard[]>(role, safetyPath(station.id, "hazards"));
   const report = useSafetyReport(week, project);
   const projects = [
@@ -244,6 +253,22 @@ export default function SafetyPage() {
           project={project}
         />
       )}
+      {dialog?.type === "inspectionArchive" && <InspectionArchive close={dialogProps.close} open={setDialog} />}
+      {dialog?.type === "cancelPlan" && role === "operator" && dialog.row.stationId === station.id && (
+        <CancelInspectionDialog
+          row={dialog.row}
+          close={dialogProps.close}
+          open={setDialog}
+          refresh={inspections.reload}
+          done={({ saved, active }) => {
+            inspections.replace(active);
+            setDialog({ type: "detail", kind: "inspections", id: saved.id, archive: true });
+            toast.success("误排计划已撤销，原号档案已保留", {
+              description: `${station.name} · #${saved.id} · V${saved.version}`,
+            });
+          }}
+        />
+      )}
       {dialog?.type === "detail" && (
         <DetailDialog
           {...dialogProps}
@@ -251,6 +276,7 @@ export default function SafetyPage() {
           kind={dialog.kind}
           id={dialog.id}
           edit={dialog.edit}
+          archive={dialog.archive}
           open={setDialog}
         />
       )}

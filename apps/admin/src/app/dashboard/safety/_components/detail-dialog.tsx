@@ -27,6 +27,7 @@ import {
   type Action,
   actionsFor,
   assignmentFields,
+  cancelledInspection,
   canRevise,
   type DialogProps,
   type DialogState,
@@ -35,6 +36,7 @@ import {
   kindOf,
   planFields,
   type RecordKey,
+  retainedInspection,
   revisionTitle,
   type SafetyRecord,
   type Snapshot,
@@ -43,7 +45,7 @@ import {
   updateRecord,
 } from "./safety";
 
-type Props = DialogProps & RecordKey & { edit?: boolean; open: (next: DialogState) => void };
+type Props = DialogProps & RecordKey & { edit?: boolean; archive?: boolean; open: (next: DialogState) => void };
 
 export function DetailDialog({ kind, id, refresh, ...props }: Props) {
   const { station, role } = useStation();
@@ -81,6 +83,7 @@ export function DetailDialog({ kind, id, refresh, ...props }: Props) {
 const actions = {
   plan: "创建计划",
   revise: "修改检查计划",
+  cancel: "撤销误排检查计划",
   execute: "执行检查",
   register: "登记隐患",
   reassign: "调整责任人和期限",
@@ -99,7 +102,7 @@ const fieldNames = {
   dueDate: "整改期限",
 };
 
-function Changes({ before, after, plan }: { before: Snapshot; after: Snapshot; plan: boolean }) {
+export function Changes({ before, after, plan }: { before: Snapshot; after: Snapshot; plan: boolean }) {
   const fields = plan ? planFields : assignmentFields;
   return (
     <table className="w-full table-fixed text-left text-xs leading-relaxed [overflow-wrap:anywhere]">
@@ -137,10 +140,12 @@ function Changes({ before, after, plan }: { before: Snapshot; after: Snapshot; p
   );
 }
 
-function Timeline({ row }: { row: SafetyRecord }) {
+export function Timeline({ row, expanded }: { row: SafetyRecord; expanded?: boolean }) {
+  if (!Array.isArray(row.history) || !row.history.length)
+    return <p className="text-muted-foreground text-sm">未提供处理记录</p>;
   const firstSubmission = row.history.findIndex((entry) => entry.action === "submit");
   return (
-    <details className="border-t pt-3">
+    <details className="border-t pt-3" open={expanded}>
       <summary className="cursor-pointer text-[0.8125rem] font-medium">
         <History className="mx-1.5 inline size-4" />
         处理记录（{row.history.length}）· 北京时间
@@ -165,8 +170,22 @@ function Timeline({ row }: { row: SafetyRecord }) {
               {entry.note && (
                 <p className="text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">
                   {revision && <span className="text-muted-foreground mr-2">变更原因</span>}
+                  {entry.action === "cancel" && <span className="text-muted-foreground mr-2">撤销原因</span>}
                   {entry.note}
                 </p>
+              )}
+              {entry.action === "cancel" && (
+                <div className="text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere]">
+                  <p>
+                    撤销前版本 {entry.previousVersion ? `V${entry.previousVersion}` : "未记录"} · 关联隐患
+                    {entry.linkedHazardCount ?? "未记录"}
+                  </p>
+                  {entry.before && (
+                    <p>
+                      原计划 {entry.before.plannedDate} · {entry.before.unit} · {entry.before.content}
+                    </p>
+                  )}
+                </div>
               )}
               {entry.action === "execute" && (
                 <p className="text-muted-foreground text-xs">
@@ -187,14 +206,14 @@ function Timeline({ row }: { row: SafetyRecord }) {
   );
 }
 
-function Summary({ row }: { row: SafetyRecord }) {
+export function Summary({ row }: { row: SafetyRecord }) {
   const check = isInspection(row);
   const facts = check
     ? [
         ["检查单位", row.unit],
         ["检查人", row.inspector?.length ? row.inspector : "未填"],
         ["计划日期", row.plannedDate],
-        ["实际检查日", row.checkedDate ?? "尚未执行"],
+        ["实际检查日", row.checkedDate ?? (retainedInspection(row) ? "未执行" : "尚未执行")],
         ["发现问题数量（自述）", row.problemCount ?? "未填"],
         ["整改数量（自述）", row.rectifiedCount ?? "未填"],
       ]
@@ -235,13 +254,13 @@ function Summary({ row }: { row: SafetyRecord }) {
   );
 }
 
-type DetailProps = DialogProps & { row: SafetyRecord; open: Props["open"]; edit?: boolean };
+type DetailProps = Omit<Props, keyof RecordKey> & { row: SafetyRecord };
 
 const countLabels = { problemCount: "发现问题数量", rectifiedCount: "整改数量" };
 const countFields = Object.keys(countLabels) as (keyof typeof countLabels)[];
 const validCount = (value: string) => !value || (/^\d+$/.test(value) && Number.isSafeInteger(Number(value)));
 
-function DetailContent({ row, open, saved, refresh, close, edit = false }: DetailProps) {
+function DetailContent({ row, open, saved, refresh, close, edit = false, archive }: DetailProps) {
   const { station, role } = useStation();
   const check = isInspection(row);
   const inspectionId = check ? null : row.inspectionId;
@@ -259,12 +278,13 @@ function DetailContent({ row, open, saved, refresh, close, edit = false }: Detai
       : null,
   );
   const outstanding = linked.data?.filter((item) => item.status !== "archived").length;
-  const allowed = actionsFor(role, row);
+  const readOnly = archive || retainedInspection(row);
+  const allowed = readOnly ? [] : actionsFor(role, row);
   const blocked = busy || Boolean(failure?.conflict);
   const canArchive = allowed.includes("archive") && (!check || outstanding === 0);
   const executeCheck = allowed.includes("execute");
   const submitFix = allowed.includes("submit");
-  const editable = canRevise(role, row);
+  const editable = !readOnly && canRevise(role, row);
   const dateValid = /^[1-9]\d{3}-\d{2}-\d{2}$/.test(checkedDate) && checkedDate <= today();
   const countsValid = countFields.every((key) => validCount(counts[key]));
   const completionValid = completedAt !== null && completedAt <= timestamp(new Date().toISOString()).replace(" ", "T");
@@ -332,6 +352,13 @@ function DetailContent({ row, open, saved, refresh, close, edit = false }: Detai
             已加载最新详情，当前状态无法再修改。
           </p>
         )}
+        {readOnly && (
+          <p className="bg-muted rounded-lg p-3 text-sm">
+            {cancelledInspection(row)
+              ? "原计划已撤销，原号和历次修订只读保留，不再执行、修改或计入待检查。"
+              : "按原号只读查看最新记录及处理历史。"}
+          </p>
+        )}
         <Summary row={row} />
         {editable && (
           <Button
@@ -349,7 +376,7 @@ function DetailContent({ row, open, saved, refresh, close, edit = false }: Detai
           <section className="min-w-0 space-y-2 border-t pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-[0.8125rem] font-medium">关联隐患{linked.data && `（${linked.data.length}）`}</h3>
-              {role === "operator" && row.status === "executed" && (
+              {!readOnly && role === "operator" && row.status === "executed" && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -397,7 +424,7 @@ function DetailContent({ row, open, saved, refresh, close, edit = false }: Detai
             <ChevronRight />
           </Button>
         )}
-        <Timeline row={row} />
+        <Timeline row={row} expanded={readOnly || undefined} />
         {executeCheck && (
           <div className="min-w-0 space-y-2">
             <Label htmlFor="safety-checked">实际检查日期</Label>

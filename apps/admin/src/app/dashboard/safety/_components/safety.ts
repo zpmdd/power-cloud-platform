@@ -10,11 +10,14 @@ export type CheckReport = { problemCount?: number; rectifiedCount?: number };
 type FixReport = { completedAt?: string };
 type HistoryEntry = CheckReport &
   FixReport & {
-    action: "plan" | "register" | "revise" | "reassign" | Action;
+    action: "plan" | "register" | "revise" | "reassign" | "cancel" | Action;
     role: Role;
     note: string;
     at: string;
     version?: number;
+    previousVersion?: number;
+    confirmed?: boolean;
+    linkedHazardCount?: number;
     before?: Snapshot;
     after?: Snapshot;
   };
@@ -31,6 +34,11 @@ type Entry = {
 export type Inspection = Entry &
   CheckReport & {
     status: "planned" | "executed" | "archived";
+    cancelled?: boolean;
+    readOnly?: boolean;
+    supportsCancellation?: boolean;
+    cancellationCandidate?: boolean;
+    linkedHazardCount?: number | null;
     unit: string;
     inspector?: string;
     content: string;
@@ -64,12 +72,29 @@ export function kindOf(record: SafetyRecord): Kind {
   return isInspection(record) ? "inspections" : "hazards";
 }
 
+// 已撤销的计划仍保留原状态 planned，不再参加有效检查或办理。
+export function cancelledInspection(record: SafetyRecord) {
+  return (
+    isInspection(record) &&
+    (record.cancelled === true || (Array.isArray(record.history) && record.history.at(-1)?.action === "cancel"))
+  );
+}
+
+export function retainedInspection(record: SafetyRecord) {
+  return cancelledInspection(record) || (isInspection(record) && record.readOnly === true);
+}
+
 export function labelOf(record: SafetyRecord) {
-  return isInspection(record) ? inspectionLabels[record.status] : hazardLabels[record.status];
+  if (!isInspection(record)) return hazardLabels[record.status];
+  if (cancelledInspection(record)) return "已撤销";
+  if (record.readOnly) return "只读";
+  return inspectionLabels[record.status];
 }
 
 export function canRevise(role: Role, record: SafetyRecord) {
-  return role === "operator" && ["planned", "registered", "returned"].includes(record.status);
+  return (
+    role === "operator" && !retainedInspection(record) && ["planned", "registered", "returned"].includes(record.status)
+  );
 }
 
 export function revisionTitle(record: SafetyRecord) {
@@ -77,6 +102,7 @@ export function revisionTitle(record: SafetyRecord) {
 }
 
 export function actionsFor(role: Role, record: SafetyRecord): Action[] {
+  if (retainedInspection(record)) return [];
   if (role === "operator") {
     if (record.status === "planned") return ["execute"];
     if (record.status === "registered" || record.status === "returned") return ["submit"];
@@ -162,8 +188,10 @@ export function reportQuery(month: string, week: string, project: string) {
 export type RecordKey = { kind: Kind; id: string };
 export type DialogState =
   | { type: "import" }
+  | { type: "cancelPlan"; row: Inspection }
+  | { type: "inspectionArchive" }
   | { type: "create"; kind: Kind; inspectionId?: string }
-  | ({ type: "detail"; edit?: boolean } & RecordKey);
+  | ({ type: "detail"; edit?: boolean; archive?: boolean } & RecordKey);
 
 export type DialogProps = {
   close: () => void;

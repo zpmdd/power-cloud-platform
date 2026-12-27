@@ -1,7 +1,7 @@
 import { type ComponentProps, useState } from "react";
 
 import { cn } from "cn";
-import { ChevronDown, ChevronRight, FileUp, History, PencilLine, Plus, Search, Trash2 } from "lucide-react";
+import { Ban, ChevronDown, ChevronRight, FileUp, History, PencilLine, Plus, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,6 +23,7 @@ import {
   matchesHazard,
   validDay,
 } from "./hazard-ledger";
+import { cancellationTarget } from "./inspection-cancellation";
 import { InspectionConditions, type InspectionFilters, matchesInspection } from "./inspection-filters";
 import {
   actionsFor,
@@ -36,6 +37,7 @@ import {
   type Kind,
   labelOf,
   type Report,
+  retainedInspection,
   revisionTitle,
   type SafetyRecord,
 } from "./safety";
@@ -52,7 +54,12 @@ const tones = {
 
 export function Status({ row }: { row: SafetyRecord }) {
   return (
-    <span className={cn("shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium", tones[row.status])}>
+    <span
+      className={cn(
+        "shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium",
+        retainedInspection(row) ? tones.archived : tones[row.status],
+      )}
+    >
       {labelOf(row)}
     </span>
   );
@@ -202,6 +209,7 @@ export function Records({
     error || pending || unavailable
       ? []
       : items.filter((item) => {
+          if (retainedInspection(item)) return false;
           if (project && item.project !== project) return false;
           if (limitPeriod) {
             const date = ledgerDay(item);
@@ -228,6 +236,7 @@ export function Records({
         });
   const rows = filtered.filter((row) => status === "all" || row.status === status);
   const selected = rows.filter((row) => checked.has(row));
+  const target = checks && role === "operator" ? cancellationTarget(selected, station.id) : undefined;
   const editable = selected.length === 1 && canRevise(role, selected[0]) ? selected[0] : undefined;
   const hasFilters = Boolean(
     (Boolean(changeProject) && Boolean(project)) ||
@@ -326,6 +335,12 @@ export function Records({
     </span>
   );
   const download = !checks && <HazardExport rows={rows.filter((row): row is Hazard => !isInspection(row))} />;
+  const archive = checks && (
+    <Button variant="outline" size="sm" onClick={() => open({ type: "inspectionArchive" })}>
+      <History />
+      原号档案
+    </Button>
+  );
   const extra: ExtraConditions | undefined =
     !checks && expanded
       ? { filters, owners, change: (patch) => setFilters((current) => ({ ...current, ...patch })) }
@@ -359,9 +374,17 @@ export function Records({
                     修改
                   </Button>
                   {checks ? (
-                    <Button size="sm" variant="outline" disabled>
-                      <Trash2 />
-                      删除（规则待确认）
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      title={
+                        target ? `核对误排计划 #${target.id}` : "请选择本页一条履历完整、未执行且无关联隐患的待检查计划"
+                      }
+                      disabled={!target}
+                      onClick={() => target && open({ type: "cancelPlan", row: target })}
+                    >
+                      <Ban />
+                      撤销计划
                     </Button>
                   ) : (
                     <HazardSourceButton selected={selected} open={open} />
@@ -376,6 +399,7 @@ export function Records({
               ) : (
                 !checks && <HazardTemplate />
               )}
+              {archive}
               {download}
             </>
           }
@@ -392,6 +416,7 @@ export function Records({
           )}
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {summary}
+            {archive}
             {download}
           </div>
         </div>
