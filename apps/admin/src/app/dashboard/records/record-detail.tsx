@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { type Answer, type InspectionItem, number, type PhotoRef, roles, timestamp } from "@/lib/power";
 
+import { CorrectionValues } from "../defects/defect-timeline";
 import { elapsedText, levels, timeText } from "../defects/defects";
 import { SurveyEvidence } from "../defects/survey-evidence";
 import type { Item, Results } from "../production/production";
@@ -158,6 +159,7 @@ function Fields({ record }: { record: RecordDetail }) {
 const actions = {
   assign: "下达任务",
   report: "设备报缺",
+  correct: "订正缺陷原单",
   start: "开始处理",
   progress: "记录进展",
   submit: "提交结果",
@@ -214,7 +216,15 @@ export function RecordBody({ record }: { record: RecordDetail }) {
                   调整为 {event.after.startDate} 至 {event.after.endDate}
                 </p>
               )}
-              {event.note && <p className="whitespace-pre-wrap">{event.note}</p>}
+              {event.note && (
+                <p className="whitespace-pre-wrap">
+                  {event.action === "correct" && "订正原因 · "}
+                  {event.note}
+                </p>
+              )}
+              {defectEvent?.action === "correct" && defectEvent.correction && (
+                <CorrectionValues {...defectEvent.correction} />
+              )}
               {defectEvent?.action === "report" && (
                 <p className="text-muted-foreground text-xs">发现时间 {timeText(defectEvent.discoveredAt)}</p>
               )}

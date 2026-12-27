@@ -1,7 +1,7 @@
 import { useStation } from "../_components/scope";
 import { useMenuApplication } from "../_components/workspace/menu-application";
 import { pageFor } from "../_components/workspace/navigation";
-import type { Detail } from "./defects";
+import type { OrderDetail as Detail } from "./defects";
 
 export function SurveyEvidence({ item }: { item: Detail }) {
   const menu = useMenuApplication();

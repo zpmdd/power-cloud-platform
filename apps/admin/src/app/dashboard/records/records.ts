@@ -1,7 +1,12 @@
 import { stationPath } from "@/lib/api";
 import { statusNames, type Task, type TaskStatus } from "@/lib/power";
 
-import { type Defect, type Detail as DefectDetail, statuses as defectStatuses, detailPath } from "../defects/defects";
+import {
+  type Defect,
+  type OrderDetail as DefectDetail,
+  statuses as defectStatuses,
+  detailPath,
+} from "../defects/defects";
 import { localTimeText } from "../defects/elapsed";
 import type { Inspection, InspectionList } from "../inspections/inspection";
 import { type ProductionTask, taskPath } from "../production/production";

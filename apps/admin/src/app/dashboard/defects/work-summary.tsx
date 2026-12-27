@@ -4,7 +4,7 @@ import { roles } from "@/lib/power";
 import { FaultHours } from "./current-duration";
 import { DefectPhotos } from "./defect-photos";
 import { ReviewRecords } from "./defect-timeline";
-import { type Defect, type Detail, levels, powerText, timeText } from "./defects";
+import { type Defect, type OrderDetail as Detail, levels, powerText, timeText } from "./defects";
 import { StatusLabel } from "./fields";
 import { departmentMarkText } from "./historical-result";
 

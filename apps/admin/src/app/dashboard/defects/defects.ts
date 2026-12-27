@@ -67,10 +67,14 @@ export type Defect = ReportDetails & {
   version: number;
   result: string;
 };
-export type Detail = Defect & {
+type ReportText = Pick<Defect, "description" | "location">;
+export type Correction = { before: ReportText; after: ReportText };
+// 旧调用方（含关联来源单）的事件集合保持原样。普通原单详情另含订正。
+export type Detail<Extra extends "correct" = never> = Defect & {
   imageryId?: string;
   history: (Pick<Defect, "version" | "status" | "discoveredAt" | "recoveredAt" | "recoverySeconds"> & {
-    action: "report" | Action;
+    action: "report" | Action | Extra;
+    correction?: Correction;
     role: Role;
     at: string;
     note: string;
@@ -81,6 +85,7 @@ export type Detail = Defect & {
     photos?: PhotoRef[];
   })[];
 };
+export type OrderDetail = Detail<"correct">;
 type DurationCounts = Record<Exclude<keyof typeof elapsedRanges, "known">, number>;
 export type Stats = {
   stationId: string;
@@ -171,7 +176,7 @@ export function parseLossInput(value: string) {
 }
 
 // 只认待审末版。退回前的补报仅供历史对照，不能作为本轮确认值。
-export function lossForReview(item: Detail): { amount?: number; error?: string } {
+export function lossForReview(item: OrderDetail): { amount?: number; error?: string } {
   if (item.status !== "submitted") return {};
   const step = item.history.at(-1);
   if (
@@ -255,7 +260,7 @@ export function reportDefect(
   return jsonRequest<Detail | null>(role, stationPath(stationId, "defects"), signal, { method: "POST", body: report });
 }
 
-type Event = Detail["history"][number];
+type Event = OrderDetail["history"][number];
 
 function sameResult(a?: HistoricalResult, b?: HistoricalResult) {
   if (!a || !b) return a === b;
@@ -265,6 +270,11 @@ function sameResult(a?: HistoricalResult, b?: HistoricalResult) {
 function sameMark(a?: DepartmentMark, b?: DepartmentMark) {
   if (!a || !b) return a === b;
   return a.value === b.value && a.sourceNote === b.sourceNote;
+}
+
+function sameText(a?: ReportText, b?: ReportText) {
+  if (!a || !b) return a === b;
+  return a.description === b.description && (a.location ?? "") === (b.location ?? "");
 }
 
 // 只允许追加一步。逐字段比对原始记录，照片按原顺序核对全部引用，不依赖对象属性顺序。
@@ -282,13 +292,72 @@ function retainsStep(previous: Event, saved: Event | undefined, version: number)
     saved.recoverySeconds === previous.recoverySeconds &&
     saved.proposedLostKwh === previous.proposedLostKwh &&
     saved.confirmedLostKwh === previous.confirmedLostKwh &&
+    sameText(previous.correction?.before, saved.correction?.before) &&
+    sameText(previous.correction?.after, saved.correction?.after) &&
     sameResult(previous.historicalResult, saved.historicalResult) &&
     sameMark(previous.departmentMark, saved.departmentMark) &&
     photoReceiptMatches(previous.photos ?? [], saved.photos, [])
   );
 }
 
-function recoveryMatches(step: Event, item: Detail, recoveredAt?: string) {
+export function confirmedCorrection(item: OrderDetail, after: ReportText, reason: string, saved: OrderDetail | null) {
+  if (!saved || !Array.isArray(saved.history) || saved.history.length !== item.version + 1) return false;
+  const step = saved.history.at(-1);
+  return (
+    saved.stationId === item.stationId &&
+    saved.id === item.id &&
+    saved.version === item.version + 1 &&
+    saved.status === "reported" &&
+    saved.deviceId === item.deviceId &&
+    saved.categoryId === item.categoryId &&
+    saved.reportedAt === item.reportedAt &&
+    saved.discoveredAt === item.discoveredAt &&
+    saved.discoveredBy === item.discoveredBy &&
+    saved.affectedPowerKw === item.affectedPowerKw &&
+    saved.safetyMeasures === item.safetyMeasures &&
+    saved.reportReviewType === item.reportReviewType &&
+    saved.shutdown === item.shutdown &&
+    saved.lostKwh === item.lostKwh &&
+    saved.level === item.level &&
+    sameText(saved, after) &&
+    item.history.every((previous, index) => retainsStep(previous, saved.history[index], index + 1)) &&
+    step?.version === saved.version &&
+    step.action === "correct" &&
+    step.role === "operator" &&
+    step.status === saved.status &&
+    instant(step.at) !== null &&
+    step.note === reason &&
+    sameText(item, step.correction?.before) &&
+    sameText(after, step.correction?.after)
+  );
+}
+
+export async function correctDefect(
+  role: Role,
+  item: OrderDetail,
+  signal: AbortSignal,
+  after: ReportText,
+  reason: string,
+  actorId?: string,
+) {
+  requireCurrentActor({ role, stationId: item.stationId, actorId }, signal);
+  const saved = await jsonRequest<OrderDetail | null>(role, `${detailPath(item.stationId, item.id)}/actions`, signal, {
+    method: "POST",
+    body: {
+      action: "correct",
+      version: item.version,
+      description: after.description,
+      location: after.location,
+      reason,
+    },
+  });
+  if (!saved || !confirmedCorrection(item, after, reason, saved)) {
+    throw new ApiError("未能核对订正结果，请重新加载后查看原单履历。", 409);
+  }
+  return saved;
+}
+
+function recoveryMatches(step: Event, item: OrderDetail, recoveredAt?: string) {
   const local = recoveredAt?.replace(/\+08:00$/, "");
   const expected = local ? `${local}${local.length === 16 ? ":00" : ""}+08:00` : null;
   const start = firstRecovery(item.discoveredAt);
@@ -304,7 +373,7 @@ function recoveryMatches(step: Event, item: Detail, recoveredAt?: string) {
 
 export async function changeDefect(
   role: Role,
-  item: Detail,
+  item: OrderDetail,
   signal: AbortSignal,
   action: Action,
   note: string,
@@ -356,7 +425,7 @@ export async function changeDefect(
   const path = detailPath(item.stationId, item.id);
   const content = note.trim();
   requireCurrentActor(scope, signal);
-  const updated = await jsonRequest<Detail | null>(role, `${path}/actions`, signal, {
+  const updated = await jsonRequest<OrderDetail | null>(role, `${path}/actions`, signal, {
     method: "POST",
     body: {
       action,

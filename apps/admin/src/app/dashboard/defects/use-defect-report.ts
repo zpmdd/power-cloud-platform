@@ -12,6 +12,7 @@ type Report = {
   categories: ManagedCategory[];
   snapshot: string;
   supportsDescriptionFilter?: boolean;
+  correctableIds?: string[];
 };
 
 type LegacyReport = Omit<Report, "snapshot" | "categories"> & { snapshot: null; categories: Category[] };
@@ -30,14 +31,22 @@ export function managedCatalog(categories: Category[]): categories is ManagedCat
   );
 }
 
-async function readReport(role: Role, stationId: string, query: string, signal: AbortSignal) {
+async function readReport(role: Role, stationId: string, query: string, signal: AbortSignal, corrections: boolean) {
   const base = stationPath(stationId, "defects");
   const byDescription = new URLSearchParams(query).has("description");
   const unsupported = "当前服务不支持按缺陷描述筛选，请清除描述条件后重试。";
   const get = <T>(path: string) => jsonRequest<T>(role, base + path, signal);
   let data: Report | LegacyReport;
   try {
-    data = await get<Report>(`/stats/report${query}`);
+    const path = `/stats/report${query}`;
+    data = corrections
+      ? await get<Report>(`${path}${query ? "&" : "?"}includeCorrections=1`).catch((error) => {
+          // 老服务明确不识别这个列表选项时保留原查询，不能据状态猜测可订正性。
+          if (error instanceof ApiError && error.status === 400 && error.message === "筛选项无效")
+            return get<Report>(path);
+          throw error;
+        })
+      : await get<Report>(path);
     if (typeof data.snapshot !== "string" || !/^[a-f0-9]{64}$/.test(data.snapshot)) {
       throw new ApiError("缺陷统计缺少有效的版本信息，请重新加载。", 0);
     }
@@ -96,9 +105,12 @@ async function readReport(role: Role, stationId: string, query: string, signal: 
 }
 
 // Keep the query and its export snapshot together. An invalid range has no active request.
-export function useDefectReport(role: Role, stationId: string, query: string | null) {
+export function useDefectReport(role: Role, stationId: string, query: string | null, corrections = false) {
   const [revision, setRevision] = useState(0);
-  const key = useMemo(() => ({ role, stationId, query, revision }), [role, stationId, query, revision]);
+  const key = useMemo(
+    () => ({ role, stationId, query, corrections, revision }),
+    [role, stationId, query, corrections, revision],
+  );
   const [state, setState] = useState<{ key: typeof key; data?: Report | LegacyReport; error?: string } | undefined>(
     undefined,
   );
@@ -106,7 +118,7 @@ export function useDefectReport(role: Role, stationId: string, query: string | n
     if (key.query === null) return;
     const controller = new AbortController();
     const { signal } = controller;
-    void readReport(key.role, key.stationId, key.query, signal).then(
+    void readReport(key.role, key.stationId, key.query, signal, key.corrections).then(
       (data) => {
         if (!signal.aborted) setState({ key, data });
       },

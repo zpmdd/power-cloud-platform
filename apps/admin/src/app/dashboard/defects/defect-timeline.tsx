@@ -1,14 +1,15 @@
-import { Archive, ClipboardPlus, Clock, CornerUpLeft, NotebookPen, Send } from "lucide-react";
+import { Archive, ClipboardPlus, Clock, CornerUpLeft, NotebookPen, Pencil, Send } from "lucide-react";
 
 import { number, roles } from "@/lib/power";
 
 import { DefectPhotos } from "./defect-photos";
-import { type Detail, elapsedText, timeText, validLoss } from "./defects";
+import { type Correction, elapsedText, type OrderDetail, timeText, validLoss } from "./defects";
 import { instant } from "./elapsed";
 import { HistoricalResultNote } from "./historical-result";
 
 const actions = {
   report: { label: "设备报缺", icon: ClipboardPlus },
+  correct: { label: "订正缺陷原单", icon: Pencil },
   start: { label: "开始处理", icon: Clock },
   progress: { label: "处理进展", icon: NotebookPen },
   submit: { label: "提交审核", icon: Send },
@@ -20,13 +21,27 @@ export function lossText(value: number) {
   return validLoss(value) ? `${number(value)} kWh` : "数值异常";
 }
 
+export function CorrectionValues({ before, after }: Correction) {
+  return (
+    <div className="bg-muted/50 mt-2 grid gap-3 rounded-md p-3 text-sm wrap-anywhere whitespace-pre-wrap sm:grid-cols-2">
+      {[before, after].map((text, index) => (
+        <div key={index === 0 ? "before" : "after"} className="space-y-1">
+          <strong className="font-medium">{index === 0 ? "订正前" : "订正后"}</strong>
+          <p>描述 · {text.description || "待填写"}</p>
+          <p>位置 · {text.location || "未记录"}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function Timeline({
   defectId,
   history,
   newestFirst,
 }: {
   defectId: string;
-  history: Detail["history"];
+  history: OrderDetail["history"];
   newestFirst?: boolean;
 }) {
   const firstSubmission = history.find((event) => event.action === "submit");
@@ -60,9 +75,11 @@ export function Timeline({
               </div>
               {event.note && (
                 <p className="mt-1 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-(--axis-ink)">
+                  {event.action === "correct" && "订正原因 · "}
                   {event.note}
                 </p>
               )}
+              {event.action === "correct" && event.correction && <CorrectionValues {...event.correction} />}
               {(event.historicalResult || event.departmentMark) && (
                 <HistoricalResultNote value={event.historicalResult} mark={event.departmentMark} />
               )}
@@ -106,7 +123,7 @@ export function Timeline({
   );
 }
 
-export function ReviewRecords({ defectId, history }: { defectId: string; history?: Detail["history"] }) {
+export function ReviewRecords({ defectId, history }: { defectId: string; history?: OrderDetail["history"] }) {
   const reviews = history?.filter((event) => event.action === "return" || event.action === "archive");
   return (
     <>

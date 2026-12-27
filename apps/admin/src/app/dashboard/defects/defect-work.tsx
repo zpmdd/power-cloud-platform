@@ -16,6 +16,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import type { BusinessView } from "../_components/workspace/business";
 import { ListTools } from "../organization/list-tools";
+import { CorrectionDialog } from "./correction-dialog";
 import { FaultHoursNote } from "./current-duration";
 import { DefectDetail, type useEditGuard } from "./defect-detail";
 import { type Defect, queryFor, statuses } from "./defects";
@@ -24,7 +25,7 @@ import { DiscoveryDates, rangeError } from "./query-controls";
 import { ReportDialog } from "./report-dialog";
 import { useDefectReport } from "./use-defect-report";
 import { WorkSummary } from "./work-summary";
-import { UnavailableAction, WorkTable, type WorkTarget } from "./work-table";
+import { CorrectionAction, UnavailableAction, WorkTable, type WorkTarget } from "./work-table";
 
 const initial = { deviceType: "", status: "", keyword: "", discoveredFrom: "", discoveredTo: "" };
 
@@ -77,10 +78,12 @@ export function DefectWork({
   const [reviewType, setReviewType] = useState("");
   const reviewLabel = byName ? "设备名称" : "缺陷描述";
   const [creating, create] = useState<{ allowDiscovery: boolean } | null>(null);
+  const [selected, selectOne] = useState<Defect>();
+  const [editing, edit] = useState<Defect>();
   const detailPanel = useRef<HTMLDivElement>(null);
   const query = defectWorkQuery(review, filters, byName);
   const dateError = rangeError("发现", filters.discoveredFrom, filters.discoveredTo);
-  const report = useDefectReport(role, station.id, dateError ? null : query);
+  const report = useDefectReport(role, station.id, dateError ? null : query, !review && role === "operator");
   const { data } = report;
   const legacy = data?.snapshot === null;
   const devices = useResource<(Device & { stationId?: string })[]>(
@@ -103,6 +106,12 @@ export function DefectWork({
   if (wrongStatus) error = "待审核工单状态不符，请刷新后再核对。";
   if (mismatch) error = "设备清单与所选电站不符，请重新加载。";
   const canReport = !review && role === "operator" && !legacy;
+
+  const corrections =
+    canReport && !error && Array.isArray(data?.correctableIds)
+      ? { ids: new Set(data.correctableIds), edit }
+      : undefined;
+  const target = selected && data?.items.includes(selected) ? selected : undefined;
 
   function reload() {
     devices.reload();
@@ -149,7 +158,7 @@ export function DefectWork({
                   <Plus />
                   新增
                 </Button>
-                <UnavailableAction action="修改" />
+                <CorrectionAction item={target} controls={corrections} />
                 <UnavailableAction action="删除" />
               </>
             )
@@ -263,6 +272,8 @@ export function DefectWork({
             stationName={stationName}
             role={role}
             readOnly={legacy}
+            corrections={corrections}
+            selectOne={corrections ? selectOne : undefined}
             open={(target, trigger) => open(legacy && !review ? { ...target, summaryOnly: true } : target, trigger)}
           />
         )}
@@ -286,6 +297,16 @@ export function DefectWork({
             />
           )}
         </TabsContent>
+      )}
+      {editing && (
+        <CorrectionDialog
+          target={editing}
+          close={() => edit(undefined)}
+          refresh={() => {
+            edit(undefined);
+            refreshList();
+          }}
+        />
       )}
       {creating && (
         <ReportDialog

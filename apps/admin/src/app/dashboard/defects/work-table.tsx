@@ -37,27 +37,36 @@ function useHydrated() {
   );
 }
 
-export function UnavailableAction({
-  action,
-  iconOnly = false,
-  label = action,
-}: {
+type ActionProps = {
   action: "修改" | "删除";
   iconOnly?: boolean;
   label?: string;
-}) {
+};
+
+export function UnavailableAction(props: ActionProps) {
+  return <WorkAction {...props} />;
+}
+
+function WorkAction({
+  action,
+  iconOnly = false,
+  label = action,
+  description,
+  onClick,
+}: ActionProps & { description?: string; onClick?: () => void }) {
   const Icon = action === "修改" ? Pencil : Trash2;
-  const hint = `${action} · 暂未开放`;
+  const hint = `${action} · ${description ?? "暂未开放"}`;
   const hydrated = useHydrated();
   const trigger = (
     <span className={iconOnly ? "inline-flex align-middle" : undefined} title={iconOnly ? undefined : hint}>
       <Button
         type="button"
-        disabled
+        disabled={!onClick}
+        onClick={onClick}
         variant={iconOnly ? "ghost" : "outline"}
         size={iconOnly ? "icon-sm" : "sm"}
         aria-label={label}
-        aria-description={iconOnly && label === action ? "暂未开放" : undefined}
+        aria-description={description ?? (iconOnly && label === action ? "暂未开放" : undefined)}
       >
         <Icon />
         {!iconOnly && action}
@@ -73,12 +82,43 @@ export function UnavailableAction({
   );
 }
 
+type CorrectionControls = { ids: ReadonlySet<string>; edit: (item: Defect) => void };
+
+export function CorrectionAction({
+  item,
+  controls,
+  iconOnly,
+}: {
+  item?: Defect;
+  controls?: CorrectionControls;
+  iconOnly?: boolean;
+}) {
+  if (!controls) return <UnavailableAction action="修改" iconOnly={iconOnly} />;
+  const edit = item && controls.ids.has(item.id) ? () => controls.edit(item) : undefined;
+  const unavailable = item ? "仅可订正尚未处理的独立报缺单" : "请勾选一张待消缺原单";
+  return (
+    <WorkAction
+      action="修改"
+      iconOnly={iconOnly}
+      label={iconOnly && item ? `修改工单 ${item.id}` : "修改"}
+      description={item && edit ? `订正缺陷描述和位置 · #${item.id}` : unavailable}
+      onClick={edit}
+    />
+  );
+}
+
+export function singleSelection(records: Defect[], checked: ReadonlySet<string>) {
+  return checked.size === 1 ? records.find((item) => checked.has(item.id)) : undefined;
+}
+
 export function WorkTable({
   records,
   stationName,
   review,
   role,
   readOnly,
+  corrections,
+  selectOne,
   open,
 }: {
   records: Defect[];
@@ -86,6 +126,8 @@ export function WorkTable({
   review: boolean;
   role: Role;
   readOnly: boolean;
+  corrections?: CorrectionControls;
+  selectOne?: (item: Defect | undefined) => void;
   open: (target: WorkTarget, trigger?: HTMLButtonElement) => void;
 }) {
   const { visible, pager } = useTableRows(records, {});
@@ -118,6 +160,7 @@ export function WorkTable({
       else next.delete(item.id);
     }
     setChecked(next);
+    selectOne?.(singleSelection(records, next));
   }
 
   return (
@@ -125,7 +168,7 @@ export function WorkTable({
       {checked.size > 0 && (
         <div className="flex items-center gap-2 px-4 pb-2 text-sm">
           <span role="status">已选 {checked.size} 条</span>
-          <Button variant="ghost" size="sm" onClick={() => setChecked(new Set())}>
+          <Button variant="ghost" size="sm" onClick={() => toggle(records, false)}>
             清空勾选
           </Button>
         </div>
@@ -250,7 +293,7 @@ export function WorkTable({
                       ) : (
                         viewButton
                       )}
-                      {maintenance && <UnavailableAction action="修改" iconOnly />}
+                      {maintenance && <CorrectionAction item={item} controls={corrections} iconOnly />}
                       {processButton && hydrated ? (
                         <Tooltip>
                           <TooltipTrigger asChild>{processButton}</TooltipTrigger>

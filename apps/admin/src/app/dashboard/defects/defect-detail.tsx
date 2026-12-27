@@ -31,7 +31,7 @@ import {
   categoryLabel,
   changeDefect,
   type Defect,
-  type Detail,
+  type OrderDetail as Detail,
   detailPath,
   elapsedText,
   levels,

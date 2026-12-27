@@ -2,7 +2,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { trimFormText } from "@/lib/service-text";
 
-import type { DepartmentMark, Detail, HistoricalResult } from "./defects";
+import type { DepartmentMark, OrderDetail as Detail, HistoricalResult } from "./defects";
 import { Choice } from "./fields";
 
 type Draft = HistoricalResult & { departmentMark?: boolean | null };

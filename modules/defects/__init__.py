@@ -2,6 +2,7 @@
 
 import re
 from collections import Counter
+from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
 from itertools import islice
@@ -12,7 +13,7 @@ from domain import station_allowed, STATIONS, Problem, check, devices, note, now
 
 from modules import report_encoding
 
-from . import categories, historical_results, losses, photos
+from . import categories, corrections, historical_results, losses, photos
 from .exports import stats_csv
 from .timestamps import elapsed as _elapsed, local_time, matches_dates
 
@@ -70,6 +71,7 @@ def initialize(db):
             PRIMARY KEY (stationId, defectId, version),
             FOREIGN KEY (stationId, defectId, version)
                 REFERENCES defects_history(stationId, defectId, version))""")
+    corrections.initialize(db)
     photos.initialize(db)
     historical_results.initialize(db)
     losses.initialize(db)
@@ -358,10 +360,12 @@ def _detail(db, sid, did):
     item = _record(db, sid, did)
     item["history"] = []
     rows = db.execute("""
-        SELECT h.version,h.action,h.status,h.role,h.at,h.note,t.observedAt,
+        SELECT h.version,h.action,h.status,h.role,h.at,h.note,t.observedAt,c.snapshot,
                r.qualified,r.completedLate,r.note AS sourceNote,m.marked,m.note AS markSource
         FROM defects_history h LEFT JOIN defects_event_times t
             ON t.stationId=h.stationId AND t.defectId=h.defectId AND t.version=h.version
+        LEFT JOIN defects_report_corrections c
+            ON c.stationId=h.stationId AND c.defectId=h.defectId AND c.version=h.version
         LEFT JOIN defects_historical_results r
             ON r.stationId=h.stationId AND r.defectId=h.defectId AND r.version=h.version
         LEFT JOIN defects_department_marks m
@@ -370,6 +374,7 @@ def _detail(db, sid, did):
         (sid, did, item["version"]))
     for row in rows:
         event = dict(row)
+        corrections.attach(event)
         historical_results.attach_step(event)
         observed = event.pop("observedAt")
         if event["action"] == "report":
@@ -383,8 +388,32 @@ def _detail(db, sid, did):
     return item
 
 
+def _correct(db, sid, did, role, body):
+    check(role == "operator", 403, "仅运行员可订正缺陷原单")
+    check(body.keys() == {"action", "version", "description", "location", "reason"},
+          400, "请提交原单版本、缺陷描述、位置和订正原因")
+    with _action_write(db):
+        item = _detail(db, sid, did)
+        check(item["stationId"] == sid and item["id"] == did, 404, "缺陷不存在")
+        verify_version(body, item["version"])
+        check(corrections.eligible(item, item["history"]), 409, "仅可在处理前订正独立报缺单，请刷新核对")
+        change, reason = corrections.prepare(item, body)
+        after = change["after"]
+        changed = db.execute("""
+            UPDATE defects_records SET description=?,location=?,version=version+1
+            WHERE stationId=? AND id=? AND version=? AND status='reported'""",
+            (after["description"], after["location"], sid, did, item["version"]))
+        check(changed.rowcount == 1, 409, "记录已变更，请刷新")
+        version = item["version"] + 1
+        _event(db, sid, did, version, "correct", "reported", role, now(), reason)
+        corrections.save(db, sid, did, version, change)
+        return _detail(db, sid, did)
+
+
 def _change(db, sid, did, role, body):
     action = body.get("action")
+    if action == "correct":
+        return _correct(db, sid, did, role, body)
     check(isinstance(action, str) and action in TRANSITIONS, 400, "操作无效")
     actor, allowed, dest = TRANSITIONS[action]
     check(role == actor, 403, "无操作权限")
@@ -420,11 +449,7 @@ def _change(db, sid, did, role, body):
     prepared = photos.prepare(body.get("photos", []))
     result = remark if action == "submit" else item["result"]
     version = item["version"] + 1
-    # 与服务端外层事务共存。若任一张图写入失败，连同工单及本次历史一起回滚。
-    if not db.in_transaction:
-        db.begin_write()
-    db.execute("SAVEPOINT defects_action")
-    try:
+    with _action_write(db):
         if action == "archive":
             photos.require_available(db, sid, did)
         changed = db.execute("""
@@ -437,6 +462,16 @@ def _change(db, sid, did, role, body):
         historical_results.save(db, sid, did, version, original, mark)
         photos.save(db, sid, did, version, action, prepared)
         return _detail(db, sid, did)
+
+
+@contextmanager
+def _action_write(db):
+    # 与服务外层事务共存，正文、事件及本步附属记录共同提交或回滚。
+    if not db.in_transaction:
+        db.begin_write()
+    db.execute("SAVEPOINT defects_action")
+    try:
+        yield
     except Exception:
         db.execute("ROLLBACK TO defects_action")
         raise
@@ -580,7 +615,7 @@ def _stats(sid, records):
                 averageRecoverySeconds=_average(recovery_seconds, total - by_recovery["unknown"]))
 
 
-def _read_records(db, sid, tail, query):
+def _read_records(db, sid, tail, query, *, include_corrections=False):
     export = tail == ["stats", "export"]
     expected = None
     if export and "snapshot" in query:
@@ -608,6 +643,8 @@ def _read_records(db, sid, tail, query):
         if tail == ["stats"]:
             return stats
         catalog = categories.current(db, sid)
+        if include_corrections:
+            correctable = list(corrections.candidates(db, sid, items))
     finally:
         db.execute("RELEASE defects_report")
     if not export or expected is not None:
@@ -617,6 +654,8 @@ def _read_records(db, sid, tail, query):
         if not export:
             # 能力标记不参与摘要，未使用新条件时仍能核对升级前的快照。
             report["supportsDescriptionFilter"] = True
+            if include_corrections:
+                report["correctableIds"] = correctable
             return report
         check(expected == report["snapshot"], 409, "缺陷统计或筛选条件已变更，请刷新后重新导出")
     return stats_csv(stats, items, catalog)
@@ -636,6 +675,11 @@ def handle(db, method, sid, tail, query, role, body):
         raise Problem(404, "分类资源不存在")
     if method == "GET":
         if tail in ([], ["stats"], ["stats", "report"], ["stats", "export"]):
+            if tail == ["stats", "report"] and "includeCorrections" in query:
+                check(role == "operator", 403, "仅运行员可查看可订正清单")
+                query = dict(query)
+                check(query.pop("includeCorrections") == ["1"], 400, "请核对订正清单选项")
+                return _read_records(db, sid, tail, query, include_corrections=True)
             return _read_records(db, sid, tail, query)
         if len(tail) == 1:
             return _detail(db, sid, tail[0])
