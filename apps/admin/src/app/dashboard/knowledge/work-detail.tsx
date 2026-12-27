@@ -6,7 +6,7 @@ import { stationPath } from "@/lib/api";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { Timeline } from "../defects/defect-detail";
-import { type Detail, detailPath, levels, statuses } from "../defects/defects";
+import { type Detail, detailPath, levels, powerText, statuses } from "../defects/defects";
 import { type KnowledgeCase, recorded, ShareHistory, sourceLabel, Timing } from "./case-info";
 import { finalSubmission, hasOriginal, matchesCase, samePublication } from "./case-source";
 import { type WorkRow, workStatus } from "./work-data";
@@ -39,7 +39,9 @@ export function WorkDetail({ row, allowOriginal, close, refresh }: Props) {
   const original = useResource<Detail>(role, loadOrder ? detailPath(station.id, row.id) : null);
   const order = original.data;
   const matches =
+    loadOrder &&
     order &&
+    row.stationId === station.id &&
     ("source" in row
       ? !!finalSubmission(row, order)
       : order.id === row.id &&
@@ -57,7 +59,8 @@ export function WorkDetail({ row, allowOriginal, close, refresh }: Props) {
       {((!!data && !verified) || (!!order && !matches) || (!item && !allowOriginal)) && (
         <Pending error="当前来源与列表不一致，请刷新列表后重新选择。" reload={refresh} />
       )}
-      {detail && <DefectFields row={detail} order={verifiedOrder} />}
+      {detail && <DefectFields row={detail} order={verifiedOrder} stationName={station.name} />}
+      {detail && "source" in detail && <ShareHistory id={detail.id} />}
       <div className="flex justify-end">
         <Button variant="outline" onClick={close}>
           关闭
@@ -67,25 +70,24 @@ export function WorkDetail({ row, allowOriginal, close, refresh }: Props) {
   );
 }
 
-function DefectFields({ row, order }: { row: WorkRow; order?: Detail }) {
-  const { station } = useStation();
+export function DefectFields({ row, order, stationName }: { row: WorkRow; order?: Detail; stationName: string }) {
   const status = workStatus(row);
   const processing = order?.history.filter(
     (event) => event.action === "start" || event.action === "progress" || event.action === "submit",
   );
   const last = processing?.at(-1);
   const fields = [
-    ["电站名称", station.name],
+    ["电站名称", stationName],
     ["设备", row.deviceName],
     ["缺陷位置", row.location],
     ["设备类型", row.deviceType],
     ["故障类别", row.categoryName],
     ["缺陷级别", order && levels[order.level]],
-    ["发现人", null],
+    ["发现人", order?.discoveredBy, ""],
     ["发现时间", recorded(row.discoveredAt, "未提供")],
     ["恢复时间", recorded(row.recoveredAt, "未提供")],
     ["是否部门监督", null],
-    ["影响发电功率（kW）", null],
+    ["影响发电功率（kW）", order?.affectedPowerKw == null ? null : powerText(order.affectedPowerKw), ""],
     ["状态", status === "example" ? "独立案例" : statuses[status]],
   ];
   return (
@@ -98,10 +100,10 @@ function DefectFields({ row, order }: { row: WorkRow; order?: Detail }) {
           <dt className="text-muted-foreground">缺陷故障描述</dt>
           <dd className="whitespace-pre-wrap">{row.description || "未提供"}</dd>
         </div>
-        {fields.map(([name, value]) => (
+        {fields.map(([name, value, missing = "未提供"]) => (
           <div key={name} className="bg-card space-y-1 p-3">
             <dt className="text-muted-foreground">{name}</dt>
-            <dd>{value || "未提供"}</dd>
+            <dd>{value || missing}</dd>
           </div>
         ))}
       </dl>
@@ -122,9 +124,12 @@ function DefectFields({ row, order }: { row: WorkRow; order?: Detail }) {
               {status === "reported" || status === "returned" ? "消缺中" : "消缺记录"}
             </h3>
             <dl className="grid gap-2 text-sm @xl:grid-cols-2">
-              <div className="flex gap-3">
-                <dt className="text-muted-foreground">安全措施</dt>
-                <dd>未提供</dd>
+              <div className="col-span-full flex gap-3">
+                <dt className="text-muted-foreground shrink-0">安全措施</dt>
+                <dd className="min-w-0 wrap-anywhere whitespace-pre-wrap">
+                  {order.safetyMeasures && <span className="text-muted-foreground mr-2 text-xs">报缺时登记</span>}
+                  {order.safetyMeasures}
+                </dd>
               </div>
               <div className="flex gap-3">
                 <dt className="text-muted-foreground">附件</dt>
@@ -132,7 +137,7 @@ function DefectFields({ row, order }: { row: WorkRow; order?: Detail }) {
               </div>
               <div className="flex gap-3">
                 <dt className="text-muted-foreground">操作人</dt>
-                <dd>未提供姓名</dd>
+                <dd />
               </div>
               <div className="flex flex-wrap gap-3">
                 <dt className="text-muted-foreground">操作时间</dt>
@@ -153,7 +158,6 @@ function DefectFields({ row, order }: { row: WorkRow; order?: Detail }) {
           </TabsContent>
         </Tabs>
       )}
-      {"source" in row && <ShareHistory id={row.id} />}
     </>
   );
 }

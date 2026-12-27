@@ -1,0 +1,113 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import type { Detail } from "../src/app/dashboard/defects/defects";
+import type { KnowledgeCase } from "../src/app/dashboard/knowledge/case-info";
+import { finalSubmission, samePublication } from "../src/app/dashboard/knowledge/case-source";
+import { faultHours, type WorkRow } from "../src/app/dashboard/knowledge/work-data";
+import { DefectFields } from "../src/app/dashboard/knowledge/work-detail";
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const sample = {
+  stationId: "fictional",
+  id: "example-order",
+  deviceId: "example-device",
+  deviceName: "虚构设备",
+  deviceType: "逆变器",
+  categoryId: "example-category",
+  categoryName: "虚构类别",
+  description: "虚构记录",
+  location: "虚构位置",
+  discoveredAt: "2026-02-01T08:00:00+08:00",
+  reportedAt: "2026-02-01T08:10:00+08:00",
+};
+const open: Detail = {
+  ...sample,
+  status: "reported",
+  level: "general",
+  version: 1,
+  shutdown: false,
+  result: "",
+  lostKwh: null,
+  history: [{ version: 1, action: "report", role: "operator", status: "reported", at: sample.reportedAt, note: "" }],
+};
+
+function fields(row: WorkRow, order: Detail) {
+  return renderToStaticMarkup(createElement(DefectFields, { row, order, stationName: "虚构站点" }));
+}
+
+test("待消缺详情回看报缺时登记的发现人、零功率和措施，操作人独立留空", () => {
+  const item = { ...open, discoveredBy: "虚构发现人甲", affectedPowerKw: 0, safetyMeasures: "虚构措施甲" };
+  const html = fields(item, item);
+  assert.match(html, /发现人<\/dt><dd>虚构发现人甲<\/dd>/);
+  assert.match(html, /影响发电功率（kW）<\/dt><dd>0\.000<\/dd>/);
+  assert.match(html, /报缺时登记<\/span>虚构措施甲/);
+  assert.match(html, /操作人<\/dt><dd><\/dd>/);
+  assert.equal(faultHours(item, Date.parse("2026-02-01T09:30:00+08:00")), "约 1.5");
+});
+
+test("归档案例核对原单后同时显示共享摘要和原单登记值", () => {
+  const recoveredAt = "2026-02-01T09:00:00+08:00";
+  const archivedAt = "2026-02-01T10:00:00+08:00";
+  const result = "虚构处理结果";
+  const row: KnowledgeCase = {
+    ...sample,
+    source: "defect",
+    sourceVersion: 3,
+    version: 1,
+    shared: true,
+    changedAt: archivedAt,
+    currentCategoryName: sample.categoryName,
+    categoryVersion: 1,
+    categoryEnabled: true,
+    result,
+    recoveredAt,
+    recoverySeconds: 3600,
+    archivedAt,
+    elapsedSeconds: 6600,
+    limitHours: null,
+    limitStatus: null,
+  };
+  const order: Detail = {
+    ...open,
+    version: 3,
+    status: "archived",
+    result,
+    recoveredAt,
+    archivedAt,
+    recoverySeconds: 3600,
+    discoveredBy: "虚构发现人乙",
+    affectedPowerKw: 1.125,
+    safetyMeasures: "虚构措施乙",
+    history: [
+      ...open.history,
+      {
+        version: 2,
+        action: "submit",
+        role: "operator",
+        status: "submitted",
+        at: recoveredAt,
+        recoveredAt,
+        note: result,
+      },
+      { version: 3, action: "archive", role: "reviewer", status: "archived", at: archivedAt, note: "" },
+    ],
+  };
+  const current = { ...row };
+  assert.ok(samePublication(row, current, sample.stationId, true));
+  assert.ok(finalSubmission(current, order));
+  const html = fields(current, order);
+  for (const value of [row.description, row.result, "虚构发现人乙", "1.125", "虚构措施乙"])
+    assert.ok(html.includes(value));
+  assert.match(html, /操作人<\/dt><dd><\/dd>/);
+  assert.equal(faultHours(row, Date.parse(archivedAt)), "1.0");
+});
+
+test("未选填报缺信息的旧单保留空栏", () => {
+  const html = fields(open, open);
+  assert.match(html, /发现人<\/dt><dd><\/dd>/);
+  assert.match(html, /影响发电功率（kW）<\/dt><dd><\/dd>/);
+  assert.match(html, /安全措施<\/dt><dd[^>]*><\/dd>/);
+});
