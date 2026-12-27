@@ -207,6 +207,29 @@ def _save_standard(db, sid, key, body, role):
     return _append(db, sid, "standard", key or (sid + "-" + uuid4().hex), version, data, role, reason)
 
 
+def _retained_standard(current):
+    # 保留原项目及顺序，空框架也可留版，不按今天的设备或区域重新生成项目。
+    check(_reference_open(current), 409, "巡检标准已停止新引用，原编号仅可查阅")
+    check(type(current.get("version")) is int and current["version"] > 0
+          and isinstance(current.get("items"), list), 409, "巡检标准原版本或项目资料不完整，请核对")
+    _text(current.get("name"), "巡检标准名称")
+    return dict(current, version=current["version"] + 1, previousVersion=current["version"],
+                referenceStopped=True, confirmed=True)
+
+
+def _stop_references(db, sid, key, body, role):
+    fields = {"stationId", "id", "name", "version", "confirmed", "reason"}
+    check(body.keys() == fields and body["confirmed"] is True, 400, "请核对并确认单条巡检标准停止新引用")
+    current = _versions(db, sid, "standard", key)
+    check(body["stationId"] == sid == current.get("stationId") and body["id"] == key == current.get("id")
+          and body["name"] == current.get("name"),
+          409, "所选巡检标准与本站原件不符，请刷新核对")
+    verify_version(body, current.get("version"))
+    reason = _text(body["reason"], "停止新引用原因", 200)
+    data = _retained_standard(current)
+    return _append(db, sid, "standard", key, data["version"], data, role, reason)
+
+
 def _plans(db, sid, *, removed=False):
     return _plan_directory(sid, _current(db, sid, "plan"), plans(sid, db), removed=removed)
 
@@ -523,6 +546,8 @@ def handle(db, method, sid, tail, query, role, body):
             return _save_standard(db, sid, None, body, role)
         raise Problem(404, "资源不存在")
     action = path[1:]
+    if not is_plan and method == "POST" and action == ["stop-references"]:
+        return _stop_references(db, sid, path[0], body, role)
     removing = is_plan and method == "POST" and action == ["remove"]
     check(not action or action == ["history"] or removing
           or (is_plan and action in (["impact"], ["references"])), 404, "路径不存在")
