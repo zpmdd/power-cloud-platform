@@ -14,6 +14,7 @@ import { measures, type SafetyMetric } from "./report-metrics";
 import { type Report, safetyPath } from "./safety";
 
 const tickets = ["电气第一种工作票", "电气第二种工作票", "风机工作票"] as const;
+const weekTickets = [...tickets, "操作票"] as const;
 const accidents = ["person", "equipment", "traffic", "fire"] as const;
 type TicketStat = { count: number; judged: number; qualified: number | null; rate: string | null };
 
@@ -22,6 +23,7 @@ export type ProjectRow = Pick<Report, SafetyMetric> & {
   productionDepartment?: string | null;
   accidentCounts?: Partial<Record<(typeof accidents)[number], number>>;
   ticketCounts?: Partial<Record<(typeof tickets)[number], TicketStat>>;
+  operationTickets?: TicketStat | null;
   inspectors: string[];
   problemCount?: number | null;
   problemReports?: number;
@@ -36,6 +38,7 @@ export type ProjectRow = Pick<Report, SafetyMetric> & {
 };
 export type ProjectData = Pick<Report, "stationId" | "periodType" | "period" | "startDate" | "endDate"> & {
   organization?: { productionDepartment: string; project: string } | null;
+  ticketColumns?: typeof weekTickets;
   rows: ProjectRow[];
   snapshot: string;
 };
@@ -53,7 +56,7 @@ const projectName = (row: ProjectRow) => (row.project ? `「${row.project}」` :
 
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
 
-function validTicket(stat: TicketStat) {
+function validTicket(stat: TicketStat | undefined) {
   return (
     stat &&
     count(stat.count) &&
@@ -72,11 +75,14 @@ function validTicket(stat: TicketStat) {
   );
 }
 
-function validSources(row: ProjectRow, org: ProjectData["organization"]) {
+function validSources(row: ProjectRow, { organization: org, ticketColumns }: ProjectData) {
   const department = org && row.project === org.project ? org.productionDepartment : null;
   if ((row.productionDepartment ?? null) !== department) return false;
-  if (org === undefined && row.ticketCounts === undefined && row.accidentCounts === undefined) return true;
-  const { ticketCounts, accidentCounts } = row;
+  const { ticketCounts, accidentCounts, operationTickets } = row;
+  if (ticketColumns) {
+    if (operationTickets !== null && (!row.project.trim() || !validTicket(operationTickets))) return false;
+  } else if (operationTickets !== undefined) return false;
+  if (!ticketColumns && org === undefined && ticketCounts === undefined && accidentCounts === undefined) return true;
   return (
     ticketCounts &&
     typeof ticketCounts === "object" &&
@@ -118,9 +124,14 @@ function validReports(row: ProjectRow, data: ProjectData) {
 }
 
 export function validProjectRows(data: ProjectData) {
-  const org = data.organization;
+  const { organization: org, ticketColumns } = data;
   return (
     isSnapshot(data.snapshot) &&
+    (ticketColumns === undefined ||
+      (data.periodType === "week" &&
+        Array.isArray(ticketColumns) &&
+        ticketColumns.length === weekTickets.length &&
+        weekTickets.every((name, i) => ticketColumns[i] === name))) &&
     (org == null ||
       (typeof org.project === "string" &&
         org.project.trim() &&
@@ -131,7 +142,7 @@ export function validProjectRows(data: ProjectData) {
       (row) =>
         row &&
         typeof row.project === "string" &&
-        validSources(row, org) &&
+        validSources(row, data) &&
         validReports(row, data) &&
         isSnapshot(row.snapshot) &&
         Array.isArray(row.inspectors) &&
@@ -190,11 +201,22 @@ export function ReportDownload({ data, row }: { data: ProjectData; row?: Project
   );
 }
 
-export function ReportBasis() {
+export function ReportBasis({ ticketColumns }: Pick<ProjectData, "ticketColumns">) {
   return (
     <div className="text-muted-foreground space-y-1 text-xs leading-relaxed">
       <p>事故按同一项目发生日和明确登记的事故自述计数，仅供核对。事件类型另列，未登记的事故类别不补零。</p>
-      <p>工作票按归档日和实录票种计份，含作废留档。合格率为合格份数占已判定份数的比例。未提供判定的票不进分母。</p>
+      {ticketColumns ? (
+        <>
+          <p>
+            工作票按细类、操作票按主类统计。只计本站本周（含首尾）归档的票，同一票号计一次，含作废留档。未填项目部的票不分摊。
+          </p>
+          <p>
+            数量含未判定的票。合格率按合格份数除以已判定份数计算，判定以档案中明确登记的合格或不合格为准。无对应归档记录显示“未采集”，有票但均未判定时合格率显示“未提供”。
+          </p>
+        </>
+      ) : (
+        <p>工作票按归档日和实录票种计份，含作废留档。合格率为合格份数占已判定份数的比例。未提供判定的票不进分母。</p>
+      )}
       <p>
         发现问题、整改按项目和实际检查日分别合计已填自述项数。已填次数与实检次数分列，空值不参与合计。关联隐患和复查销号另计。
       </p>
@@ -227,7 +249,8 @@ function Source({
   );
 }
 
-function BreakdownTable({ rows }: { rows: ProjectRow[] }) {
+function BreakdownTable({ rows, ticketColumns }: Pick<ProjectData, "rows" | "ticketColumns">) {
+  const columns = ticketColumns ?? tickets;
   const completions = rows.flatMap((row) =>
     (row.hazardCompletions ?? []).map((item) => ({ ...item, project: projectName(row) })),
   );
@@ -247,7 +270,7 @@ function BreakdownTable({ rows }: { rows: ProjectRow[] }) {
             <th colSpan={3} scope="colgroup">
               安全生产检查情况
             </th>
-            <th colSpan={6} scope="colgroup">
+            <th colSpan={columns.length * 2} scope="colgroup">
               两票执行情况
             </th>
           </tr>
@@ -265,14 +288,14 @@ function BreakdownTable({ rows }: { rows: ProjectRow[] }) {
                 {name}
               </th>
             ))}
-            {tickets.map((name) => (
+            {columns.map((name) => (
               <th key={name} colSpan={2}>
                 {name}
               </th>
             ))}
           </tr>
           <tr>
-            {tickets.flatMap((name) => [
+            {columns.flatMap((name) => [
               <th key={`${name}数量`}>数量（份）</th>,
               <th key={`${name}合格率`}>合格率（%）</th>,
             ])}
@@ -311,8 +334,9 @@ function BreakdownTable({ rows }: { rows: ProjectRow[] }) {
                     : undefined
                 }
               />
-              {tickets.flatMap((name) => {
-                const stat = row.ticketCounts?.[name];
+              {columns.flatMap((name) => {
+                const operation = name === "操作票";
+                const stat = operation ? row.operationTickets : row.ticketCounts?.[name];
                 const rate = stat?.rate ? `${stat.rate}%` : "未提供";
                 return [
                   <td key={`${name}数量`}>{stat?.count ?? missing}</td>,
@@ -325,7 +349,11 @@ function BreakdownTable({ rows }: { rows: ProjectRow[] }) {
                             合格 {stat.qualified} / 已判定 {stat.judged}
                           </div>
                         )}
-                        {stat.count > stat.judged && <div>未提供 {stat.count - stat.judged} 份</div>}
+                        {stat.count > stat.judged && (
+                          <div>
+                            {operation && stat.judged === 0 && "已判定 0 份，"}未提供 {stat.count - stat.judged} 份
+                          </div>
+                        )}
                       </div>
                     )}
                   </td>,
@@ -357,7 +385,7 @@ function BreakdownTable({ rows }: { rows: ProjectRow[] }) {
 
 export function ProjectTable({ data, rows }: { data: ProjectData; rows: ProjectRow[] }) {
   const [detail, select] = useState<ProjectRow>();
-  if (data.periodType === "week") return <BreakdownTable rows={rows} />;
+  if (data.periodType === "week") return <BreakdownTable rows={rows} ticketColumns={data.ticketColumns} />;
   return (
     <>
       <div className="overflow-x-auto">

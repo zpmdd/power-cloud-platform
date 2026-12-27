@@ -213,7 +213,7 @@ export function ProjectReport({ week, department, project, projects, initialMont
               {(project && rows.length ? rows[0].snapshot : report.snapshot).slice(0, 12)} ·
               下载时核对版本，变更后请重新搜索。
             </p>
-            <ReportBasis />
+            <ReportBasis ticketColumns={report.ticketColumns} />
             <p>生产部仅匹配站点档案的所属项目。项目部未填的记录单列，其他项目不推定生产部。</p>
           </div>
         </>
