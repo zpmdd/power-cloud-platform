@@ -4,17 +4,20 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 import type { Original } from "./assessments";
 import type { Group } from "./group-rows";
-import { decimalPattern, originalNumbers, originalUnits } from "./original";
+import { decimalPattern, originalNumbers, originalUnits, validOriginalItemName } from "./original";
 
 export function OriginalFields({
   data,
   change,
   disabled,
+  allowItemName,
 }: {
   data: Original;
   change: (data: Original) => void;
   disabled: boolean;
+  allowItemName: boolean;
 }) {
+  const invalidName = !validOriginalItemName(data.itemName);
   return (
     <fieldset className="space-y-3 rounded-lg border p-3" disabled={disabled}>
       <legend className="px-1 text-sm">原单数值</legend>
@@ -51,6 +54,26 @@ export function OriginalFields({
         )}
         <p className="text-muted-foreground text-xs">同站、同月、同单位的同一原单请填相同标识，留空则逐笔列出。</p>
       </div>
+      {allowItemName && (
+        <div className="space-y-1">
+          <Label htmlFor="original-item-name">原单项目名称（选填）</Label>
+          <Input
+            id="original-item-name"
+            value={data.itemName ?? ""}
+            aria-invalid={invalidName}
+            aria-describedby="original-item-name-hint"
+            onChange={(event) => change({ ...data, itemName: event.target.value || undefined })}
+          />
+          <p
+            id="original-item-name-hint"
+            className={invalidName ? "text-destructive text-xs" : "text-muted-foreground text-xs"}
+          >
+            {invalidName
+              ? "请输入 1 至 80 字的单行可打印文字，首尾不能有空白。"
+              : "仅填本笔原文，最多 80 字。留空时显示本笔台账考核项。"}
+          </p>
+        </div>
+      )}
       {(Object.keys(originalNumbers) as (keyof typeof originalNumbers)[]).map((key) => {
         const invalid = !!data[key] && !decimalPattern.test(data[key]);
         return (
@@ -81,6 +104,7 @@ export function OriginalDetails({ data }: { data: Original }) {
   return (
     <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm wrap-anywhere tabular-nums">
       <h3 className="font-medium">原单 · {data.reference ?? "单笔登记"}</h3>
+      {data.itemName && <p className="whitespace-pre-wrap">原单项目名称　{data.itemName}</p>}
       <p>考核单位　{data.unit}</p>
       {(Object.keys(originalNumbers) as (keyof typeof originalNumbers)[]).map((key) => (
         <p key={key}>

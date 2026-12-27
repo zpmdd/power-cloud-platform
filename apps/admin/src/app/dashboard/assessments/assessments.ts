@@ -9,6 +9,7 @@ export type Item = { id: string; name: string; unit: string };
 export type Original = {
   unit: string;
   reference?: string;
+  itemName?: string;
   value?: string;
   amountYuan?: string;
   totalYuan?: string;
@@ -42,6 +43,7 @@ export type Report = (YearPeriod | { periodType?: "month"; month: string }) & {
   snapshot?: string;
   supportsSupplement?: boolean;
   supportsOriginal?: boolean;
+  supportsOriginalItemName?: boolean;
   supportsGroupProgress?: boolean;
   availableUnits?: string[];
   items: Item[];

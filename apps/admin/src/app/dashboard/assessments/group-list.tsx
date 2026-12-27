@@ -52,6 +52,7 @@ async function readGroups(site: Station, role: Role, signal: AbortSignal, query:
     items: report.items,
     supportsSupplement: report.supportsSupplement,
     supportsOriginal: report.supportsOriginal,
+    supportsOriginalItemName: report.supportsOriginalItemName,
     supportsGroupProgress: report.supportsGroupProgress,
     snapshot: report.snapshot,
     groups: assessmentGroups(site, report.records, source),
@@ -76,6 +77,7 @@ function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Sco
           items: target.items,
           supportsSupplement: target.supportsSupplement,
           supportsOriginal: target.supportsOriginal,
+          supportsOriginalItemName: target.supportsOriginalItemName,
           supportsGroupProgress: target.supportsGroupProgress,
         }}
         target={{ id, name: label(target.site), month: `${filters.year}-${period.padStart(2, "0")}` }}
@@ -170,6 +172,7 @@ function List({ scope }: { scope: Scope }) {
     .sort((a, b) => b.month.localeCompare(a.month));
   const { visible, pager } = useTableRows(groups, {});
   const [dialog, open] = useState<GroupView | "add" | null>(null);
+  const groupReport = dialog && dialog !== "add" ? reports?.find((r) => r.site.id === dialog.group.site.id) : undefined;
   const close = () => open(null);
   const [editing, edit] = useState<Group | null>(null);
   const canExport = reports?.every((r) => isSnapshot(r.snapshot));
@@ -347,8 +350,9 @@ function List({ scope }: { scope: Scope }) {
       {dialog && dialog !== "add" && (
         <GroupDetail
           {...dialog}
-          supportsOriginal={reports?.find((r) => r.site.id === dialog.group.site.id)?.supportsOriginal}
-          supportsGroupProgress={reports?.find((r) => r.site.id === dialog.group.site.id)?.supportsGroupProgress}
+          supportsOriginal={groupReport?.supportsOriginal}
+          supportsOriginalItemName={groupReport?.supportsOriginalItemName}
+          supportsGroupProgress={groupReport?.supportsGroupProgress}
           name={label(dialog.group.site)}
           close={close}
           reload={reload}

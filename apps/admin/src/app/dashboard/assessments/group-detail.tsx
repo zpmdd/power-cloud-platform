@@ -16,21 +16,20 @@ import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { AssessmentDialog } from "./assessment-dialog";
-import { type Assessment, type Detail, kinds, statuses, yuan } from "./assessments";
+import { type Assessment, type Detail, kinds, type Supplement, statuses, yuan } from "./assessments";
 import { type Group, groupStatuses, itemStatuses } from "./group-rows";
+import { originalForService } from "./original";
 import { Attachment } from "./supplement";
 
-function ItemRow({
-  row,
-  view,
-  reload,
-  original,
-}: {
+type ItemProps = {
   row: Assessment;
   view: () => void;
-  reload: () => void;
   original: boolean;
-}) {
+  allowItemName: boolean;
+};
+
+function ItemRow({ reload, ...item }: ItemProps & { reload: () => void }) {
+  const { row, original } = item;
   const { role } = useStation();
   const source = useResource<Detail>(
     role,
@@ -62,18 +61,22 @@ function ItemRow({
       </tr>
     );
   }
-  const material = detail?.supplement;
-  const data = original ? row.original : undefined;
+  return <GroupItem {...item} material={detail?.supplement} />;
+}
+
+export function GroupItem({ row, view, original, allowItemName, material }: ItemProps & { material?: Supplement }) {
+  const data = original && row.original ? originalForService(row.original, allowItemName) : undefined;
+  const itemName = data?.itemName ?? row.itemName;
   return (
     <tr>
       <td>
         <Button
           variant="link"
-          className="h-auto p-0 text-left whitespace-normal"
+          className="h-auto p-0 text-left wrap-anywhere whitespace-pre-wrap"
           onClick={view}
           title="查看登记与处理记录"
         >
-          {row.itemName}
+          {itemName}
         </Button>
         <div className="text-muted-foreground text-xs">{statuses[row.status]}</div>
       </td>
@@ -84,7 +87,7 @@ function ItemRow({
       <td>{data ? (data.amountYuan ?? "未提供") : yuan(row.amountFen)}</td>
       {original && <td>{data?.totalYuan ?? "未提供"}</td>}
       <td>
-        <Attachment image={material?.attachment} item={row.itemName} />
+        <Attachment image={material?.attachment} item={itemName} />
       </td>
       <td className="min-w-32 wrap-anywhere whitespace-pre-wrap">{material?.remark ?? "未提供"}</td>
     </tr>
@@ -104,10 +107,12 @@ export function GroupDetail({
   close,
   reload,
   supportsOriginal,
+  supportsOriginalItemName,
   supportsGroupProgress,
 }: GroupView & {
   supportsGroupProgress?: boolean;
   supportsOriginal?: boolean;
+  supportsOriginalItemName?: boolean;
   name: string;
   close: () => void;
   reload: () => void;
@@ -171,7 +176,14 @@ export function GroupDetail({
             </thead>
             <tbody>
               {group.items.map((row) => (
-                <ItemRow key={row.id} row={row} original={group.original} view={() => select(row)} reload={reload} />
+                <ItemRow
+                  key={row.id}
+                  row={row}
+                  original={group.original}
+                  allowItemName={supportsOriginalItemName === true}
+                  view={() => select(row)}
+                  reload={reload}
+                />
               ))}
             </tbody>
           </table>
@@ -183,7 +195,15 @@ export function GroupDetail({
         </DialogFooter>
         {selected && (
           <AssessmentDialog
-            selection={{ id: selected.id, month: group.month, supportsOriginal, supportsGroupProgress }}
+            key={selected.id}
+            selection={{
+              id: selected.id,
+              month: group.month,
+              originalView: group.original,
+              supportsOriginal,
+              supportsOriginalItemName,
+              supportsGroupProgress,
+            }}
             target={{ id: group.site.id, name, month: group.month }}
             close={() => select(undefined)}
             refresh={reload}

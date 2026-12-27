@@ -166,6 +166,7 @@ function Records() {
                 items: data.items,
                 supportsSupplement: data.supportsSupplement,
                 supportsOriginal: data.supportsOriginal,
+                supportsOriginalItemName: data.supportsOriginalItemName,
                 supportsGroupProgress: data.supportsGroupProgress,
               })
             }
@@ -336,6 +337,7 @@ function Records() {
                                   id: row.id,
                                   month: row.month,
                                   supportsOriginal: data.supportsOriginal,
+                                  supportsOriginalItemName: data.supportsOriginalItemName,
                                   supportsGroupProgress: data.supportsGroupProgress,
                                 })
                               }
@@ -355,6 +357,7 @@ function Records() {
       )}
       {selection && (
         <AssessmentDialog
+          key={"id" in selection ? selection.id : "register"}
           selection={selection}
           close={() => setSelection(undefined)}
           refresh={() => {

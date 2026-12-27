@@ -32,22 +32,35 @@ import {
   statuses,
   yuan,
 } from "./assessments";
-import { validOriginal } from "./original";
+import { originalForService, validOriginal } from "./original";
 import { OriginalDetails, OriginalFields } from "./original-fields";
 import { Attachment, SupplementFields } from "./supplement";
 
-export type Selection = ({ items: Item[]; supportsSupplement?: boolean } | { id: string; month: string }) & {
+export type Selection = (
+  | { items: Item[]; supportsSupplement?: boolean }
+  | { id: string; month: string; originalView?: boolean }
+) & {
   supportsOriginal?: boolean;
+  supportsOriginalItemName?: boolean;
   supportsGroupProgress?: boolean;
 };
 const actions = { register: "登记", original: "补登原单", confirm: "确认处理" };
 
-function RecordDetails({ record }: { record: Detail }) {
+export function RecordDetails({
+  record,
+  originalView,
+  allowItemName,
+}: {
+  record: Detail;
+  originalView?: boolean;
+  allowItemName: boolean;
+}) {
+  const original = record.supplement?.original && originalForService(record.supplement.original, allowItemName);
   return (
     <div className="space-y-4">
       <dl className="bg-muted/60 grid grid-cols-2 gap-3 rounded-lg p-3 text-[0.8125rem] tabular-nums">
         {[
-          ["考核项", record.itemName],
+          [original?.itemName ? "台账考核项" : "考核项", record.itemName],
           ["考核值", `${number(record.value)} ${record.unit}`],
           [`${kinds[record.kind]}金额`, `${yuan(record.amountFen)} 元`],
           ["逐笔状态", statuses[record.status]],
@@ -60,16 +73,20 @@ function RecordDetails({ record }: { record: Detail }) {
       </dl>
       {record.supplement && (
         <div className="space-y-2 text-sm wrap-anywhere">
-          {record.supplement.original && (
+          {original && (
             <>
-              <OriginalDetails data={record.supplement.original} />
+              <OriginalDetails data={original} />
               <p>考核状态（整组）　{record.groupProgress ? progressLabels[record.groupProgress.status] : "未登记"}</p>
             </>
           )}
           <p>单价（元）　{record.supplement.unitPrice ?? "未提供"}</p>
           <p className="whitespace-pre-wrap">备注　{record.supplement.remark ?? "未提供"}</p>
           <div className="flex items-center gap-2">
-            附件 <Attachment image={record.supplement.attachment} item={record.itemName} />
+            附件
+            <Attachment
+              image={record.supplement.attachment}
+              item={originalView && original?.itemName ? original.itemName : record.itemName}
+            />
           </div>
         </div>
       )}
@@ -120,7 +137,9 @@ export function AssessmentDialog({
 
   const [supplement, setSupplement] = useState<Supplement>({});
   const [reading, setReading] = useState(false);
-  const [original, setOriginal] = useState<Original>({ unit: "" });
+  const [draft, setDraft] = useState<Original>({ unit: "" });
+  const allowItemName = selection.supportsOriginalItemName === true;
+  const original = originalForService(draft, allowItemName);
   const [include, setInclude] = useState(false);
   const [progress, setProgress] = useState("keep");
   const register = "items" in selection && role === "operator";
@@ -186,7 +205,7 @@ export function AssessmentDialog({
         {path && !detail.data && <Pending {...detail} />}
         {detail.data &&
           (validRecord ? (
-            <RecordDetails record={detail.data} />
+            <RecordDetails record={detail.data} originalView={selection.originalView} allowItemName={allowItemName} />
           ) : (
             <Pending error="记录与所选电站或月份不符。" reload={detail.reload} />
           ))}
@@ -327,7 +346,10 @@ export function AssessmentDialog({
                       type="checkbox"
                       checked={include}
                       disabled={busy || reading}
-                      onChange={(e) => setInclude(e.target.checked)}
+                      onChange={(e) => {
+                        setInclude(e.target.checked);
+                        if (!e.target.checked) setDraft(originalForService(draft, false));
+                      }}
                     />
                     同时登记原单（与整数台账分开保存）
                   </Label>
@@ -347,7 +369,14 @@ export function AssessmentDialog({
                 此待处理记录可补登一次原单，保留台账数值、单价和附件。补登不会确认处理。
               </p>
             )}
-            {withOriginal && <OriginalFields data={original} change={setOriginal} disabled={busy || reading} />}
+            {withOriginal && (
+              <OriginalFields
+                data={original}
+                allowItemName={allowItemName}
+                change={setDraft}
+                disabled={busy || reading}
+              />
+            )}
             {withOriginal && selection.supportsGroupProgress && (
               <div className="space-y-2">
                 <Label htmlFor="assessment-progress">整组考核状态（选填）</Label>

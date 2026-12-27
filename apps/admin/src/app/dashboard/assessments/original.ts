@@ -4,10 +4,27 @@ export const originalUnits = ["分", "电量(kWh)"];
 export const decimalPattern = /^[+-]?(0|[1-9][0-9]{0,11})([.][0-9]{1,4})?$/;
 export const originalNumbers = { value: "原单考核值", amountYuan: "原单金额（元）", totalYuan: "原单总额（元）" };
 
+export function originalForService(data: Original, allowItemName: boolean): Original {
+  const { itemName, ...withoutName } = data;
+  return allowItemName && itemName ? data : withoutName;
+}
+
+export function validOriginalItemName(name?: string) {
+  return (
+    name === undefined ||
+    (typeof name === "string" &&
+      name.length > 0 &&
+      name === name.trim() &&
+      Array.from(name).length <= 80 &&
+      !/[\p{C}\p{Z}]/u.test(name.replaceAll(" ", "")))
+  );
+}
+
 export function validOriginal(data: Original) {
   const fields = [data.value, data.amountYuan, data.totalYuan];
   return (
     originalUnits.includes(data.unit) &&
+    validOriginalItemName(data.itemName) &&
     fields.some(Boolean) &&
     fields.every((text) => text === undefined || (typeof text === "string" && decimalPattern.test(text))) &&
     (data.reference === undefined ||
