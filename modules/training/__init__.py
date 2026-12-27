@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from uuid import uuid4
 
 from domain import Problem, station_allowed, STATIONS, check, now, verify_version
-from . import photos
+from . import pdfs, photos
 from .materials import materials
 
 
@@ -34,6 +34,7 @@ def initialize(db):
         content TEXT NOT NULL, attendees INTEGER NOT NULL, assessment TEXT NOT NULL,
         PRIMARY KEY(stationId, id))""")
     photos.initialize(db)
+    pdfs.initialize(db)
     db.execute("""CREATE TABLE IF NOT EXISTS training_certificates (
         stationId TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL, updatedAt TEXT NOT NULL,
         personId TEXT NOT NULL, person TEXT NOT NULL, department TEXT NOT NULL, project TEXT NOT NULL,
@@ -420,6 +421,19 @@ def handle(db, method, sid, tail, query, role, body):
     check(station_allowed(db, role, sid), 403, "无该站权限")
     if method == "GET" and (not tail or tail in (["records"], ["records", "export"])):
         return _records(db, sid, query, len(tail) == 2)
+    if len(tail) == 3 and tail[0] == "records" and (method, tail[2]) in (
+            ("GET", "originals"), ("POST", "pdfs")):
+        check(not query, 400, "培训原件接口不接受查询参数")
+        if method == "POST":
+            check(role == "operator", 403, "仅运行员可追加培训 PDF")
+        at = now()
+        item = _get(db, sid, "records", tail[1], at[:10])
+        if method == "POST":
+            item = pdfs.append(db, item, body, at)
+        return dict(_detail(db, item), pdfs=pdfs.references(db, sid, tail[1]))
+    if method == "GET" and len(tail) == 4 and tail[0] == "records" and tail[2] == "pdfs":
+        check(not query, 400, "读取培训 PDF 不接受查询参数")
+        return pdfs.download(db, sid, tail[1], tail[3])
     if len(tail) >= 3 and tail[0] == "records" and tail[2] == "photos":
         if method == "POST" and len(tail) == 3:
             check(role == "operator", 403, "仅运行员可追加培训图片")

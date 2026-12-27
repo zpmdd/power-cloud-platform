@@ -541,7 +541,12 @@ function RecordDetail({
   saved: (next: Lesson) => void;
 }) {
   const { station, role } = useStation();
-  const report = useResource<LessonDetail>(role, detailPath(station.id, record.id));
+  const path = detailPath(station.id, record.id);
+  const originals = useResource<LessonDetail>(role, `${path}/originals`);
+  // 仅在旧服务明确不认识原件路由时，继续读取原有图片详情。
+  const unsupported = originals.errorStatus === 404 && originals.error === "培训或持证资源不存在";
+  const legacy = useResource<LessonDetail>(role, unsupported ? path : null);
+  const report = unsupported ? legacy : originals;
   const current = report.data;
   const changed =
     current !== undefined &&
@@ -550,10 +555,13 @@ function RecordDetail({
       current.version !== record.version ||
       current.updatedAt !== record.updatedAt);
   const item = changed ? undefined : current;
-  const photos = usePhotos(item && hasPhotoList(item) ? item : undefined, (next) => {
-    report.replace(next);
-    saved(next);
-  });
+  const photos = usePhotos(
+    item && (unsupported || Array.isArray(item.pdfs)) && hasPhotoList(item) ? item : undefined,
+    (next) => {
+      report.replace(next);
+      saved(next);
+    },
+  );
   return (
     <>
       <Dialog
@@ -609,13 +617,15 @@ function RecordDetail({
               {photos.section ??
                 (item.photoUploads === undefined ? (
                   <p className="text-muted-foreground text-sm">
-                    当前服务仅显示自动生成材料，升级服务后可追加和查看本机虚构原图。
+                    当前服务仅显示自动生成材料，升级服务后可追加和查看本机虚构原件。
                   </p>
                 ) : (
-                  <Pending error="原图清单缺失或顺序有误，请刷新列表后再查看。" reload={refresh} />
+                  <Pending error="原件清单缺失或顺序有误，请刷新列表后再查看。" reload={refresh} />
                 ))}
               <h3 className="border-t pt-4 font-medium">自动生成材料 · 培训进度图与 PDF</h3>
-              <p className="text-muted-foreground text-xs">当前服务未提供上传 PDF 原件。下方材料由本条记录生成。</p>
+              <p className="text-muted-foreground text-xs">
+                下方材料由本条培训记录即时生成，上传原件请在附件列表查看。
+              </p>
               {Array.isArray(item.attachments) && item.attachments.length === 2 ? (
                 <Materials
                   key={item.version}

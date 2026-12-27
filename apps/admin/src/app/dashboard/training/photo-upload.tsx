@@ -25,6 +25,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
   const { role, station } = useStation();
   const [session] = useState(() => photoSession(role, station.id));
   const input = useRef<HTMLInputElement>(null);
+  const pdfInput = useRef<HTMLInputElement>(null);
   const active = useRef<AbortController | null>(null);
   const mounted = useRef<boolean>(false);
   const [files, setFiles] = useState<PendingPhoto[]>([]);
@@ -40,14 +41,15 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
     };
   }, []);
 
+  const selectingPdf = files[0]?.mime === "application/pdf";
   const locked = step === "unknown" || step === "conflict";
   const dirty = !!busy || files.length > 0;
-  useScopeChangeNotice(dirty ? "请先处理培训图片或关闭详情后再切换。" : undefined, { month: true, navigation: true });
+  useScopeChangeNotice(dirty ? "请先处理培训原件或关闭详情后再切换。" : undefined, { month: true, navigation: true });
   const { confirmDiscard, discardDialog } = useDiscardChanges(
     dirty,
     step === "unknown"
       ? "追加结果尚未核实。关闭后将刷新列表，请先重新查看已上传清单，避免重复追加。"
-      : "关闭后会丢弃本次选择的图片，已上传原图不受影响。",
+      : "关闭后会丢弃本次选择的文件，已上传原件不受影响。",
   );
   function requestClose(close: () => void, refresh: () => void) {
     if (active.current) {
@@ -73,8 +75,12 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
     }
   }
 
-  function select(additions: File[]) {
+  function select(additions: File[], pdf = false) {
     if (!additions.length || step !== "edit") return;
+    if ((pdf && (!item?.pdfs || files.length || additions.length !== 1)) || selectingPdf) {
+      setFailure("PDF 原件须单独追加，请先处理已选文件。");
+      return;
+    }
     if (additions.length + files.length > photoLimit) {
       setFailure("本次最多追加 3 张，已保留此前选择。请减少新选图片。");
       return;
@@ -85,13 +91,14 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
         for (const file of additions) {
           const photo = await prepareOriginal(file, signal);
           if (!session.current(signal)) return;
+          if (pdf !== (photo.mime === "application/pdf")) throw new ApiError("请按对应的文件类型选择原件。", 400);
           next.push({ ...photo, key: crypto.randomUUID() });
         }
         setFiles([...files, ...next]);
       } catch (error) {
         if (!session.current(signal)) return;
         const reason = error instanceof ApiError ? error.message : "无法读取原文件，请重新选择。";
-        setFailure(`新选第 ${next.length + 1} 张未通过。${reason}本次新选图片均未加入。`);
+        setFailure(`新选第 ${next.length + 1} 份未通过。${reason}本次新选原件均未加入。`);
       }
     });
   }
@@ -99,7 +106,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
   function submit() {
     if (!batch || (step !== "confirm" && step !== "unknown")) return;
     const check = step === "unknown";
-    void run(check ? "正在只读核对本轮原图…" : "正在追加并按编号核对原图，请勿重复提交…", async (signal) => {
+    void run(check ? "正在只读核对本轮原件…" : "正在追加并按编号核对原件，请勿重复提交…", async (signal) => {
       try {
         const next = await (check ? batch.check(signal) : batch.submit(signal));
         if (!session.current(signal)) return;
@@ -107,8 +114,13 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
         setStep("edit");
         setBatch(undefined);
         saved(next);
-        if (check) toast.info("该版本的图片与所选内容一致，未再次提交。账号模式下，管理者可查站内操作记录。");
-        else toast.success(`已追加 ${files.length} 张培训原图，并按编号核对了内容。`);
+        if (check) toast.info("该版本的原件与所选内容一致，未再次提交。账号模式下，管理者可查站内操作记录。");
+        else
+          toast.success(
+            selectingPdf
+              ? "已追加培训 PDF，并按编号核对了原件。"
+              : `已追加 ${files.length} 张培训原图，并按编号核对了内容。`,
+          );
       } catch (error) {
         if (!session.current(signal)) return;
         const status = error instanceof ApiError ? error.status : 0;
@@ -118,7 +130,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
           setFailure(errorMessage(error));
         } else if (!check && blockedReason[status]) {
           setStep("conflict");
-          setFailure(`${blockedReason[status]}，本次未追加图片。关闭详情后列表会自动刷新，请核对后再选图。`);
+          setFailure(`${blockedReason[status]}，本次未追加原件。关闭详情后列表会自动刷新，请核对后再选择文件。`);
         } else {
           setStep("unknown");
           const reason = error instanceof ApiError ? error.message : "未收到可核实的服务响应。";
@@ -130,16 +142,21 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
 
   const section = item && (
     <section className="space-y-3 border-t pt-4">
-      <h3 className="font-medium">附件列表 · 上传原图 {item.photos.length} 张</h3>
+      <h3 className="font-medium">
+        附件列表 · 上传原图 {item.photos.length} 张{item.pdfs && ` · PDF 原件 ${item.pdfs.length} 份`}
+      </h3>
+      {!item.pdfs && (
+        <p className="text-muted-foreground text-xs">当前服务不支持 PDF 原件清单，可继续查看原图和生成材料。</p>
+      )}
       <Originals key={item.version} session={session} item={item} />
       <p className="text-muted-foreground text-xs leading-relaxed">
-        仅限本机虚构样例。原图可能包含拍摄位置等信息，请勿使用现场照片或人员资料。图片不能证明逐人签到或审批完成。
+        仅限本机虚构样例。原件可能包含附加信息，请勿使用现场照片或人员资料。附件不能证明逐人签到或审批完成。
       </p>
       {role === "operator" ? (
         <div className="bg-muted/30 space-y-2 rounded-lg border p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-medium">
-              {locked ? "待核对" : "待追加"} {files.length} / {photoLimit} 张
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="mr-auto text-sm font-medium">
+              {locked ? "待核对" : "待追加"} {files.length} / {selectingPdf ? "1 份 PDF" : "3 张图片"}
             </p>
             {step === "edit" && (
               <>
@@ -150,7 +167,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
                   aria-label="选择培训原图"
                   accept="image/png,image/jpeg,.png,.jpeg,.jpg"
                   multiple
-                  disabled={!!busy || files.length === photoLimit}
+                  disabled={!!busy || selectingPdf || files.length === photoLimit}
                   onChange={(event) => {
                     const additions = Array.from(event.currentTarget.files ?? []);
                     event.currentTarget.value = "";
@@ -160,17 +177,44 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={!!busy || files.length === photoLimit}
+                  disabled={!!busy || selectingPdf || files.length === photoLimit}
                   onClick={() => input.current?.click()}
                 >
                   <Plus />
                   选择原图
                 </Button>
+                {item.pdfs && (
+                  <>
+                    <input
+                      ref={pdfInput}
+                      className="hidden"
+                      type="file"
+                      accept="application/pdf,.pdf"
+                      aria-label="选择培训 PDF 原件"
+                      disabled={!!busy || !!files.length}
+                      onChange={(event) => {
+                        const files = Array.from(event.currentTarget.files ?? []);
+                        event.currentTarget.value = "";
+                        select(files, true);
+                      }}
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!!busy || !!files.length}
+                      onClick={() => pdfInput.current?.click()}
+                    >
+                      <Plus />
+                      选择 PDF 原件
+                    </Button>
+                  </>
+                )}
               </>
             )}
           </div>
           <p className="text-muted-foreground text-xs">
-            每次 1–3 张 PNG 或 JPEG，每张不超过 512 KiB。原样保存，追加后不能删除或替换。
+            每次 1–3 张 PNG 或 JPEG，每张不超过 512 KiB。{item.pdfs && "PDF 须单独追加，每次 1 份，不超过 40 KiB。"}
+            原样保存，追加后不能删除或替换。
           </p>
           {!!files.length && (
             <ol className="divide-y">
@@ -184,7 +228,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
                       className="ml-auto"
                       variant="ghost"
                       disabled={!!busy}
-                      aria-label={`移除第 ${i + 1} 张${file.name}`}
+                      aria-label={`移除第 ${i + 1} 份${file.name}`}
                       onClick={() => {
                         setFiles(files.filter((row) => row !== file));
                         setFailure("");
@@ -210,7 +254,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
           )}
           {step === "confirm" && (
             <p className="text-sm">
-              请核对本站培训号 {item.id}、版本 V{item.version}、图片顺序与摘要。确认后整批追加。
+              请核对本站培训号 {item.id}、版本 V{item.version}、原件顺序与摘要。确认后整批追加。
             </p>
           )}
           {!!files.length && (
@@ -242,7 +286,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
                     返回修改
                   </Button>
                   <Button size="sm" disabled={!!busy} onClick={submit}>
-                    确认追加 {files.length} 张
+                    确认追加 {selectingPdf ? "1 份 PDF" : `${files.length} 张`}
                   </Button>
                 </>
               )}
@@ -255,7 +299,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
           )}
         </div>
       ) : (
-        <p className="text-muted-foreground text-xs">当前角色可预览和下载原图，仅本站运行员可追加。</p>
+        <p className="text-muted-foreground text-xs">当前角色可预览和下载原件，仅本站运行员可追加。</p>
       )}
     </section>
   );

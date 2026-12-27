@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/button";
 import { useOperation } from "@/hooks/use-resource";
 import { timestamp } from "@/lib/power";
 
+import { PreviewDialog } from "../_components/preview-dialog";
 import { ImagePreview } from "./image-preview";
 import type { PhotoSession } from "./photo-requests";
-import type { PhotoDetail, TrainingPhoto } from "./training-photo";
+import { type PhotoDetail, type TrainingPhoto, uploadedOriginals } from "./training-photo";
 
 export function PhotoInfo({ file }: { file: Pick<TrainingPhoto, "name" | "size" | "sha256"> }) {
   return (
@@ -22,27 +23,64 @@ export function PhotoInfo({ file }: { file: Pick<TrainingPhoto, "name" | "size" 
   );
 }
 
-function Preview({ blob, name, filename, close }: { blob: Blob; name: string; filename: string; close: () => void }) {
+function Preview({
+  blob,
+  name,
+  filename,
+  close,
+  failure,
+}: {
+  blob: Blob | "loading";
+  name: string;
+  filename: string;
+  close: () => void;
+  failure?: string;
+}) {
   const [url, setUrl] = useState<string>();
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
-    const src = URL.createObjectURL(blob);
-    setUrl(src);
-    return () => URL.revokeObjectURL(src);
+    if (blob === "loading") return;
+    const next = URL.createObjectURL(blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
   }, [blob]);
-  if (!url) return null;
+  const download = url && (
+    <Button asChild size="icon-sm" variant="ghost">
+      <a href={url} download={filename} title="下载原件" aria-label="下载原件">
+        <Download />
+      </a>
+    </Button>
+  );
+  if (blob !== "loading" && blob.type !== "application/pdf") {
+    return url ? <ImagePreview src={url} name={name} close={close} download={download} /> : null;
+  }
+  const supported = typeof navigator !== "undefined" && navigator.pdfViewerEnabled;
   return (
-    <ImagePreview
-      src={url}
-      name={name}
-      close={close}
-      download={
-        <Button asChild size="icon-sm" variant="ghost">
-          <a href={url} download={filename} title="下载原件" aria-label="下载原件">
-            <Download />
-          </a>
-        </Button>
-      }
-    />
+    <PreviewDialog title={name} onClose={close} actions={download}>
+      {failure && (
+        <p className="text-destructive p-4" role="alert">
+          {failure}
+        </p>
+      )}
+      {!failure && (!url || (supported && loading)) && (
+        <p className="p-3 text-sm" role="status">
+          正在读取并加载 PDF 原件…
+        </p>
+      )}
+      {url && !supported && <p className="p-4">浏览器未启用 PDF 阅读器，请下载原件查看。</p>}
+      {url && supported && (
+        <object
+          type="application/pdf"
+          data={`${url}#view=FitH&navpanes=0`}
+          className="h-full min-h-64 w-full"
+          aria-label={`培训 PDF 原件 ${name}`}
+          onLoad={() => setLoading(false)}
+          onError={() => setLoading(false)}
+        >
+          <p className="p-4">此浏览器无法预览，请下载原件查看。</p>
+        </object>
+      )}
+    </PreviewDialog>
   );
 }
 
@@ -57,16 +95,20 @@ function Original({
   photo: TrainingPhoto;
   index: number;
 }) {
-  const filename = `电力云平台-培训图片-${photo.id}.${photo.mime === "image/png" ? "png" : "jpg"}`;
-  const [preview, setPreview] = useState<Blob>();
+  const pdf = photo.mime === "application/pdf";
+  const extension = photo.mime === "image/png" ? "png" : "jpg";
+  const filename = pdf ? `电力云平台-培训原件-${photo.id}.pdf` : `电力云平台-培训图片-${photo.id}.${extension}`;
+  const [preview, setPreview] = useState<Blob | "loading">();
   const { execute, busy, failure } = useOperation({ readOnly: true });
   function open(download: boolean) {
+    if (!download && pdf) setPreview("loading");
     void execute(
       async (signal) => ({ file: await session.read(item, photo, signal), signal }),
       ({ file, signal }) => {
         if (!session.current(signal)) return;
         if (!download) {
-          setPreview(file);
+          // 读取期间已关闭 PDF 预览时，不再重新打开。
+          setPreview((current) => (pdf && !current ? undefined : file));
           return;
         }
         const url = URL.createObjectURL(file);
@@ -88,14 +130,14 @@ function Original({
         <span className="font-medium whitespace-pre-wrap">{photo.name}</span>
         <details className="text-muted-foreground mt-1 text-xs">
           <summary className="cursor-pointer">
-            上传原图 · V{photo.version} · 第 {photo.position} 张
+            {pdf ? "上传 PDF 原件" : `上传原图 · 第 ${photo.position} 张`} · V{photo.version}
           </summary>
           <p>
-            图片号 {photo.id} · {photo.size.toLocaleString("zh-CN")} 字节
+            原件号 {photo.id} · {photo.size.toLocaleString("zh-CN")} 字节
           </p>
           <p className="font-mono break-all select-all">SHA-256 {photo.sha256}</p>
         </details>
-        {busy && <p role="status">正在读取原图并核对格式、长度和摘要…</p>}
+        {busy && <p role="status">正在读取原件并核对格式、长度和摘要…</p>}
         {failure && (
           <p role="alert" className="text-destructive">
             {failure.message}
@@ -109,7 +151,7 @@ function Original({
           variant="ghost"
           disabled={busy}
           title="预览"
-          aria-label={`预览原图 ${photo.name}`}
+          aria-label={`预览${pdf ? "PDF 原件" : "原图"} ${photo.name}`}
           onClick={() => open(false)}
         >
           <Eye />
@@ -125,7 +167,13 @@ function Original({
           <Download />
         </Button>
         {preview && (
-          <Preview blob={preview} name={photo.name} filename={filename} close={() => setPreview(undefined)} />
+          <Preview
+            blob={preview}
+            failure={failure?.message}
+            name={photo.name}
+            filename={filename}
+            close={() => setPreview(undefined)}
+          />
         )}
       </td>
     </tr>
@@ -133,6 +181,7 @@ function Original({
 }
 
 export function Originals({ session, item }: { session: PhotoSession; item: PhotoDetail }) {
+  const rows = uploadedOriginals(item);
   return (
     <div className="overflow-x-auto">
       <table className="data-table" aria-label="附件列表">
@@ -145,13 +194,13 @@ export function Originals({ session, item }: { session: PhotoSession; item: Phot
           </tr>
         </thead>
         <tbody>
-          {item.photos.map((photo, index) => (
+          {rows.map((photo, index) => (
             <Original key={photo.id} session={session} item={item} photo={photo} index={index} />
           ))}
-          {!item.photos.length && (
+          {!rows.length && (
             <tr>
               <td colSpan={4} className="text-muted-foreground text-center">
-                此培训记录尚未上传原图。
+                {item.pdfs ? "此培训记录尚未上传原件。" : "此培训记录尚未上传原图。"}
               </td>
             </tr>
           )}

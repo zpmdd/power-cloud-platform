@@ -4,7 +4,7 @@
 
 ## 接入
 
-使用统一站点服务的原生连接和事务。注册站点资源 `training`，初始化时调用 `initialize(db)`，请求由 `handle(db, method, sid, tail, query, role, body)` 处理。模块维护 `training_records`、`training_photos`、`training_certificates` 和 `training_certificate_history`。重复初始化保留已有修改、原图及最初设定的复审日。
+使用统一站点服务的原生连接和事务。注册站点资源 `training`，初始化时调用 `initialize(db)`，请求由 `handle(db, method, sid, tail, query, role, body)` 处理。模块维护 `training_records`、`training_photos`、`training_pdfs`、`training_certificates` 和 `training_certificate_history`。重复初始化保留已有修改、原图、PDF 原件及最初设定的复审日。
 
 以下路径相对于 `/api/stations/{sid}/training`。演示模式使用 `X-Demo-Role` 选择角色。本机登录模式由统一服务核对登录状态，并取允许站点与角色范围的交集。运行员 `operator` 可在 S1 读写，审核员 `reviewer` 只读 S1，管理者 `manager` 可读 S1 和 S2。演示角色不提供正式身份验证。所有可读角色均可预览材料及导出授权站点的培训记录和证件。
 
@@ -13,6 +13,9 @@
 | GET / 或 /records | 按月或培训日期区间查询，支持项目部、培训项目名称、培训内容及综合关键词筛选。 |
 | GET /records/export | 按培训列表相同的条件和顺序导出 CSV，可带列表的 `snapshot` 核对版本。 |
 | GET /records/{id} | 单条培训记录，含自动生成的 `attachments`、上传能力 `photoUploads` 和图片清单 `photos`。 |
+| GET /records/{id}/originals | 返回培训详情及上传的原图和 PDF 清单，保留原有自动生成材料。 |
+| POST /records/{id}/pdfs | 运行员按当前版本追加一份虚构 PDF 原件，返回更新后的原件详情。 |
+| GET /records/{id}/pdfs/{pdfId} | 在授权站点按培训号和原件号下载 PDF 原始字节。 |
 | POST /records/{id}/photos | 运行员按当前版本一次追加 1 至 3 张虚构图片，返回更新后的完整详情。 |
 | GET /records/{id}/photos/{photoId} | 在授权站点按培训号和图片号读取已校验的原图。 |
 | POST /records | 新增，返回保存后的单条记录。 |
@@ -78,6 +81,16 @@
 详情清单仅含 `{id, name, mime, size, sha256, version, position, uploadedAt}`。按追加形成的培训版本、该批从 1 开始的位置升序排列。`uploadedAt` 等于该批培训的 `updatedAt`，`size` 为原图字节数，`sha256` 为原图的 64 位小写十六进制摘要。同名图片各有独立的 32 位小写十六进制图片号。
 
 授权角色用 `GET /records/{id}/photos/{photoId}` 读取原字节。两条图片接口均不接受查询参数。站内培训号与图片号不匹配或图片行不存在返回 404。读取时核对长度、摘要和格式，原图缺损返回 409 并提示核对备份。成功返回 `image/png` 或 `image/jpeg` 和 `Content-Digest`，下载文件名由平台前缀、图片号和格式生成。全库备份恢复后可按原号再次核对原图。
+
+### 培训 PDF 原件与附件列表
+
+仅使用本机虚构的小型普通 PDF。运行员在培训详情选择 PDF，核对名称、大小和摘要后单独确认追加。每次一份，上限 40 KiB，为普通请求的 64 KiB 上限预留编码和文件名空间。向 `POST /records/{id}/pdfs` 提交 `{version, name, dataUrl}`，其中 `version` 是当前培训版本，文件名为不含路径及首尾空白的 1 至 128 个可打印字符，扩展名为 `.pdf`，数据为 `data:application/pdf;base64,` 加原件的标准 Base64。模块只核对上述约束及常规 PDF 的版本头、起始交叉引用标记和文件尾，未实现完整文档解析。
+
+每次追加独立保存原始字节和文件号，培训版本递增一次，站内操作沿用修订培训记录。原有签到和效果评估不变，不提供替换与删除。版本不符需刷新。未收到回执时只读核对该版本和编号，勿直接重发。
+
+`GET /records/{id}/originals` 在原详情字段外返回 `pdfs`，每项字段与原图清单一致，`mime` 为 `application/pdf`，`position` 为 1。没有上传件时清单为空。后台按版本和轮内位置合并 `photos` 与 `pdfs`，始终单列即时生成的 `attachments`。旧详情、原图追加及原图下载协议保持不变。服务首次升级时通过原有模块初始化创建空的 `training_pdfs` 表，已有图片保留，生成的 PDF 不会自动转成上传原件。
+
+下载按本站、培训号、原件号和培训版本范围读取，服务与后台分别核对长度、格式及 SHA-256。正文由浏览器 PDF 阅读器显示，可在预览窗内滚动、放大、还原及下载整件。阅读器不可用时可直接下载。生成摘要仍提供逐页文字。原有培训图片专项核对只覆盖原图，PDF 原件应按全库备份范围保留。已有历史备份和清单须使用对应的程序版本核对，升级后的新表随新版本全库清单记录。
 
 ## 证件与统计
 

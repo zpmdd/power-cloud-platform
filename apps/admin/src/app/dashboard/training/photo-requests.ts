@@ -9,6 +9,7 @@ import {
   type SelectedPhoto,
   sameOriginal,
   type TrainingPhoto,
+  uploadedOriginals,
   verifyOriginal,
 } from "./training-photo";
 
@@ -35,8 +36,9 @@ export function photoSession(role: Role, station: string) {
 
   async function read(item: PhotoDetail, photo: TrainingPhoto, signal: AbortSignal) {
     guard(item, signal);
-    if (!item.photos.some((row) => sameOriginal(row, photo))) throw new ApiError("此图片不在当前培训记录中。", 404);
-    const path = `${detailPath(station, item.id)}/photos/${encodeURIComponent(photo.id)}`;
+    const resource = photo.mime === "application/pdf" ? "pdfs" : "photos";
+    if (!item[resource]?.some((row) => sameOriginal(row, photo))) throw new ApiError("此原件不在当前培训记录中。", 404);
+    const path = `${detailPath(station, item.id)}/${resource}/${encodeURIComponent(photo.id)}`;
     const blob = await fetchFile(role, path, signal);
     guard(item, signal);
     const original = await verifyOriginal(blob, photo, signal);
@@ -46,20 +48,22 @@ export function photoSession(role: Role, station: string) {
 
   function batch(item: PhotoDetail, selected: SelectedPhoto[]) {
     const path = detailPath(station, item.id);
+    const pdf = selected.some((file) => file.mime === "application/pdf");
     let sent = false;
 
     async function readBack(signal: AbortSignal, receipt?: PhotoDetail) {
       guard(item, signal);
-      const next = await jsonRequest<LessonDetail>(role, path, signal);
+      const next = await jsonRequest<LessonDetail>(role, item.pdfs ? `${path}/originals` : path, signal);
       guard(item, signal);
       if (
         !matchesAppend(item, selected, next) ||
-        (receipt && !receipt.photos.every((row, i) => sameOriginal(row, next.photos[i])))
+        (receipt && !receipt.photos.every((row, i) => sameOriginal(row, next.photos[i]))) ||
+        (receipt?.pdfs && !receipt.pdfs.every((row, i) => next.pdfs?.[i] && sameOriginal(row, next.pdfs[i])))
       ) {
-        throw new ApiError("重读的培训版本、记录或图片清单与本次追加不符。", 409);
+        throw new ApiError("重读的培训版本、记录或原件清单与本次追加不符。", 409);
       }
-      // 清单上的摘要能与选图相符，但读回的编号仍可能互换。逐张核实本轮编号实际对应的原件。
-      for (const photo of next.photos.slice(item.photos.length)) {
+      // 按编号读回本轮每份原件，核对内容。
+      for (const photo of uploadedOriginals(next).slice(-selected.length)) {
         await read(next, photo, signal);
       }
       guard(next, signal);
@@ -70,15 +74,18 @@ export function photoSession(role: Role, station: string) {
     async function submit(signal: AbortSignal) {
       guard(item, signal);
       if (sent) throw new ApiError("本次已发出，请只读核对。", 409);
-      if (role !== "operator") throw new ApiError("仅本站运行员可追加图片。", 403);
+      if (role !== "operator") throw new ApiError("仅本站运行员可追加培训原件。", 403);
       if (selected.length < 1 || selected.length > photoLimit) throw new ApiError("每次请选择 1 至 3 张图片。", 400);
+      if (pdf && (!item.pdfs || selected.length !== 1)) throw new ApiError("请单独选择一份 PDF 原件。", 400);
+      const files = selected.map(({ name, dataUrl }) => ({ name, dataUrl }));
       sent = true;
-      const response = await jsonRequest<LessonDetail>(role, `${path}/photos`, signal, {
+      const response = await jsonRequest<LessonDetail>(role, `${path}/${pdf ? "pdfs" : "photos"}`, signal, {
         method: "POST",
-        body: { version: item.version, photos: selected.map(({ name, dataUrl }) => ({ name, dataUrl })) },
+        body: pdf ? { version: item.version, ...files[0] } : { version: item.version, photos: files },
       });
       guard(item, signal);
-      if (!matchesAppend(item, selected, response)) throw new ApiError("追加回执与培训记录或所选图片不符。", 502);
+      const prior = pdf ? item : { ...item, pdfs: undefined };
+      if (!matchesAppend(prior, selected, response)) throw new ApiError("追加回执与培训记录或所选原件不符。", 502);
       try {
         return await readBack(signal, response);
       } catch (error) {
