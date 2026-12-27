@@ -14,13 +14,14 @@ import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { AssetFilters, Choice } from "./asset-filters";
-import type { Filters } from "./assets";
+import type { Filters, ManualModules } from "./assets";
 import {
   comparisonCSV,
   comparisonStats,
   comparisonTable,
   comparisonTypes,
   distinctStations,
+  manualModuleSummary,
   type StationStats,
   verifyStations,
 } from "./comparison";
@@ -69,7 +70,33 @@ function downloadTable(csv: string) {
   link.click();
 }
 
-function RowCells({ cells, headers, typeCount }: { cells: (string | number)[]; headers: string[]; typeCount: number }) {
+export function ModuleCounts({ connected, manual }: { connected: string; manual: ManualModules | null }) {
+  return (
+    <div className="space-y-0.5 whitespace-nowrap tabular-nums">
+      <div>接入 {connected || "—"} 行</div>
+      <div className="text-foreground text-xs">
+        手工登记数量 {manual?.quantity == null ? "—" : number(manual.quantity)}
+      </div>
+      <div className="text-muted-foreground text-xs">
+        {!manual && "手工数据未核齐"}
+        {manual?.records === 0 && "无手工记录"}
+        {manual && manual.records > 0 && `已填 ${number(manual.recorded)} / ${number(manual.records)} 行`}
+      </div>
+    </div>
+  );
+}
+
+function RowCells({
+  cells,
+  headers,
+  typeCount,
+  manual,
+}: {
+  cells: (string | number)[];
+  headers: string[];
+  typeCount: number;
+  manual?: ManualModules | null;
+}) {
   return (
     <>
       <th
@@ -89,7 +116,11 @@ function RowCells({ cells, headers, typeCount }: { cells: (string | number)[]; h
             key={headers[index + 1]}
             className={deviceCount ? "text-right text-blue-700 dark:text-blue-300" : alignment}
           >
-            {text}
+            {manual !== undefined && headers[index + 1] === "组件" ? (
+              <ModuleCounts connected={text} manual={manual} />
+            ) : (
+              text
+            )}
           </td>
         );
       })}
@@ -113,6 +144,7 @@ function Report({
   const { role } = useStation();
   const { busy, execute } = useOperation();
   const table = comparisonTable(rows, types, useBusinessView() === "asset-statistics");
+  const manual = manualModuleSummary(table, filters);
 
   function exportCurrent() {
     void execute(
@@ -141,6 +173,11 @@ function Report({
           {busy ? "正在核对授权…" : "导出 CSV"}
         </Button>
       </div>
+      {manual && (
+        <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed">
+          组件接入行数与手工登记数量分开统计，均不与部件数相加。各站均有手工组件记录且数量填齐时，才合计手工登记数量。
+        </p>
+      )}
       <div className="overflow-x-auto">
         <table className="data-table">
           <caption className="sr-only">授权站点设备数量与全站装机对照</caption>
@@ -160,18 +197,30 @@ function Report({
           <tbody>
             {table.body.map((cells, index) => (
               <tr key={rows[index].stationId}>
-                <RowCells cells={cells} headers={table.headers} typeCount={table.typeCount} />
+                <RowCells
+                  cells={cells}
+                  headers={table.headers}
+                  typeCount={table.typeCount}
+                  manual={manual?.body[index]}
+                />
               </tr>
             ))}
           </tbody>
           <tfoot className="bg-muted/50 border-t font-semibold">
             <tr>
-              <RowCells cells={table.footer} headers={table.headers} typeCount={table.typeCount} />
+              <RowCells
+                cells={table.footer}
+                headers={table.headers}
+                typeCount={table.typeCount}
+                manual={manual?.footer}
+              />
             </tr>
           </tfoot>
         </table>
       </div>
-      {rows.every((row) => row.total === 0) && <Empty>所选站点没有符合条件的设备，仍计入各站全站装机。</Empty>}
+      {!manual && rows.every((row) => row.total === 0) && (
+        <Empty>所选站点没有符合条件的设备，仍计入各站全站装机。</Empty>
+      )}
     </>
   );
 }

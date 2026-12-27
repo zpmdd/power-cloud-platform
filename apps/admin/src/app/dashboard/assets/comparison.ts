@@ -1,7 +1,7 @@
 import { ApiError, errorMessage, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Station } from "@/lib/power";
 
-import { type AssetType, assetQuery, type Filters, matchesStationName, type Stats } from "./assets";
+import { type AssetType, assetQuery, type Filters, type ManualModules, matchesStationName, type Stats } from "./assets";
 
 type Attributes = { stationId: string; owner: string; energyType: string };
 export type StationStats = Stats & Attributes & { stationName: string };
@@ -116,6 +116,16 @@ export function comparisonStats(role: Role, sites: Station[], filters: Filters, 
 
 const ledgerTypes = ["线路", "主变", "SVG", "高压开关柜", "接地变", "箱变", "风机", "逆变器", "组件"];
 
+// 手工登记按数量统计，单独核对，不能拿接入设备的行数或部件数补缺。
+function checkedModules({ manualModules: data }: StationStats) {
+  if (!data || !count(data.records) || !count(data.recorded) || data.recorded > data.records) return null;
+  const { records, recorded, quantity } = data;
+  if (records > 0 && recorded === records) {
+    if (quantity === null || !count(quantity) || quantity < records || quantity > records * 999999999) return null;
+  } else if (quantity !== null) return null;
+  return data;
+}
+
 export function comparisonTable(rows: StationStats[], types: string[], ledger = false) {
   const kinds = ledger ? [...new Set([...ledgerTypes, ...types])] : types;
   const fields = ["全站装机 (MW)", "设备 (台)", "部件 (件)", "已标注 (台)", "告警 (台)"];
@@ -127,8 +137,10 @@ export function comparisonTable(rows: StationStats[], types: string[], ledger = 
     const approved = rows.every((row) => row.approvedMW != null)
       ? rows.reduce((total, row) => total + (row.approvedMW ?? 0), 0).toFixed(3)
       : "";
+    const manualModules = rows.map(checkedModules);
     return {
       typeCount: kinds.length,
+      manualModules: manualModules.some((data) => data?.records) ? manualModules : undefined,
       headers: [
         "序号",
         "电站名称",
@@ -185,8 +197,8 @@ function csvCell(value: string | number) {
   return `"${safe.replaceAll('"', '""')}"`;
 }
 
-export function comparisonCSV(table: ComparisonTable, filters: Filters) {
-  const selected = [
+function deviceFilters(filters: Filters) {
+  return [
     filters.q.trim() && `关键词 ${filters.q.trim()}`,
     filters.type && `类型 ${filters.type}`,
     filters.model && `型号 ${filters.model}`,
@@ -194,10 +206,38 @@ export function comparisonCSV(table: ComparisonTable, filters: Filters) {
     filters.marking && (filters.marking === "marked" ? "已标注" : "未标注"),
     filters.locked && (filters.locked === "true" ? "已锁定" : "未锁定"),
   ].filter(Boolean);
+}
+
+export function manualModuleSummary(table: ComparisonTable, filters: Filters) {
+  const body = table.manualModules;
+  if (!body || filters.modelClassId || deviceFilters(filters).length) return;
+  const footer: ManualModules = { records: 0, recorded: 0, quantity: 0 };
+  for (const data of body) {
+    if (!data) return { body, footer: null };
+    footer.records += data.records;
+    footer.recorded += data.recorded;
+    if (!count(footer.records)) return { body, footer: null };
+    if (footer.quantity !== null && data.quantity !== null) {
+      footer.quantity += data.quantity;
+      if (!count(footer.quantity)) footer.quantity = null;
+    } else footer.quantity = null;
+  }
+  return { body, footer };
+}
+
+export function comparisonCSV(table: ComparisonTable, filters: Filters) {
+  const selected = deviceFilters(filters);
   const scope = selected.length ? selected.join("、") : "全部设备";
+  const manual = manualModuleSummary(table, filters);
+  const headers = table.headers.map((header) => (manual && header === "组件" ? "组件（接入行数）" : header));
+  const extra = manual ? ["组件手工登记数量", "组件登记覆盖（已填行数）", "组件登记覆盖（台账行数）"] : [];
   const lines = [
-    [...table.headers, "设备筛选（不折算全站装机）"],
-    ...[...table.body, table.footer].map((row) => [...row, scope]),
+    [...headers, ...extra, "设备筛选（不折算全站装机）"],
+    ...[...table.body, table.footer].map((row, index) => {
+      const data = index === table.body.length ? manual?.footer : manual?.body[index];
+      const values = manual ? [data?.quantity ?? "", data?.recorded ?? "", data?.records ?? ""] : [];
+      return [...row, ...values, scope];
+    }),
   ];
   return `\uFEFF${lines.map((line) => line.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }

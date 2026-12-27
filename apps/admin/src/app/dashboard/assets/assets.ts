@@ -107,8 +107,10 @@ export type Detail = Asset &
   };
 export type DeviceSection = "components" | "parameters" | "maintenance";
 export type OpenDevice = (id: string, section?: DeviceSection) => void;
+export type ManualModules = { records: number; recorded: number; quantity: number | null };
 export type Stats = {
   stationId: string;
+  manualModules?: ManualModules;
   approvedMW?: number | null;
   connectedMW?: number | null;
   stationName?: string;
