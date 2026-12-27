@@ -8,6 +8,7 @@ import { answerValues, checkItems } from "../src/app/dashboard/tasks/_components
 import { recordedPhotos, recordForSubmit } from "../src/app/dashboard/tasks/_components/inspection-record";
 import { TaskFacts, TaskItems } from "../src/app/dashboard/tasks/_components/work-fields";
 import { WorkActionButton, WorkStationCell } from "../src/app/dashboard/tasks/_components/work-list";
+import { workStatus } from "../src/app/dashboard/tasks/_components/work-task";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -85,6 +86,13 @@ test("虚构巡检新建和维护列表由查看按钮直接触发浮签，保�
   }
 });
 
+function renderFacts(current: PlannedTask, expectedStatus: string) {
+  const html = renderToStaticMarkup(createElement(TaskFacts, { task: current, stationName }));
+  assert.equal(workStatus(current), expectedStatus);
+  assert.ok(html.includes(`>${expectedStatus}</dd>`));
+  return html;
+}
+
 test("巡检详情使用任务所存的计划年度、起止日期和状态", () => {
   const record = recordForSubmit("2027-05-01T09:30", "2027-05-01T09:45:08", [null, "sample-meter"]);
   const photo = { id: "sample-a", name: "虚构全景", mime: "image/png" as const, size: 30 };
@@ -93,16 +101,40 @@ test("巡检详情使用任务所存的计划年度、起止日期和状态", ()
     inspectionRecord: record,
     photos: [photo, { ...photo, id: "sample-b", name: "虚构仪表" }],
   };
-  const html = renderToStaticMarkup(
-    createElement(TaskFacts, { task: { ...task, history: [task.history[0], submission] }, stationName }),
-  );
+  const html = renderFacts({ ...task, history: [task.history[0], submission] }, "执行完毕 · 待审核");
   assert.ok(html.includes("2027-05-01 09:30:00") && html.includes("2027-05-01 09:45:08"));
   assert.deepEqual(
     recordedPhotos(submission, "sample-meter").map((item) => item.id),
     ["sample-b"],
   );
-  for (const value of [stationName, task.title, task.workPlan, "2027", "2027-05-01", "2027-05-31", "待审核"])
+  for (const value of [stationName, task.title, task.workPlan, "2027", "2027-05-01", "2027-05-31"])
     assert.ok(value && html.includes(value));
+});
+
+test("巡检详情与清单在归档后同时保留审核说明和基础状态", () => {
+  renderFacts(
+    {
+      ...task,
+      status: "archived",
+      version: 3,
+      history: [
+        ...task.history,
+        { action: "archive", role: "reviewer", at: "2027-05-02T10:00:00+08:00", note: "通过" },
+      ],
+    },
+    "审核通过 · 已归档",
+  );
+});
+
+test("巡检详情与清单优先显示已登记的未完成对象", () => {
+  const inspectionRecord = {
+    ...recordForSubmit("2027-05-01T09:30", "2027-05-01T09:45", []),
+    objectCompletion: [{ itemId: "sample-meter", completed: false }],
+  };
+  renderFacts(
+    { ...task, history: [task.history[0], { ...task.history[1], inspectionRecord }] },
+    "有对象未完成 · 待审核",
+  );
 });
 
 test("按原任务项目编号核对数值，查看标准只呈现示例", () => {

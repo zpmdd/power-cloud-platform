@@ -12,7 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { type InspectionItem, type InspectionObject, statusNames, type Task, timestamp } from "@/lib/power";
+import { type InspectionItem, type InspectionObject, type Task, timestamp } from "@/lib/power";
 import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../../_components/scope";
@@ -23,7 +23,7 @@ import { answerText, answerValues, type checkItems } from "./answers";
 import { completionKey, completionText, completionValues, latestRecord, recordedPhotos } from "./inspection-record";
 import { PhotoGallery } from "./photo-gallery";
 import { startYear } from "./plan-period";
-import { workTitle } from "./work-task";
+import { workStatus, workTitle } from "./work-task";
 
 export function StationField() {
   const { station, stations, changeNotice, update } = useStation();
@@ -112,7 +112,7 @@ export function TaskFacts({ task, stationName }: { task: PlannedTask; stationNam
     ["计划结束时间", task.plannedEndDate ?? task.plannedDate],
     ["实际开始时间", record?.start?.replace("T", " ")],
     ["实际结束时间", record?.end?.replace("T", " ")],
-    ["任务状态", statusNames[task.status]],
+    ["任务状态", workStatus(task)],
     ["执行周期", task.cycle],
     ["巡检方案", task.planId + (task.planVersion ? ` · V${task.planVersion}` : "")],
   ];
