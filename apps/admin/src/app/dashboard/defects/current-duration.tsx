@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 import { type Defect, elapsedText } from "./defects";
-import { runningPeriod, secondsSinceDiscovery } from "./elapsed";
+import { recordedRecoverySeconds, runningPeriod, secondsSinceDiscovery } from "./elapsed";
 
 // 一页工单共用一个时钟，切回标签页时按实际时刻重算，不用定时器次数累加。
 const listeners = new Set<() => void>();
@@ -38,16 +38,10 @@ function subscribe(update: () => void) {
 const readClock = () => now;
 const initialClock = () => null;
 
-function hours(seconds?: number | null) {
-  return seconds != null && Number.isSafeInteger(seconds) && seconds >= 0 ? (seconds / 3600).toFixed(1) : "—";
-}
-
-function Estimate({ period, compact }: { period: { start: number; reported: number }; compact?: boolean }) {
+function Estimate({ period }: { period: { start: number; reported: number } }) {
   const current = useSyncExternalStore(subscribe, readClock, initialClock);
   if (current === null) return null;
   const seconds = secondsSinceDiscovery(period, current);
-  if (compact)
-    return <span title="发现至当前（本机估算）">{seconds === null ? "请核对本机时间" : `约 ${hours(seconds)}`}</span>;
   return (
     <span role="timer" aria-live="off" className="text-(--series-primary) tabular-nums">
       发现至当前（本机估算） {seconds === null ? "请核对本机时间" : elapsedText(seconds)}
@@ -56,11 +50,11 @@ function Estimate({ period, compact }: { period: { start: number; reported: numb
 }
 
 export function FaultHours({ item }: { item: Defect }) {
-  const period = runningPeriod(item);
-  return period ? (
-    <Estimate period={period} compact />
-  ) : (
-    <span title="发现至记录恢复">{hours(item.recoverySeconds)}</span>
+  const seconds = recordedRecoverySeconds(item);
+  return (
+    <span title="发现至本次记录恢复，缺少有效起止时刻时不估算" className="tabular-nums">
+      {seconds === null ? "—" : (Math.round(seconds / 360) / 10).toFixed(1)}
+    </span>
   );
 }
 

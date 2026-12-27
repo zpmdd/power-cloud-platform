@@ -44,6 +44,16 @@ export function firstRecovery(value?: string | null) {
   return Math.ceil((start.ms + Number(start.tail > 0)) / 1000) * 1000;
 }
 
+// 只取当前提交的起止时刻。与服务端一样先按整秒计，保留微秒尾差造成的借位。
+export function recordedRecoverySeconds(item: Observation) {
+  if (item.status !== "submitted" && item.status !== "archived") return null;
+  const start = parseTime(item.discoveredAt);
+  const end = parseTime(item.recoveredAt);
+  if (!start || !end) return null;
+  const seconds = Math.floor((end.ms - start.ms - Number(end.tail < start.tail)) / 1000);
+  return seconds >= 0 ? seconds : null;
+}
+
 export function runningPeriod(item: Observation) {
   // 退回后早先提交的恢复时刻只属于当次历史。待审或已归档但未填恢复时刻也不推定还在故障。
   if (

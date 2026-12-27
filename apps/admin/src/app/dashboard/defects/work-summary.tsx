@@ -1,8 +1,48 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { roles } from "@/lib/power";
 
+import { FaultHours } from "./current-duration";
+import { DefectPhotos } from "./defect-photos";
 import { type Defect, type Detail, levels, powerText, timeText } from "./defects";
 import { StatusLabel } from "./fields";
+
+function StepRecord({
+  defectId,
+  event,
+  label,
+}: {
+  defectId: string;
+  event?: Detail["history"][number];
+  label: string;
+}) {
+  const source = event ? `${label} V${event.version}` : "";
+  const photos = event?.action === "progress" || event?.action === "submit" ? event.photos : undefined;
+  return (
+    <dl aria-label={source || undefined} className="grid gap-3 border-t pt-3 @xl:grid-cols-2">
+      <div className="col-span-full flex gap-2">
+        <dt className="text-muted-foreground shrink-0">附件</dt>
+        <dd className="min-w-0 flex-1">
+          {source && <span className="mr-2 font-medium">{source}</span>}
+          {photos?.length ? <DefectPhotos defectId={defectId} photos={photos} origin={source} /> : "未提供"}
+        </dd>
+      </div>
+      <div className="flex gap-2">
+        <dt className="text-muted-foreground">操作人</dt>
+        <dd>姓名未提供{event && `（${roles[event.role].name}岗位）`}</dd>
+      </div>
+      <div className="flex gap-2">
+        <dt className="text-muted-foreground">操作时间</dt>
+        <dd>{event ? timeText(event.at) : "—"}</dd>
+      </div>
+      {event?.note && event.action !== "submit" && (
+        <div className="col-span-full flex gap-2">
+          <dt className="text-muted-foreground shrink-0">处理进展</dt>
+          <dd className="wrap-anywhere whitespace-pre-wrap">{event.note}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
 
 export function WorkSummary({
   item,
@@ -27,6 +67,7 @@ export function WorkSummary({
     ["影响发电功率（kW）", powerText(item.affectedPowerKw)],
   ];
   const events = history?.filter((event) => event.action === "start" || event.action === "progress") ?? [];
+  const submissions = history?.filter((event) => event.action === "submit") ?? [];
   return (
     <div className="space-y-4 border-b p-4 text-sm @xl:px-5">
       <div className="flex flex-wrap items-center gap-2">
@@ -52,10 +93,16 @@ export function WorkSummary({
             <StatusLabel status={item.status} />
           </dd>
         </div>
+        <div className="flex flex-wrap gap-2">
+          <dt className="text-muted-foreground">故障时长（h）</dt>
+          <dd>
+            <FaultHours item={item} />
+          </dd>
+        </div>
       </dl>
       <p className="text-muted-foreground text-xs">
-        时间均为东八区。“—”表示未提供。报缺时间 {timeText(item.reportedAt)} · 损失电量{" "}
-        {item.lostKwh == null ? "未填" : `${item.lostKwh} kWh`}
+        时间均为东八区。故障时长按发现至本次记录恢复计算，起止时刻不全时显示“—”。报缺时间 {timeText(item.reportedAt)} ·
+        损失电量 {item.lostKwh == null ? "未填" : `${item.lostKwh} kWh`}
       </p>
       <Tabs defaultValue="first">
         <TabsList variant="line" aria-label="处理步骤">
@@ -75,31 +122,31 @@ export function WorkSummary({
                 {item.safetyMeasures ?? "—"}
               </dd>
             </div>
-            <div className="flex gap-2">
-              <dt className="text-muted-foreground">附件</dt>
-              <dd>{events.some((event) => event.photos?.length) ? "进展附图见处理时间线" : "—"}</dd>
-            </div>
-            {(events.length ? events : [null]).map((event) => (
-              <div key={event?.version ?? "empty"} className="grid gap-3 @xl:grid-cols-2">
-                <div className="flex gap-2">
-                  <dt className="text-muted-foreground">操作人</dt>
-                  <dd>—{event && `（${roles[event.role].name}岗位 · V${event.version}）`}</dd>
-                </div>
-                <div className="flex gap-2">
-                  <dt className="text-muted-foreground">操作时间</dt>
-                  <dd>{event ? timeText(event.at) : "—"}</dd>
-                </div>
-                {event?.note && (
-                  <div className="col-span-full flex gap-2">
-                    <dt className="text-muted-foreground shrink-0">处理进展</dt>
-                    <dd className="wrap-anywhere whitespace-pre-wrap">{event.note}</dd>
-                  </div>
-                )}
-              </div>
-            ))}
           </dl>
+          {events.length === 0 && <StepRecord defectId={item.id} label="" />}
+          {events.map((event) => (
+            <StepRecord
+              key={event.version}
+              defectId={item.id}
+              event={event}
+              label={event.action === "start" ? "开始处理" : "处理进展"}
+            />
+          ))}
         </TabsContent>
       </Tabs>
+      {submissions.length > 0 && (
+        <section className="space-y-3 border-t pt-3">
+          <h3 className="font-medium">提交审核附件</h3>
+          {submissions.map((event, index) => (
+            <StepRecord
+              key={event.version}
+              defectId={item.id}
+              event={event}
+              label={index === 0 ? "提交审核" : "重新提交"}
+            />
+          ))}
+        </section>
+      )}
     </div>
   );
 }
