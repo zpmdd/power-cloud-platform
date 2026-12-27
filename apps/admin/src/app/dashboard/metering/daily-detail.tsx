@@ -16,6 +16,7 @@ import { stationOptions } from "@/lib/station-options";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { DailyValues, detailText, lossKeys, lossLabels } from "./daily-details";
+import { DailyHistoryButton } from "./daily-history";
 import { type DailyTimes, dailyTimeNote } from "./daily-times";
 import { amount, dailyFields, flag, labels, type Reading, type Unit } from "./metering";
 import { type Change, ChangeList } from "./reading-dialog";
@@ -28,15 +29,19 @@ function SourceHistory({
   name,
   version,
   unit,
+  independent = false,
 }: {
   source: Source;
   name: string;
   version: number | null;
   unit: Unit;
+  independent?: boolean;
 }) {
   if (!source)
     return (
-      <p className="text-muted-foreground rounded-lg border border-dashed px-3 py-2.5 text-sm">{name} · 当日未报</p>
+      <p className="text-muted-foreground rounded-lg border border-dashed px-3 py-2.5 text-sm">
+        {name} · {independent ? "暂无有效日值，可按日查留痕" : "当日未报"}
+      </p>
     );
   const count = source.history.length;
   return (
@@ -48,7 +53,7 @@ function SourceHistory({
         <ChevronDown className="text-muted-foreground size-4 group-open:rotate-180" />
       </summary>
       <div className="border-t p-3">
-        <ChangeList changes={source.history} unit={unit} />
+        <ChangeList changes={source.history} unit={unit} independent={independent} />
       </div>
     </details>
   );
@@ -88,7 +93,7 @@ function DayValues({ detail, unit }: { detail: Detail; unit: Unit }) {
       <section className="space-y-2">
         <h3 className="font-medium">来源与修订记录</h3>
         <SourceHistory source={sources.generation} name="发电日报" version={day.generationVersion} unit={unit} />
-        <SourceHistory source={sources.independent} name="独立电量日报" version={day.version} unit={unit} />
+        <SourceHistory independent source={sources.independent} name="独立电量日报" version={day.version} unit={unit} />
       </section>
     </>
   );
@@ -151,6 +156,7 @@ export function DailyDetail({
           <Pending reload={result.reload} error={mismatch ? "返回的电站或日期与所选日报不符。" : result.error} />
         )}
         <DialogFooter>
+          <DailyHistoryButton startDate={row.date} endDate={row.date} unit={unit} />
           {changed && (
             <Button variant="outline" onClick={refresh}>
               <RefreshCw />

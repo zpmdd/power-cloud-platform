@@ -9,10 +9,11 @@ import { Empty } from "../_components/state";
 import { WorkspaceLink } from "../_components/workspace/workspace";
 import { Choice, CsvButton } from "./controls";
 import { detailLabel, lossKeys } from "./daily-details";
+import { DailyHistoryButton } from "./daily-history";
 import { DailyExport, DailyRange, limitOptions, useDailyTimes } from "./daily-range";
 import { DailyTable } from "./daily-range-table";
 import { dailyTimeNote, timeLabels, timeValues } from "./daily-times";
-import { decimal, flag, type Monthly, type Target, type Unit } from "./metering";
+import { availableDays, decimal, flag, type Monthly, type Target, type Unit } from "./metering";
 
 type Props = {
   data: Monthly;
@@ -62,9 +63,8 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
   const timing = useDailyTimes(`month=${data.month}`, data.snapshot);
   const [day, setDay] = useState("all");
   const [limit, setLimit] = useState("all");
-  const dates = Array.from({ length: data.calendarDays }, (_, i) => `${data.month}-${String(i + 1).padStart(2, "0")}`);
-  const existing = new Set(data.days.filter((record) => record.version !== null).map((record) => record.date));
-  const available = dates.filter((date) => !existing.has(date));
+  const dates = { startDate: `${data.month}-01`, endDate: `${data.month}-${data.calendarDays}` };
+  const available = availableDays(dates, data.days);
   const [selected, setSelected] = useState("");
   const selectedDate = available.includes(selected) ? selected : available[0];
   const rows = data.days.filter(
@@ -89,6 +89,7 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
             options={{ all: "全部日期", ...Object.fromEntries(data.days.map((record) => [record.date, record.date])) }}
           />
           <Choice label="筛选限电状态" value={limit} change={setLimit} options={limitOptions} />
+          <DailyHistoryButton {...dates} initial={day === "all" ? selectedDate : day} unit={unit} />
           {(day !== "all" || limit !== "all") && (
             <CsvButton
               name={`${data.month}-生产日报筛选`}
@@ -136,7 +137,8 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
       </div>
       <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs @xl:px-5">
         <span>
-          {dailyTimeNote}独立日报已报 {existing.size} / {data.calendarDays} 天。缺报显示为 —，实报零值保留。
+          {dailyTimeNote}独立日报已报 {data.calendarDays - available.length} / {data.calendarDays} 天。缺报显示为
+          —，实报零值保留。
         </span>
         <Button size="sm" variant="ghost" asChild className="text-(--series-primary)">
           <WorkspaceLink href="/dashboard/daily">

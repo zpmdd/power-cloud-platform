@@ -69,6 +69,7 @@ export type Reading = Record<(typeof dailyFields)[number], Kwh> & {
   limited: boolean | null;
 };
 
+// 无有效独立版的日期仅作补录候选。初填或重录由原日留痕决定。
 export function availableDays({ startDate, endDate }: { startDate: string; endDate: string }, days: Reading[]) {
   const existing = new Set(days.filter((row) => row.version !== null).map((row) => row.date));
   const dates: string[] = [];

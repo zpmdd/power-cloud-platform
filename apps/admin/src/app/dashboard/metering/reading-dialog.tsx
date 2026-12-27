@@ -18,12 +18,16 @@ import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { type Role, roles, timestamp } from "@/lib/power";
+import { trimFormText } from "@/lib/service-text";
 import { stationOptions } from "@/lib/station-options";
 
+import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { Choice } from "./controls";
 import { DetailFields, detailInputs, detailKeys, detailLabel, detailPatch, detailText } from "./daily-details";
+import { GenerationKept, TraceHistory } from "./daily-history";
+import { type DailyListCheck, fillMode, saveDailyChange, useDailyTrace, useOriginalDay } from "./daily-trace";
 import {
   amount,
   dailyFields,
@@ -66,7 +70,20 @@ function Changes({ path, unit }: { path: string; unit: Unit }) {
   return <ChangeList changes={result.data} unit={unit} />;
 }
 
-export function ChangeList({ changes, unit }: { changes: Change[]; unit: Unit }) {
+function changeLabel(entry: Change, independent: boolean) {
+  if (entry.before) return "修订";
+  return independent && entry.version > 1 ? "本段首版" : "新增";
+}
+
+export function ChangeList({
+  changes,
+  unit,
+  independent = false,
+}: {
+  changes: Change[];
+  unit: Unit;
+  independent?: boolean;
+}) {
   if (!changes.length) return <Empty>暂无修订记录</Empty>;
   return (
     <ol className="divide-y">
@@ -77,7 +94,7 @@ export function ChangeList({ changes, unit }: { changes: Change[]; unit: Unit })
           <li key={entry.version} className="space-y-2 py-3 first:pt-0">
             <div className="text-muted-foreground flex flex-wrap items-baseline gap-2 text-xs">
               <strong className="text-sm text-(--series-primary)">
-                V{entry.version} · {entry.before ? "修订" : "新增"}
+                V{entry.version} · {changeLabel(entry, independent)}
               </strong>
               {roles[entry.role].name}
               {entry.at && ` · ${timestamp(entry.at)}`}
@@ -112,33 +129,62 @@ export function ChangeList({ changes, unit }: { changes: Change[]; unit: Unit })
   );
 }
 
-export function ReadingDialog({
-  target,
-  availableDates,
-  unit,
-  close,
-  refresh,
-}: {
+type DialogProps = {
   target: Target;
   availableDates?: string[];
+  list?: DailyListCheck;
   unit: Unit;
   close: () => void;
   refresh: () => void;
+};
+
+export function ReadingDialog(props: DialogProps) {
+  const [period, setPeriod] = useState(props.target.period);
+  return <ReadingForm key={period} {...props} period={period} setPeriod={setPeriod} />;
+}
+
+function ReadingForm({
+  target,
+  availableDates,
+  list,
+  unit,
+  close,
+  refresh,
+  period,
+  setPeriod,
+}: DialogProps & {
+  period: string;
+  setPeriod: (date: string) => void;
 }) {
-  const { station, stations, role } = useStation();
+  const scope = useStation();
+  const { station, stations, role } = scope;
   const { busy, failure, execute } = useOperation();
   const isPlan = target.kind === "plans";
   const fields: readonly Field[] = isPlan ? ["kwh"] : dailyFields;
-  const [period, setPeriod] = useState(target.period);
   const path = stationPath(station.id, `metering/${target.kind}/${period}`);
-  const [draft, setDraft] = useState(() => detailInputs(target.values.details, unit));
-  const { patch, errors } = detailPatch(draft, target.values.details, unit);
+  const filling = !isPlan && target.version === null;
+  const original: Values = filling ? {} : target.values;
+  const [draft, setDraft] = useState(() => detailInputs(original.details, unit));
+  const { patch, errors } = detailPatch(draft, original.details, unit);
   const changedDetails = !isPlan && Object.keys(patch).length > 0;
   const [history, setHistory] = useState(target.history);
+  const dayHistory = !isPlan && history;
+  const lookup = useDailyTrace(filling || dayHistory ? period : undefined);
+  const trace = lookup.trace;
+  const mode = filling && trace ? fillMode(trace) : undefined;
+  const reentry = mode === "reentry" ? trace : undefined;
+  const current = useOriginalDay(reentry?.period);
+  const [confirmed, setConfirmed] = useState(false);
+  const ready =
+    !filling ||
+    lookup.legacy ||
+    mode === "initial" ||
+    (!!reentry && current.ready && (!current.day || current.day.version === null));
+  const blocked = !ready || busy || (!!reentry && !!failure);
   const [reason, setReason] = useState("");
-  const [status, setStatus] = useState(String(target.values.limited ?? "unknown"));
+  const [status, setStatus] = useState(String(original.limited ?? "unknown"));
   const [inputs, setInputs] = useState(() =>
-    Object.fromEntries(fields.map((field) => [field, decimal(target.values[field] ?? null, unit)])),
+    Object.fromEntries(fields.map((field) => [field, decimal(original[field] ?? null, unit)])),
   );
   const values: Values = {};
   let invalid = !isPlan && Object.keys(errors).length > 0;
@@ -149,18 +195,31 @@ export function ReadingDialog({
   if (!isPlan) values.limited = status === "unknown" ? null : status === "true";
   const hasValue =
     Object.values(values).some((value) => value != null) ||
-    (!isPlan && detailKeys.some((key) => (key in patch ? patch[key] : target.values.details?.[key]) != null));
+    (!isPlan && detailKeys.some((key) => (key in patch ? patch[key] : original.details?.[key]) != null));
   const changed =
     changedDetails ||
-    (Object.keys(values) as (keyof Values)[]).some((field) => values[field] !== (target.values[field] ?? null));
-  useScopeChangeNotice(!isPlan && (busy || invalid || changed || reason) ? "请先保存或取消当前日报。" : undefined, {
+    (Object.keys(values) as (keyof Values)[]).some((field) => values[field] !== (original[field] ?? null));
+  const dirty = !isPlan && Boolean(invalid || changed || reason || confirmed);
+  const { confirmDiscard, discardDialog } = useDiscardChanges(dirty);
+  const cancel = () => {
+    if (!busy) confirmDiscard(reentry && failure ? refresh : close);
+  };
+  useScopeChangeNotice(!isPlan && (busy || dirty) ? "请先保存或取消当前日报。" : undefined, {
     month: true,
     navigation: true,
   });
   const canSave =
-    role === "operator" && !busy && !failure?.conflict && reason.trim() && !invalid && changed && hasValue;
+    role === "operator" &&
+    !blocked &&
+    (!reentry || confirmed) &&
+    !failure?.conflict &&
+    (reentry ? trimFormText(reason) : reason.trim()) &&
+    !invalid &&
+    changed &&
+    hasValue;
   const name = isPlan ? "上网计划" : "生产日报";
-  const action = target.version === null ? "新增" : "修订";
+  const ordinary = target.version === null ? "新增" : "修订";
+  const action = reentry ? "重录" : ordinary;
   const range = unit === "万 kWh" ? "0 至 100000" : "0 至 1000000000";
   const hint = precisionHint(readingDigits(unit));
   const previewUnit = unit === "万 kWh" ? "kWh" : "万 kWh";
@@ -168,7 +227,7 @@ export function ReadingDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open) cancel();
       }}
     >
       <DialogContent
@@ -178,11 +237,16 @@ export function ReadingDialog({
         <DialogHeader>
           <DialogTitle>{history ? `${name}记录` : action + name}</DialogTitle>
           <DialogDescription>
-            {stationOptions(stations).label(station)} · {period} · {unit} {target.version && ` · V${target.version}`}
+            {stationOptions(stations).label(station)}
+            {reentry && `（${station.id}）`} · {period} · {unit} {target.version && ` · V${target.version}`}
           </DialogDescription>
         </DialogHeader>
         {history ? (
-          <Changes path={path} unit={unit} />
+          <>
+            {(!dayHistory || lookup.legacy || trace?.events.length === 0) && <Changes path={path} unit={unit} />}
+            {trace && trace.events.length > 0 && <TraceHistory trace={trace} unit={unit} />}
+            {dayHistory && !lookup.legacy && !trace && <Pending {...lookup} />}
+          </>
         ) : (
           <form
             id="metering-edit"
@@ -190,6 +254,22 @@ export function ReadingDialog({
             onSubmit={(event) => {
               event.preventDefault();
               if (!canSave) return;
+              if (reentry) {
+                const change = {
+                  action: "reentry" as const,
+                  day: current.day,
+                  values: { ...values, ...(changedDetails ? { details: patch } : {}) },
+                };
+                void execute(
+                  (signal) => saveDailyChange(scope, reentry, change, reason, confirmed, signal, list),
+                  (result) => {
+                    if (list) list.apply(result, period);
+                    else refresh();
+                    toast.success(`${period} 独立日报已重录 · V${reentry.latestVersion + 1}`);
+                  },
+                );
+                return;
+              }
               void execute(
                 async (signal) => {
                   const version = target.version ?? 0;
@@ -227,10 +307,43 @@ export function ReadingDialog({
                   label="填报日期"
                   value={period}
                   options={Object.fromEntries(availableDates.map((date) => [date, date]))}
-                  change={setPeriod}
+                  change={(date) => {
+                    if (date !== period) confirmDiscard(() => setPeriod(date));
+                  }}
                   disabled={busy}
                 />
-                <span className="text-muted-foreground text-xs">仅列查询期间未填独立日报的日期。</span>
+                <span className="text-muted-foreground text-xs">
+                  仅列暂无有效独立日报的日期。切换日期后从空白起填。
+                </span>
+              </div>
+            )}
+            {filling && lookup.legacy && <p className="text-sm">当前服务不提供原日留痕，沿用原补录方式。</p>}
+            {filling && !lookup.legacy && !trace && <Pending {...lookup} />}
+            {mode === "initial" && <p className="text-sm">该日独立日报从未填报，本次为初填。</p>}
+            {mode === "unavailable" && trace && (
+              <>
+                <p role="alert">已有历史，当前无法按初填或重录办理，请核对原日留痕并刷新列表。</p>
+                <TraceHistory trace={trace} unit={unit} />
+                <Button type="button" variant="outline" onClick={refresh}>
+                  刷新列表
+                </Button>
+              </>
+            )}
+            {reentry && !current.ready && <Pending {...current} />}
+            {reentry && current.ready && !ready && (
+              <Pending error="原日已有有效独立值，请刷新后重新选择。" reload={refresh} />
+            )}
+            {reentry && ready && (
+              <div className="space-y-2 rounded-lg border p-3 text-sm">
+                <p>
+                  原 V{reentry.reentryOf} 已撤回 · 本次重录 V{reentry.latestVersion + 1}。所有读数及明细从空白起填。
+                </p>
+                <p className="wrap-anywhere whitespace-pre-wrap">原撤回原因　{reentry.events.at(-1)?.reason}</p>
+                <GenerationKept day={current.day} unit={unit} />
+                <details>
+                  <summary className="cursor-pointer">核对原日版本和撤回依据</summary>
+                  <TraceHistory trace={reentry} unit={unit} />
+                </details>
               </div>
             )}
             <p className="text-muted-foreground text-xs">
@@ -254,7 +367,7 @@ export function ReadingDialog({
                       inputMode={digits ? "decimal" : "numeric"}
                       value={inputs[field]}
                       aria-invalid={error}
-                      disabled={busy}
+                      disabled={blocked}
                       placeholder={isPlan ? "输入计划电量" : "未填"}
                       required={isPlan}
                       onChange={(event) => setInputs({ ...inputs, [field]: event.target.value })}
@@ -280,12 +393,14 @@ export function ReadingDialog({
                     value={status}
                     options={{ unknown: "未填", true: "限电", false: "未限电" }}
                     change={setStatus}
-                    disabled={busy}
+                    disabled={blocked}
                   />
                 </div>
               )}
             </div>
-            {!isPlan && <DetailFields inputs={draft} change={setDraft} errors={errors} unit={unit} disabled={busy} />}
+            {!isPlan && (
+              <DetailFields inputs={draft} change={setDraft} errors={errors} unit={unit} disabled={blocked} />
+            )}
             {!isPlan && !hasValue && (
               <p className="text-muted-foreground text-xs">请至少填写一项读数、限电状态或日报明细。</p>
             )}
@@ -296,12 +411,23 @@ export function ReadingDialog({
                 value={reason}
                 maxLength={1000}
                 required
-                disabled={busy}
+                disabled={blocked}
                 placeholder="填写核对依据和说明"
                 onChange={(event) => setReason(event.target.value)}
               />
             </div>
-            <Failure failure={failure} onRefresh={refresh} />
+            {reentry && (
+              <Label className="leading-5">
+                <input
+                  type="checkbox"
+                  disabled={blocked}
+                  checked={confirmed}
+                  onChange={(event) => setConfirmed(event.target.checked)}
+                />
+                我已核对 V{reentry.reentryOf} 的撤回依据，确认仅重录该日独立日报。
+              </Label>
+            )}
+            <Failure failure={failure} onRefresh={() => confirmDiscard(refresh)} />
           </form>
         )}
         <DialogFooter>
@@ -311,7 +437,7 @@ export function ReadingDialog({
               修订记录
             </Button>
           )}
-          <Button disabled={busy} variant="outline" onClick={close}>
+          <Button disabled={busy} variant="outline" onClick={cancel}>
             {history ? "关闭" : "取消"}
           </Button>
           {history && role === "operator" && (
@@ -323,6 +449,7 @@ export function ReadingDialog({
             </Button>
           )}
         </DialogFooter>
+        {discardDialog}
       </DialogContent>
     </Dialog>
   );

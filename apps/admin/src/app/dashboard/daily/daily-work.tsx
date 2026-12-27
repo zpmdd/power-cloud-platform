@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { PencilLine, Plus, Trash2 } from "lucide-react";
+import { PencilLine, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOperation, useResource } from "@/hooks/use-resource";
-import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, isSnapshot, jsonRequest, stationPath } from "@/lib/api";
 import { stationOptions } from "@/lib/station-options";
 
 import { MonthSelect, PageHeading } from "../_components/controls";
@@ -22,6 +22,7 @@ import { EnergyReport } from "../energy/_components/energy-report";
 import { Choice } from "../metering/controls";
 import { DailyDetail } from "../metering/daily-detail";
 import { detailText, limitedLabel } from "../metering/daily-details";
+import { DailyHistoryButton } from "../metering/daily-history";
 import {
   DailyExport,
   type DailyResult,
@@ -33,10 +34,12 @@ import {
   useDailyTimes,
 } from "../metering/daily-range";
 import { dailyTimeNote, TimeCells, TimeHeaders } from "../metering/daily-times";
+import type { DailyListCheck } from "../metering/daily-trace";
 import { amount, availableDays, type Reading, type Target, type Unit } from "../metering/metering";
 import { ReadingDialog } from "../metering/reading-dialog";
 import { MeteringViewButton } from "../metering/view-button";
 import { ListTools, useTableRows } from "../organization/list-tools";
+import { DailyWithdrawal } from "./daily-withdrawal";
 
 type Edit = Target & { availableDates?: string[] };
 
@@ -187,6 +190,7 @@ function ProductionList() {
   const { automatic, filters, monthDates } = dailyListRange(month, input);
   const [unit, setUnit] = useState<Unit>("万 kWh");
   const [selected, setSelected] = useState<Reading[]>([]);
+  const [lastDay, setLastDay] = useState<string | undefined>(undefined);
   const [dialog, setDialog] = useState<Reading | Edit>();
   const detail = dialog && "date" in dialog ? dialog : undefined;
   const edit = dialog && "kind" in dialog ? dialog : undefined;
@@ -202,9 +206,26 @@ function ProductionList() {
   const days = data?.days.slice().reverse() ?? [];
   const { visible, pager, first } = useTableRows(days, {});
   const selectedRow = selected.length === 1 ? selected[0] : undefined;
+  const single = selectedRow && visible.includes(selectedRow) ? selectedRow : undefined;
+  const list: DailyListCheck = {
+    limit: filters.limit,
+    async read(signal) {
+      const next = await jsonRequest<DailyResult>(role, stationPath(station.id, `metering/daily?${query}`), signal);
+      if (!matches(next, station.id, filters) || !isSnapshot(next.snapshot))
+        throw new ApiError("未能核对当前筛选列表，请刷新并按原日查留痕，勿重复提交。", 409);
+      return next;
+    },
+    apply(next, period) {
+      setDialog(undefined);
+      setSelected([]);
+      setLastDay(period);
+      result.replace(next);
+    },
+  };
   const pageChecked = visible.every((row) => selected.includes(row));
   function change(patch: Partial<Filters>) {
     setInput({ ...input, ...patch });
+    setLastDay(undefined);
     setSelected([]);
     first();
   }
@@ -259,7 +280,7 @@ function ProductionList() {
                 {writable && (
                   <>
                     <AddReport
-                      key={`${stationChosen}:${automatic}:${query}`}
+                      key={`${stationChosen}:${automatic}:${query}:${data.snapshot}`}
                       automatic={automatic}
                       filters={filters}
                       days={days}
@@ -274,14 +295,15 @@ function ProductionList() {
                       <PencilLine />
                       {selectedRow?.version === null ? "补录" : "修改"}
                     </Button>
-                    <span title="删除规则待确认，未开放删除">
-                      <Button disabled variant="outline" size="sm">
-                        <Trash2 />
-                        删除
-                      </Button>
-                    </span>
+                    <DailyWithdrawal key={single?.date} row={single} list={list} unit={unit} refresh={reload} />
                   </>
                 )}
+                <DailyHistoryButton
+                  startDate={filters.startDate}
+                  endDate={filters.endDate}
+                  initial={single?.date ?? lastDay}
+                  unit={unit}
+                />
                 <DailyExport
                   key={query + unit}
                   filters={filters}
@@ -357,7 +379,7 @@ function ProductionList() {
         )}
         <p className="text-muted-foreground px-4 pb-3 text-xs">
           {dailyTimeNote}最多查询 366 天。导出包含筛选结果的所有页。缺报显示为 —，零值照实展示。
-          {writable && " 选中一条可修改或补录独立日报。删除规则待确认。"}
+          {writable && " 仅本页单选且人工履历完整时可撤回整份独立误录。单项用修订，补录时按日核对初填或重录。"}
         </p>
         {error && (
           <p role="alert" className="text-destructive p-4">
@@ -461,6 +483,7 @@ function ProductionList() {
       {writable && edit && (
         <ReadingDialog
           target={edit}
+          list={list}
           availableDates={edit.availableDates}
           unit={unit}
           close={() => setDialog(undefined)}

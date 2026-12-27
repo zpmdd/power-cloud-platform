@@ -12,6 +12,7 @@ import { download, isSnapshot, stationPath } from "@/lib/api";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { Choice } from "./controls";
+import { DailyHistoryButton } from "./daily-history";
 import { DailyTable } from "./daily-range-table";
 import { dailyTimeNote, type TimesByDate } from "./daily-times";
 import type { Reading, Target, Unit } from "./metering";
@@ -261,6 +262,7 @@ export function DailyRange({ heading, month, calendarDays, unit, open }: Props) 
                 <p>补录和修订以行内日期为准，保存后返回 {month} 的日报列表。</p>
               )}
             </div>
+            <DailyHistoryButton startDate={filters.startDate} endDate={filters.endDate} unit={unit} />
             <DailyExport
               key={query + unit}
               filters={filters}
