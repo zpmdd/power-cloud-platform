@@ -2,6 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { inViewHint } from "../src/app/dashboard/_components/view-hint";
 import { ExecutionGrid } from "../src/app/dashboard/inspections/execution";
 import type { PlannedTask } from "../src/app/dashboard/plans/plan-dates";
 import { answerValues, checkItems } from "../src/app/dashboard/tasks/_components/answers";
@@ -84,6 +85,27 @@ test("虚构巡检新建和维护列表由查看按钮直接触发浮签，保�
     assert.ok(html.includes(`aria-label="查看 · ${task.id}"`));
     assert.doesNotMatch(html, /\stitle=/);
   }
+});
+
+test("虚构巡检维护行独立显示查看入口，保留上方提示通道并排除同格左侧空白", () => {
+  const html = renderToStaticMarkup(
+    createElement(WorkActionButton, {
+      entry: "inspection-maintain",
+      taskId: task.id,
+      label: "查看",
+      onClick: () => undefined,
+    }),
+  );
+  assert.match(html, /<button[^>]*data-state="closed"[^>]*>.*lucide-eye.*查看<\/button>/);
+  assert.equal(html.match(/data-slot="tooltip-trigger"/g)?.length, 1);
+  assert.ok(html.includes(`data-task="${task.id}"`));
+  assert.ok(html.includes(`aria-label="查看 · ${task.id}"`));
+  assert.doesNotMatch(html, /\stitle=/);
+
+  const button = { left: 20, top: 50, right: 92, bottom: 82 };
+  const hint = { left: 30, top: 8, right: 82, bottom: 40 };
+  assert.ok(inViewHint(40, 45, button, hint));
+  assert.equal(inViewHint(13.5, 66, button, hint), false);
 });
 
 function renderFacts(current: PlannedTask, expectedStatus: string) {

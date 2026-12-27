@@ -11,6 +11,7 @@ import type { Plan, Task } from "@/lib/power";
 import { restoreButtonFocus } from "../../_components/return-focus";
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
+import { ViewHint } from "../../_components/view-hint";
 import { WorkspaceLink } from "../../_components/workspace/workspace";
 import { ListTools, useTableRows } from "../../organization/list-tools";
 import { ImportTasks } from "../../plans/import-tasks";
@@ -154,6 +155,7 @@ export function WorkActionButton({
       {label}
     </Button>
   );
+  if (entry === "inspection-maintain" && label === "查看") return <ViewHint sideOffset={4}>{button}</ViewHint>;
   return showHint ? reviewHint(label, button) : button;
 }
 
