@@ -4,6 +4,12 @@ export function registrationTime(at?: string) {
   return at && Number.isFinite(Date.parse(at)) ? timestamp(at) : "";
 }
 
+export function menuCreationTime(node?: object) {
+  const at = node && "createdAt" in node ? node.createdAt : undefined;
+  if (typeof at !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/.test(at)) return "—";
+  return registrationTime(at) || "—";
+}
+
 // 仅放行虚构目录内置称呼。自填名称可能含个人资料，不能直接写入清单。
 const sampleLabels = new Set([
   "日报填报员",

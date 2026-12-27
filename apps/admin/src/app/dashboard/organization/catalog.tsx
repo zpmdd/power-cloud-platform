@@ -12,7 +12,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { DepartmentEditor } from "./department-editor";
 import { canEditDepartments, departmentMembers, departmentRows, namedId } from "./department-model";
-import { localDirectoryCsv, registrationTime } from "./directory-display";
+import { localDirectoryCsv, menuCreationTime, registrationTime } from "./directory-display";
 import { useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools, RowInfo, useTableRows } from "./list-tools";
@@ -551,6 +551,7 @@ export function Menus({
   const [keyword, setKeyword] = useState("");
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [moving, setMoving] = useState<LayoutNode>();
+  const { picker, shown } = useDirectoryColumns("菜单", ["菜单名称", "创建时间"]);
   const [status, setStatus] = useState("all");
   const query =
     nodes || selected === "all"
@@ -573,6 +574,7 @@ export function Menus({
     <section className="panel overflow-hidden">
       <ListTools
         label="菜单列表"
+        columns={picker}
         summary={`菜单目录 · ${rows?.length ?? 0} 项`}
         filtering={filtering || selected !== "all"}
         reset={() => {
@@ -604,7 +606,7 @@ export function Menus({
         />
       </ListTools>
       <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
-        目录未记录单个菜单的创建时间。
+        创建时间只取当前节点的建档记录，没有单项记录时显示横线。
         {nodes && (
           <>
             目录保留{profile ? "所选岗位的" : "全部"}动作，含已停用入口。点击排序只改变列表显示。
@@ -630,6 +632,7 @@ export function Menus({
                 <th>节点标识</th>
                 <th>组件标识</th>
                 {nodes && <th>状态</th>}
+                {shown("创建时间") && <th>创建时间</th>}
                 <th>虚构岗位动作与权限标识</th>
                 <th className="text-right">操作</th>
               </tr>
@@ -667,6 +670,7 @@ export function Menus({
                         )}
                       </td>
                     )}
+                    {shown("创建时间") && <td>{menuCreationTime(item)}</td>}
                     <td>
                       <div className="flex min-w-60 flex-wrap gap-x-5 gap-y-1">
                         {Object.entries(item.actions).map(([code, label]) => (

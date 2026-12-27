@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Empty } from "../_components/state";
 import { type BusinessView, businessEntries, businessHref } from "../_components/workspace/business";
 import { useMenuApplication } from "../_components/workspace/menu-application";
+import { menuCreationTime } from "./directory-display";
 import { useDirectoryColumns } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools } from "./list-tools";
@@ -18,6 +19,7 @@ type Item = {
   id: string;
   name: string;
   children: Item[];
+  node?: LayoutNode;
   icon?: LucideIcon;
   component?: string;
   path?: string;
@@ -48,6 +50,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
     "权限标识",
     "组件标识与页面地址",
     "状态",
+    "创建时间",
   ]);
   const query = name.trim().toLowerCase();
   const filtering = Boolean(query) || status !== "all";
@@ -78,6 +81,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
     parent.children.push({
       id: entry.key,
       name: entry.title,
+      node,
       order: catalogOrder(entry),
       icon: systemIcons[entry.key] ?? page.icon,
       component: node?.component ?? entry.section,
@@ -154,7 +158,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
       </ListTools>
       <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
         标有“示例”的配置只供查看，不授予权限，不产生操作入口。页面地址对应工作台入口，未提供的项目显示横线。
-        目录未记录单个菜单的创建时间。
+        创建时间只取当前节点的建档记录，没有单项记录时显示横线。
         {filtering && "按节点自身状态筛选，保留上级路径。"}
       </p>
       <div className="max-h-[60dvh] overflow-auto">
@@ -173,6 +177,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
               {shown("权限标识") && <th>权限标识</th>}
               {shown("组件标识与页面地址") && <th>组件标识与页面地址</th>}
               {shown("状态") && <th>状态</th>}
+              {shown("创建时间") && <th>创建时间</th>}
               <th>操作</th>
             </tr>
           </thead>
@@ -209,6 +214,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
                     </td>
                   )}
                   {shown("状态") && <td>{item.enabled === undefined ? "—" : <State enabled={item.enabled} />}</td>}
+                  {shown("创建时间") && <td>{menuCreationTime(item.node)}</td>}
                   <td />
                 </tr>
               );
