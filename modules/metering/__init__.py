@@ -68,6 +68,14 @@ def initialize(db):
             PRIMARY KEY(station, period, version),
             FOREIGN KEY(station, period, version) REFERENCES metering_daily(station, period, version))
     """)
+    # 撤回只引用当时的末版，原数值与同版明细不动，也不插入一份空日报。
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS metering_daily_withdrawals(
+            station TEXT NOT NULL, period TEXT NOT NULL, version INTEGER NOT NULL,
+            reason TEXT NOT NULL, role TEXT NOT NULL, at TEXT NOT NULL,
+            PRIMARY KEY(station, period, version),
+            FOREIGN KEY(station, period, version) REFERENCES metering_daily(station, period, version))
+    """)
     plan_notes.initialize(db)
     # 独立虚构的月计划和表计读数，初始化不查询发电表，也不以读数推算别的电量。
     for sid, targets, lower, upper in (
@@ -116,15 +124,19 @@ def _values(kind, row):
 def _select(kind):
     # 明细是该版的完整副本。没有匹配行时不能从旧版补回已清除的字段。
     if kind == "daily":
-        return """SELECT r.*, d.detail FROM metering_daily r
+        return """SELECT r.*, d.detail, w.version AS withdrawn_version, w.reason AS withdrawn_reason,
+                         w.role AS withdrawn_role, w.at AS withdrawn_at
+                  FROM metering_daily r
                   LEFT JOIN metering_daily_details d
-                  ON d.station=r.station AND d.period=r.period AND d.version=r.version"""
+                  ON d.station=r.station AND d.period=r.period AND d.version=r.version
+                  LEFT JOIN metering_daily_withdrawals w
+                  ON w.station=r.station AND w.period=r.period AND w.version=r.version"""
     return "SELECT r.* FROM metering_plans r"
 
 
-def _current(db, sid, kind, first, last):
-    # kind 仅来自 FIELDS 的固定键。按站、期间取最新版本，历史绝不参与求和。
-    return {row["period"]: row for row in db.execute(f"""
+def _latest(db, sid, kind, first, last):
+    # 先取原最大版。撤回不能让旧版重新生效，写入也不能把有历史的日期当作首次填报。
+    return {row["period"]: dict(row) for row in db.execute(f"""
         {_select(kind)}
         JOIN (SELECT station, period, MAX(version) AS version FROM metering_{kind}
               WHERE station = ? AND period BETWEEN ? AND ? GROUP BY station, period) latest
@@ -132,16 +144,26 @@ def _current(db, sid, kind, first, last):
     """, (sid, first, last))}
 
 
-def _history(db, sid, kind, period):
+def _versions(db, sid, kind, period):
+    return [dict(row) for row in db.execute(f"""{_select(kind)}
+            WHERE r.station=? AND r.period=? ORDER BY r.version""", (sid, period))]
+
+
+def _history(db, sid, kind, period, *, current_only=False):
+    rows = _versions(db, sid, kind, period)
+    check(rows, 404, "记录不存在")
     result, previous = [], None
-    for row in db.execute(f"""{_select(kind)}
-            WHERE r.station=? AND r.period=? ORDER BY r.version""", (sid, period)):
+    for row in rows:
         values = _values(kind, row)
         if row["role"]:
             result.append(dict(before=previous, after=values, version=row["version"],
                                reason=row["reason"], role=row["role"], at=row["at"]))
-        previous = values
-    check(previous is not None, 404, "记录不存在")
+        if row.get("withdrawn_version") is not None:
+            previous = None
+            if current_only:
+                result.clear()
+        else:
+            previous = values
     return result
 
 
@@ -191,7 +213,8 @@ def _save(db, sid, kind, period, role, method, body):
     reason = body.get("reason")
     check(isinstance(reason, str) and reason.strip() and len(reason) <= 1000,
           400, "请填写 1 至 1000 字的依据")
-    current = _current(db, sid, kind, period, period).get(period)
+    current = _latest(db, sid, kind, period, period).get(period)
+    check(not current or current.get("withdrawn_version") is None, 409, "该日独立日报已撤回，请核对原日期留痕")
     if method == "POST":
         check(not current, 409, "记录已存在，请刷新")
     else:
@@ -265,7 +288,11 @@ def _daily_rows(db, sid, start, end):
     generation = {r["day"]: r for r in db.execute(
         "SELECT day, kwh, version FROM daily WHERE station=? AND day BETWEEN ? AND ?",
         (sid, start, end))}
-    readings = _current(db, sid, "daily", start, end)
+    return _merge_days(generation, _latest(db, sid, "daily", start, end))
+
+
+def _merge_days(generation, latest):
+    readings = {day: row for day, row in latest.items() if row.get("withdrawn_version") is None}
     for day in sorted(generation.keys() | readings.keys()):
         gen, reading = generation.get(day), readings.get(day)
         yield dict(
@@ -299,7 +326,7 @@ def _daily_detail(db, sid, day):
                    """, (sid, day))]
         generation = dict(name="发电日报", history=changes)
     if record["version"] is not None:
-        independent = dict(name="独立电量日报", history=_history(db, sid, "daily", day))
+        independent = dict(name="独立电量日报", history=_history(db, sid, "daily", day, current_only=True))
     return dict(stationId=sid, day=record, sources=dict(generation=generation, independent=independent))
 
 
@@ -323,16 +350,70 @@ def _local_time(at):
     return None
 
 
-def _project_times(days, generation, independent):
-    # 仅初版证明首次填报。旧日报可能只留有修订，不能把最早一次修订当作首报。
+def _manual_entry(role, reason, at):
+    return (role == "operator" and isinstance(reason, str) and bool(reason.strip()) and len(reason) <= 1000
+            and isinstance(at, str) and _local_time(at) is not None)
+
+
+def _complete_reading(row, values):
+    # 每版可只报一项，实报零、明确不限电和单独填报的明细均有效。
+    if not any(value is not None for value in values.values()) or row["limited"] not in (None, 0, 1):
+        return False
+    try:
+        for field in FIELDS["daily"]:
+            if field != "limited" and row[field] is not None:
+                _check_kwh(row[field])
+        details = values.get("details", {})
+        return _details({}, details) == details
+    except Problem:
+        return False
+
+
+def _daily_trace(sid, period, rows, role):
+    """读取原数值链及其边界。撤回以所指末版为键，续号首报另列，不作为普通修订。"""
+    versions, events = [], []
+    verified = bool(rows)
+    first = withdrawn = None
+    latest = 0
+    for expected, row in enumerate(rows, 1):
+        latest = row["version"]
+        values = _values("daily", row)
+        entry = dict(version=latest, reason=row["reason"], role=row["role"], at=row["at"])
+        versions.append(dict(entry, values=values))
+        verified = (verified and latest == expected and _manual_entry(row["role"], row["reason"], row["at"])
+                    and _complete_reading(row, values))
+        if latest == 1:
+            first = latest
+        elif withdrawn == latest - 1:
+            first = latest
+            events.append(dict(entry, action="reentry", reentryOf=withdrawn, before=None, after=values))
+        if row.get("withdrawn_version") is not None:
+            withdrawn = latest
+            first = None
+            reason, withdrawn_role, at = row["withdrawn_reason"], row["withdrawn_role"], row["withdrawn_at"]
+            verified = verified and _manual_entry(withdrawn_role, reason, at)
+            events.append(dict(action="withdraw", version=latest, reason=reason, role=withdrawn_role,
+                               at=at, before=values, after=None))
+    active = latest if latest and latest != withdrawn else None
+    return dict(stationId=sid, period=period, latestVersion=latest, activeVersion=active,
+                firstVersion=first, manualHistoryVerified=verified,
+                withdrawalCandidate=verified and active is not None and role == "operator",
+                reentryOf=withdrawn if verified and withdrawn == latest else None,
+                versions=versions, events=events)
+
+
+def _project_times(days, generation, independent, first_versions=None):
+    # 首报须有本段首版的时间。不能把最早可见的修订或撤回前的首报当作本段首报。
+    first_versions = first_versions or {}
     versions = {day["date"]: day for day in days}
     times = {day: dict.fromkeys(TIME_COLUMNS) for day in versions}
     for history, source, field in ((generation, "generation", "generationVersion"),
                                    (independent, "independent", "version")):
         for day, version, at in history:
             current = versions.get(day, {}).get(field)
-            if current is not None and (version == 1 or version == current):
-                key = "FirstAt" if version == 1 else "RevisedAt"
+            first = first_versions.get(day, 1) if source == "independent" else 1
+            if current is not None and first <= current and version in (first, current):
+                key = "FirstAt" if version == first else "RevisedAt"
                 times[day][source + key] = _local_time(at)
     return times
 
@@ -353,12 +434,16 @@ def _daily_times(db, sid, days):
         WHERE r.station=? AND r.day BETWEEN ? AND ? AND r.version>1
     """, bounds))
     independent = db.execute("""
-        SELECT r.period, r.version, r.at FROM metering_daily r
+        SELECT r.period, r.version, r.at, COALESCE(w.last_version, 0)+1 FROM metering_daily r
+        LEFT JOIN (SELECT station, period, MAX(version) AS last_version FROM metering_daily_withdrawals
+                   WHERE station=? AND period BETWEEN ? AND ? GROUP BY station, period) w
+        ON w.station=r.station AND w.period=r.period
         WHERE r.station=? AND r.period BETWEEN ? AND ? AND r.role IS NOT NULL
-          AND (r.version=1 OR r.version=(SELECT MAX(m.version) FROM metering_daily m
-                                         WHERE m.station=r.station AND m.period=r.period))
-    """, bounds)
-    return _project_times(days, generation, independent)
+          AND (r.version=COALESCE(w.last_version, 0)+1 OR r.version=(SELECT MAX(m.version)
+               FROM metering_daily m WHERE m.station=r.station AND m.period=r.period))
+    """, bounds + bounds).fetchall()
+    first_versions = {day: first for day, _, _, first in independent}
+    return _project_times(days, generation, (row[:3] for row in independent), first_versions)
 
 
 def _daily_export(sid, rows, label, unit, times=None):
@@ -409,7 +494,7 @@ def _plans(db, sid, first, last):
     plans = dict(db.execute("""
         SELECT month, kwh FROM plans WHERE station=? AND month BETWEEN ? AND ? AND kwh IS NOT NULL
     """, (sid, first, last)))
-    return plans, _current(db, sid, "plans", first, last)
+    return plans, _latest(db, sid, "plans", first, last)
 
 
 def _month_data(db, sid, months):
@@ -587,6 +672,11 @@ def handle(db, method, sid, tail, query, role, body):
             return dict(stationId=sid, snapshot=report["snapshot"], times=_daily_times(db, sid, report["days"]))
         times = _daily_times(db, sid, report["days"]) if include_times else None
         return _daily_export(sid, report["days"], label, unit, times)
+    if len(tail) == 3 and tail[0] == "daily" and tail[2] == "trace":
+        check(method == "GET", 405, "独立日报留痕仅支持查询")
+        check(not query)
+        _report_date(tail[1])
+        return _daily_trace(sid, tail[1], _versions(db, sid, "daily", tail[1]), role)
     if tail[0] in FIELDS and (len(tail) == 2 or tail[2:] == ["history"]):
         check(not query)
         kind, period = tail[:2]
