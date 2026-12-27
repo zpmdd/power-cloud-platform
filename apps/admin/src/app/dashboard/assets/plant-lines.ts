@@ -1,9 +1,9 @@
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
-import type { Role } from "@/lib/power";
+import { type Role, roles } from "@/lib/power";
 import { trimFormText } from "@/lib/service-text";
 
 import { type ManualRow, runStates } from "../devices/register-manual";
-import { type PlantNode, targetKey } from "./plant-nodes";
+import { findPlantNode, type PlantNode, targetKey } from "./plant-nodes";
 
 export const lineFields = [
   ["bayCode", "设备间隔编码", 64],
@@ -21,6 +21,11 @@ export type LineTarget = {
 export type LineRecord = LineTarget & {
   version: number;
   profile: (LineFields & { lineParameters?: { name: string; value: string }[] }) | null;
+};
+export type LineRevision = LineRecord & {
+  profile: NonNullable<LineRecord["profile"]>;
+  role: Role;
+  at: string;
 };
 
 export function isLineNode(node?: PlantNode) {
@@ -76,10 +81,53 @@ export function lineRows(node: PlantNode, station: string, rows: LineRecord[]) {
   const result: { line: PlantNode; row: LineRecord }[] = [];
   for (const line of targets) {
     const row = byKey.get(line.key);
-    if (!row || row.kind !== node.preset?.kind || line.areaId !== station || row.lineName !== line.name) return;
+    if (!row || row.kind !== node.preset?.kind || line.areaId !== station || row.lineName !== line.preset?.lineName)
+      return;
     result.push({ line, row });
   }
   return result;
+}
+
+export function lineHistoryPath({ stationId, kind, lineName }: LineTarget) {
+  const query = new URLSearchParams({ view: "history", kind, lineName });
+  return stationPath(stationId, `assets/plant-lines?${query}`);
+}
+
+function validRevision(row: LineRevision, station: string) {
+  return (
+    validLine(row, station) &&
+    !!row.profile &&
+    row.lineName === row.lineName.trim() &&
+    Array.from(row.lineName).length <= 40 &&
+    Object.hasOwn(roles, row.role) &&
+    typeof row.at === "string" &&
+    Number.isFinite(Date.parse(row.at))
+  );
+}
+
+export function validLineArchive(rows: LineRevision[], station: string, nodes: PlantNode[]) {
+  if (!Array.isArray(rows)) return false;
+  const keys = new Set<string>();
+  for (const row of rows) {
+    if (!validRevision(row, station)) return false;
+    const key = targetKey(row);
+    if (keys.has(key) || findPlantNode(nodes, key)) return false;
+    keys.add(key);
+  }
+  return true;
+}
+
+export function validLineHistory(rows: LineRevision[], line: LineRecord) {
+  return (
+    Array.isArray(rows) &&
+    rows.every(
+      (row, i) =>
+        validRevision(row, line.stationId) &&
+        row.kind === line.kind &&
+        row.lineName === line.lineName &&
+        (i === 0 ? row.version === line.version : row.version < rows[i - 1].version),
+    )
+  );
 }
 
 export async function saveLine(role: Role, row: LineRecord, profile: LineFields, signal: AbortSignal) {

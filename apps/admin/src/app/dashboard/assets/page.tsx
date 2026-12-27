@@ -50,6 +50,7 @@ import {
 } from "./device-tabs";
 import { overviewOperationsHref, takeOverviewStation } from "./overview-station";
 import { PlantDirectory, plantDirectory } from "./plant-directory";
+import { LineArchive } from "./plant-line-archive";
 import { PlantLineDetails } from "./plant-line-details";
 import { PlantLinePanel } from "./plant-line-panel";
 import { isLineNode } from "./plant-lines";
@@ -454,6 +455,9 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               />
             ) : (
               root && <AreaTree root={root} selected={areaId} choose={choose} blocked={switchNotice} />
+            )}
+            {ready && (operations || business === "classifications") && (
+              <LineArchive key={station.id} nodes={nodes} blocked={switchNotice} />
             )}
             {ready && !stationView && !lineView && view !== "parts" && classes.length > 0 && (
               <div

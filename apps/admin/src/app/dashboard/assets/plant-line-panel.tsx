@@ -20,6 +20,7 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { type ManualRow, runStates, validManual } from "../devices/register-manual";
+import { LineArchive } from "./plant-line-archive";
 import {
   type LineRecord,
   type LineTarget,
@@ -263,7 +264,10 @@ export function ReadOnlyLineTable({ lines }: { lines: NonNullable<ReturnType<typ
                   <td>未提供</td>
                   <td>未提供</td>
                   <td>
-                    <LineDetails row={row} />
+                    <div className="flex items-center gap-2">
+                      <LineDetails row={row} />
+                      <LineArchive line={row} />
+                    </div>
                   </td>
                 </>
               ) : (
@@ -358,6 +362,7 @@ export function PlantLinePanel(props: PanelProps) {
                     ) : (
                       <LineDetails row={row} />
                     )}
+                    <LineArchive line={row} />
                     {role === "operator" && (
                       <Button
                         variant="outline"
