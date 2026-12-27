@@ -9,6 +9,30 @@ from modules import metering, reports
 
 
 class DailyDetailsTest(unittest.TestCase):
+    def test_grid_tenths_round_trip_and_totals(self):
+        # 虚构原始读数在内存拆分、回读，只有内部十分位时不增加公开明细列。
+        row = dict.fromkeys(metering.FIELDS["daily"])
+        digits = {}
+        for field, value in (("exportKwh", 0.1), ("importKwh", 12.2)):
+            row[field], digits[metering.GRID_TENTHS[field]] = metering._grid_parts(value)
+        self.assertEqual((row["exportKwh"], row["importKwh"]), (0, 12))
+        day = dict(date="2031-01-01", version=1, generationKwh=1, generationVersion=1,
+                   **metering._values("daily", dict(row, detail=json.dumps(digits))))
+        self.assertNotIn("details", day)
+        self.assertEqual((day["exportKwh"], day["importKwh"]), (0.1, 12.2))
+        text = metering._daily_export("S1", [day], "2031-01", "wan")[2]
+        header, saved = csv.reader(io.StringIO(text))
+        self.assertEqual(len(header), 11)
+        self.assertEqual(saved[2:5], ["0.0001", "0.00001", "0.00122"])
+
+        parts = [metering._metric([(8, actual)], 1) for actual in (0.1, 0.2)]
+        total = metering.metric_total(parts)
+        self.assertEqual(json.loads(json.dumps(total)), dict(
+            planKwh=16, actualKwh=0.3, dayCount=2, deviationKwh=-15.7, completionRate=1.88))
+        whole = metering._metric([(1, metering._sum([0.1, 0.9]))], 2)
+        self.assertIs(type(whole["actualKwh"]), int)
+        self.assertIs(type(whole["deviationKwh"]), int)
+
     def test_daily_loss_entry_and_readback(self):
         # 只在内存传递保存参数，按同一版的主行和明细行回读，不连接数据库。
         store = Mock()

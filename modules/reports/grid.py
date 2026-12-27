@@ -1,7 +1,6 @@
 """按上网计划完成情况筛选计量月数据，查询和导出共享相同的结果。"""
 import csv
 import io
-from decimal import Decimal, ROUND_HALF_UP
 
 from domain import check, check_snapshot, report_snapshot
 from modules import metering
@@ -14,7 +13,7 @@ def _status(metric):
     plan, actual = metric["planKwh"], metric["actualKwh"]
     if plan is None or plan <= 0 or actual is None:
         return "unknown"
-    # 百分数显示为 100.00 时，原始读数仍可能差 1 kWh。
+    # 百分数显示为 100.00 时，原始读数仍可能差 0.1 kWh。
     return "behind" if actual < plan else "reached"
 
 
@@ -23,25 +22,8 @@ def _sum_present(values):
     return sum(present) if present else None
 
 
-def _metric_total(parts):
-    plan = _sum_present(p["planKwh"] for p in parts)
-    actual = _sum_present(p["actualKwh"] for p in parts)
-    # 偏差覆盖整个筛选范围。两侧只要有一方单独缺报，就不能直接相减。
-    paired = all((p["planKwh"] is None) == (p["actualKwh"] is None) for p in parts)
-    deviation = actual - plan if paired and plan is not None else None
-    comparable = [p for p in parts if _status(p) != "unknown"]
-    rate = None
-    if comparable:
-        paired_plan = sum(p["planKwh"] for p in comparable)
-        paired_actual = sum(p["actualKwh"] for p in comparable)
-        percent = Decimal(paired_actual) * 100 / paired_plan
-        rate = float(percent.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-    return dict(planKwh=plan, actualKwh=actual, dayCount=sum(p["dayCount"] for p in parts),
-                deviationKwh=deviation, completionRate=rate)
-
-
 def _total(rows, schema):
-    metrics = {kind: _metric_total([r["metrics"][kind] for r in rows])
+    metrics = {kind: metering.metric_total([r["metrics"][kind] for r in rows])
                for kind in schema["metrics"]}
     analysis = {key: _sum_present(r["analysis"][key] for r in rows)
                 for key in schema["analysis"]}

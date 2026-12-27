@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import testkit
 import domain
 import server
-from modules import generation, metering, reports
+from modules import defects, generation, metering, reports
 
 
 class GridReportsTest(unittest.TestCase):
@@ -38,6 +38,39 @@ class GridReportsTest(unittest.TestCase):
         self.assertIn("虚构", header[0])
         self.assertTrue(all(row[0] == sid and len(row) == len(header) for row in rows))
         return rows
+
+    def test_grid_tenths_month_year_reconciliation_and_export(self):
+        generation.initialize(self.db)
+        defects.initialize(self.db)
+        for month, plan in (("01", 16), ("02", 4)):
+            self.request("metering/plans/2031-" + month, method="POST",
+                         body=dict(version=0, kwh=plan, reason="虚构上网计划"))
+        for day, supplied, received in (("01-01", 0.1, 0.1), ("01-02", 0.2, 0.8), ("02-01", 0.2, 0.2)):
+            self.request("metering/daily/2031-" + day, method="POST",
+                         body=dict(version=0, exportKwh=supplied, importKwh=received, reason="虚构表计"))
+
+        month = "year=2031&startMonth=1&endMonth=1&status=all"
+        token = self.request("reports/grid?" + month)["snapshot"]
+        result = self.request(f"reports/grid/reconciliation?{month}&snapshot={token}")
+        self.assertEqual(result["meter"], self.request("metering?month=2031-01"))
+        self.assertEqual(result["meter"]["metrics"]["export"], dict(
+            planKwh=16, actualKwh=0.3, dayCount=2, deviationKwh=-15.7, completionRate=1.88))
+
+        query = "year=2031&startMonth=1&endMonth=2"
+        annual = self.request("metering/annual?" + query)
+        grid = self.request("reports/grid?" + query)
+        self.assertEqual(grid["total"], annual["total"])
+        self.assertEqual(grid["total"]["metrics"]["import"]["actualKwh"], 1.1)
+        path = urlsplit("/api/reports/comparison?station=S1&statistics=1&" + query)
+        compared = server.route(self.db, "GET", path, "operator", {})
+        self.assertEqual(compared["stations"][0]["grid"], grid)
+        filtered = query + "&status=behind"
+        report = self.request("reports/grid?" + filtered)
+        self.assertEqual(report["total"], grid["total"])
+        rows = self.download(filtered + "&snapshot=" + report["snapshot"])
+        self.assertEqual([r[2:7] for r in rows], [
+            ["16", "0.3", "0.9", "-15.7", "1.88"], ["4", "0.2", "0.2", "-3.8", "5.00"],
+            ["20", "0.5", "1.1", "-19.5", "2.50"]])
 
     def test_unfiltered_matches_metering_and_preserves_generation(self):
         testkit.read_only(self.db)

@@ -54,6 +54,36 @@ class MeteringTest(unittest.TestCase):
         self.assertTrue(all(len(row) == len(header) and row[0] == sid for row in rows))
         return rows
 
+    def test_grid_tenths_revision_history_and_csv(self):
+        path = "metering/daily/2031-01-01"
+        first = self.request(path, "POST", dict(version=0, exportKwh=0.1, importKwh=0.2, reason="虚构初报"))
+        self.assertEqual((first["exportKwh"], first["importKwh"]), (0.1, 0.2))
+        self.assertNotIn("details", first)
+        query = "startDate=2031-01-01&endDate=2031-01-01"
+        initial = self.request("metering/daily?" + query)
+        self.assertEqual(initial["days"], [self.request(path)["day"]])
+        self.assertEqual(self.export("2031-01")[0][3:5], ["0.1", "0.2"])
+        pinned = f"metering/daily/export?{query}&unit=wan&snapshot={initial['snapshot']}"
+        _, saved = csv.reader(io.StringIO(self.request(pinned)[2]))
+        self.assertEqual(saved[3:5], ["0.00001", "0.00002"])
+
+        details = dict(weather="虚构晴天")
+        second = self.request(path, "PUT", dict(version=1, importKwh=0, details=details, reason="虚构下网复核"))
+        self.assertEqual((second["exportKwh"], second["importKwh"], second["details"]), (0.1, 0, details))
+        self.request(path, "PUT", dict(version=2, exportKwh=4, importKwh=None, reason="虚构修订"))
+        current = self.request(path)
+        history = current["sources"]["independent"]["history"]
+        self.assertEqual(history, self.request(path + "/history"))
+        self.assertEqual([h["version"] for h in history], [1, 2, 3])
+        self.assertEqual([h["before"] for h in history], [None, history[0]["after"], history[1]["after"]])
+        self.assertEqual([(h["after"]["exportKwh"], h["after"]["importKwh"]) for h in history],
+                         [(0.1, 0.2), (0.1, 0), (4, None)])
+        self.assertEqual([h["after"].get("details") for h in history], [None, details, details])
+        self.assertIs(type(current["day"]["exportKwh"]), int)
+        updated = self.request("metering/daily?" + query)
+        self.assertEqual(updated["days"], [current["day"]])
+        self.assertNotEqual(updated["snapshot"], initial["snapshot"])
+
     def test_detail_and_export_match_both_sources_after_revisions(self):
         path = "metering/daily/2026-11-09"
         before = self.request(path)
@@ -580,7 +610,7 @@ class MeteringTest(unittest.TestCase):
                              dict(version=1.0), dict(version=-1), dict(reason="文" * 1001), dict(limited=1),
                              dict(limited="0"), dict(importKwh=0)):
             self.reject(400, path, "PUT", {**base, **patch_values})
-        for bad in (1.5, True, -1, 10**9 + 1, "1", {}, []):
+        for bad in (1.55, True, -1, 10**9 + 1, "1", {}, []):
             self.reject(400, path, "PUT", dict(base, importKwh=bad))
             self.reject(400, "metering/plans/2026-11", "PUT", dict(version=1, reason="核对", kwh=bad))
         self.reject(400, "metering/plans/2026-11", "PUT", dict(version=1, reason="核对", kwh=None))

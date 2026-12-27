@@ -1,6 +1,6 @@
 # 电力云平台多口径电量
 
-本地演示使用虚构电站和虚构数据。JSON 电量以整数 kWh 传输，1 kWh 等于 0.0001 万 kWh。先按 kWh 合计，展示万 kWh 时保留四位小数。
+本地演示使用虚构电站和虚构数据。JSON 电量以 kWh 数字传输。仅上网、下网实绩可填到 0.1 kWh（0.00001 万 kWh），其余电量和计划仍为整数。实绩合计与上网偏差保留有效十分位，整度结果返回整数。
 
 ## 数据与权限
 
@@ -19,7 +19,7 @@
 | `GET /daily?startDate=2026-11-30&endDate=2026-12-01` | 本站按日报日期查询，返回 `stationId, startDate, endDate, days, snapshot`。可选 `curtailed=true`、`false` 或 `null`。 |
 | `GET /daily/2026-11-01` | 返回 `stationId, day, sources`。同一个只读事务中查询当前读数和两份历史。日期非法返回 400，双方均无日报返回 404。 |
 | `GET /daily/export?startDate=2026-11-30&endDate=2026-12-01&curtailed=false&unit=wan` | 本站按同样的日期和限电条件导出 CSV，可省略限电条件和单位。 |
-| `GET /daily/export?month=2026-11&unit=wan` | 本站整月合并日报 CSV。默认月份 2026-11，默认单位 `kwh` 为整数 kWh，`wan` 为四位小数的万 kWh。 |
+| `GET /daily/export?month=2026-11&unit=wan` | 本站整月合并日报 CSV。默认月份 2026-11，默认单位 `kwh`。使用 `wan` 时整度仍显示四位小数，含非零十分位的上下网读数显示五位小数。 |
 | `GET /annual?year=2026&startMonth=1&endMonth=12` | 默认 2026 全年。起止月为 1 至 12，可带前导零。返回 `stationId, year, months, total`。包含区间内每个自然月和全区间合计。 |
 | `POST /plans/2027-01`、`PUT /plans/2026-11` | 新增、修订上网月计划，提交 `kwh, version, reason`。 |
 | `POST /daily/2027-01-01`、`PUT /daily/2026-11-01` | 新增、修订独立日报，提交 `version, reason` 和至少一个可写字段。 |
@@ -61,7 +61,8 @@ S1 初始月报节选，`days` 仅展示首日，完整结果为 30 日。
 
 - `analysis` 中 `limitedDays` 为明确标记限电的天数，未报标记时为 null。`flagDays, curtailedDays, faultLossDays` 分别为已报标记、限电量、故障损失电量的天数。
 - `days` 对两个日报来源取日期并集。缺失一侧的读数和版本为 null。`generationKwh, generationVersion` 为只读发电数据。`version` 只对应独立日报。可写字段为 `exportKwh, importKwh, auxiliaryKwh, limited, curtailedKwh, faultLossKwh` 及可选对象 `details`。读数和限电标记省略时保留原值，显式 null 清空。每份独立日报须保留至少一项读数、限电标记或明细，含 false 或 0。
-- 新增传版本 0，修订传当前版本。电量限 0 至 1000000000 整数 kWh。计划值必填。`limited` 接受布尔值或 null。`reason` 需要非空说明，最多 1000 字符。成功返回 `stationId, period, version` 及完整可写字段。参数错误或无变化返回 400，越权 403，未知记录 404，方法不支持 405，重复新增和过期版本 409，错误体为 `{"error":"记录已变更，请刷新"}` 等。
+- 新增传版本 0，修订传当前版本。电量限 0 至 1000000000 kWh（含两端）。`exportKwh`、`importKwh` 最多一位小数，超过精度会拒绝保存。计划值必填。`limited` 接受布尔值或 null。`reason` 需要非空说明，最多 1000 字符。成功返回 `stationId, period, version` 及完整可写字段。参数错误或无变化返回 400，越权 403，未知记录 404，方法不支持 405，重复新增和过期版本 409，错误体为 `{"error":"记录已变更，请刷新"}` 等。
+- 上下网读数的整度部分仍保存在原整数列，非零十分位随该版本的 `metering_daily_details` 保存。查询和修订历史按同版还原原字段，外部 `details` 仍只包含下表中的业务字段。虚构示例 `{"version":0,"exportKwh":1.2,"importKwh":0.1,"reason":"虚构抄表"}` 在万 kWh 下载中分别为 `0.00012` 和 `0.00001`。只修改其他字段会保留原读数，改回整数或清空时新版本不再保留对应十分位。
 
 ### 生产日报补充明细
 

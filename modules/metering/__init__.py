@@ -23,6 +23,8 @@ FIELDS = {
     "plans": ("kwh",),
     "daily": ("exportKwh", "importKwh", "auxiliaryKwh", "limited", "curtailedKwh", "faultLossKwh"),
 }
+# 非零十分位只随同版明细保存，不属于公开的 details 字段。
+GRID_TENTHS = {"exportKwh": "_exportTenth", "importKwh": "_importTenth"}
 
 BASE_DETAIL_COLUMNS = {
     "weather": "天气情况",
@@ -99,7 +101,15 @@ def _values(kind, row):
     if values.get("limited") is not None:
         values["limited"] = bool(values["limited"])
     if kind == "daily" and row and row["detail"] is not None:
-        values["details"] = json.loads(row["detail"])
+        details = json.loads(row["detail"])
+        for field, key in GRID_TENTHS.items():
+            if key in details:
+                digit = details.pop(key)
+                check(type(digit) is int and 1 <= digit <= 9 and type(values[field]) is int
+                      and 0 <= values[field] < 10**9, 500, "请核对上下网电量与同版日报明细")
+                values[field] = (values[field] * 10 + digit) / 10
+        if details:
+            values["details"] = details
     return values
 
 
@@ -137,6 +147,14 @@ def _history(db, sid, kind, period):
 
 def _check_kwh(value):
     check(type(value) is int and 0 <= value <= 10**9, 400, "电量应为 0 至 1000000000 的整数 kWh")
+
+
+def _grid_parts(value):
+    message = "上下网电量应为 0 至 1000000000 kWh，最多一位小数"
+    check(type(value) in (int, float) and 0 <= value <= 10**9, 400, message)
+    scaled = Decimal(str(value)) * 10
+    check(scaled == scaled.to_integral_value(), 400, message)
+    return divmod(int(scaled), 10)
 
 
 def _details(previous, changes):
@@ -181,33 +199,49 @@ def _save(db, sid, kind, period, role, method, body):
     check(version == (current["version"] if current else 0), 409, "记录已变更，请刷新")
     before = _values(kind, current)
     values = {field: body.get(field, before[field]) for field in fields}
+    stored = values.copy()
+    extra = {}
     for field, value in values.items():
         if kind == "daily" and value is None:
             continue
         if field == "limited":
             check(type(value) is bool, 400, "限电状态无效")
+        elif field in GRID_TENTHS:
+            stored[field], digit = _grid_parts(value)
+            if digit:
+                extra[GRID_TENTHS[field]] = digit
+            else:
+                values[field] = stored[field]
         else:
             _check_kwh(value)
     if kind == "daily":
         details = _details(before.get("details", {}), body.get("details", {}))
         if details:
             values["details"] = details
+            extra.update(details)
     check(any(v is not None for v in values.values()), 400, "请至少保留一项读数、限电状态或日报明细")
     check(values != before, 400, "记录内容未变化")
-    args = (sid, period, version + 1, *(values[field] for field in fields), reason.strip(), role, now())
+    args = (sid, period, version + 1, *(stored[field] for field in fields), reason.strip(), role, now())
     db.execute(f"""INSERT INTO metering_{kind}
         (station, period, version, {','.join(fields)}, reason, role, at)
         VALUES ({','.join('?' for _ in args)})""", args)
-    if "details" in values:
+    if extra:
         db.execute("""INSERT INTO metering_daily_details(station, period, version, detail)
                       VALUES (?, ?, ?, ?)""",
-                   (sid, period, version + 1, json.dumps(values["details"], ensure_ascii=False, allow_nan=False)))
+                   (sid, period, version + 1, json.dumps(extra, ensure_ascii=False, allow_nan=False)))
     return dict(stationId=sid, period=period, version=version + 1, **values)
 
 
 def _sum(values):
-    present = [value for value in values if value is not None]
+    # 汇总过程中只在上下网出现小数时转为十进制，保留整数读数和缺报的原有语义。
+    present = [Decimal(str(v)) if type(v) is float else v for v in values if v is not None]
     return sum(present) if present else None
+
+
+def _json_kwh(value):
+    if not isinstance(value, Decimal):
+        return value
+    return int(value) if value == value.to_integral_value() else float(value)
 
 
 def _metric(months, days):
@@ -219,10 +253,11 @@ def _metric(months, days):
     comparable = [(p, a) for p, a in months if p is not None and p > 0 and a is not None]
     rate = None
     if comparable:
-        percent = Decimal(sum(a for _, a in comparable)) * 100 / sum(p for p, _ in comparable)
+        percent = Decimal(_sum(a for _, a in comparable)) * 100 / sum(p for p, _ in comparable)
         rate = float(percent.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-    return dict(planKwh=plan, actualKwh=actual, dayCount=days,
-                deviationKwh=actual - plan if paired and plan is not None else None, completionRate=rate)
+    deviation = actual - plan if paired and plan is not None else None
+    return dict(planKwh=plan, actualKwh=_json_kwh(actual), dayCount=days,
+                deviationKwh=_json_kwh(deviation), completionRate=rate)
 
 
 def _daily_rows(db, sid, start, end):
@@ -330,7 +365,8 @@ def _daily_export(sid, rows, label, unit, times=None):
     def amount(value):
         if value is None or unit == "kwh":
             return value
-        return f"{Decimal(value) / 10000:.4f}"
+        precision = 5 if type(value) is float else 4
+        return f"{Decimal(str(value)) / 10000:.{precision}f}"
 
     suffix = "（万 kWh）" if unit == "wan" else "（kWh）"
     output = io.StringIO(newline="")
@@ -396,12 +432,14 @@ def _month_data(db, sid, months):
     return rows, grouped
 
 
+def metric_total(parts):
+    """计量年报和按完成情况筛选后的报表共用同一口径。"""
+    return _metric([(p["planKwh"], p["actualKwh"]) for p in parts],
+                   sum(p["dayCount"] for p in parts))
+
+
 def _total(rows):
-    metrics = {}
-    for kind in TYPES:
-        parts = [row["metrics"][kind] for row in rows]
-        metrics[kind] = _metric([(p["planKwh"], p["actualKwh"]) for p in parts],
-                                sum(p["dayCount"] for p in parts))
+    metrics = {kind: metric_total([row["metrics"][kind] for row in rows]) for kind in TYPES}
     return dict(metrics=metrics, calendarDays=sum(row["calendarDays"] for row in rows),
                 analysis={k: _sum(row["analysis"][k] for row in rows) for k in rows[0]["analysis"]})
 
