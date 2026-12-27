@@ -16,8 +16,11 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { WorkspaceLink } from "../_components/workspace/workspace";
+import { ListTools, useTableRows } from "../organization/list-tools";
 import { PlanAction, planStates } from "../standards/plan-editor";
 import { Items, Picker } from "../standards/shared";
+import { TaskBoard } from "../tasks/_components/task-board";
+import { StandardTable, StationField, WorkDialog } from "../tasks/_components/work-fields";
 import { Assign } from "./assign";
 import { ImportTasks } from "./import-tasks";
 import { canAssign, type Details, detailPath, detailProblem, loadPlans, type PlanRow } from "./plan-data";
@@ -54,6 +57,7 @@ function Status({ plan }: Pick<PlanProps, "plan">) {
 }
 
 function Preview({ plan, reload }: PlanProps) {
+  const workspace = useBusinessView() === "inspection-plans";
   const { role, station } = useStation();
   const { data, error } = useResource<Details>(role, "legacy" in plan ? null : detailPath(station.id, plan.id));
   if ("legacy" in plan) {
@@ -63,7 +67,7 @@ function Preview({ plan, reload }: PlanProps) {
         <p className="text-sm tabular-nums">
           已归档 {plan.archivedCount} 条 · 未归档 {plan.taskCount - plan.archivedCount} 条
         </p>
-        <Assign plan={plan} reload={reload} />
+        {!workspace && <Assign plan={plan} reload={reload} />}
       </div>
     );
   }
@@ -90,26 +94,32 @@ function Preview({ plan, reload }: PlanProps) {
             {!plan.enabled && " · 方案已停用，无法生成任务"}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <PlanAction id={plan.id} saved={reload} reload={reload} />
-          {count > 0 && <Assign plan={plan} reload={reload} />}
-        </div>
+        {!workspace && (
+          <div className="flex flex-wrap items-center gap-2">
+            <PlanAction id={plan.id} saved={reload} reload={reload} />
+            {count > 0 && <Assign plan={plan} reload={reload} />}
+          </div>
+        )}
       </div>
       {!count && <Empty>方案暂无可执行的巡视项目</Empty>}
-      {data.standards.map((standard, index) => (
-        <details key={standard.id} className="group border-t" open={index === 0}>
-          <summary className="bg-muted/35 flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-sm @xl:px-5">
-            <ChevronDown className="text-muted-foreground size-4 shrink-0 -rotate-90 group-open:rotate-0" />
-            <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{standard.name}</span>
-            <span className="text-xs font-semibold text-(--series-primary)">V{standard.version}</span>
-            <span className="text-muted-foreground ml-auto text-xs">
-              {standard.deviceType} · {standard.inspectionType} · {standard.items.length} 项
-            </span>
-          </summary>
-          <Items standard={standard} />
-        </details>
-      ))}
-      {role === "operator" && (
+      {workspace ? (
+        <StandardTable standards={data.standards} />
+      ) : (
+        data.standards.map((standard, index) => (
+          <details key={standard.id} className="group border-t" open={index === 0}>
+            <summary className="bg-muted/35 flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-sm @xl:px-5">
+              <ChevronDown className="text-muted-foreground size-4 shrink-0 -rotate-90 group-open:rotate-0" />
+              <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{standard.name}</span>
+              <span className="text-xs font-semibold text-(--series-primary)">V{standard.version}</span>
+              <span className="text-muted-foreground ml-auto text-xs">
+                {standard.deviceType} · {standard.inspectionType} · {standard.items.length} 项
+              </span>
+            </summary>
+            <Items standard={standard} />
+          </details>
+        ))
+      )}
+      {!workspace && role === "operator" && (
         <p className="text-muted-foreground border-t p-4 text-xs leading-relaxed @xl:px-5">
           点击「配置」可调整启停和周期。更新标准引用请在
           <WorkspaceLink className="text-(--series-primary) hover:underline" href="/dashboard/standards">
@@ -123,6 +133,8 @@ function Preview({ plan, reload }: PlanProps) {
 }
 
 function PlanPanel({ plan, reload }: PlanProps) {
+  const { station } = useStation();
+  const workspace = useBusinessView() === "inspection-plans";
   return (
     <section className="panel min-w-0 overflow-hidden" aria-label="方案详情">
       <div className="space-y-4 border-b p-4 @xl:p-5">
@@ -137,6 +149,18 @@ function PlanPanel({ plan, reload }: PlanProps) {
           </div>
         </div>
         <dl className="flex flex-wrap gap-x-8 gap-y-3 text-[0.8125rem]">
+          {workspace && (
+            <>
+              <div className="min-w-0 wrap-anywhere">
+                <dt className="text-muted-foreground text-xs">电站名称</dt>
+                <dd>{station.name}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground text-xs">累计执行数</dt>
+                <dd>{plan.executedCount}</dd>
+              </div>
+            </>
+          )}
           <div>
             <dt className="text-muted-foreground text-xs">方案编号</dt>
             <dd className="mt-1 [overflow-wrap:anywhere]">{plan.id}</dd>
@@ -176,7 +200,7 @@ function filterRows(rows: PlanRow[], filters: Filters) {
   );
 }
 
-function FilterBar({ rows, filters, change }: { rows: PlanRow[]; filters: Filters; change: (next: Filters) => void }) {
+function PlanFields({ rows, filters, change }: { rows: PlanRow[]; filters: Filters; change: (next: Filters) => void }) {
   const plans = new Set(rows.map((row) => row.workPlan?.trim() || ""));
   const options: Record<string, string> = { all: "全部工作计划" };
   if (plans.has("") || filters.workPlan === "missing") options.missing = "未记录";
@@ -186,7 +210,7 @@ function FilterBar({ rows, filters, change }: { rows: PlanRow[]; filters: Filter
   if (!Object.hasOwn(options, filters.workPlan))
     options[filters.workPlan] = workPlanLabel(filters.workPlan.slice("value:".length));
   return (
-    <section aria-label="巡检方案筛选" className="panel flex flex-wrap items-end gap-3 p-4">
+    <>
       <div className="min-w-0 flex-1 basis-56 space-y-1.5" title={options[filters.workPlan]}>
         <span className="text-muted-foreground text-xs">生产工作计划</span>
         <Picker
@@ -224,11 +248,7 @@ function FilterBar({ rows, filters, change }: { rows: PlanRow[]; filters: Filter
           onChange={(event) => change({ ...filters, name: event.target.value })}
         />
       </div>
-      <Button type="button" variant="outline" onClick={() => change(initialFilters)}>
-        <RotateCw />
-        重置
-      </Button>
-    </section>
+    </>
   );
 }
 
@@ -299,6 +319,7 @@ function StationPlans() {
   const entry = useBusinessView();
   const [filters, setFilters] = useState(initialFilters);
   const [selectedId, select] = useState("");
+  const [opened, open] = useState<{ id: string; trigger: HTMLElement }>();
   const [request, setRequest] = useState({ focus: "" });
   const [{ rows, error }, setResult] = useState<{ rows?: PlanRow[]; error?: string }>({});
   function reload(focus = "") {
@@ -330,12 +351,144 @@ function StationPlans() {
   }, [role, station.id, request]);
 
   const visible = filterRows(rows ?? [], filters);
-  const preferred = entry === "inspection-create" ? visible.find((row) => canAssign(role, row)) : undefined;
-  const selected = visible.find((row) => row.id === selectedId) ?? preferred ?? visible[0];
+  const table = useTableRows(visible, {});
+  const active = opened && visible.find((plan) => plan.id === opened.id);
+  const picked = visible.find((plan) => plan.id === selectedId);
+
+  const selected = picked ?? visible[0];
   function filter(next: Filters) {
     const matches = filterRows(rows ?? [], next);
     select(matches.find((row) => row.id === selected?.id)?.id ?? matches[0]?.id ?? "");
     setFilters(next);
+  }
+
+  if (entry === "inspection-plans") {
+    const change = (next: Filters) => {
+      setFilters(next);
+      select("");
+      table.first();
+    };
+    const refresh = () => {
+      open(undefined);
+      reload();
+    };
+    const saved = ({ id }: { id: string }) => {
+      open(undefined);
+      reload(id);
+    };
+    return (
+      <div className="space-y-4">
+        <PageHeading
+          title="巡检方案"
+          detail={`${station.name} · ${role === "operator" ? "选择方案后可配置或生成任务" : "只读"}`}
+        />
+        <section className="panel min-w-0 overflow-hidden">
+          <ListTools
+            label="巡检方案"
+            summary="方案目录"
+            filtering={filters.name !== "" || filters.workPlan !== "all" || filters.enabled !== "all"}
+            reset={() => change(initialFilters)}
+            refresh={refresh}
+            actions={
+              <>
+                <PlanAction reload={refresh} saved={saved} />
+                {picked && role === "operator" && (
+                  <>
+                    <span className="text-muted-foreground min-w-0 text-xs wrap-anywhere">
+                      已选 {picked.name} · {picked.id}
+                    </span>
+                    {!("legacy" in picked) && (
+                      <PlanAction key={picked.id} id={picked.id} saved={saved} reload={refresh} />
+                    )}
+                    {canAssign(role, picked) && <Assign key={`${picked.id}:assign`} plan={picked} reload={refresh} />}
+                  </>
+                )}
+              </>
+            }
+          >
+            <StationField />
+            <PlanFields rows={rows ?? []} filters={filters} change={change} />
+          </ListTools>
+          {!rows && <Pending error={error} reload={refresh} />}
+          {rows && !visible.length && <Empty>{rows.length ? "没有符合条件的方案" : "当前站点还没有巡检方案"}</Empty>}
+          {visible.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="data-table" aria-label="巡检方案目录">
+                <thead>
+                  <tr>
+                    {role === "operator" && <th>选择</th>}
+                    <th>生产工作计划</th>
+                    <th>电站名称</th>
+                    <th>名称</th>
+                    <th>累计执行数</th>
+                    <th>执行周期</th>
+                    <th>状态</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {table.visible.map((plan) => (
+                    <tr key={plan.id} className={picked === plan ? "bg-muted/50" : undefined}>
+                      {role === "operator" && (
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`选择方案 ${plan.name} · ${plan.id}`}
+                            checked={picked === plan}
+                            onChange={(event) => select(event.target.checked ? plan.id : "")}
+                          />
+                        </td>
+                      )}
+                      <td className="min-w-36 wrap-anywhere whitespace-pre-wrap">{workPlanLabel(plan.workPlan)}</td>
+                      <td className="min-w-32 wrap-anywhere whitespace-normal" title={station.name}>
+                        {station.name}
+                      </td>
+                      <td className="min-w-36 wrap-anywhere whitespace-normal">
+                        {plan.name}
+                        <div className="text-muted-foreground text-xs">{plan.id}</div>
+                      </td>
+                      <td>{plan.executedCount}</td>
+                      <td>{"legacy" in plan ? "未记录" : plan.cycle}</td>
+                      <td>
+                        <Status plan={plan} />
+                      </td>
+                      <td>
+                        <div className="flex gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-(--series-primary)"
+                            aria-label={`查看 ${plan.name} · ${plan.id}`}
+                            onClick={(event) => open({ id: plan.id, trigger: event.currentTarget })}
+                          >
+                            查看
+                          </Button>
+                          {!("legacy" in plan) && <PlanAction id={plan.id} saved={saved} reload={refresh} />}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {table.pager}
+          <p className="text-muted-foreground border-t p-4 text-xs">
+            累计执行数为至少提交过一次的任务数，退回重提只计一次。
+          </p>
+        </section>
+        {opened && active && (
+          <WorkDialog
+            title="查看巡检方案详情"
+            description={active.name}
+            trigger={opened.trigger}
+            close={() => open(undefined)}
+          >
+            <PlanPanel plan={active} reload={refresh} />
+          </WorkDialog>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -359,7 +512,13 @@ function StationPlans() {
       {rows?.length === 0 && <Empty>当前站点还没有巡检方案</Empty>}
       {rows && rows.length > 0 && (
         <>
-          <FilterBar rows={rows} filters={filters} change={filter} />
+          <section aria-label="巡检方案筛选" className="panel flex flex-wrap items-end gap-3 p-4">
+            <PlanFields rows={rows} filters={filters} change={filter} />
+            <Button type="button" variant="outline" onClick={() => filter(initialFilters)}>
+              <RotateCw />
+              重置
+            </Button>
+          </section>
           {selected ? (
             <div className="grid items-start gap-4 @3xl:grid-cols-[minmax(16rem,29%)_minmax(0,1fr)]">
               <Directory rows={visible} selectedId={selected.id} select={select} />
@@ -383,5 +542,7 @@ function StationPlans() {
 
 export function PlanList() {
   const { role, station } = useStation();
+  const entry = useBusinessView();
+  if (entry === "inspection-create") return <TaskBoard />;
   return <StationPlans key={`${role}:${station.id}`} />;
 }

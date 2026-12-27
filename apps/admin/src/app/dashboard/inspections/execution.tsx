@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 import { Search } from "lucide-react";
 
@@ -12,6 +12,7 @@ import { monthLabel, number, type Station } from "@/lib/power";
 import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { Choice } from "./filters";
 import type { Summary } from "./inspection";
 import { RateCell } from "./statistics";
@@ -127,10 +128,81 @@ function MonthlyTable({ group }: { group: Group }) {
   );
 }
 
+export function ExecutionGrid({
+  groups,
+  stationName,
+  project,
+}: {
+  groups: Group[];
+  stationName: string;
+  project: string;
+}) {
+  const months = groups[0].byMonth;
+  return (
+    <section className="panel min-w-0 overflow-hidden">
+      <div className="overflow-x-auto">
+        <table className="data-table text-center tabular-nums [&_th]:text-center" aria-label="任务执行情况统计">
+          <thead>
+            <tr>
+              <th rowSpan={2}>电站名称</th>
+              <th rowSpan={2}>项目部</th>
+              <th rowSpan={2}>任务类型</th>
+              {months.map((row) => (
+                <th key={row.month} colSpan={4} scope="colgroup" className="border-l">
+                  {monthLabel(row.month)}
+                </th>
+              ))}
+            </tr>
+            <tr>
+              {months.map((row) => (
+                <Fragment key={row.month}>
+                  <th className="border-l">总任务</th>
+                  <th>已完成</th>
+                  <th>未审核</th>
+                  <th>执行中</th>
+                </Fragment>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {groups.map((group) => (
+              <tr key={group.taskType}>
+                <td className="min-w-32 wrap-anywhere whitespace-normal">{stationName}</td>
+                <td className="min-w-32 wrap-anywhere whitespace-normal">{project}</td>
+                <td>{names[group.taskType]}</td>
+                {group.byMonth.map((row) => (
+                  <Fragment key={row.month}>
+                    <td className="border-l">{row.total ? number(row.total) : null}</td>
+                    <td>{row.total ? number(row.byStatus.archived) : null}</td>
+                    <td>{row.total ? number(row.byStatus.submitted) : null}</td>
+                    <td>{row.total ? number(row.inProgressCount) : null}</td>
+                  </Fragment>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-muted-foreground border-t p-3 text-xs">
+        按所选电站统计。项目部取当前站档。已完成指审核归档，整月无任务时该组留空。
+      </p>
+    </section>
+  );
+}
+
 export function MonthlyExecution({ station }: { station: Station }) {
   const { role, month } = useStation();
+  const workspace = useBusinessView() === "execution";
+  const profile = useResource<{ stationId: string; project?: string }>(
+    role,
+    workspace ? stationPath(station.id, "sites") : null,
+  );
+  const project =
+    profile.data?.stationId === station.id && typeof profile.data.project === "string"
+      ? profile.data.project.trim()
+      : "";
   const [selection, setSelection] = useState<Criteria>({
-    taskType: "all",
+    taskType: workspace ? "production" : "all",
     year: month.slice(0, 4),
     startMonth: "1",
     endMonth: "12",
@@ -146,6 +218,7 @@ export function MonthlyExecution({ station }: { station: Station }) {
     return <Pending error="报表与所选电站或查询条件不符，请重新查询。" reload={result.reload} />;
   }
 
+  const tables = data?.groups.map((group) => <MonthlyTable key={group.taskType} group={group} />);
   return (
     <div className="min-w-0 space-y-4">
       <div className="panel space-y-3 p-4">
@@ -206,7 +279,7 @@ export function MonthlyExecution({ station }: { station: Station }) {
           <div className="flex gap-2">
             <Button type="submit" form="execution-filters" variant="outline" disabled={invalid}>
               <Search />
-              查询
+              {workspace ? "统计" : "查询"}
             </Button>
             {data && (
               <FileButton
@@ -231,7 +304,21 @@ export function MonthlyExecution({ station }: { station: Station }) {
           待填报和已退回计入执行中，已提交待审计入未审核，审核归档后计为完成。
         </p>
       </div>
-      {data ? data.groups.map((group) => <MonthlyTable key={group.taskType} group={group} />) : <Pending {...result} />}
+      {workspace && data && (
+        <ExecutionGrid
+          groups={data.groups}
+          stationName={station.name}
+          project={project || (profile.data || profile.error ? "未取得" : "读取中…")}
+        />
+      )}
+      {!data && <Pending {...result} />}
+      {workspace && data && (
+        <details className="space-y-3">
+          <summary className="cursor-pointer text-sm text-(--series-primary)">查看区间合计、执行率及退回明细</summary>
+          {tables}
+        </details>
+      )}
+      {!workspace && tables}
     </div>
   );
 }

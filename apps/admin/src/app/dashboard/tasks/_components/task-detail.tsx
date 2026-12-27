@@ -36,6 +36,7 @@ import { initialPhotos, PhotoPicker, type PhotoSelection } from "./photo-picker"
 import { PlanPeriod } from "./plan-period";
 import { PendingReceipt, taskAction } from "./task-action";
 import { hasTaskHistory, hasTaskItems, needsOriginalCheck, taskIssue } from "./task-history";
+import { TaskFacts, TaskItems } from "./work-fields";
 
 const actions = {
   assign: { name: "生成任务", icon: ClipboardPlus },
@@ -162,7 +163,9 @@ export const Timeline = memo(function Timeline({ task }: { task: Task }) {
 
 const resultText = { submit: "巡检结果已提交", return: "已退回，等待补充", archive: "任务已归档" };
 
+type Decision = "" | "archive" | "return";
 export type TaskDraft = {
+  decision?: Decision;
   note: string;
   values: Map<string, Value>;
   selection: PhotoSelection;
@@ -181,6 +184,7 @@ function sameValue(value: Value, original?: Value) {
 }
 
 type DetailProps = {
+  work?: "view" | "maintain" | "review";
   task: Task;
   drafts: WeakMap<Task, TaskDraft>;
   track: (task: Task, state: EditState) => void;
@@ -200,11 +204,13 @@ export function OriginalItemsNotice({ task, compact = false }: { task: Task; com
   );
 }
 
-export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps) {
+export function TaskDetail({ task, drafts, track, saved, refresh, work }: DetailProps) {
   const { role, station } = useStation();
   const issue = useMemo(() => taskIssue(task), [task]);
   const complete = !issue;
-  const available = complete ? allowedActions(role, task.status) : [];
+  const actionable =
+    !work || (work === "review" && role === "reviewer") || (work === "maintain" && role === "operator");
+  const available = complete && actionable ? allowedActions(role, task.status) : [];
   const submitting = available.includes("submit");
   const reviewing = available.includes("archive");
   const original = useMemo(
@@ -215,7 +221,8 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
     }),
     [task, submitting],
   );
-  const [draft] = useState(() => (complete ? drafts.get(task) : undefined));
+  const [draft] = useState(() => (complete && actionable ? drafts.get(task) : undefined));
+  const [decision, decide] = useState<Decision>(draft?.decision ?? "");
   const [note, setNote] = useState(draft?.note ?? original.note);
   const [selection, setSelection] = useState(draft?.selection ?? original.selection);
   const [values, setValues] = useState(draft?.values ?? original.values);
@@ -233,6 +240,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
   const conflict = Boolean(failure?.conflict);
   const { preparing, photos, confirmed } = selection;
   const dirty =
+    !!decision ||
     note !== original.note ||
     (submitting &&
       (preparing ||
@@ -244,22 +252,24 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
   useLayoutEffect(() => {
     if (!submitting && !reviewing) return;
     if (dirty || conflict)
-      drafts.set(task, { note, values, selection, pending, conflict: conflict ? failure : undefined });
+      drafts.set(task, { decision, note, values, selection, pending, conflict: conflict ? failure : undefined });
     else drafts.delete(task);
-  }, [drafts, task, submitting, reviewing, note, values, selection, pending, failure, dirty, conflict]);
+  }, [drafts, task, submitting, reviewing, decision, note, values, selection, pending, failure, dirty, conflict]);
   // 列表只关心编辑状态，逐字输入不需要重新核对整站的历史。
   useLayoutEffect(() => {
-    track(task, { dirty, preparing, busy, conflict });
-  }, [track, task, dirty, preparing, busy, conflict]);
+    if (actionable) track(task, { dirty, preparing, busy, conflict });
+  }, [actionable, track, task, dirty, preparing, busy, conflict]);
   const blocked = busy || conflict;
   const noteLength = Array.from(note.trim()).length;
-  const waiting = task.status === "submitted" ? "等待审核员处理。" : "等待运行员填报巡检结果。";
+  let waiting = task.status === "submitted" ? "等待审核员处理。" : "等待运行员填报巡检结果。";
+  if (work && !actionable) waiting = "当前详情只读。";
+  if (task.status === "archived") waiting = "任务已归档，处理记录只读。";
   const last = issue?.historyIncomplete ? undefined : task.history.at(-1);
 
   function canPerform(action: TaskAction) {
     if (blocked || !available.includes(action) || task.stationId !== station.id) return false;
     if (noteLength > 1000 || (action !== "archive" && !noteLength)) return false;
-    if (action !== "submit") return true;
+    if (action !== "submit") return !work || decision === action;
     return inspection.remaining === 0 && !selection.preparing && (!selection.photos.length || selection.confirmed);
   }
 
@@ -284,10 +294,60 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
       },
     );
   }
+  const workReview = reviewing && work === "review";
+  const noteField = (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Label htmlFor="task-note">{submitting ? "巡检结果" : "审核意见"}</Label>
+        <span className="text-muted-foreground text-xs tabular-nums">
+          {submitting ? "必填" : "退回时必填"} · {noteLength} / 1000
+        </span>
+      </div>
+      <Textarea
+        id="task-note"
+        required={submitting}
+        aria-invalid={noteLength > 1000}
+        aria-describedby={noteLength > 1000 ? "task-note-error" : undefined}
+        disabled={busy}
+        readOnly={conflict}
+        value={note}
+        rows={4}
+        className="min-h-24"
+        onChange={(event) => setNote(event.target.value)}
+        placeholder={submitting ? "记录现场检查情况、发现的问题和处理结果" : "退回时请说明需补充的内容，归档时可选填"}
+      />
+      {noteLength > 1000 && (
+        <p id="task-note-error" className="text-destructive text-xs">
+          请将{submitting ? "巡检结果" : "审核意见"}缩短至 1000 字以内。
+        </p>
+      )}
+    </div>
+  );
   const recent = issue?.photosIncomplete ? [] : latestPhotos(task);
   return (
     <>
       <div className="space-y-4 border-b p-4 text-sm @xl:p-5">
+        {workReview && (
+          <section className="space-y-3 border-b pb-4">
+            <h3 className="panel-title">任务归档审核</h3>
+            <label className="grid gap-2 font-medium">
+              审核结果（必选）
+              <select
+                required
+                value={decision}
+                disabled={blocked}
+                className="bg-background h-9 min-w-0 rounded-md border px-2 font-normal"
+                onChange={(event) => decide(event.target.value as Decision)}
+              >
+                <option value="">请选择审核结果</option>
+                <option value="archive">通过</option>
+                <option value="return">退回补充</option>
+              </select>
+            </label>
+            {noteField}
+          </section>
+        )}
+        {work && <TaskFacts task={task} stationName={station.name} />}
         <OriginalItemsNotice task={task} />
         {issue && (
           <p role="alert" className="rounded-lg bg-amber-500/10 p-3 leading-relaxed text-amber-900 dark:text-amber-200">
@@ -303,9 +363,12 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
             <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{last.note}</p>
           </div>
         )}
-        {inspection.total > 0 && (
-          <InspectionItems inspection={inspection} disabled={blocked} change={submitting ? change : undefined} />
-        )}
+        {inspection.total > 0 &&
+          (work && !submitting ? (
+            <TaskItems inspection={inspection} review={work === "review"} />
+          ) : (
+            <InspectionItems inspection={inspection} disabled={blocked} change={submitting ? change : undefined} />
+          ))}
         {issue?.itemsIncomplete && !!task.answers?.length && <RecordedAnswers answers={task.answers} />}
         {task.result && !submitting && (
           <div className="space-y-1.5">
@@ -325,34 +388,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
         )}
         {available.length > 0 && (
           <>
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Label htmlFor="task-note">{submitting ? "巡检结果" : "审核意见"}</Label>
-                <span className="text-muted-foreground text-xs tabular-nums">
-                  {submitting ? "必填" : "退回时必填"} · {noteLength} / 1000
-                </span>
-              </div>
-              <Textarea
-                id="task-note"
-                required={submitting}
-                aria-invalid={noteLength > 1000}
-                aria-describedby={noteLength > 1000 ? "task-note-error" : undefined}
-                disabled={busy}
-                readOnly={conflict}
-                value={note}
-                rows={4}
-                className="min-h-24"
-                onChange={(event) => setNote(event.target.value)}
-                placeholder={
-                  submitting ? "记录现场检查情况、发现的问题和处理结果" : "退回时请说明需补充的内容，归档时可选填"
-                }
-              />
-              {noteLength > 1000 && (
-                <p id="task-note-error" className="text-destructive text-xs">
-                  请将{submitting ? "巡检结果" : "审核意见"}缩短至 1000 字以内。
-                </p>
-              )}
-            </div>
+            {!workReview && noteField}
             <Failure
               failure={pending ? (read.failure ?? failure) : failure}
               onRefresh={busy || pending ? undefined : refresh}
@@ -376,6 +412,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
                   onClick={() =>
                     confirmDiscard(() => {
                       setPending(undefined);
+                      decide("");
                       setNote(original.note);
                       setValues(original.values);
                       setSelection(original.selection);
@@ -429,11 +466,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh }: DetailProps)
             </div>
           </>
         )}
-        {complete && !available.length && (
-          <p className="text-muted-foreground text-[0.8125rem]">
-            {task.status === "archived" ? "任务已归档，处理记录只读。" : waiting}
-          </p>
-        )}
+        {complete && !available.length && <p className="text-muted-foreground text-[0.8125rem]">{waiting}</p>}
       </div>
       <Timeline task={task} />
       {discardDialog}

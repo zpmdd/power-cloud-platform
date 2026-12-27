@@ -31,9 +31,10 @@ import { matchesTaskAction } from "./task-action";
 import { OriginalItemsNotice, Timeline } from "./task-detail";
 import { needsOriginalCheck, taskIssue, taskVersionKey } from "./task-history";
 
-const limit = 20;
+export const reviewLimit = 20;
 type ReviewProps = {
   tasks: Task[];
+  preselected?: boolean;
   excluded: string;
   dirtyCount: number;
   reload: () => void;
@@ -201,11 +202,24 @@ type PanelProps = ReviewProps & {
   close: () => void;
 };
 
-function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote, confirmDiscard, close }: PanelProps) {
+function ReviewPanel({
+  tasks,
+  preselected,
+  excluded,
+  reload,
+  saved,
+  dirtyCount,
+  note,
+  setNote,
+  confirmDiscard,
+  close,
+}: PanelProps) {
   const { role, station } = useStation();
   const heading = useRef<HTMLHeadingElement>(null);
   const [query, setQuery] = useState("");
-  const [checked, setChecked] = useState(() => new Map<string, string>());
+  const [checked, setChecked] = useState(
+    () => new Map<string, string>(preselected ? tasks.map((task) => [task.id, taskVersionKey(task)]) : []),
+  );
   const [decision, setDecision] = useState<Decision | null>(null);
   const { busy, failure, execute } = useOperation();
   const notice = note ? "请先提交或放弃批量审核意见后再切换。" : undefined;
@@ -240,8 +254,8 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
   useLayoutEffect(() => {
     selectionChanged.current = stale;
   }, [stale]);
-  const canSelectAll = !stale && visible.length > checked.size && visible.length <= limit;
-  const canReview = !stale && selected.length > 0 && selected.length <= limit;
+  const canSelectAll = !stale && visible.length > checked.size && visible.length <= reviewLimit;
+  const canReview = !stale && selected.length > 0 && selected.length <= reviewLimit;
   const returning = decision?.action === "return";
   const actionName = returning ? "退回" : "归档";
   const length = Array.from(note.trim()).length;
@@ -257,7 +271,7 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
     setChecked((current) => {
       const next = new Map(current);
       if (next.has(task.id)) next.delete(task.id);
-      else if (next.size < limit) next.set(task.id, taskVersionKey(task));
+      else if (next.size < reviewLimit) next.set(task.id, taskVersionKey(task));
       return next;
     });
   }
@@ -331,7 +345,7 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
               }}
             />
             <span role="status" className="text-sm tabular-nums">
-              已选 {checked.size} / {limit}
+              已选 {checked.size} / {reviewLimit}
             </span>
             <Button
               variant="outline"
@@ -347,13 +361,13 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
             </Button>
           </div>
         )}
-        {!decision && visible.length > limit && checked.size < limit && (
+        {!decision && visible.length > reviewLimit && checked.size < reviewLimit && (
           <p className="text-muted-foreground text-xs">
-            匹配 {visible.length} 张任务，每批最多 {limit} 张。请逐张勾选或缩小筛选范围后全选。
+            匹配 {visible.length} 张任务，每批最多 {reviewLimit} 张。请逐张勾选或缩小筛选范围后全选。
           </p>
         )}
-        {!decision && checked.size === limit && (
-          <p className="text-muted-foreground text-xs">已选满 {limit} 张，取消勾选后可更换任务。</p>
+        {!decision && checked.size === reviewLimit && (
+          <p className="text-muted-foreground text-xs">已选满 {reviewLimit} 张，取消勾选后可更换任务。</p>
         )}
         <Failure
           failure={stale ? { message: "待审任务已变更，请重新加载后重选。", conflict: true } : failure}
@@ -372,7 +386,7 @@ function ReviewPanel({ tasks, excluded, reload, saved, dirtyCount, note, setNote
                 key={task.id}
                 task={task}
                 checked={checked.has(task.id)}
-                disabled={checked.size === limit && !checked.has(task.id)}
+                disabled={checked.size === reviewLimit && !checked.has(task.id)}
                 toggle={() => toggle(task)}
               />
             ))}

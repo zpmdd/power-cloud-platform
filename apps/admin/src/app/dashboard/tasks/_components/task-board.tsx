@@ -23,6 +23,7 @@ import { BatchReview } from "./batch-review";
 import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
 import { type EditState, OriginalItemsNotice, TaskDetail, type TaskDraft } from "./task-detail";
 import { type TaskIssue, taskIssue, taskVersionKey } from "./task-history";
+import { WorkList } from "./work-list";
 
 // 两个页面独立登录，链接只指向对应模式的首页。
 const padEnabled = !localIdentity || process.env.NEXT_PUBLIC_ACCOUNT_PAD === "1";
@@ -180,7 +181,7 @@ export function TaskBoard() {
   }
   const selected = filtered.find((task) => task.id === taskId) ?? filtered[0];
   function clear() {
-    setStatus("all");
+    setStatus(entry === "inspection-review" ? "submitted" : "all");
     setYear("all");
     setFrom("");
     setTo("");
@@ -202,6 +203,149 @@ export function TaskBoard() {
     }
     tasks.replace(all.map((task) => updated.get(task.id) ?? task));
     setEditing((previous) => new Map(Array.from(previous).filter(([task]) => !updated.has(task.id))));
+  }
+  if (entry === "inspection-create" || entry === "inspection-review" || entry === "inspection-maintain") {
+    const modes = {
+      "inspection-review": "review",
+      "inspection-create": "view",
+      "inspection-maintain": "maintain",
+    } as const;
+    return (
+      <div className="space-y-4">
+        <PageHeading
+          title="巡检任务"
+          detail={`${station.name} · ${role === "manager" ? "只读" : "按计划开始年度筛选，切换电站将同步工作台"}`}
+        />
+        {wrongStation ? (
+          <Pending error="任务列表与当前站点不符，请重新加载。" reload={refresh} />
+        ) : (
+          <WorkList
+            entry={entry}
+            rows={filtered}
+            all={all}
+            reviewable={reviewable}
+            excluded={issueSummary(excluded)}
+            pending={!tasks.data ? <Pending {...tasks} /> : undefined}
+            issue={incomplete}
+            dirty={dirty}
+            notice={notice}
+            locked={locked}
+            saved={saved}
+            reload={reload}
+            refresh={refresh}
+            reset={clear}
+            filtering={!!(status !== "all" || year !== "all" || workPlan !== "all" || query || from || to)}
+            editLabel={(task) => (editing.has(task) ? editLabel(editing.get(task)) : "")}
+            filters={(first) => (
+              <>
+                <PlanFilter
+                  label="年度"
+                  value={year}
+                  options={years}
+                  change={(value) => {
+                    setYear(value);
+                    first();
+                  }}
+                  disabled={locked}
+                />
+                <div className="min-w-0 flex-1 basis-44">
+                  <PlanFilter
+                    label="工作计划"
+                    value={workPlan}
+                    options={plans}
+                    change={(value) => {
+                      setWorkPlan(value);
+                      first();
+                    }}
+                    disabled={locked}
+                    quoteNames
+                  />
+                </div>
+                <label htmlFor="work-task" className="text-muted-foreground grid min-w-0 flex-1 basis-44 gap-1 text-xs">
+                  工作任务
+                  <Input
+                    id="work-task"
+                    type="search"
+                    className="text-foreground"
+                    placeholder="任务名称、任务或方案编号"
+                    value={query}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      first();
+                    }}
+                  />
+                </label>
+                <label className="text-muted-foreground grid min-w-0 gap-1 text-xs">
+                  状态
+                  <select
+                    className="bg-background text-foreground h-9 rounded-md border px-2 text-sm"
+                    value={status}
+                    onChange={(e) => {
+                      setStatus(e.target.value);
+                      first();
+                    }}
+                  >
+                    <option value="all">全部状态</option>
+                    {Object.entries(statusNames).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}（{matching.filter((task) => task.status === value).length}）
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <details className="min-w-0 text-xs">
+                  <summary className="cursor-pointer text-(--series-primary)">
+                    {from || to ? `${from || "不限"} 至 ${to || "不限"}` : "按计划期筛选"}
+                  </summary>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Input
+                      className="w-auto max-w-full"
+                      aria-label="查询开始日"
+                      type="date"
+                      value={from}
+                      onChange={(e) => {
+                        setFrom(e.target.value);
+                        first();
+                      }}
+                    />
+                    <Input
+                      className="w-auto max-w-full"
+                      aria-label="查询结束日"
+                      type="date"
+                      value={to}
+                      onChange={(e) => {
+                        setTo(e.target.value);
+                        first();
+                      }}
+                    />
+                  </div>
+                  {reversed && (
+                    <p className="text-destructive" role="alert">
+                      查询结束日不能早于开始日。
+                    </p>
+                  )}
+                </details>
+              </>
+            )}
+            detail={(task, readOnly) => (
+              <TaskDetail
+                key={`${task.id}:${taskVersionKey(task)}`}
+                task={task}
+                drafts={drafts}
+                track={track}
+                work={readOnly ? "view" : modes[entry]}
+                refresh={refresh}
+                saved={(next) => {
+                  saved([next]);
+                  update({ taskId: next.id });
+                }}
+              />
+            )}
+          />
+        )}
+        {discardDialog}
+      </div>
+    );
   }
   return (
     <div className="space-y-5">

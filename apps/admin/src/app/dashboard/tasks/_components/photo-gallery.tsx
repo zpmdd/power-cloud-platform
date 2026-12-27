@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import Image from "next/image";
 
-import { Download, Expand, RefreshCw, X } from "lucide-react";
+import { Download, Expand, RefreshCw, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -17,11 +17,65 @@ import { ApiError, errorMessage, fetchFile, stationPath } from "@/lib/api";
 import type { Task } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
+import { useBusinessView } from "../../_components/workspace/business-view";
 import { repeatedPhotoNames, validPhotoGroup } from "./photo-checks";
 import { maxPhotoBytes, type Photo, supportedImage } from "./photo-files";
 import { readTaskPhoto } from "./photo-originals";
 
 type Owner = { taskId: string; task?: Task; defectId?: never } | { defectId: string; taskId?: never; task?: never };
+
+function ReviewPhoto({ src, name, failed }: { src: string; name: string; failed: () => void }) {
+  const [scale, zoom] = useState(100);
+  const [angle, rotate] = useState(0);
+  const side = angle % 180 !== 0;
+  return (
+    <>
+      <div className="bg-muted h-[min(60dvh,40rem)] min-w-0 overflow-auto rounded-lg">
+        <div className="[container-type:size] relative mx-auto" style={{ width: `${scale}%`, height: `${scale}%` }}>
+          <div
+            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
+            style={{
+              width: side ? "100cqh" : "100cqw",
+              height: side ? "100cqw" : "100cqh",
+              transform: `rotate(${angle}deg)`,
+            }}
+          >
+            <Image unoptimized fill src={src} alt={name} className="object-contain" onError={failed} />
+          </div>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        <Button
+          variant="outline"
+          size="icon-sm"
+          aria-label="缩小"
+          disabled={scale <= 50}
+          onClick={() => zoom(scale - 25)}
+        >
+          <ZoomOut />
+        </Button>
+        <span className="text-xs tabular-nums" role="status">
+          {scale}%
+        </span>
+        <Button
+          variant="outline"
+          size="icon-sm"
+          aria-label="放大"
+          disabled={scale >= 300}
+          onClick={() => zoom(scale + 25)}
+        >
+          <ZoomIn />
+        </Button>
+        <Button variant="outline" size="icon-sm" aria-label="逆时针旋转" onClick={() => rotate(angle - 90)}>
+          <RotateCcw />
+        </Button>
+        <Button variant="outline" size="icon-sm" aria-label="顺时针旋转" onClick={() => rotate(angle + 90)}>
+          <RotateCw />
+        </Button>
+      </div>
+    </>
+  );
+}
 
 function Preview({
   taskId,
@@ -41,6 +95,7 @@ function Preview({
   source: string;
 }) {
   const { role, station } = useStation();
+  const review = useBusinessView() === "inspection-review";
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState("");
   const src = "id" in photo ? url : photo.dataUrl;
@@ -125,9 +180,13 @@ function Preview({
               {position} · 虚构样例 · {Math.ceil(size / 1024)} KiB
             </DialogDescription>
           </DialogHeader>
-          <div className="bg-muted relative h-[min(65dvh,42rem)] rounded-lg">
-            <Image unoptimized fill src={src} alt={photo.name} className="object-contain" onError={failed} />
-          </div>
+          {review && taskId ? (
+            <ReviewPhoto src={src} name={photo.name} failed={failed} />
+          ) : (
+            <div className="bg-muted relative h-[min(65dvh,42rem)] rounded-lg">
+              <Image unoptimized fill src={src} alt={photo.name} className="object-contain" onError={failed} />
+            </div>
+          )}
           {taskId && "id" in photo && (
             <div className="text-muted-foreground space-y-1 text-xs break-all select-all">
               <p>
