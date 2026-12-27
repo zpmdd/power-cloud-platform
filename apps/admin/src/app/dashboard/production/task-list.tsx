@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
 import { Check, FileUp, RotateCcw, Search } from "lucide-react";
@@ -17,6 +17,7 @@ import { CreateByPlanButton } from "./dispatch-dialog";
 import { Filter, LocatedNumber, ProjectFilter, SearchField } from "./filters";
 import { ImportDialog } from "./import-dialog";
 import { ListExport } from "./list-export";
+import { type ApprovalRequest, requestPath } from "./preapproval";
 import {
   type Criteria,
   hasTaskFlow,
@@ -34,6 +35,7 @@ import {
 import { TaskDialog } from "./task-dialog";
 import { retainsTask } from "./task-items";
 import { RescheduleDialog, ReviewDialog } from "./task-operations";
+import { executionOrigins } from "./task-origin";
 import { allDates, overlapsPeriod, periodError, TaskPeriodFilter } from "./task-period-filter";
 import { initialWorkYear, selectPage } from "./work-entry";
 
@@ -103,12 +105,17 @@ export function TaskList({
   const byPeriod = (business || maintenance) && !locatedId && (period.from !== "" || period.to !== "");
   const dateError = byPeriod ? periodError(period) : "";
   const enhanced = versionedPlans(data.plans);
+  const checkOrigins =
+    mode === "execute" && enhanced && rows.some((task) => task.stationId === station.id && task.approvalRequestId);
+  const requests = useResource<ApprovalRequest[]>(role, checkOrigins ? requestPath(station.id) : null);
+  const origins = useMemo(() => executionOrigins(station.id, rows, requests.data), [station.id, rows, requests.data]);
+  const approvedOnly = mode === "execute" && filters.status === "preapproved";
   const batch = enhanced && mode === "review" && role === "reviewer";
   const canAdjust = enhanced && !fromRecord && mode !== "review" && role === "operator";
   // 服务日期筛选按自然年。已填写下达年度时，工作台从同一批工单按年度与计划开始月筛选。
   const byWorkYear = business && data.tasks.some((task) => task.workYear);
   const query = taskQuery(
-    byWorkYear ? { ...filters, year: "", month: "" } : filters,
+    { ...filters, ...(byWorkYear && { year: "", month: "" }), ...(approvedOnly && { status: "" }) },
     data.tasks.some((task) => !!task.project),
   );
   const remoteQuery = mode === "history" && !!query;
@@ -130,13 +137,13 @@ export function TaskList({
         (task) =>
           (!filters.category || task.category === filters.category) &&
           (!filters.planId || task.planId === filters.planId) &&
-          (!filters.status || task.status === filters.status) &&
+          (approvedOnly ? origins.has(task) : !filters.status || task.status === filters.status) &&
           (byWorkYear || !startPrefix || task.startDate.startsWith(startPrefix)) &&
           (task.title.includes(filters.q.trim()) || task.planName.includes(filters.q.trim())),
       );
 
   const needle = number.trim().replace(/^#/, "").toLowerCase();
-  const filtering = query || filters.project || needle || byPeriod || startPrefix;
+  const filtering = approvedOnly || query || filters.project || needle || byPeriod || startPrefix;
   const shown = matching?.filter((task) => {
     if (task.stationId !== station.id || (filters.project && projectName(task) !== filters.project)) return false;
     if (locatedId) return task.id === locatedId;
@@ -193,7 +200,11 @@ export function TaskList({
   const stageStatuses: Record<string, string> =
     mode === "review"
       ? { submitted: statusNames.submitted }
-      : { assigned: statusNames.assigned, returned: statusNames.returned };
+      : {
+          ...((origins.size > 0 || approvedOnly) && { preapproved: "审核通过" }),
+          assigned: statusNames.assigned,
+          returned: statusNames.returned,
+        };
   const conditions = (
     <>
       <ProjectFilter
@@ -294,6 +305,10 @@ export function TaskList({
         本站共 {rows.length} 条{shown && (filtering || locatedId) && ` · 当前显示 ${shown.length} 条`}
         {creating && " · 列表显示已下达工单，按方案新建和导入均需确认后下达"}
         {mode === "execute" && canAct && " · 运行员可填报或补充"}
+        {origins.size > 0 && " · “审核通过”仅指执行前预审"}
+        {checkOrigins &&
+          !Array.isArray(requests.data) &&
+          (requests.error || requests.data !== undefined ? " · 未能读取预审记录，请刷新核对" : " · 正在核对预审来源")}
         {mode === "review" && canAct && " · 审核员可退回或归档"}
         {!canAct && !canAdjust && " · 本页只读"}
         {!locatedId &&
@@ -505,6 +520,11 @@ export function TaskList({
                 const complete = !issue;
                 const actions = maintenance || !complete ? [] : allowedActions(role, task.status);
                 const requestId = task.approvalRequestId;
+                const origin = origins.get(task);
+                const firstEvent = task.history?.[0];
+                const preapprovalHint =
+                  requestId ||
+                  (firstEvent?.action === "assign" && (firstEvent.role === "reviewer" || firstEvent.approvalRequestId));
                 const latest = hasTaskFlow(task) ? task.history.at(-1) : undefined;
                 let action = "详情";
                 if (actions.includes("submit")) action = task.status === "returned" ? "重新填报" : "执行填报";
@@ -602,6 +622,14 @@ export function TaskList({
                       </>
                     )}
                     <td>
+                      {origin && (
+                        <span className="mb-1 block w-fit rounded-md bg-teal-500/10 px-1.5 py-0.5 text-xs font-medium text-(--series-secondary)">
+                          <span className="sr-only">执行前预审</span>审核通过
+                        </span>
+                      )}
+                      {!origin && mode === "execute" && preapprovalHint && (
+                        <span className="text-muted-foreground mb-1 block text-xs">预审待核实</span>
+                      )}
                       <span className={cn("rounded-md px-1.5 py-0.5 text-xs font-medium", tones[task.status])}>
                         {statusNames[task.status]}
                       </span>
@@ -665,6 +693,7 @@ export function TaskList({
       {selected && (
         <TaskDialog
           task={selected}
+          origin={origins.get(selected)}
           stale={!maintenance && hasTaskHistory(selected) && stale(selected)}
           readOnly={maintenance}
           refresh={refresh}

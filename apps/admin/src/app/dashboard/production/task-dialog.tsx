@@ -39,6 +39,7 @@ import {
 import { photoIssue } from "./production-photos";
 import { SubmissionPhotos } from "./production-photos-view";
 import { retainsTask, type TaskChange, taskItemIssue, validFrozenItems, validSubmission } from "./task-items";
+import type { ExecutionOrigin } from "./task-origin";
 
 const actionNames = {
   assign: "下达任务",
@@ -219,6 +220,7 @@ function HistoryList({
 
 type Props = {
   task: ProductionTask;
+  origin?: ExecutionOrigin;
   readOnly: boolean;
   stale?: boolean;
   close: () => void;
@@ -300,7 +302,7 @@ export function checkTaskReceipt(
   return updated;
 }
 
-export function TaskDialog({ task, readOnly, close, refresh, saved, stale }: Props) {
+export function TaskDialog({ task, origin, readOnly, close, refresh, saved, stale }: Props) {
   const { role, station } = useStation();
   const wrongStation = task.stationId !== station.id;
   const detail = useResource<ProductionTask>(
@@ -339,6 +341,7 @@ export function TaskDialog({ task, readOnly, close, refresh, saved, stale }: Pro
     <TaskContent
       key={`${station.id}:${role}:${detail.data.id}:${detail.data.version}`}
       task={detail.data}
+      origin={changed || stale || !complete ? undefined : origin}
       stale={stale}
       readOnly={readOnly || changed || !complete}
       close={changed ? refresh : close}
@@ -349,7 +352,7 @@ export function TaskDialog({ task, readOnly, close, refresh, saved, stale }: Pro
   );
 }
 
-function TaskContent({ task, readOnly, close, refresh, saved, changed, stale }: Props & { changed: boolean }) {
+function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, stale }: Props & { changed: boolean }) {
   const { role, station } = useStation();
   const actions = readOnly ? [] : allowedActions(role, task.status);
   const editing = actions.includes("submit");
@@ -435,6 +438,11 @@ function TaskContent({ task, readOnly, close, refresh, saved, changed, stale }: 
             计划日期　{task.startDate} 至 {task.endDate}
           </p>
           <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">工单编号　{task.id}</p>
+          {origin && (
+            <p>
+              执行前预审　审核通过 · 申请 V{origin.version} · <time dateTime={origin.at}>{timestamp(origin.at)}</time>
+            </p>
+          )}
           {task.approvalRequestId && (
             <p className="text-muted-foreground text-xs">预审申请　{task.approvalRequestId}</p>
           )}
