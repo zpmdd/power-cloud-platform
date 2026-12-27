@@ -531,7 +531,7 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
                 </Button>
               )}
               {checked.length > 1 && (
-                <span className="text-muted-foreground text-xs">请只选一个方案进行配置或下达</span>
+                <span className="text-muted-foreground text-xs">配置、停止新派和下达需逐条操作，请只选一个方案</span>
               )}
               {picked && role === "operator" && (
                 <>
@@ -540,6 +540,15 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
                   </span>
                   {!("legacy" in picked) && (
                     <PlanAction key={picked.id} id={picked.id} saved={saved} reload={refresh} />
+                  )}
+                  {!("legacy" in picked) && picked.enabled && (
+                    <PlanSwitch
+                      key={`${picked.id}:stop:${picked.version}`}
+                      plan={picked}
+                      stopOnly
+                      saved={saved}
+                      reload={refresh}
+                    />
                   )}
                   {canAssign(role, picked) && <Assign key={`${picked.id}:assign`} plan={picked} reload={refresh} />}
                 </>
@@ -572,7 +581,14 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
                   <th>执行周期</th>
                   <th>累计执行数</th>
                   <th>状态</th>
-                  <th>操作</th>
+                  <th>
+                    操作
+                    {role === "operator" && table.visible.some((row) => local(row) && !("legacy" in row)) && (
+                      <span className="text-muted-foreground block max-w-52 text-xs font-normal whitespace-normal">
+                        在状态列停用方案后不再新派，已生成任务不受影响
+                      </span>
+                    )}
+                  </th>
                 </tr>
               </thead>
               <tbody>
