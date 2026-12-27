@@ -8,7 +8,11 @@ from domain import check
 
 def selection(query, export):
     allowed = {"year", "startMonth", "endMonth", "taskType"}
-    if export:
+    organization = query.get("organization")
+    check(organization is None or organization == ["1"], 400, "组织统计参数应为 1")
+    if organization:
+        allowed.add("organization")
+    if export or organization:
         allowed.add("snapshot")
     check(query.keys() <= allowed and all(len(v) == 1 for v in query.values()),
           400, "请检查任务统计的查询条件，不可重复传参")

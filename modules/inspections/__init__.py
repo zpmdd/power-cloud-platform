@@ -7,7 +7,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from hashlib import sha256
 
 from domain import Problem, station_allowed, check, plans, valid_task_history
-from modules import production
+from modules import production, sites
 
 from .execution import export_csv, selection
 
@@ -150,6 +150,14 @@ def _execution_summary(items):
 def _execution(db, sid, role, query, export):
     year, start, end, kind, snapshot = selection(query, export)
     months = [f"{year}-{n:02d}" for n in range(start, end + 1)]
+    organization = None
+    if "organization" in query:
+        project = sites.assigned_project(db, sid)
+        project_id = sites.project_code(db, sid)
+        check(project and project_id, 409, "本站项目部归属不完整，请核对站点档案")
+        organization = dict(productionDepartment=sites.production_department(sid),
+                            owner=sites.station_attributes(sid, db)["owner"],
+                            project=project, projectId=project_id, excludedProductionCount=0)
     groups = []
     for task_type in ("production", "inspection"):
         if kind not in ("all", task_type):
@@ -168,6 +176,10 @@ def _execution(db, sid, role, query, export):
                 counts = task
                 if task_type == "production":
                     check(production.valid_task_history(task), 409, "生产工单流转资料不完整或与当前版本不符，请核实后重试")
+                    # 旧单没有派发项目或与当前档案不符时，只计入原站点统计。
+                    if organization and task.get("project") != organization["project"]:
+                        organization["excludedProductionCount"] += 1
+                        continue
                     counts = _metrics(task["history"])
                 by_month[month].append(dict(status=task["status"], submitCount=counts["submitCount"],
                                             returnCount=counts["returnCount"]))
@@ -178,10 +190,12 @@ def _execution(db, sid, role, query, export):
                            byMonth=[dict(month=m, **_execution_summary(rows)) for m, rows in by_month.items()]))
 
     report = dict(stationId=sid, year=year, startMonth=start, endMonth=end, taskType=kind, groups=groups)
-    # 仅校验本次筛选的汇总结果。导出时仍须重新鉴权并读取当前业务数据。
+    if organization:
+        report["organization"] = organization
+    # 组织横表下载前逐站重读，沿用本站权限与结果快照。
     report["snapshot"] = sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()
+    check(snapshot is None or snapshot == report["snapshot"], 409, "任务统计已更新，请重新查询后导出")
     if export:
-        check(snapshot is None or snapshot == report["snapshot"], 409, "任务统计已更新，请重新查询后导出")
         return export_csv(report)
     return report
 

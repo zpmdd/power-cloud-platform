@@ -22,6 +22,7 @@ import { InspectionFilters } from "./filters";
 import { defaultFilters, type Filters, type InspectionList, inspectionQuery, type Report } from "./inspection";
 import { ExecutionReport, Overview } from "./statistics";
 import { TaskTable } from "./tasks";
+import { WorkExecution } from "./work-execution";
 
 export default function InspectionsPage() {
   const { station, role, month } = useStation();
@@ -72,7 +73,11 @@ export default function InspectionsPage() {
         </TabsList>
       </PageHeading>
       <TabsContent value="execution" className="min-w-0 space-y-4">
-        <ReportStation>{({ station: selected }) => <MonthlyExecution station={selected} />}</ReportStation>
+        {entry === "execution" ? (
+          <WorkExecution />
+        ) : (
+          <ReportStation>{({ station: selected }) => <MonthlyExecution station={selected} />}</ReportStation>
+        )}
       </TabsContent>
       {!monthly &&
         (plans.data ? (

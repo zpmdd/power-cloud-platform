@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 
 import { Search } from "lucide-react";
 
@@ -12,55 +12,22 @@ import { monthLabel, number, type Station } from "@/lib/power";
 import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
-import { useBusinessView } from "../_components/workspace/business-view";
+import {
+  type Criteria,
+  type Execution,
+  type Group,
+  headings,
+  matchesQuery,
+  monthCells,
+  names,
+  type OrganizationRow,
+  type Totals,
+  taskTypes,
+} from "./execution-data";
 import { Choice } from "./filters";
-import type { Summary } from "./inspection";
 import { RateCell } from "./statistics";
 
-const names = { production: "生产任务", inspection: "巡检任务" };
-const taskTypes = { all: "全部任务", ...names };
 const months = Array.from({ length: 12 }, (_, i): [string, string] => [String(i + 1), `${i + 1} 月`]);
-
-type Totals = Summary & { inProgressCount: number };
-type Group = {
-  taskType: keyof typeof names;
-  dateField: "startDate" | "assignedAt";
-  summary: Totals;
-  byMonth: (Totals & { month: string })[];
-};
-type Criteria = { taskType: keyof typeof taskTypes; year: string; startMonth: string; endMonth: string };
-type Execution = {
-  stationId: string;
-  year: string;
-  startMonth: number;
-  endMonth: number;
-  taskType: keyof typeof taskTypes;
-  snapshot: string;
-  groups: Group[];
-};
-
-function matchesQuery(data: Execution, stationId: string, selection: Criteria) {
-  const types = selection.taskType === "all" ? Object.keys(names) : [selection.taskType];
-  return (
-    data.stationId === stationId &&
-    data.year === selection.year &&
-    data.startMonth === Number(selection.startMonth) &&
-    data.endMonth === Number(selection.endMonth) &&
-    data.taskType === selection.taskType &&
-    /^[0-9a-f]{64}$/.test(data.snapshot) &&
-    Array.isArray(data.groups) &&
-    data.groups.length === types.length &&
-    types.every((type) => {
-      const group = data.groups.find((row) => row.taskType === type);
-      return (
-        group?.dateField === (type === "production" ? "startDate" : "assignedAt") &&
-        Array.isArray(group.byMonth) &&
-        group.byMonth.length === data.endMonth - data.startMonth + 1 &&
-        group.byMonth.every((row, i) => row.month === `${data.year}-${String(data.startMonth + i).padStart(2, "0")}`)
-      );
-    })
-  );
-}
 
 function Counts({ row }: { row: Totals }) {
   return (
@@ -78,7 +45,7 @@ function Counts({ row }: { row: Totals }) {
   );
 }
 
-function MonthlyTable({ group }: { group: Group }) {
+export function MonthlyTable({ group }: { group: Group }) {
   const title = names[group.taskType];
   const basis = group.dateField === "startDate" ? "计划开始月" : "派单月";
   return (
@@ -128,25 +95,50 @@ function MonthlyTable({ group }: { group: Group }) {
   );
 }
 
-export function ExecutionGrid({
-  groups,
-  stationName,
-  project,
-}: {
-  groups: Group[];
-  stationName: string;
-  project: string;
-}) {
-  const months = groups[0].byMonth;
+export function ExecutionGrid(
+  props:
+    | { rows: OrganizationRow[]; showType: boolean }
+    | {
+        groups: Group[];
+        stationName: string;
+        project: string;
+      },
+) {
+  const showType = "showType" in props ? props.showType : true;
+  const rows =
+    "rows" in props
+      ? props.rows
+      : props.groups.map((group) => ({
+          key: group.taskType,
+          productionDepartment: null,
+          project: props.project,
+          taskType: group.taskType,
+          months: group.byMonth.map(({ month, total, byStatus, inProgressCount }) => ({
+            month,
+            total,
+            archived: byStatus.archived,
+            submitted: byStatus.submitted,
+            inProgressCount,
+          })),
+        }));
+  const months = rows[0].months;
   return (
     <section className="panel min-w-0 overflow-hidden">
       <div className="overflow-x-auto">
         <table className="data-table text-center tabular-nums [&_th]:text-center" aria-label="任务执行情况统计">
           <thead>
             <tr>
-              <th rowSpan={2}>电站名称</th>
-              <th rowSpan={2}>项目部</th>
-              <th rowSpan={2}>任务类型</th>
+              <th rowSpan={2} scope="col">
+                生产部
+              </th>
+              <th rowSpan={2} scope="col">
+                项目部
+              </th>
+              {showType && (
+                <th rowSpan={2} scope="col">
+                  任务类型
+                </th>
+              )}
               {months.map((row) => (
                 <th key={row.month} colSpan={4} scope="colgroup" className="border-l">
                   {monthLabel(row.month)}
@@ -156,26 +148,33 @@ export function ExecutionGrid({
             <tr>
               {months.map((row) => (
                 <Fragment key={row.month}>
-                  <th className="border-l">总任务</th>
-                  <th>已完成</th>
-                  <th>未审核</th>
-                  <th>执行中</th>
+                  {headings.map((title, i) => (
+                    <th key={title} scope="col" className={i === 0 ? "border-l" : undefined}>
+                      {title}
+                    </th>
+                  ))}
                 </Fragment>
               ))}
             </tr>
           </thead>
           <tbody>
-            {groups.map((group) => (
-              <tr key={group.taskType}>
-                <td className="min-w-32 wrap-anywhere whitespace-normal">{stationName}</td>
-                <td className="min-w-32 wrap-anywhere whitespace-normal">{project}</td>
-                <td>{names[group.taskType]}</td>
-                {group.byMonth.map((row) => (
-                  <Fragment key={row.month}>
-                    <td className="border-l">{row.total ? number(row.total) : null}</td>
-                    <td>{row.total ? number(row.byStatus.archived) : null}</td>
-                    <td>{row.total ? number(row.byStatus.submitted) : null}</td>
-                    <td>{row.total ? number(row.inProgressCount) : null}</td>
+            {rows.map((row) => (
+              <tr key={row.key}>
+                <td className="min-w-32 wrap-anywhere whitespace-normal">{row.productionDepartment ?? "未登记"}</td>
+                <td
+                  className="min-w-32 wrap-anywhere whitespace-normal"
+                  title={"stationName" in props ? props.stationName : undefined}
+                >
+                  {row.project}
+                </td>
+                {showType && <td>{names[row.taskType]}</td>}
+                {row.months.map((month) => (
+                  <Fragment key={month.month}>
+                    {monthCells(month).map((value, j) => (
+                      <td key={headings[j]} className={j === 0 ? "border-l" : undefined}>
+                        {value === null ? null : number(value)}
+                      </td>
+                    ))}
                   </Fragment>
                 ))}
               </tr>
@@ -183,26 +182,73 @@ export function ExecutionGrid({
           </tbody>
         </table>
       </div>
-      <p className="text-muted-foreground border-t p-3 text-xs">
-        按所选电站统计。项目部取当前站档。已完成指审核归档，整月无任务时该组留空。
+      <p className="text-muted-foreground border-t p-3 text-xs leading-relaxed">
+        生产部与项目部取当前站档。已完成按审核归档计，未审核指已提交待审，执行中含待填报和已退回。整月无任务时四格留空。
       </p>
     </section>
   );
 }
 
+export function ExecutionFields({
+  draft,
+  setDraft,
+  children,
+}: {
+  draft: Criteria;
+  setDraft: (value: Criteria) => void;
+  children?: ReactNode;
+}) {
+  return (
+    <>
+      <Choice<keyof typeof taskTypes>
+        id="execution-type"
+        label="任务类型"
+        value={draft.taskType}
+        options={[
+          ["all", taskTypes.all],
+          ["production", names.production],
+          ["inspection", names.inspection],
+        ]}
+        change={(taskType) => setDraft({ ...draft, taskType })}
+      />
+      {children}
+      <div className="space-y-2">
+        <Label className="text-muted-foreground text-xs" htmlFor="execution-year">
+          统计年度
+        </Label>
+        <Input
+          id="execution-year"
+          inputMode="numeric"
+          required
+          maxLength={4}
+          pattern="[1-9][0-9]{3}"
+          title="请输入四位年度"
+          value={draft.year}
+          onChange={(event) => setDraft({ ...draft, year: event.target.value })}
+        />
+      </div>
+      <Choice
+        id="execution-start"
+        label="起始月"
+        options={months}
+        value={draft.startMonth}
+        change={(startMonth) => setDraft({ ...draft, startMonth })}
+      />
+      <Choice
+        id="execution-end"
+        label="截止月"
+        options={months}
+        value={draft.endMonth}
+        change={(endMonth) => setDraft({ ...draft, endMonth })}
+      />
+    </>
+  );
+}
+
 export function MonthlyExecution({ station }: { station: Station }) {
   const { role, month } = useStation();
-  const workspace = useBusinessView() === "execution";
-  const profile = useResource<{ stationId: string; project?: string }>(
-    role,
-    workspace ? stationPath(station.id, "sites") : null,
-  );
-  const project =
-    profile.data?.stationId === station.id && typeof profile.data.project === "string"
-      ? profile.data.project.trim()
-      : "";
   const [selection, setSelection] = useState<Criteria>({
-    taskType: workspace ? "production" : "all",
+    taskType: "all",
     year: month.slice(0, 4),
     startMonth: "1",
     endMonth: "12",
@@ -235,51 +281,12 @@ export function MonthlyExecution({ station }: { station: Station }) {
               result.reload();
             }}
           >
-            <Choice<keyof typeof taskTypes>
-              id="execution-type"
-              label="任务类型"
-              value={draft.taskType}
-              options={[
-                ["all", taskTypes.all],
-                ["production", names.production],
-                ["inspection", names.inspection],
-              ]}
-              change={(taskType) => setDraft({ ...draft, taskType })}
-            />
-            <div className="space-y-2">
-              <Label className="text-muted-foreground text-xs" htmlFor="execution-year">
-                统计年度
-              </Label>
-              <Input
-                id="execution-year"
-                inputMode="numeric"
-                required
-                maxLength={4}
-                pattern="[1-9][0-9]{3}"
-                title="请输入四位年度"
-                value={draft.year}
-                onChange={(event) => setDraft({ ...draft, year: event.target.value })}
-              />
-            </div>
-            <Choice
-              id="execution-start"
-              label="起始月"
-              options={months}
-              value={draft.startMonth}
-              change={(startMonth) => setDraft({ ...draft, startMonth })}
-            />
-            <Choice
-              id="execution-end"
-              label="截止月"
-              options={months}
-              value={draft.endMonth}
-              change={(endMonth) => setDraft({ ...draft, endMonth })}
-            />
+            <ExecutionFields draft={draft} setDraft={setDraft} />
           </form>
           <div className="flex gap-2">
             <Button type="submit" form="execution-filters" variant="outline" disabled={invalid}>
               <Search />
-              {workspace ? "统计" : "查询"}
+              查询
             </Button>
             {data && (
               <FileButton
@@ -304,21 +311,8 @@ export function MonthlyExecution({ station }: { station: Station }) {
           待填报和已退回计入执行中，已提交待审计入未审核，审核归档后计为完成。
         </p>
       </div>
-      {workspace && data && (
-        <ExecutionGrid
-          groups={data.groups}
-          stationName={station.name}
-          project={project || (profile.data || profile.error ? "未取得" : "读取中…")}
-        />
-      )}
       {!data && <Pending {...result} />}
-      {workspace && data && (
-        <details className="space-y-3">
-          <summary className="cursor-pointer text-sm text-(--series-primary)">查看区间合计、执行率及退回明细</summary>
-          {tables}
-        </details>
-      )}
-      {!workspace && tables}
+      {tables}
     </div>
   );
 }
