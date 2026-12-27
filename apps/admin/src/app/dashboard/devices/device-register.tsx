@@ -21,6 +21,7 @@ import { ScreenLink } from "../_components/screen-link";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { WorkspaceLink } from "../_components/workspace/workspace";
+import { ComponentImport } from "../assets/component-import";
 import { RegisterDetails, RegisterEdit, type RegisterRow } from "./register-details";
 import { RegisterDraft } from "./register-draft";
 import { RegisterActions } from "./register-import";
@@ -276,7 +277,8 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
       <div id="register-scope" className="text-muted-foreground space-y-1 text-sm leading-relaxed">
         <p>
           <strong className="text-foreground font-medium">新增与复制只保存到本站手工台账</strong>
-          ，不接入采集、告警或其他业务。Excel 与 CSV 样表仅含本站已接入设备，不受筛选影响。删除及部件导入未开放。
+          ，不接入采集、告警或其他业务。Excel 与 CSV
+          样表仅含本站已接入设备，不受筛选影响。勾选一台已接入设备可导入部件。删除未开放。
         </p>
         {role !== "operator" && <p>{roles[role].name}只读，可下载样表和查看历史记录，不能修订、预检或导入台账。</p>}
       </div>
@@ -361,10 +363,10 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                       </PopoverTrigger>
                       <PopoverContent className="text-sm">暂无可用的更多操作。</PopoverContent>
                     </Popover>
-                    <Button size="sm" variant="outline" disabled>
-                      <Plus />
-                      部件导入
-                    </Button>
+                    <ComponentImport
+                      deviceId={one?.source === "connected" ? one.id : undefined}
+                      disabled={!checked || pending}
+                    />
                   </>
                 )
               }

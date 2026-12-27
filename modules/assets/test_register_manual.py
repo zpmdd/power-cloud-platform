@@ -1,11 +1,32 @@
-"""仅核对虚构手工台账的正常表单转换，不连接数据库。"""
+"""虚构手工台账的表单转换与隔离库修订回读。"""
 
 import unittest
 
+import domain
+import testkit
+from modules import assets
 from modules.assets.register_manual import _validated
 
 
 class ManualRegisterTest(unittest.TestCase):
+    def test_manual_save_and_version_history(self):
+        db = testkit.module_db(self)
+        domain.initialize(db)
+        assets.initialize(db)
+
+        def call(method, body, *tail):
+            return assets.handle(db, method, "S1", ["register", "manual", *tail], {}, "operator", body)
+
+        form = dict(name="虚构设备甲", type="虚构主变", model="示例型号", manufacturer="虚构厂家",
+                    organization="示例单位", bayCode="DEMO-A", assetCode="DEMO-01",
+                    rated="20 MVA", quantity=2, runState="未登记")
+        first = call("POST", form)
+        mid = first["id"]
+        latest = call("PUT", dict(form, version=first["version"], quantity=3, runState="在运"), mid)
+        self.assertEqual(call("GET", {}), [latest])
+        self.assertEqual(call("GET", {}, mid, "history"), [latest, first])
+        self.assertEqual((latest["quantity"], first["quantity"]), (3, 2))
+
     def test_manual_revision(self):
         form = dict(name=" 虚构设备甲 ", type="虚构主变", model="示例型号", manufacturer="虚构厂家",
                     organization="示例单位", bayCode="DEMO-A", assetCode="DEMO-01",
