@@ -1,4 +1,4 @@
-import { type ComponentProps, Fragment, type ReactNode, useState } from "react";
+import { type ComponentProps, Fragment, type ReactNode, useLayoutEffect, useState } from "react";
 
 import { Eye, PencilLine } from "lucide-react";
 
@@ -26,6 +26,7 @@ type TableProps = {
   kind: Kind;
   open: (id: string, edit?: boolean) => void;
   reload: () => void;
+  onSelection?: (id?: string) => void;
   children: ReactNode;
 };
 
@@ -87,11 +88,20 @@ export function RecordAction({
   );
 }
 
+export function EditRecord({ id, open }: { id?: string; open: TableProps["open"] }) {
+  return (
+    <Button size="sm" variant="outline" disabled={id === undefined} onClick={() => id !== undefined && open(id, true)}>
+      <PencilLine /> 修改
+    </Button>
+  );
+}
+
 function RecordTable<T extends Tool | Incident>({
   data,
   kind,
   open,
   reload,
+  onSelection,
   children,
   rows,
   fields,
@@ -99,26 +109,23 @@ function RecordTable<T extends Tool | Incident>({
   const { role } = useStation();
   const { visible, heading, pager } = useTableRows(rows, fields);
   const [picked, setPicked] = useState<T[]>([]);
-  if (!data) return null;
   const operator = role === "operator";
   const editable = (item: T) =>
     operator && ("code" in item || (item.status === "reported" && item.actions.includes("analyze")));
   const available = visible.filter(editable);
   const selected = available.filter((row) => picked.includes(row));
+  const selectedId = selected.length === 1 ? selected[0].id : undefined;
+  useLayoutEffect(() => {
+    onSelection?.(selectedId);
+  }, [onSelection, selectedId]);
+  if (!data) return null;
   const all = available.length > 0 && selected.length === available.length;
   const loans = kind === "tools" && data.supportsLoans;
   return (
     <>
       {operator && (
         <div className="flex items-center gap-2 px-4 pb-3 @xl:px-5">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={selected.length !== 1}
-            onClick={() => open(selected[0].id, true)}
-          >
-            <PencilLine /> 修改
-          </Button>
+          {!onSelection && <EditRecord id={selectedId} open={open} />}
           <span className="text-muted-foreground text-xs" aria-live="polite">
             本页已选 {selected.length} 条 · 选择一条{kind === "events" ? "可更正的事件" : "工器具"}后修改
           </span>

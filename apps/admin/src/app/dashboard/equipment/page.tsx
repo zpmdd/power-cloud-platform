@@ -2,16 +2,14 @@
 
 import { useId, useState } from "react";
 
-import { ClipboardList, Plus, RotateCcw, Search, Wrench } from "lucide-react";
+import { ClipboardList, Plus, RefreshCw, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { stationOptions } from "@/lib/station-options";
 
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
@@ -22,74 +20,19 @@ import { FilterToggle } from "../organization/list-tools";
 import { EventExport } from "./event-export";
 import { RecordImports } from "./imports";
 import { RecordDialog } from "./record-dialog";
-import { Records } from "./record-table";
-import {
-  accidentOptions,
-  accidentTypes,
-  type Detail,
-  dueLabels,
-  eventStatuses,
-  eventTypes,
-  type Kind,
-  type Results,
-  toolStatuses,
-} from "./records";
-import { demoRule, loanStates, validLoan } from "./tool-loan";
+import { RecordFilters } from "./record-filters";
+import { EditRecord, Records } from "./record-table";
+import { accidentTypes, type Detail, eventStatuses, type Kind, type Results } from "./records";
+import { demoRule, validLoan } from "./tool-loan";
 import { LoanRecords } from "./tool-loans";
 
 const blankDiscovery = { foundFrom: "", foundTo: "", allMonths: false };
 const blank = { project: "", category: "", accidentType: "", status: "", loanStatus: "", q: "", ...blankDiscovery };
 type Filters = typeof blank;
 
-function Filter({
-  label,
-  value,
-  options,
-  userNamed = false,
-  change,
-}: {
-  label: string;
-  value: string;
-  options: Record<string, string>;
-  userNamed?: boolean;
-  change: (value: string) => void;
-}) {
-  const all = `全部${label}`;
-  const display = (name: string) => (userNamed ? `「${name}」` : name);
-  const selected = value ? display(Object.hasOwn(options, value) ? options[value] : value) : all;
-  return (
-    <Select value={`v${value}`} onValueChange={(next) => change(next.slice(1))}>
-      <SelectTrigger className="max-w-48 *:data-[slot=select-value]:min-w-0" aria-label={label} title={selected}>
-        <SelectValue>
-          <span className="truncate whitespace-pre">{selected}</span>
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
-        <SelectItem value="v" title={all}>
-          {all}
-        </SelectItem>
-        {Object.entries(options).map(([key, name]) => {
-          const text = display(name);
-          return (
-            <SelectItem
-              key={key}
-              value={`v${key}`}
-              textValue={name}
-              title={text}
-              className="wrap-anywhere whitespace-pre-wrap"
-            >
-              {text}
-            </SelectItem>
-          );
-        })}
-      </SelectContent>
-    </Select>
-  );
-}
-
 export default function EquipmentPage() {
-  const { station, stations, role, month, update, changeNotice } = useStation();
-  const { sites, label, selectable } = stationOptions(stations);
+  const scope = useStation();
+  const { station, role, month, update } = scope;
   const entry = useBusinessView();
   const [kind, setKind] = useState<Kind>(entry === "tools" ? "tools" : "events");
   const tabs = useSafetyTabs("equipment", kind, (value) => setKind(value === "events" ? "events" : "tools"));
@@ -100,6 +43,8 @@ export default function EquipmentPage() {
     undefined,
   );
   const events = kind === "events";
+  const incident = events && entry === "incidents";
+  const [selectedEvent, setSelectedEvent] = useState<string>();
   const current = filters[kind];
   const filtering = Object.values(current).some(Boolean);
   const params = new URLSearchParams();
@@ -188,12 +133,50 @@ export default function EquipmentPage() {
   }
 
   if (tabs.pending) return tabs.pending;
+  const openRecord = (id: string, startEditing?: boolean) => setDialog({ id, startEditing, revision: 0 });
+  const imports = (
+    <RecordImports
+      key={kind}
+      kind={kind}
+      imported={(firstMonth) => {
+        filter(blank);
+        if (firstMonth) update({ month: firstMonth });
+        list.reload();
+      }}
+      openRecord={(id) => setDialog({ id, revision: 0 })}
+    />
+  );
+  const add = role === "operator" && (
+    <Button onClick={() => setDialog({ revision: 0 })}>
+      <Plus />
+      {events ? "新增事件" : "新增工器具"}
+    </Button>
+  );
+  const summary = (
+    <>
+      <h2 className="panel-title">
+        {events ? "事件记录" : "工器具台账"}
+        {data && (
+          <span className="text-muted-foreground ml-2 text-xs font-normal" aria-live="polite">
+            共 {data.items.length} 条
+          </span>
+        )}
+      </h2>
+      {data && (
+        <span className="text-muted-foreground text-xs">
+          {events
+            ? "时间均为东八区，周月报按发生日统计"
+            : `截至 ${data.asOf} · 演示中未来 ${data.warningDays} 天到期的记录标为临期`}
+        </span>
+      )}
+    </>
+  );
   return (
     <div {...tabs.interactions} className="space-y-5">
       {tabs.destination}
       <PageHeading
         title="事件与工器具"
-        reload={list.reload}
+        reload={incident ? undefined : list.reload}
         detail={
           <>
             {station.name} · {events ? eventScope : "全站台账"}
@@ -202,22 +185,8 @@ export default function EquipmentPage() {
         }
       >
         {events && <MonthSelect />}
-        <RecordImports
-          key={kind}
-          kind={kind}
-          imported={(firstMonth) => {
-            filter(blank);
-            if (firstMonth) update({ month: firstMonth });
-            list.reload();
-          }}
-          openRecord={(id) => setDialog({ id, revision: 0 })}
-        />
-        {role === "operator" && (
-          <Button onClick={() => setDialog({ revision: 0 })}>
-            <Plus />
-            {events ? "新增事件" : "新增工器具"}
-          </Button>
-        )}
+        {!incident && imports}
+        {!incident && add}
       </PageHeading>
       <Tabs value={kind} onValueChange={tabs.onValueChange} className="gap-4">
         <TabsList aria-label="记录类别">
@@ -239,82 +208,18 @@ export default function EquipmentPage() {
                 if (!invalidRange) list.reload();
               }}
             >
-              <Filter
-                label="项目部"
-                userNamed
-                options={projects}
-                value={current.project}
-                change={(project) => filter({ project })}
+              <RecordFilters
+                scope={scope}
+                events={events}
+                incident={incident}
+                projects={projects}
+                supportsLoans={data?.supportsLoans}
+                current={current}
+                filter={filter}
+                invalidRange={invalidRange}
+                filtering={filtering}
+                reset={() => filter(blank)}
               />
-              {events && (
-                <Select
-                  value={station.id}
-                  disabled={Boolean(changeNotice)}
-                  onValueChange={(id) => {
-                    if (!changeNotice && selectable(id)) update({ stationId: id });
-                  }}
-                >
-                  <SelectTrigger aria-label="电站名称" title={label(station)} className="max-w-48">
-                    <SelectValue>
-                      <span className="truncate">{label(station)}</span>
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent position="popper">
-                    {sites.map((site) => (
-                      <SelectItem key={site.id} value={site.id} disabled={!selectable(site.id)}>
-                        {label(site)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-              <Filter
-                label={events ? "类型" : "到期情况"}
-                value={current.category}
-                options={events ? eventTypes : dueLabels}
-                change={(category) => filter({ category })}
-              />
-              {events && (
-                <Filter
-                  label="事故类别（自述）"
-                  options={accidentOptions}
-                  value={current.accidentType}
-                  change={(accidentType) => filter({ accidentType })}
-                />
-              )}
-              <Filter
-                label="状态"
-                value={current.status}
-                options={events ? eventStatuses : toolStatuses}
-                change={(status) => filter({ status })}
-              />
-              {!events && (data?.supportsLoans === true || current.loanStatus !== "") && (
-                <Filter
-                  label="领用状态"
-                  options={loanStates}
-                  value={current.loanStatus}
-                  change={(loanStatus) => filter({ loanStatus })}
-                />
-              )}
-              <div className="relative min-w-36 flex-1 @3xl:max-w-72">
-                <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
-                <Input
-                  type="search"
-                  className="pl-8"
-                  maxLength={100}
-                  value={current.q}
-                  aria-label="关键词"
-                  placeholder={events ? "搜索事件描述或项目部" : "搜索名称、编号或存放位置"}
-                  onChange={(event) => filter({ q: event.target.value })}
-                />
-              </div>
-              <Button type="submit" size="sm" disabled={invalidRange}>
-                <Search /> 搜索
-              </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={() => filter(blank)} disabled={!filtering}>
-                <RotateCcw />
-                重置
-              </Button>
             </form>
             {events && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pb-3.5 text-sm @xl:px-5">
@@ -378,21 +283,17 @@ export default function EquipmentPage() {
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3 @xl:px-5">
-            <h2 className="panel-title">
-              {events ? "事件记录" : "工器具台账"}
-              {data && (
-                <span className="text-muted-foreground ml-2 text-xs font-normal" aria-live="polite">
-                  共 {data.items.length} 条
-                </span>
-              )}
-            </h2>
-            {data && (
-              <span className="text-muted-foreground text-xs">
-                {events
-                  ? "时间均为东八区，周月报按发生日统计"
-                  : `截至 ${data.asOf} · 演示中未来 ${data.warningDays} 天到期的记录标为临期`}
-              </span>
+            {incident && (
+              <>
+                {add}
+                {role === "operator" && <EditRecord id={selectedEvent} open={openRecord} />}
+                {/* 共用导入组件先输出历史入口，事件工具栏将它排在导入之后。 */}
+                <div className="flex flex-wrap gap-2 [reading-flow:flex-visual] [&>button:first-child]:order-last">
+                  {imports}
+                </div>
+              </>
             )}
+            {!incident && summary}
             {data && events && <EventExport rows={data.items} />}
             {!events && data?.supportsLoans && <LoanRecords />}
             <div className="ml-auto flex items-center gap-2">
@@ -407,8 +308,21 @@ export default function EquipmentPage() {
                 open={expanded[kind]}
                 onOpenChange={(open) => setExpanded((prev) => ({ ...prev, [kind]: open }))}
               />
+              {incident && (
+                <Button
+                  size="icon-sm"
+                  variant="outline"
+                  className="rounded-full"
+                  aria-label="刷新数据"
+                  title="刷新数据"
+                  onClick={list.reload}
+                >
+                  <RefreshCw />
+                </Button>
+              )}
             </div>
           </div>
+          {incident && <div className="flex flex-wrap items-center gap-2 px-4 pb-3 @xl:px-5">{summary}</div>}
           {!invalidRange && !data && (
             <Pending reload={list.reload} error={mismatch ? "记录与当前站点或日期不符，请重新读取。" : list.error} />
           )}
@@ -422,7 +336,8 @@ export default function EquipmentPage() {
             key={params.toString()}
             kind={kind}
             data={data}
-            open={(id, startEditing) => setDialog({ id, startEditing, revision: 0 })}
+            open={openRecord}
+            onSelection={incident ? setSelectedEvent : undefined}
             reload={list.reload}
           >
             <Empty>
