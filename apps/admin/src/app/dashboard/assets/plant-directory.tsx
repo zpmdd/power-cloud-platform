@@ -231,11 +231,13 @@ export function PlantDirectory({
   selected = "",
   choose,
   viewMembers,
+  assignmentRef,
   pick,
   notice,
 }: Partial<TreeProps> & {
   title: string;
   blocked?: string;
+  assignmentRef?: (slot: HTMLDivElement | null) => void;
   pick: (id: string) => void;
   notice?: string;
 }) {
@@ -281,6 +283,7 @@ export function PlantDirectory({
         </>
       )}
       <div id={id} hidden={collapsed}>
+        {assignmentRef && <div ref={assignmentRef} className="mb-1 empty:hidden" />}
         <StationDirectory blocked={blocked} title={title} pick={pick} selected={selected}>
           {choose && nodes.length > 0 && (
             <ul className="ml-1 border-l">

@@ -24,7 +24,7 @@ import {
   releaseReason,
 } from "../src/app/dashboard/assets/plant-release";
 import { AssignmentVersions, ReleaseButton, ReleaseSummary } from "../src/app/dashboard/assets/plant-release-dialog";
-import { assignmentLabel } from "../src/app/dashboard/assets/plant-table";
+import { assignmentLabel, NodeAssignmentButton, nodeAssignment } from "../src/app/dashboard/assets/plant-table";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -262,6 +262,35 @@ test("虚构厂站成员入口按整线和具体方阵原键取数，保留异�
   assert.deepEqual(members(targetKey(other)), ["丙"]);
   assert.deepEqual(members("demo-A11"), ["戊"]);
   assert.equal(memberPath(findPlantNode(nodes, targetKey(other))), "厂区 / 集电线路「虚构乙线」 / 方阵「虚构原方阵」");
+});
+
+test("虚构厂站新增归属按所选电压组、同名方阵的父线路和送出线路带入完整目标", () => {
+  const first = { kind: "collector", lineName: "虚构甲线", arrayName: "虚构原方阵" } as const;
+  const second = { ...first, lineName: "虚构乙线" };
+  const voltage = { kind: "primary", voltageKv: "35" } as const;
+  const outgoing = { kind: "outgoing", lineName: second.lineName } as const;
+  const { nodes } = plantDirectory(root, [
+    asset("甲", voltage),
+    asset("乙", outgoing),
+    asset("丙", first),
+    asset("丁", second),
+    asset("戊", null),
+  ]);
+  for (const [preset, fixedPath] of [
+    [voltage, "升压站 / 一次设备 / 35 kV 设备"],
+    [first, "厂区 / 集电线路「虚构甲线」 / 方阵「虚构原方阵」"],
+    [second, "厂区 / 集电线路「虚构乙线」 / 方阵「虚构原方阵」"],
+    [outgoing, "送出线路「虚构乙线」"],
+  ] as const) {
+    const node = findPlantNode(nodes, targetKey(preset));
+    assert.deepEqual(nodeAssignment(root.id, node), { preset, fixedPath });
+    const html = renderToStaticMarkup(
+      createElement(NodeAssignmentButton, { node, stationId: root.id, multiple: false, begin: () => undefined }),
+    );
+    assert.match(html, /aria-haspopup="dialog".*新增归属/);
+    assert.doesNotMatch(html, / disabled=/);
+    assert.ok(html.includes(fixedPath));
+  }
 });
 
 function impactFields(item: Asset, beforeTarget: PlantTarget, lineMembers: number) {

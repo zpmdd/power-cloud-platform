@@ -1,6 +1,7 @@
 import { type ComponentProps, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { Eye, LocateFixed, LockKeyhole, LockKeyholeOpen, MapPin, MapPinPen, PencilLine } from "lucide-react";
+import { Eye, LocateFixed, LockKeyhole, LockKeyholeOpen, MapPin, MapPinPen, PencilLine, Plus } from "lucide-react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -32,7 +33,16 @@ import {
 } from "./assets";
 import { bindingClass } from "./class-binding";
 import { classLabels } from "./class-catalog";
-import { plantTarget, type TargetDraft, targetKey, targetLabel, targetNames, validAssignment } from "./plant-nodes";
+import {
+  memberPath,
+  type PlantNode,
+  plantTarget,
+  type TargetDraft,
+  targetKey,
+  targetLabel,
+  targetNames,
+  validAssignment,
+} from "./plant-nodes";
 import {
   degreeLabel,
   plantRecord,
@@ -51,7 +61,8 @@ type Props = {
   classes: ModelClass[];
   classification: boolean;
   ledger?: Asset[];
-  preset?: TargetDraft;
+  node?: PlantNode;
+  assignmentSlot: HTMLDivElement | null;
   assigned: (key: string) => void;
   released: (expected: ReleaseExpected) => void;
   operations: boolean;
@@ -71,18 +82,69 @@ export function assignmentLabel(item: Asset, withVersion = false) {
   return withVersion ? `${label} · V${record.version}` : label;
 }
 
+type AssignmentDraft = { preset?: TargetDraft; fixedPath?: string };
+
+export function nodeAssignment(stationId: string, node?: PlantNode) {
+  if (node?.areaId !== stationId || !node.preset) return;
+  const fixedPath = memberPath(node);
+  // 具名集电线可查成员，登记还须选到该线下的具体方阵。
+  const preset = plantTarget(node.preset);
+  if (fixedPath && preset) return { preset, fixedPath };
+}
+
+export function NodeAssignmentButton({
+  node,
+  stationId,
+  multiple,
+  begin,
+}: {
+  node?: PlantNode;
+  stationId: string;
+  multiple: boolean;
+  begin: (button: HTMLButtonElement, draft: AssignmentDraft) => void;
+}) {
+  const hint = useId();
+  const draft = nodeAssignment(stationId, node);
+  return (
+    <>
+      <div className="mr-9 flex min-h-10 items-center @5xl/assets:mr-16">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-haspopup="dialog"
+          aria-describedby={hint}
+          disabled={!draft || multiple}
+          onClick={(event) => {
+            if (draft && !multiple) begin(event.currentTarget, draft);
+          }}
+        >
+          <Plus />
+          新增归属
+        </Button>
+      </div>
+      <p id={hint} className="text-muted-foreground px-1.5 text-xs wrap-anywhere">
+        {draft?.fixedPath ?? "请选择电压等级组、集电线路下的方阵或具名送出线路。"}
+        {multiple && <span className="block">请先取消多选，每次仅登记一台设备。</span>}
+      </p>
+    </>
+  );
+}
+
 function AssignmentDialog({
   ledger,
   preset,
+  fixedPath,
   initial,
   assigned,
   reportEdit,
   close,
-}: Pick<Props, "preset" | "assigned" | "reportEdit"> & {
-  ledger: Asset[];
-  initial?: Asset;
-  close: (reload: boolean) => void;
-}) {
+}: AssignmentDraft &
+  Pick<Props, "assigned" | "reportEdit"> & {
+    ledger: Asset[];
+    initial?: Asset;
+    close: (reload: boolean) => void;
+  }) {
   const { station, role } = useStation();
   const { busy, failure, execute } = useOperation();
   const [device, selectDevice] = useState(initial?.id ?? "");
@@ -92,7 +154,8 @@ function AssignmentDialog({
   const target = plantTarget(draft);
   const previous = item?.plantAssignment?.target;
   const same = !!target && !!previous && targetKey(target) === targetKey(previous);
-  const disabled = role !== "operator" || busy || !!failure?.conflict;
+  const reload = !!failure && (failure.conflict || !!fixedPath);
+  const disabled = role !== "operator" || busy || reload;
   const fieldClass = "h-9 w-full min-w-0 rounded-md border bg-background px-2";
   const id = useId();
   useLayoutEffect(() => {
@@ -100,7 +163,7 @@ function AssignmentDialog({
     return () => reportEdit();
   }, [busy, reportEdit]);
   function cancel() {
-    if (!busy) close(!!failure?.conflict);
+    if (!busy) close(reload);
   }
   function field(key: "voltageKv" | "lineName" | "arrayName", label: string) {
     const names = new Set<string>();
@@ -143,9 +206,9 @@ function AssignmentDialog({
     >
       <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>绑定设备台账</DialogTitle>
+          <DialogTitle>{fixedPath ? "新增归属" : "绑定设备台账"}</DialogTitle>
           <DialogDescription>
-            {station.name} · 仅登记本站已接入设备的虚构归属，不更改型号、厂家、位置或接线。
+            {station.name}（{station.id}） · 仅登记本站已接入设备的虚构归属，不更改型号、厂家、位置或接线。
           </DialogDescription>
         </DialogHeader>
         <form
@@ -156,7 +219,9 @@ function AssignmentDialog({
             void execute(
               (signal) => assignPlantDevice(role, item, target, signal),
               (saved) => {
-                toast.success(`${item.name} · 已登记至 ${targetLabel(target)} · V${saved.version}`);
+                toast.success(
+                  `${item.name} · ${item.id} · 已登记至 ${fixedPath ?? targetLabel(target)} · V${saved.version}`,
+                );
                 close(false);
                 assigned(targetKey(target));
               },
@@ -184,34 +249,39 @@ function AssignmentDialog({
               </select>
             </label>
             {item && <p className="text-muted-foreground wrap-anywhere">原归属 · {assignmentLabel(item, true)}</p>}
-            <label className="block space-y-1">
-              目标分组
-              <select
-                className={fieldClass}
-                required
-                value={draft.kind}
-                onChange={(event) => {
-                  confirm(false);
-                  setDraft({ kind: event.currentTarget.value });
-                }}
-              >
-                <option value="">请选择分组</option>
-                {Object.entries(targetNames).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {draft.kind === "primary" && field("voltageKv", "电压等级（kV，正数，最多四位整数和三位小数）")}
-            {(draft.kind === "collector" || draft.kind === "outgoing") && field("lineName", "虚构线路名")}
-            {draft.kind === "collector" && field("arrayName", "虚构方阵名")}
-            {draft.kind && !target && (
-              <p className="text-muted-foreground text-xs">请补全分组资料，名称限 40 字且首尾不留空格。</p>
+            {!fixedPath && (
+              <>
+                <label className="block space-y-1">
+                  目标分组
+                  <select
+                    className={fieldClass}
+                    required
+                    value={draft.kind}
+                    onChange={(event) => {
+                      confirm(false);
+                      setDraft({ kind: event.currentTarget.value });
+                    }}
+                  >
+                    <option value="">请选择分组</option>
+                    {Object.entries(targetNames).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {draft.kind === "primary" && field("voltageKv", "电压等级（kV，正数，最多四位整数和三位小数）")}
+                {(draft.kind === "collector" || draft.kind === "outgoing") && field("lineName", "虚构线路名")}
+                {draft.kind === "collector" && field("arrayName", "虚构方阵名")}
+                {draft.kind && !target && (
+                  <p className="text-muted-foreground text-xs">请补全分组资料，名称限 40 字且首尾不留空格。</p>
+                )}
+              </>
             )}
             {target && (
               <p className="bg-muted rounded-md p-2 wrap-anywhere" role="status">
-                {same ? "归属未改变" : "将绑定至"} · {targetLabel(target)}
+                {same ? "归属未改变" : "将绑定至"} · {fixedPath ?? targetLabel(target)}
+                {fixedPath && same && <span className="block">该设备已在此处，请另选一台本站设备。</span>}
               </p>
             )}
             <label className="flex items-center gap-2">
@@ -226,7 +296,7 @@ function AssignmentDialog({
             </label>
           </fieldset>
           <Failure failure={failure} />
-          {failure?.conflict && <p>关闭后重读设备归属，请核对最新版本。</p>}
+          {reload && <p>关闭后重读设备归属，请核对设备编号和最新版本，勿重复提交。</p>}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
               取消
@@ -497,7 +567,8 @@ function PageRows({
   classification,
   operations,
   ledger,
-  preset,
+  node,
+  assignmentSlot,
   assigned,
   released,
   open,
@@ -506,10 +577,10 @@ function PageRows({
   refresh,
   reportEdit,
 }: Props & { start: number }) {
-  const { role } = useStation();
+  const { role, station, changeNotice } = useStation();
   const [checked, check] = useState<string[]>([]);
   const [change, setChange] = useState<Change>();
-  const [assigning, setAssigning] = useState(false);
+  const [assigning, setAssigning] = useState<AssignmentDraft>();
   const [releasing, setReleasing] = useState<Asset>();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const operator = role === "operator";
@@ -519,6 +590,11 @@ function PageRows({
   const labels = classLabels(classes);
   const canBind = selected && bindingClass(classes, selected);
   const canReview = classification && operator && ledger && devices.some((row) => !releaseUnavailable(row));
+  function beginAssignment(button: HTMLButtonElement, draft: AssignmentDraft) {
+    if (changeNotice) return toast.warning(changeNotice);
+    trigger.current = button;
+    setAssigning(draft);
+  }
   function review(item: Asset, button: HTMLButtonElement) {
     if (!canReview || releaseUnavailable(item) || assigning || change || releasing) return;
     trigger.current = button;
@@ -530,6 +606,19 @@ function PageRows({
   }
   return (
     <>
+      {classification &&
+        operator &&
+        assignmentSlot &&
+        !!ledger?.length &&
+        createPortal(
+          <NodeAssignmentButton
+            node={node}
+            stationId={station.id}
+            multiple={checked.length > 1}
+            begin={beginAssignment}
+          />,
+          assignmentSlot,
+        )}
       {operations ? (
         <p className="text-muted-foreground border-y px-4 py-2 text-xs">
           投运状态为手工登记的虚构资料，与设备告警、型号样本独立。{!operator && "当前只读。"}
@@ -567,10 +656,7 @@ function PageRows({
               size="sm"
               variant="outline"
               disabled={!ledger?.length || checked.length > 1}
-              onClick={(event) => {
-                trigger.current = event.currentTarget;
-                setAssigning(true);
-              }}
+              onClick={(event) => beginAssignment(event.currentTarget, { preset: node?.preset })}
             >
               绑定设备台账
             </Button>
@@ -849,12 +935,12 @@ function PageRows({
       {assigning && ledger && (
         <AssignmentDialog
           ledger={ledger}
-          preset={preset}
+          {...assigning}
           initial={selected}
           reportEdit={reportEdit}
           assigned={assigned}
           close={(reload) => {
-            setAssigning(false);
+            setAssigning(undefined);
             if (reload) refresh();
             else trigger.current?.focus({ preventScroll: true });
           }}

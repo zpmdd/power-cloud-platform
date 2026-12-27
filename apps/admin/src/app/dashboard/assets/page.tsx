@@ -137,6 +137,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   const base = stationPath(station.id, "assets");
   const [areaId, setAreaId] = useState(station.id);
   const [nodeKey, setNodeKey] = useState(station.id);
+  const [assignmentSlot, setAssignmentSlot] = useState<HTMLDivElement | null>(null);
   const [release, setRelease] = useState<ReleaseExpected>();
   const [view, setView] = useState<string>(() => assetsViewFor(business));
   const [comparing, setComparing] = useState(business === "asset-statistics");
@@ -473,6 +474,9 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                 pick={(id) => (id === station.id ? choose(id) : pick(id))}
                 choose={(item, members) => choose(item.areaId, item.key, members)}
                 viewMembers={showMembers ? viewMembers : undefined}
+                assignmentRef={
+                  showMembers && role === "operator" && view === deviceView ? setAssignmentSlot : undefined
+                }
               />
             ) : (
               root && <AreaTree root={root} selected={areaId} choose={choose} blocked={switchNotice} />
@@ -646,7 +650,8 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                       classification={business === "classifications"}
                       operations={operations}
                       ledger={ledger}
-                      preset={node?.preset}
+                      node={node}
+                      assignmentSlot={assignmentSlot}
                       assigned={(key) => {
                         setRelease(undefined);
                         setAreaId(station.id);
