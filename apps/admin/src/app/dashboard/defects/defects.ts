@@ -80,6 +80,7 @@ export type Detail = Defect & {
 type DurationCounts = Record<Exclude<keyof typeof elapsedRanges, "known">, number>;
 export type Stats = {
   stationId: string;
+  monthQualification?: { month: string; completed: number; recorded: number; qualified: number | null };
   total: number;
   open: number;
   byStatus: Record<Status, number>;

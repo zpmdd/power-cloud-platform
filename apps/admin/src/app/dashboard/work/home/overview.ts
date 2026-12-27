@@ -1,6 +1,7 @@
 import { type Station, statusNames } from "@/lib/power";
 
 import type { Stats } from "../../assets/assets";
+import type { Stats as DefectStats } from "../../defects/defects";
 import type { Summary } from "../../inspections/inspection";
 import type { Metric } from "../../metering/metering";
 import { reportedSum } from "../../reports/report";
@@ -59,6 +60,19 @@ export function gigawatts(mw: number) {
 
 function count(n: number) {
   return Number.isSafeInteger(n) && n >= 0;
+}
+
+export function monthQualification(
+  data: Pick<DefectStats, "total" | "monthQualification"> & { byStatus?: { archived: number } },
+  month: string,
+) {
+  const row = data.monthQualification;
+  if (!row || row.month !== month) return;
+  const { recorded, qualified, completed } = row;
+  const archived = data.byStatus?.archived;
+  if (!count(archived) || archived > data.total || !count(completed) || completed > archived) return;
+  if (!count(recorded) || recorded > completed) return;
+  if (recorded ? qualified !== null && count(qualified) && qualified <= recorded : qualified === null) return row;
 }
 
 export function equipment(site: Station, data?: Stats) {

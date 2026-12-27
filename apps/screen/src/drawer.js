@@ -43,9 +43,14 @@ function tasks(label, data, month, year) {
 function defects(data) {
   const fields = [['报缺总数', 'total'], ['未归档', 'open'], ['已归档', 'archived']];
   const unknown = data.unknown ? `、状态不明 ${amount(data.unknown)} 项` : '';
+  const result = data.monthQualification;
+  const note = result
+    ? `月合格 ${result.qualified == null ? '—' : amount(result.qualified)} 项 · 同月完成 ${amount(result.completed)} 项，已登记合格结果 ${amount(result.recorded)} 项（虚构资料）。`
+    : '月合格 — · 未提供合格记录。';
   return `<div class="defect-numbers">${fields.map(([name, field]) =>
     `<div>${name}<strong>${amount(data[field])}</strong></div>`).join('')}</div>
-    <p class="ops-note">未归档含待消缺 ${amount(data.reported)} 项、待审核 ${amount(data.submitted)} 项、已退回 ${amount(data.returned)} 项${unknown}。</p>`;
+    <p class="ops-note">未归档含待消缺 ${amount(data.reported)} 项、待审核 ${amount(data.submitted)} 项、已退回 ${amount(data.returned)} 项${unknown}。</p>
+    <p class="ops-note">${note}</p>`;
 }
 
 /** @type {Record<string, [string, (data: object, month: number, year: string) => string]>} */

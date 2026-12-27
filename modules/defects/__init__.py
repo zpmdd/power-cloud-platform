@@ -568,7 +568,7 @@ def _read_records(db, sid, tail, query):
     filters = _filters(query, _RECORD_FILTERS)
     if not tail:
         return list(_matching(db, sid, filters))
-    if tail == ["stats"]:
+    if tail == ["stats"] and "month" not in filters:
         return _stats(sid, _matching(db, sid, filters))
 
     # 主服务已有读事务。直接调用时也让明细和分类共用一次读取，不提交调用方的事务。
@@ -578,6 +578,10 @@ def _read_records(db, sid, tail, query):
         if not export or expected is not None:
             historical_results.attach_report(db, sid, items)
         stats = _stats(sid, items)
+        if "month" in filters:
+            stats["monthQualification"] = historical_results.month_qualification(filters["month"], items)
+        if tail == ["stats"]:
+            return stats
         catalog = categories.current(db, sid)
     finally:
         db.execute("RELEASE defects_report")

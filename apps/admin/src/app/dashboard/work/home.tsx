@@ -41,6 +41,7 @@ import {
   generationMix,
   gigawatts,
   moduleSummary,
+  monthQualification,
   type SiteEnergy,
   sources,
 } from "./home/overview";
@@ -164,6 +165,10 @@ function Defects() {
   const { station, role, month } = useStation();
   const { data, error } = useResource<DefectStats>(role, stationPath(station.id, `defects/stats?month=${month}`));
   const valid = data?.stationId === station.id && Number.isSafeInteger(data.total) && data.total >= 0;
+  const result = valid ? monthQualification(data, month) : undefined;
+  const coverage = result
+    ? `同月完成 ${number(result.completed)} 条，合格结果已登记 ${number(result.recorded)} 条。仅计虚构资料明确的合格项。`
+    : "未提供合格记录";
   return (
     <section className={styles.panel}>
       <h3>
@@ -178,10 +183,19 @@ function Defects() {
           </b>
         </div>
         <div>
-          月合格<b>未核定</b>
+          月合格
+          <b>
+            {result?.qualified != null ? (
+              <>
+                {number(result.qualified)} <small>条</small>
+              </>
+            ) : (
+              "—"
+            )}
+          </b>
         </div>
       </div>
-      <p>{valid ? "按报缺日统计 · 合格口径待确认" : (error ?? (data ? "本站缺陷数未提供" : "正在读取缺陷…"))}</p>
+      <p>{valid ? `按报缺日统计 · ${coverage}` : (error ?? (data ? "本站缺陷数未提供" : "正在读取缺陷…"))}</p>
     </section>
   );
 }

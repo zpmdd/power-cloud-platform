@@ -45,6 +45,22 @@ class DefectCase(unittest.TestCase):
 
 
 class ReportFieldsTest(DefectCase):
+    def test_monthly_qualification_matches_registered_results(self):
+        with patch("modules.defects.now", return_value="2027-07-05T12:00:00+08:00"):
+            item = self.call(body=dict(REPORT, description="虚构设备的月度合格记录"))
+            path = item["id"] + "/actions"
+            result = dict(qualified=True, completedLate=False, sourceNote="虚构结果摘录")
+            self.call(path, dict(action="progress", version=1, note="虚构处理记录", historicalResult=result))
+            self.call(path, dict(action="submit", version=2, note="虚构处理完毕"))
+            self.call(path, dict(action="archive", version=3), "reviewer")
+            other = self.call(body=dict(REPORT, description="虚构设备的另一条记录"))
+            path = other["id"] + "/actions"
+            self.call(path, dict(action="submit", version=1, note="虚构处理完毕"))
+            self.call(path, dict(action="archive", version=2), "reviewer")
+        summary = self.call("stats?month=2027-07")
+        self.assertEqual(summary["monthQualification"], dict(month="2027-07", completed=2, recorded=1, qualified=1))
+        self.assertEqual(summary, self.call("stats/report?month=2027-07")["stats"])
+
     def test_report_fields_round_trip(self):
         fields = dict(discoveredBy="虚构巡检员甲", affectedPowerKw=1.001, safetyMeasures="虚构措施记录")
         record = self.call(body=dict(REPORT, **fields))

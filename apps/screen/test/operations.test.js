@@ -140,6 +140,12 @@ test('巡检按派单月，生产按计划开始月分别计算月和年，零�
   assert.equal(productionSummary([], site, month).year.rate, null);
 });
 
+test('虚构月报只按有记录的合格结果展示，同月完成和已登记分别计数', () => {
+  const values = { completed: 3, recorded: 2, qualified: 1 };
+  const stats = { ...defects, monthQualification: { month, ...values } };
+  assert.deepEqual(defectSummary(stats, site, month).monthQualification, values);
+});
+
 test('缺陷按报缺月统计，未归档三项与总数对账', () => {
   assert.deepEqual(defectSummary(defects, site), { total: 10, open: 6, ...defects.byStatus });
   assert.throws(() => defectSummary({ ...defects, open: 5 }, site));

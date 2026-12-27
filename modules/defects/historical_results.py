@@ -1,6 +1,8 @@
 """本机虚构历史资料的逐版摘录，不参与审核或归档判定。"""
 from domain import check, note
 
+from .timestamps import local_time
+
 
 def initialize(db):
     db.execute("""
@@ -50,6 +52,27 @@ def apply_event(item, event):
         item.pop("historicalResult", None)
     elif 1 < event["version"] <= item["version"] - 2:
         item["historicalResult"] = dict(_result(event), version=event["version"], recordedAt=event["at"])
+
+
+def month_qualification(month, items):
+    """只汇总当月报缺、同月归档的有效记录。已登记零条合格和没有登记分开传递。"""
+    completed = recorded = qualified = 0
+    for item in items:
+        if item["status"] != "archived" or item["elapsedSeconds"] is None:
+            continue
+        end = local_time(item["archivedAt"])
+        if not end or end.date().isoformat()[:7] != month:
+            continue
+        completed += 1
+        result = item.get("historicalResult")
+        if not result or type(result["qualified"]) is not bool:
+            continue
+        at = local_time(result["recordedAt"])
+        if at and local_time(item["reportedAt"]) <= at <= end:
+            recorded += 1
+            qualified += int(result["qualified"])
+    return dict(month=month, completed=completed, recorded=recorded,
+                qualified=qualified if recorded else None)
 
 
 def attach_report(db, sid, items):

@@ -141,7 +141,7 @@ export function productionSummary(tasks, site, month) {
   return { period: totals(monthlyCount, monthlyArchived), year: totals(tasks.length, archived) };
 }
 
-export function defectSummary(stats, site) {
+export function defectSummary(stats, site, month) {
   const { stationId, total, open, byStatus } = stats;
   check(stationId === site && count(total) && count(open));
   check(byStatus && typeof byStatus === 'object' && !Array.isArray(byStatus));
@@ -154,7 +154,16 @@ export function defectSummary(stats, site) {
   const { reported, submitted, returned, archived } = byStatus;
   const unknown = hasUnknown ? byStatus[''] : 0;
   check(open === reported + submitted + returned + unknown && total === open + archived);
-  return { total, open, reported, submitted, returned, archived, ...(unknown ? { unknown } : {}) };
+  const summary = { total, open, reported, submitted, returned, archived, ...(unknown ? { unknown } : {}) };
+  const result = stats.monthQualification;
+  if (result && month && result.month === month) {
+    const { recorded, completed, qualified } = result;
+    if (count(completed) && completed <= archived && count(recorded) && recorded <= completed &&
+        (recorded ? count(qualified) && qualified <= recorded : qualified === null)) {
+      return { ...summary, monthQualification: { recorded, completed, qualified } };
+    }
+  }
+  return summary;
 }
 
 export async function readOperations(site, month, signal) {
