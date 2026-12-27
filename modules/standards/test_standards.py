@@ -12,6 +12,7 @@ import database
 import testkit
 import domain
 import server
+from inspection import assignment
 from identity import test_business
 from modules import evidence, standards
 
@@ -220,6 +221,16 @@ class StandardsTest(unittest.TestCase):
         self.assertEqual(self.call("S1-STD1/history"), [saved, original])
         self.assertEqual(self.call("plans/S1-P1")["standards"], [original])
         self.assertEqual(server.route(self.db, "GET", url, "reviewer", {}), [task])
+
+    def test_area_assignment_uses_plan_standard_version(self):
+        areas = ["虚构甲区", "虚构乙区"]
+        standard = self.call("", "POST", draft(inspectionType="区域", inspectionAreas=areas, items=[item()]))
+        plan = self.call("plans", "POST", new_plan(enabled=True, bindings=[dict(id=standard["id"], version=1)]))
+        self.call(standard["id"], "PUT", draft(version=1, reason="虚构改版", inspectionType="区域",
+                                               inspectionAreas=["虚构丙区"], items=[item()]))
+        snapshot = assignment(self.db, "S1", "operator", dict(planId=plan["id"], planVersion=1))
+        row, = snapshot["inspectionItems"]
+        self.assertEqual((row["inspectionType"], row["inspectionAreas"]), ("区域", areas))
 
     def test_new_plan_catalog_pins_order_and_versions_without_dispatch(self):
         name = "虚构" + "甲" * 78

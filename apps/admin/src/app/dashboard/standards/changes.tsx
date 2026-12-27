@@ -55,6 +55,9 @@ export function StandardDiff({ before, after }: { before: Standard; after: Stand
   ] as const) {
     if (before[key] !== after[key]) rows.push([label, String(before[key] ?? ""), String(after[key] ?? "")]);
   }
+  const oldAreas = before.inspectionAreas?.join("、") ?? "";
+  const newAreas = after.inspectionAreas?.join("、") ?? "";
+  if (oldAreas !== newAreas) rows.push(["巡检区域", oldAreas, newAreas]);
   const oldItems = itemMap(before.items);
   const newItems = itemMap(after.items);
   for (const key of new Set([...oldItems.keys(), ...newItems.keys()])) {

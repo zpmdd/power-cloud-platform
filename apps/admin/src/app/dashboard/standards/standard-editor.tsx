@@ -199,6 +199,8 @@ export function StandardEditor({
   );
   const [groupName, setGroupName] = useState(source?.groupName ?? "");
   const [inspectionType, setInspectionType] = useState(source?.inspectionType ?? "日常巡检");
+  const [areas, setAreas] = useState(source?.inspectionAreas?.join("\n") ?? "");
+  const regional = inspectionType.trim() === "区域";
   const [deviceType, setDeviceType] = useState(source?.deviceType ?? deviceTypes[0]);
   const [order, setOrder] = useState(String(source?.sortOrder ?? 10));
   const focus = edit.mode === "edit" ? edit.focus : undefined;
@@ -214,6 +216,12 @@ export function StandardEditor({
     name: name.trim(),
     groupName: groupName.trim() || (current?.groupName ? "" : undefined),
     inspectionType: inspectionType.trim(),
+    inspectionAreas: regional
+      ? areas
+          .split("\n")
+          .map((area) => area.trim())
+          .filter(Boolean)
+      : undefined,
     deviceType,
     sortOrder: Number(order),
     items: rows.map(({ item }) => item),
@@ -294,6 +302,18 @@ export function StandardEditor({
             <option value="设备" />
           </datalist>
         </div>
+        {regional && (
+          <div className="space-y-1.5 sm:col-span-2">
+            <Label htmlFor="inspection-areas">巡检区域（每行一个，最多 100 个）</Label>
+            <Textarea
+              id="inspection-areas"
+              rows={3}
+              value={areas}
+              placeholder="按巡视顺序填写区域名称，未登记可留空"
+              onChange={(event) => setAreas(event.target.value)}
+            />
+          </div>
+        )}
         <div className="space-y-1.5 sm:col-span-2">
           <Label htmlFor="standard-group">标准分组（可选）</Label>
           <Input

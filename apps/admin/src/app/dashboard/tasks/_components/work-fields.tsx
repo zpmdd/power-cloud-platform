@@ -133,6 +133,7 @@ type Section = {
   name: string;
   version: number;
   inspectionType?: string;
+  inspectionAreas?: string[];
   deviceType?: string;
   items: CheckItem[];
 };
@@ -162,14 +163,9 @@ export function StandardTable({
             <thead>
               <tr>
                 <th>巡检标准</th>
-                {inspection ? (
-                  <th>已填 / 总项</th>
-                ) : (
-                  <>
-                    <th>巡检类型</th>
-                    <th>设备类型</th>
-                  </>
-                )}
+                <th>巡检类型</th>
+                <th>设备/区域</th>
+                {inspection && <th>已填 / 总项</th>}
               </tr>
             </thead>
             <tbody>
@@ -212,15 +208,14 @@ export function StandardTable({
                       </button>
                     )}
                   </td>
-                  {inspection ? (
+                  <td>{s.inspectionType ?? "—"}</td>
+                  <td className="min-w-24 wrap-anywhere whitespace-normal">
+                    {(s.inspectionType === "区域" ? s.inspectionAreas?.join("、") : s.deviceType) ?? "—"}
+                  </td>
+                  {inspection && (
                     <td>
                       {inspection.groups[i].complete} / {s.items.length}
                     </td>
-                  ) : (
-                    <>
-                      <td>{s.inspectionType}</td>
-                      <td>{s.deviceType}</td>
-                    </>
                   )}
                 </tr>
               ))}
@@ -287,6 +282,9 @@ export function TaskItems({
   const standards = inspection.groups.map(({ standard, rows }) => ({
     id: standard.standardId,
     name: standard.standardName,
+    inspectionType: standard.inspectionType,
+    deviceType: standard.deviceType,
+    inspectionAreas: standard.inspectionAreas,
     version: standard.standardVersion,
     items: rows.map(({ item }) => item),
   }));

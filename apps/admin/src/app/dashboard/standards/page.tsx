@@ -214,6 +214,7 @@ function Library() {
                     <p className="text-muted-foreground text-xs">
                       {current.groupName && `${current.groupName} · `}
                       {current.deviceType} · {current.inspectionType} · 排序 {current.sortOrder}
+                      {current.inspectionAreas && ` · ${current.inspectionAreas.join("、")}`}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-1">

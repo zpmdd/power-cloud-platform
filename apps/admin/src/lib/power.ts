@@ -43,6 +43,9 @@ export type InspectionItem = {
   standardId: string;
   standardVersion: number;
   standardName: string;
+  inspectionType?: string;
+  deviceType?: string;
+  inspectionAreas?: string[];
   target: string;
   name: string;
   project?: string;

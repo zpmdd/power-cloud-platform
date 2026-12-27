@@ -14,6 +14,8 @@ const reading: InspectionItem = {
   standardId: "sample-panel",
   standardVersion: 2,
   standardName: "虚构面板核对",
+  inspectionType: "区域",
+  inspectionAreas: ["虚构甲区", "虚构乙区"],
   target: "虚构仪表",
   name: "甲相",
   project: "",
@@ -46,7 +48,14 @@ const marks: InspectionItem = {
 
 test("方案预览和工单详情都按当前标准省去空项目列，填报样式与示例分列只读", () => {
   const items = [color, marks, reading];
-  const standard = { id: reading.standardId, name: reading.standardName, version: reading.standardVersion, items };
+  const standard = {
+    id: reading.standardId,
+    name: reading.standardName,
+    version: reading.standardVersion,
+    inspectionType: reading.inspectionType,
+    inspectionAreas: reading.inspectionAreas,
+    items,
+  };
   const inspection = checkItems(items, answerValues());
   for (const view of [
     createElement(StandardTable, { standards: [standard] }),
@@ -56,6 +65,7 @@ test("方案预览和工单详情都按当前标准省去空项目列，填报�
     assert.match(html, /巡视对象<\/th><th>巡视标准.*巡视方法.*填报类型.*填写示例/);
     assert.match(html, /下拉.*相机标识.*<td>蓝<\/td>.*勾选.*相机标识.*<td>红、蓝<\/td>.*数值.*<td>12<\/td>/);
     assert.equal(html.match(/相机标识/g)?.length, 2);
+    assert.match(html, /巡检类型.*设备\/区域.*虚构甲区、虚构乙区/);
     assert.doesNotMatch(html, /<select|<input|填报结果/);
   }
   const mixed = checkItems([{ ...reading, project: undefined }, color], answerValues());

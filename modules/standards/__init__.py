@@ -149,7 +149,7 @@ def _item(raw, index):
 
 
 def _save_standard(db, sid, key, body, role):
-    fields = {"name", "sortOrder", "inspectionType", "deviceType", "items", "reason", "groupName"}
+    fields = {"name", "sortOrder", "inspectionType", "deviceType", "items", "reason", "groupName", "inspectionAreas"}
     version = 1
     previous = {}
     if key is not None:
@@ -170,6 +170,15 @@ def _save_standard(db, sid, key, body, role):
           400, "同一巡视对象的填报项名称不能重复")
     data = dict(name=name, deviceType=body["deviceType"], sortOrder=order, items=items,
                 inspectionType=_text(body.get("inspectionType"), "巡检类型", 32))
+    if data["inspectionType"] == "区域":
+        areas = body.get("inspectionAreas", previous.get("inspectionAreas", []))
+        check(isinstance(areas, list) and len(areas) <= 100, 400, "巡检区域最多 100 个")
+        if areas:
+            labels = [_text(area, "巡检区域") for area in areas]
+            check(len(labels) == len(set(labels)), 400, "巡检区域不能重复")
+            data["inspectionAreas"] = labels
+    else:
+        check("inspectionAreas" not in body, 400, "只有区域巡检可填写巡检区域")
     group = _text(body.get("groupName", previous.get("groupName", "")), "标准分组", optional=True)
     if group:
         data["groupName"] = group
@@ -178,7 +187,8 @@ def _save_standard(db, sid, key, body, role):
         if other["id"] != key:
             check(name.casefold() != other["name"].casefold(), 400, "本站已有同名标准")
     if key is not None:
-        check(any(previous.get(k) != data.get(k) for k in data.keys() | {"groupName"}), 400, "标准内容未变更")
+        check(any(previous.get(k) != data.get(k) for k in data.keys() | {"groupName", "inspectionAreas"}),
+              400, "标准内容未变更")
     return _append(db, sid, "standard", key or (sid + "-" + uuid4().hex), version, data, role, reason)
 
 

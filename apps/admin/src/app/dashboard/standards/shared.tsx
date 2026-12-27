@@ -43,6 +43,7 @@ type Framework = Revision & {
   stationId: string;
   name: string;
   inspectionType: string;
+  inspectionAreas?: string[];
   groupName?: string;
   deviceType: string;
   sortOrder: number;

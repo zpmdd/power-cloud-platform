@@ -35,11 +35,11 @@ def assignment(db, sid, role, body):
     check(end >= day, 400, "计划结束日期不能早于开始日期")
     items = []
     for standard in plan["standards"]:
+        scope = {key: standard[key] for key in ("inspectionType", "deviceType", "inspectionAreas") if key in standard}
         for index, item in enumerate(standard["items"], 1):
             items.append(dict(item, id=f"{standard['id']}:{standard['version']}:{index}",
                               standardId=standard["id"], standardVersion=standard["version"],
-                              standardName=standard["name"], inspectionType=standard["inspectionType"],
-                              deviceType=standard["deviceType"]))
+                              standardName=standard["name"], **scope))
     check(items, 409, "巡检方案没有可用项目，请先配置标准")
     snapshot = dict(planVersion=version, plannedDate=day, workPlan=plan["workPlan"],
                     cycle=plan["cycle"], inspectionItems=items, answers=[])
