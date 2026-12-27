@@ -22,6 +22,7 @@ import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { Choice, type ChoiceOption } from "./choice";
+import { type FilterPanel, FilterTools, useFilterPanel } from "./filter-tools";
 import { isReviewSummary, type ReviewOrigin, type ReviewSummary, reviewStages } from "./review";
 
 export type Summary = {
@@ -508,6 +509,7 @@ export function HistoryPanel({
   const next = historySearch(filters, { ...(listFirst ? period : filters), q: keyword });
   const pendingPeriod = next.project !== filters.project || next.month !== filters.month;
   const pendingQuery = pendingPeriod || next.q !== filters.q;
+  const panel = useFilterPanel("月检列表", !!history.query, pendingQuery);
   const options = data?.options;
   const choices = options && historyChoices(options, filters, initial);
   function pick(field: Exclude<keyof Filters, "q">) {
@@ -523,7 +525,7 @@ export function HistoryPanel({
   return (
     <div className={initial || listFirst ? "order-first space-y-5" : "space-y-5"}>
       <section className="panel overflow-hidden">
-        <div className="space-y-3 px-4 py-3.5 @xl:px-5">
+        <div id={panel.controls} hidden={!panel.open} className="space-y-3 px-4 py-3.5 @xl:px-5">
           <form
             className="flex flex-wrap items-center gap-2"
             onSubmit={(event) => {
@@ -551,12 +553,16 @@ export function HistoryPanel({
               </>
             )}
             {listFirst ? (
-              <label htmlFor="checklist-history-month" className="flex items-center gap-2 text-sm whitespace-nowrap">
+              <label
+                htmlFor="checklist-history-month"
+                className="flex flex-wrap items-center gap-2 text-sm whitespace-nowrap"
+              >
                 年月
                 <Input
                   id="checklist-history-month"
                   type="month"
                   aria-label="记录年月"
+                  aria-describedby={period.month ? undefined : `${panel.controls}-month-hint`}
                   min="1000-01"
                   max="9999-12"
                   pattern="[1-9][0-9]{3}-(0[1-9]|1[0-2])"
@@ -565,6 +571,11 @@ export function HistoryPanel({
                   value={period.month ?? ""}
                   onChange={(event) => setPeriod({ ...period, month: event.target.value })}
                 />
+                {!period.month && (
+                  <span id={`${panel.controls}-month-hint`} className="text-muted-foreground text-xs">
+                    请选择年份和月份（YYYY-MM）
+                  </span>
+                )}
               </label>
             ) : (
               <Choice
@@ -664,9 +675,17 @@ export function HistoryPanel({
             </p>
           </div>
         )}
-        {!data && <Pending {...history} />}
+        {!data && (
+          <>
+            <div className="flex px-4 py-3">
+              <FilterTools panel={panel} />
+            </div>
+            <Pending {...history} />
+          </>
+        )}
         {data && (
           <ReportList
+            panel={panel}
             reports={data.reports}
             scoped={scoped}
             emptyDraftStage={filters.status === "draft" && !!filters.reviewStatus}
@@ -690,6 +709,7 @@ export function ReportList({
   pending,
   open,
   refresh,
+  panel,
 }: {
   reports: Archive["reports"];
   scoped: boolean;
@@ -698,6 +718,7 @@ export function ReportList({
   pending: boolean;
   open: (id: string, editDraft?: boolean) => void;
   refresh: () => void;
+  panel?: FilterPanel;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
   const drafts = reports.filter((record) => record.status === "draft");
@@ -732,16 +753,7 @@ export function ReportList({
         <h2 className="text-sm font-medium">
           填报记录 {reports.length} 份{scoped && " · 仅统计匹配项目"}
         </h2>
-        <Button
-          size="icon-sm"
-          variant="outline"
-          className="ml-auto rounded-full"
-          aria-label="刷新月检列表"
-          title="刷新月检列表"
-          onClick={refresh}
-        >
-          <RefreshCw />
-        </Button>
+        <FilterTools panel={panel} refreshLabel="刷新月检列表" refresh={refresh} />
       </div>
       <div className="overflow-x-auto">
         <table className="data-table" aria-label="月度检查填报记录">

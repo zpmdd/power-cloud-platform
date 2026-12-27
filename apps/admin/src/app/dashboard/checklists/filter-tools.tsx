@@ -1,0 +1,57 @@
+import { useId, useState } from "react";
+
+import { RefreshCw } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+
+import { FilterToggle } from "../organization/list-tools";
+
+export function useFilterPanel(label: string, applied: boolean, pending: boolean) {
+  const controls = useId();
+  const [open, setOpen] = useState(true);
+  return { label, controls, open, onOpenChange: setOpen, applied, pending };
+}
+
+export type FilterPanel = ReturnType<typeof useFilterPanel>;
+
+export function FilterTools({
+  panel,
+  refreshLabel,
+  refresh,
+}: {
+  panel?: FilterPanel;
+  refreshLabel?: string;
+  refresh?: () => void;
+}) {
+  return (
+    <div className="ml-auto flex items-center gap-1.5 [&>button]:rounded-full">
+      {panel && !panel.open && (panel.applied || panel.pending) && (
+        <span role="status" className="text-xs text-(--series-primary)">
+          {panel.applied && "已筛选"}
+          {panel.applied && panel.pending && " · "}
+          {panel.pending && "有待查条件"}
+        </span>
+      )}
+      {panel && (
+        <FilterToggle
+          label={panel.label}
+          controls={panel.controls}
+          open={panel.open}
+          onOpenChange={panel.onOpenChange}
+        />
+      )}
+      {refresh && (
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="outline"
+          aria-label={refreshLabel}
+          title={refreshLabel}
+          onClick={refresh}
+        >
+          <RefreshCw />
+        </Button>
+      )}
+    </div>
+  );
+}

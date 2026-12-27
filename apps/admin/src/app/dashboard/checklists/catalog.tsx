@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { History, ListFilter, PencilLine, Plus, RefreshCw, RotateCcw, Search } from "lucide-react";
+import { History, ListFilter, PencilLine, Plus, RotateCcw, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import { jsonRequest, stationPath } from "@/lib/api";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { Choice } from "./choice";
+import { type FilterPanel, FilterTools, useFilterPanel } from "./filter-tools";
 import type { HistoryLink } from "./history";
 
 type Entry = { id: string; name: string; enabled: boolean; version: number };
@@ -185,6 +186,7 @@ export function Catalog({ scope, onHistory }: { scope: string; onHistory: (link:
   if (query) filters.set("q", query);
   if (selected) filters.set("categoryId", selected);
   if (enabled !== "all") filters.set("enabled", enabled);
+  const panel = useFilterPanel("检查项目", filters.size > 0, keyword.trim() !== query);
   const groups = useResource<Category[]>(role, stationPath(station.id, "checklists/categories"), scope);
   const list = useResource<Item[]>(role, stationPath(station.id, `checklists/items?${filters.toString()}`), scope);
   const categories = groups.data;
@@ -276,7 +278,9 @@ export function Catalog({ scope, onHistory }: { scope: string; onHistory: (link:
 
       <section className="panel overflow-hidden">
         <form
-          className="flex flex-wrap items-center gap-2 border-b px-4 py-3.5 @xl:px-5"
+          id={panel.controls}
+          hidden={!panel.open}
+          className="flex flex-wrap items-center gap-2 border-b px-4 py-3.5 @xl:px-5 [&[hidden]]:hidden"
           onSubmit={(event) => {
             event.preventDefault();
             setQuery(keyword.trim());
@@ -315,6 +319,7 @@ export function Catalog({ scope, onHistory }: { scope: string; onHistory: (link:
         </form>
         {items ? (
           <ItemList
+            panel={panel}
             items={items}
             hasCategory={!!categories.length}
             onHistory={onHistory}
@@ -322,7 +327,12 @@ export function Catalog({ scope, onHistory }: { scope: string; onHistory: (link:
             refresh={refresh}
           />
         ) : (
-          <Pending {...list} />
+          <>
+            <div className="flex px-4 py-3">
+              <FilterTools panel={panel} />
+            </div>
+            <Pending {...list} />
+          </>
         )}
       </section>
       {edit && (
@@ -344,12 +354,14 @@ export function ItemList({
   onHistory,
   setEdit,
   refresh,
+  panel,
 }: {
   items: Item[];
   hasCategory: boolean;
   onHistory: (link: HistoryLink) => void;
   setEdit?: (edit: Edit) => void;
   refresh: () => void;
+  panel?: FilterPanel;
 }) {
   const [active, setActive] = useState<Item>();
   return (
@@ -378,16 +390,7 @@ export function ItemList({
         <p id="checklist-search-hint" className="text-muted-foreground text-xs">
           关键字匹配项目或类别名称。类别与项目都启用时，检查项才会进入新模板。
         </p>
-        <Button
-          size="icon-sm"
-          variant="outline"
-          className="ml-auto rounded-full"
-          aria-label="刷新检查项目和类别"
-          title="刷新检查项目和类别"
-          onClick={refresh}
-        >
-          <RefreshCw />
-        </Button>
+        <FilterTools panel={panel} refreshLabel="刷新检查项目和类别" refresh={refresh} />
       </div>
       <div className="overflow-x-auto">
         <table className="data-table" aria-label="其他检查项目">
