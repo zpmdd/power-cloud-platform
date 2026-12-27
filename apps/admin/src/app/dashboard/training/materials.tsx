@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 
-import Image from "next/image";
-
-import { ChevronLeft, ChevronRight, Download, FileText } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Eye } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
-type Sheet = { heading: string; fields: [string, string][]; pdfBase64: string };
+import { PreviewDialog } from "../_components/preview-dialog";
+import { ImagePreview } from "./image-preview";
+
+type Sheet = { page?: number; heading: string; fields: [string, string][]; pdfBase64: string };
 export type Attachment = { name: string; mime: string; base64: string; pages?: Sheet[] };
 
 function usePdf(base64: string) {
@@ -81,7 +82,9 @@ export function Materials({
   assessment: string;
 }) {
   const [image, pdf] = attachments;
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState<"image" | "pdf">();
+  const [continuous, setContinuous] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [index, setIndex] = useState(0);
   const [textOnly, setTextOnly] = useState(false);
   const full = usePdf(pdf.base64);
@@ -100,79 +103,164 @@ export function Materials({
   const sheet = pages[index];
   const canPreview = typeof navigator !== "undefined" && navigator.pdfViewerEnabled;
   const imageSrc = `data:${image.mime};base64,${image.base64}`;
+  function pdfContent() {
+    if (full === undefined)
+      return (
+        <p role="status" className="p-4">
+          正在准备预览…
+        </p>
+      );
+    if (!canPreview || textOnly || !full)
+      return (
+        <div className="space-y-3 p-3">
+          {(continuous ? pages : [sheet]).map((entry) => (
+            <TextPage key={entry.page ?? entry.heading} sheet={entry} />
+          ))}
+        </div>
+      );
+    if (!continuous) return <PdfPage key={index} sheet={sheet} page={index + 1} />;
+    return (
+      <object
+        type="application/pdf"
+        data={`${full}#view=FitH&navpanes=0`}
+        className="h-[calc(100%-3.5rem)] min-h-64 w-full"
+        aria-label="培训 PDF 完整摘要"
+        onLoad={() => setLoading(false)}
+        onError={() => {
+          setLoading(false);
+          setTextOnly(true);
+        }}
+      >
+        <p className="p-4">若无法显示文档，请选择“查看文字”或下载完整 PDF。</p>
+      </object>
+    );
+  }
+  function download(attachment: Attachment, url: string | null | undefined, label: string) {
+    if (!url) return null;
+    return (
+      <Button size="icon-sm" variant="ghost" asChild>
+        <a href={url} download={attachment.name} aria-label={label} title={label}>
+          <Download />
+        </a>
+      </Button>
+    );
+  }
   return (
-    <div className="space-y-3">
-      <Image
-        unoptimized
-        src={imageSrc}
-        width={840}
-        height={220}
-        className="h-auto w-full"
-        alt="培训进度示意图，展示课程登记、人员签到和效果评估"
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" asChild>
-          <a href={imageSrc} download={image.name}>
-            <Download />
-            下载进度图
-          </a>
-        </Button>
-        <Button size="sm" aria-expanded={preview} onClick={() => setPreview(!preview)}>
-          <FileText />
-          {preview ? "收起 PDF" : "预览 PDF"}
-        </Button>
-        {full && (
-          <Button size="sm" variant="outline" asChild>
-            <a href={full} download={pdf.name}>
-              <Download />
-              下载 PDF
-            </a>
-          </Button>
-        )}
-        <span className="text-muted-foreground text-xs">共 {pages.length} 页 · 下载包含全部页面</span>
+    <>
+      <div className="overflow-x-auto">
+        <table className="data-table" aria-label="自动生成材料">
+          <thead>
+            <tr>
+              <th>序号</th>
+              <th>文件名称</th>
+              <th>来源</th>
+              <th className="text-right">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>1</td>
+              <td className="min-w-44 wrap-anywhere whitespace-normal">{image.name}</td>
+              <td>生成进度图</td>
+              <td className="text-right">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  title="预览"
+                  aria-label="预览进度图"
+                  onClick={() => setPreview("image")}
+                >
+                  <Eye />
+                </Button>
+                {download(image, imageSrc, "下载进度图")}
+              </td>
+            </tr>
+            <tr>
+              <td>2</td>
+              <td className="min-w-44 wrap-anywhere whitespace-normal">{pdf.name}</td>
+              <td>生成摘要 · {pages.length} 页</td>
+              <td className="text-right">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  title="预览"
+                  aria-label="预览 PDF"
+                  onClick={() => {
+                    setLoading(true);
+                    setPreview("pdf");
+                  }}
+                >
+                  <Eye />
+                </Button>
+                {download(pdf, full, "下载完整 PDF")}
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
       {full === null && (
         <p role="alert" className="text-destructive">
           整份 PDF 无法下载，请重新打开详情。
         </p>
       )}
-      {preview && (
-        <div className="space-y-3 border-t pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="outline" disabled={!index} onClick={() => setIndex(index - 1)}>
-                <ChevronLeft />
-                上一页
-              </Button>
-              <span aria-live="polite" className="text-xs tabular-nums">
-                第 {index + 1} / {pages.length} 页
+      {preview === "image" && (
+        <ImagePreview
+          name={image.name}
+          alt="培训进度示意图，展示课程登记、人员签到和效果评估"
+          src={imageSrc}
+          download={download(image, imageSrc, "下载进度图")}
+          close={() => setPreview(undefined)}
+        />
+      )}
+      {preview === "pdf" && (
+        <PreviewDialog
+          title={pdf.name}
+          onClose={() => setPreview(undefined)}
+          actions={download(pdf, full, "下载完整 PDF")}
+        >
+          <div className="bg-popover sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b p-2">
+            <span className="mr-auto text-xs">生成摘要 · 共 {pages.length} 页</span>
+            {canPreview && full && !textOnly && continuous && loading && (
+              <span role="status" className="text-xs">
+                正在加载 PDF…
               </span>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={index + 1 === pages.length}
-                onClick={() => setIndex(index + 1)}
-              >
-                下一页
-                <ChevronRight />
+            )}
+            {pages.length > 1 && (
+              <Button size="sm" variant="outline" onClick={() => setContinuous(!continuous)}>
+                {continuous ? "逐页查看" : "连续阅读"}
               </Button>
-            </div>
-            <span className="text-sm font-medium">{sheet.heading}</span>
-            {canPreview ? (
-              <Button size="sm" variant="ghost" onClick={() => setTextOnly(!textOnly)}>
+            )}
+            {canPreview && full ? (
+              <Button size="sm" variant="outline" onClick={() => setTextOnly(!textOnly)}>
                 {textOnly ? "查看 PDF" : "查看文字"}
               </Button>
             ) : (
-              <span className="text-muted-foreground text-xs">浏览器未启用 PDF 预览，显示同页文字。</span>
+              <span className="text-muted-foreground text-xs">PDF 预览不可用，显示同页文字。</span>
+            )}
+            {!continuous && (
+              <>
+                <Button size="sm" variant="outline" disabled={!index} onClick={() => setIndex(index - 1)}>
+                  <ChevronLeft />
+                  上一页
+                </Button>
+                <span aria-live="polite" className="text-xs tabular-nums">
+                  第 {index + 1} / {pages.length} 页 · {sheet.heading}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={index + 1 === pages.length}
+                  onClick={() => setIndex(index + 1)}
+                >
+                  下一页
+                  <ChevronRight />
+                </Button>
+              </>
             )}
           </div>
-          {canPreview && !textOnly ? (
-            <PdfPage key={index} sheet={sheet} page={index + 1} />
-          ) : (
-            <TextPage sheet={sheet} />
-          )}
-        </div>
+          {pdfContent()}
+        </PreviewDialog>
       )}
-    </div>
+    </>
   );
 }

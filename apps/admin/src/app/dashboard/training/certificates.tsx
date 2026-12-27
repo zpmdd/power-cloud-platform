@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Plus } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,9 +13,18 @@ import { stationPath } from "@/lib/api";
 import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { ListTools } from "../organization/list-tools";
 import { CertificateHistory, type HistoryPanel, VoidDialog } from "./certificate-history";
-import { Editor, type Entry, Field, FilterChoice, Heading } from "./shared";
-import { type Drill, exportGroups, type Group, type Holder, Statistics, type Summary } from "./statistics";
+import { Editor, type Entry, Field, FilterChoice, Heading, useVisibleSelection } from "./shared";
+import {
+  CertificateMatrix,
+  type Drill,
+  exportGroups,
+  type Group,
+  type Holder,
+  Statistics,
+  type Summary,
+} from "./statistics";
 
 const statuses = { valid: "有效", due: "即将到期", expired: "已过期" };
 const facets = { department: "部门", project: "项目部", category: "证件类别" };
@@ -36,7 +45,16 @@ type Ledger = Summary & {
   filters: Record<Facet, string[]>;
 };
 
-const defaults = { person: "", category: "", department: "", project: "", status: "", reviewFrom: "", reviewTo: "" };
+const defaults = {
+  personId: "",
+  person: "",
+  category: "",
+  department: "",
+  project: "",
+  status: "",
+  reviewFrom: "",
+  reviewTo: "",
+};
 
 export function Certificates({ statistics }: { statistics: boolean }) {
   const { role, station } = useStation();
@@ -54,6 +72,8 @@ export function Certificates({ statistics }: { statistics: boolean }) {
   const path = stationPath(station.id, "training/certificates");
   const request = useResource<Ledger>(role, path + (query.size ? `?${query}` : ""));
   const ledger = request.data;
+  const selection = useVisibleSelection(statistics ? [] : (ledger?.certificates ?? []));
+  const label = statistics ? "持证情况统计" : "安全持证管理";
   const pinned = new URLSearchParams(query);
   if (ledger) pinned.set("asOf", ledger.asOf);
   if (ledger?.snapshot) pinned.set("snapshot", ledger.snapshot);
@@ -72,111 +92,154 @@ export function Certificates({ statistics }: { statistics: boolean }) {
   }
   return (
     <>
-      <Heading reload={refresh}>
-        {!statistics && (
-          <Button variant="outline" onClick={() => setHistory({ kind: "voided" })}>
-            作废记录
-          </Button>
-        )}
-        <FileButton
-          key={exportQuery.toString()}
-          path={`${path}/export?${exportQuery}`}
-          filename={ledger ? `${station.id}-${filename}-${ledger.asOf}.csv` : "certificates.csv"}
-          disabled={!ledger?.summary.total}
-        />
-        {editable && !statistics && (
-          <Button onClick={() => setEditor({})}>
-            <Plus />
-            新增证件
-          </Button>
-        )}
-      </Heading>
-      <TabsContent value={statistics ? "statistics" : "certificates"} className="min-w-0 space-y-4">
-        <div className="panel grid grid-cols-2 items-end gap-3 p-4 @2xl:grid-cols-4">
-          <div className="grid gap-2">
-            <Label htmlFor="training-filter-person">人员</Label>
-            <Input
-              type="search"
-              id="training-filter-person"
-              maxLength={60}
-              placeholder="姓名或人员编号"
-              value={filters.person}
-              onChange={(event) => setFilters({ ...filters, person: event.target.value })}
-            />
-          </div>
-          {(Object.keys(facets) as Facet[]).map((field) => (
+      <Heading />
+      <TabsContent value={statistics ? "statistics" : "certificates"} className="panel min-w-0 overflow-hidden">
+        <ListTools
+          key={label}
+          label={label}
+          summary={
+            <>
+              {label}
+              {ledger && (
+                <span className="text-muted-foreground ml-2 text-xs font-normal tabular-nums">
+                  当前在册 {ledger.summary.people} 人 · {ledger.summary.total} 证 · 状态计算日 {ledger.asOf}
+                </span>
+              )}
+            </>
+          }
+          filtering={!!query.size}
+          reset={() => setFilters(defaults)}
+          refresh={refresh}
+          onSearch={refresh}
+          actions={
+            <>
+              {!statistics && (
+                <Button variant="outline" onClick={() => setHistory({ kind: "voided" })}>
+                  作废记录
+                </Button>
+              )}
+              <FileButton
+                key={exportQuery.toString()}
+                path={`${path}/export?${exportQuery}`}
+                filename={ledger ? `${station.id}-${filename}-${ledger.asOf}.csv` : "certificates.csv"}
+                disabled={!ledger?.summary.total}
+              />
+              {editable && !statistics && (
+                <>
+                  <Button onClick={() => setEditor({})}>
+                    <Plus />
+                    新增证件
+                  </Button>
+                  <Button
+                    variant="outline"
+                    disabled={!selection.single}
+                    onClick={() => setEditor({ entry: selection.single })}
+                  >
+                    <Pencil />
+                    修改
+                  </Button>
+                </>
+              )}
+            </>
+          }
+        >
+          <div className="grid w-full min-w-0 grid-cols-2 items-end gap-3 @2xl:grid-cols-4">
+            {(Object.keys(facets) as Facet[]).map((field) => (
+              <FilterChoice
+                key={field}
+                label={statistics && field === "category" ? "证件类型" : facets[field]}
+                value={filters[field]}
+                options={(ledger?.filters[field] ?? []).map((name) => [name, name])}
+                userNamed
+                change={(value) => setFilters({ ...filters, [field]: value })}
+              />
+            ))}
+            {(!statistics || filters.personId) && (
+              <FilterChoice
+                label="姓名"
+                value={filters.personId}
+                options={(ledger?.byPerson ?? []).map(({ person, personId }) => [personId, `${person} · ${personId}`])}
+                userNamed
+                change={(personId) => setFilters({ ...filters, personId })}
+              />
+            )}
+            <div className="grid gap-2">
+              <Label htmlFor="training-filter-person">人员姓名或编号</Label>
+              <Input
+                type="search"
+                id="training-filter-person"
+                maxLength={60}
+                placeholder="姓名或人员编号"
+                value={filters.person}
+                onChange={(event) => setFilters({ ...filters, person: event.target.value })}
+              />
+            </div>
             <FilterChoice
-              key={field}
-              label={facets[field]}
-              value={filters[field]}
-              options={(ledger?.filters[field] ?? []).map((name) => [name, name])}
-              userNamed
-              change={(value) => setFilters({ ...filters, [field]: value })}
+              label="复审状态"
+              value={filters.status}
+              options={Object.entries(statuses)}
+              change={(status) => setFilters({ ...filters, status })}
             />
-          ))}
-          <FilterChoice
-            label="复审状态"
-            value={filters.status}
-            options={Object.entries(statuses)}
-            change={(status) => setFilters({ ...filters, status })}
-          />
-          <div className="grid min-w-0 gap-2">
-            <Label htmlFor="training-review-from">复审日期起</Label>
-            <Input
-              type="date"
-              id="training-review-from"
-              value={filters.reviewFrom}
-              max={filters.reviewTo || "9999-12-31"}
-              min="1000-01-01"
-              onChange={(e) => setFilters({ ...filters, reviewFrom: e.target.value })}
-            />
+            <div className="grid min-w-0 gap-2">
+              <Label htmlFor="training-review-from">复审日期起</Label>
+              <Input
+                type="date"
+                id="training-review-from"
+                value={filters.reviewFrom}
+                max={filters.reviewTo || "9999-12-31"}
+                min="1000-01-01"
+                onChange={(e) => setFilters({ ...filters, reviewFrom: e.target.value })}
+              />
+            </div>
+            <div className="grid min-w-0 gap-2">
+              <Label htmlFor="training-review-to">复审日期止</Label>
+              <Input
+                type="date"
+                id="training-review-to"
+                value={filters.reviewTo}
+                min={filters.reviewFrom || "1000-01-01"}
+                max="9999-12-31"
+                onChange={(e) => setFilters({ ...filters, reviewTo: e.target.value })}
+              />
+            </div>
           </div>
-          <div className="grid min-w-0 gap-2">
-            <Label htmlFor="training-review-to">复审日期止</Label>
-            <Input
-              type="date"
-              id="training-review-to"
-              value={filters.reviewTo}
-              min={filters.reviewFrom || "1000-01-01"}
-              max="9999-12-31"
-              onChange={(e) => setFilters({ ...filters, reviewTo: e.target.value })}
-            />
-          </div>
-          <Button variant="outline" disabled={!query.size} onClick={() => setFilters(defaults)}>
-            重置筛选
-          </Button>
-        </div>
+          {(!statistics || filters.personId) && (
+            <p className="text-muted-foreground text-xs">姓名候选来自当前筛选结果。选择全部姓名可取消人员编号限定。</p>
+          )}
+        </ListTools>
         {!ledger && <Pending {...request} />}
         {ledger && (
-          <section className="panel overflow-hidden">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 p-4">
-              <h2 className="panel-title">{statistics ? "持证情况统计" : "安全持证管理"}</h2>
-              <span className="text-muted-foreground text-xs tabular-nums">
-                当前在册 {ledger.summary.people} 人 · {ledger.summary.total} 证 · 状态计算日 {ledger.asOf}
-              </span>
-            </div>
+          <>
             <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed">
               复审日期只筛选当前在册证件。改期或作废会改变往月查询结果，无法据此还原当月台账或统计换证次数。
             </p>
-            {!ledger.summary.total && <Empty>未找到符合条件的证件</Empty>}
-            {ledger.summary.total > 0 &&
-              (statistics ? (
-                <Statistics ledger={ledger} group={group} setGroup={setGroup} open={setDrill} />
-              ) : (
-                <CertificateTable
+            {statistics ? (
+              <>
+                <CertificateMatrix
                   items={ledger.certificates}
-                  edit={editable ? (entry) => setEditor({ entry }) : undefined}
-                  history={(item) => setHistory({ kind: "history", id: item.id })}
-                  cancel={editable ? setVoidItem : undefined}
+                  categories={ledger.filters.category.filter((name) => !filters.category || filters.category === name)}
+                  open={setDrill}
                 />
-              ))}
+                {ledger.summary.total > 0 && (
+                  <Statistics ledger={ledger} group={group} setGroup={setGroup} open={setDrill} />
+                )}
+              </>
+            ) : (
+              <CertificateTable
+                items={ledger.certificates}
+                selection={editable ? selection : undefined}
+                edit={editable ? (entry) => setEditor({ entry }) : undefined}
+                history={(item) => setHistory({ kind: "history", id: item.id })}
+                cancel={editable ? setVoidItem : undefined}
+              />
+            )}
             <p className="text-muted-foreground border-t px-4 py-3 text-xs leading-relaxed">
               复审日当天至提前 30 天列为即将到期，其中 7 天内单独提示。已作废证件不计入统计。
               {statistics
-                ? "导出筛选范围、当前分组与合计，单组明细可在下钻后导出。如提示不支持该筛选条件，请升级服务后重试。"
+                ? "导出筛选范围、所选类别、部门或人员分组与合计，单组明细可在下钻后导出。如提示不支持该筛选条件，请升级服务后重试。"
                 : "导出当前筛选下的证件明细。"}
             </p>
-          </section>
+          </>
         )}
       </TabsContent>
       {statistics && drill && (
@@ -283,11 +346,13 @@ function Details({
 
 function CertificateTable({
   items,
+  selection,
   edit,
   history,
   cancel,
 }: {
   items: Certificate[];
+  selection?: ReturnType<typeof useVisibleSelection<Certificate>>;
   edit?: (item: Certificate) => void;
   history?: (item: Certificate) => void;
   cancel?: (item: Certificate) => void;
@@ -297,25 +362,34 @@ function CertificateTable({
       <table className="data-table" aria-label="证件台账">
         <thead>
           <tr>
-            <th>姓名 / 人员编号</th>
+            {selection && <th>{selection.header}</th>}
             <th>部门 / 项目部</th>
+            <th>姓名 / 人员编号</th>
             <th>证件类别</th>
             <th>证件编号</th>
-            <th>复审日期</th>
+            <th>复审时间</th>
             <th>复审状态</th>
             {history && <th className="text-right">操作</th>}
           </tr>
         </thead>
         <tbody>
+          {!items.length && (
+            <tr>
+              <td colSpan={6 + Number(!!history) + Number(!!selection)} className="text-muted-foreground text-center">
+                暂无数据
+              </td>
+            </tr>
+          )}
           {items.map((item) => (
             <tr key={item.id}>
-              <td>
-                <p className="font-medium">{item.person}</p>
-                <p className="text-muted-foreground text-xs">{item.personId}</p>
-              </td>
+              {selection && <td>{selection.checkbox(item, `${item.person} ${item.category} ${item.number}`)}</td>}
               <td>
                 {item.department}
                 <p className="text-muted-foreground text-xs">{item.project}</p>
+              </td>
+              <td>
+                <p className="font-medium">{item.person}</p>
+                <p className="text-muted-foreground text-xs">{item.personId}</p>
               </td>
               <td>{item.category}</td>
               <td>{item.number}</td>

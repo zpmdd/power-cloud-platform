@@ -130,7 +130,8 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
 
   const section = item && (
     <section className="space-y-3 border-t pt-4">
-      <h3 className="font-medium">原始上传图片 · 已存 {item.photos.length} 张</h3>
+      <h3 className="font-medium">附件列表 · 上传原图 {item.photos.length} 张</h3>
+      <Originals key={item.version} session={session} item={item} />
       <p className="text-muted-foreground text-xs leading-relaxed">
         仅限本机虚构样例。原图可能包含拍摄位置等信息，请勿使用现场照片或人员资料。图片不能证明逐人签到或审批完成。
       </p>
@@ -256,7 +257,6 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
       ) : (
         <p className="text-muted-foreground text-xs">当前角色可预览和下载原图，仅本站运行员可追加。</p>
       )}
-      <Originals key={item.version} session={session} item={item} />
     </section>
   );
   return { requestClose, discardDialog, section, busy };

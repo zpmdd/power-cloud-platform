@@ -99,16 +99,12 @@ export function TrainingSections({ children }: { children: ReactNode }) {
   );
 }
 
-export function Heading({ children, reload }: { children: ReactNode; reload: () => void }) {
+export function Heading({ children }: { children?: ReactNode }) {
   const { station, role } = useStation();
   const slot = useContext(HeadingSlot);
   if (!slot) return null;
   return createPortal(
-    <PageHeading
-      title="安全培训与持证"
-      detail={`${station.name} · 虚构样例${role === "operator" ? "" : " · 只读"}`}
-      reload={reload}
-    >
+    <PageHeading title="安全培训与持证" detail={`${station.name} · 虚构样例${role === "operator" ? "" : " · 只读"}`}>
       {children}
     </PageHeading>,
     slot,
@@ -196,4 +192,36 @@ export function Editor({
       </DialogContent>
     </Dialog>
   );
+}
+
+// 只让当前页、当前回执中的行参与修改。换页或重查后不沿用旧对象。
+export function useVisibleSelection<T>(rows: T[]) {
+  const [selected, setSelected] = useState<T[]>([]);
+  if (selected.some((row) => !rows.includes(row))) setSelected([]);
+  const all = rows.length > 0 && selected.length === rows.length;
+  return {
+    single: selected.length === 1 ? selected[0] : undefined,
+    header: (
+      <input
+        type="checkbox"
+        aria-label="选择本页全部记录"
+        disabled={!rows.length}
+        checked={all}
+        ref={(element) => {
+          if (element) element.indeterminate = !all && selected.length > 0;
+        }}
+        onChange={() => setSelected(all ? [] : rows)}
+      />
+    ),
+    checkbox: (row: T, label: string) => (
+      <input
+        type="checkbox"
+        aria-label={`选择${label}`}
+        checked={selected.includes(row)}
+        onChange={(event) =>
+          setSelected(event.target.checked ? [...selected, row] : selected.filter((item) => item !== row))
+        }
+      />
+    ),
+  };
 }

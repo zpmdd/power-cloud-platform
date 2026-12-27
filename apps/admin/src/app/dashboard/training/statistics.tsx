@@ -142,22 +142,110 @@ function Totals({ counts, row, open }: { counts: Counts; row: Drill; open: (valu
         const label = `${row.label} · ${metrics[key]}`;
         return (
           <td key={key} className="text-right">
-            {counts[key] ? (
-              <Button
-                size="xs"
-                variant="link"
-                className="min-w-6 px-0 text-(--series-primary)"
-                aria-label={`${label} ${counts[key]} 证，查看明细`}
-                onClick={() => open({ label, criteria })}
-              >
-                {counts[key]}
-              </Button>
-            ) : (
-              "0"
-            )}
+            <Count value={counts[key]} label={label} criteria={criteria} open={open} />
           </td>
         );
       })}
+    </>
+  );
+}
+
+function Count({ value, label, criteria, open }: Drill & { value: number; open: (value: Drill) => void }) {
+  return value ? (
+    <Button
+      size="xs"
+      variant="link"
+      className="min-w-6 px-0 text-(--series-primary)"
+      aria-label={`${label} ${value} 证，查看明细`}
+      onClick={() => open({ label, criteria })}
+    >
+      {value}
+    </Button>
+  ) : (
+    "0"
+  );
+}
+
+type Classification = { department: string; project: string; category: string };
+
+export function certificateMatrix(items: Classification[]) {
+  const groups = new Map<string, { department: string; project: string; counts: Map<string, number>; total: number }>();
+  for (const { department, project, category } of items) {
+    const key = JSON.stringify([department, project]);
+    const row = groups.get(key) ?? { department, project, counts: new Map<string, number>(), total: 0 };
+    row.counts.set(category, (row.counts.get(category) ?? 0) + 1);
+    row.total++;
+    groups.set(key, row);
+  }
+  return Array.from(groups.values());
+}
+
+export function CertificateMatrix({
+  items,
+  categories,
+  open,
+}: {
+  items: Classification[];
+  categories: string[];
+  open: (value: Drill) => void;
+}) {
+  const rows = certificateMatrix(items);
+  return (
+    <>
+      <p className="text-muted-foreground px-4 pb-3 text-xs">
+        按部门和项目部统计在册证件数，同一人多证分别计入。证件类型来自本站在册证件。
+      </p>
+      <div className="mb-4 overflow-x-auto border-b">
+        <table className="data-table" aria-label="部门和项目部持证情况">
+          <thead>
+            <tr>
+              <th>部门</th>
+              <th>项目部</th>
+              {categories.length ? (
+                categories.map((category) => (
+                  <th key={category} className="text-right whitespace-pre">
+                    {choiceLabel(category)}
+                  </th>
+                ))
+              ) : (
+                <th>证件类型</th>
+              )}
+              <th className="text-right">合计（证）</th>
+            </tr>
+          </thead>
+          <tbody>
+            {!rows.length && (
+              <tr>
+                <td className="text-muted-foreground text-center" colSpan={3 + Math.max(categories.length, 1)}>
+                  暂无数据{!categories.length && " · 当前范围暂无在册证件类型"}
+                </td>
+              </tr>
+            )}
+            {rows.map(({ department, project, counts, total }) => {
+              const label = `${choiceLabel(department)} / ${choiceLabel(project)}`;
+              return (
+                <tr key={JSON.stringify([department, project])}>
+                  <td className="whitespace-pre">{department}</td>
+                  <td className="whitespace-pre">{project}</td>
+                  {categories.map((category) => (
+                    <td key={category} className="text-right">
+                      <Count
+                        value={counts.get(category) ?? 0}
+                        label={`${label} · ${choiceLabel(category)}`}
+                        criteria={{ department, project, category }}
+                        open={open}
+                      />
+                    </td>
+                  ))}
+                  <td className="text-right">
+                    <Count value={total} label={`${label} · 合计`} criteria={{ department, project }} open={open} />
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }
