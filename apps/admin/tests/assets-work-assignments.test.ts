@@ -7,6 +7,7 @@ import { PlantBranch, plantDirectory } from "../src/app/dashboard/assets/plant-d
 import { lineFieldsFrom, lineRows } from "../src/app/dashboard/assets/plant-lines";
 import {
   findPlantNode,
+  memberPath,
   modelYard,
   nodeDevices,
   plantNodes,
@@ -205,6 +206,62 @@ test("虚构运维目录分列一次设备直属与合计，直列厂区线路�
   assert.deepEqual(nodeDevices(rows, second.children[0]), [rows[3]]);
   assert.deepEqual(nodeDevices(rows, original), [rows[4]]);
   assert.deepEqual(nodeDevices(rows, yard.total), rows.slice(2, 4));
+});
+
+test("虚构厂站成员入口按原路径列出派生分支，与展开、名称和合计分开", () => {
+  const lineName = "虚构同名线";
+  const target = { kind: "collector", lineName, arrayName: "虚构原方阵" } as const;
+  const { nodes } = plantDirectory(root, [
+    asset("甲", { kind: "primary", voltageKv: "35" }),
+    asset("乙", { kind: "auxiliary" }),
+    asset("丙", target),
+    asset("丁", { kind: "outgoing", lineName }),
+    asset("戊", null),
+  ]);
+  const selected = targetKey(target);
+  const yard = modelYard(nodes, selected);
+  const html = renderToStaticMarkup(
+    nodes.map((node) =>
+      createElement(PlantBranch, {
+        key: node.key,
+        node,
+        selected,
+        yard,
+        choose: () => undefined,
+        viewMembers: () => undefined,
+      }),
+    ),
+  );
+  assert.match(html, /折叠虚构同名线.*aria-pressed="true"[^>]*>虚构原方阵.*集电线路成员合计 1 台/);
+  assert.deepEqual(
+    Array.from(html.matchAll(/aria-label="清除设备筛选并查看全部成员 · ([^"]+)"/g), (match) => match[1]),
+    [
+      "升压站 / 一次设备 / 35 kV 设备 · 1 台",
+      "厂区 / 集电线路「虚构同名线」 · 1 台",
+      "厂区 / 集电线路「虚构同名线」 / 方阵「虚构原方阵」 · 1 台",
+      "送出线路「虚构同名线」 · 1 台",
+    ],
+  );
+});
+
+test("虚构厂站成员入口按整线和具体方阵原键取数，保留异线同名方阵及原分区", () => {
+  const line = { kind: "collector", lineName: "虚构甲线" } as const;
+  const first = { ...line, arrayName: "虚构原方阵" };
+  const other = { ...first, lineName: "虚构乙线" };
+  const { nodes, ledger } = plantDirectory(root, [
+    asset("甲", first),
+    asset("乙", { ...line, arrayName: "虚构西阵" }),
+    asset("丙", other),
+    asset("丁", { kind: "outgoing", lineName: line.lineName }),
+    asset("戊", null),
+  ]);
+  assert.ok(ledger);
+  const members = (key: string) => nodeDevices(ledger, findPlantNode(nodes, key)).map((row) => row.id);
+  assert.deepEqual(members(targetKey(line)), ["甲", "乙"]);
+  assert.deepEqual(members(targetKey(first)), ["甲"]);
+  assert.deepEqual(members(targetKey(other)), ["丙"]);
+  assert.deepEqual(members("demo-A11"), ["戊"]);
+  assert.equal(memberPath(findPlantNode(nodes, targetKey(other))), "厂区 / 集电线路「虚构乙线」 / 方阵「虚构原方阵」");
 });
 
 function impactFields(item: Asset, beforeTarget: PlantTarget, lineMembers: number) {

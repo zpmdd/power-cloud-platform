@@ -9,7 +9,15 @@ import { validPositions } from "./area-frames";
 import { type Area, type Asset, flattenAreas } from "./assets";
 import { directoryWidth, dragWidth, keyWidth } from "./directory-width";
 import { isLineNode } from "./plant-lines";
-import { areaBranch, findPlantNode, modelYard, type PlantNode, plantNodes, validAssignment } from "./plant-nodes";
+import {
+  areaBranch,
+  findPlantNode,
+  memberPath,
+  modelYard,
+  type PlantNode,
+  plantNodes,
+  validAssignment,
+} from "./plant-nodes";
 import { StationDirectory } from "./station-directory";
 
 export function plantDirectory(root: Area | undefined, rows?: Asset[], error?: string, operations = false) {
@@ -37,12 +45,18 @@ export function plantDirectory(root: Area | undefined, rows?: Asset[], error?: s
   };
 }
 
-type TreeProps = { nodes: PlantNode[]; selected: string; choose: (node: PlantNode, members?: boolean) => void };
+type TreeProps = {
+  nodes: PlantNode[];
+  selected: string;
+  choose: (node: PlantNode, members?: boolean) => void;
+  viewMembers?: (node: PlantNode) => void;
+};
 
 export function PlantBranch({
   node,
   selected,
   choose,
+  viewMembers,
   yard,
   operations,
 }: Omit<TreeProps, "nodes"> & {
@@ -51,6 +65,8 @@ export function PlantBranch({
   operations?: { openLine?: string; setOpenLine: (key: string) => void };
 }) {
   const yardRow = node === yard?.node ? yard : undefined;
+  const path = viewMembers && memberPath(node);
+  const memberLabel = path && `清除设备筛选并查看全部成员 · ${path} · ${node.members?.length} 台`;
   const containsSelection = !!findPlantNode(node.children, selected);
   const selectedBranch = !!(operations ?? yardRow) && node.children.length > 0 && selected === node.key;
   const collapse = node === yard?.collapse;
@@ -107,11 +123,30 @@ export function PlantBranch({
             </span>
           )}
         </button>
+        {viewMembers && memberLabel && (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            title={memberLabel}
+            aria-label={memberLabel}
+            onClick={() => viewMembers(node)}
+          >
+            成员
+          </Button>
+        )}
       </div>
       {node.children.length > 0 && (
         <ul hidden={!open} id={id} className="ml-2 border-l">
           {(yardRow?.children ?? node.children).map((child) => (
-            <PlantBranch key={child.key} node={child} selected={selected} choose={choose} operations={operations} />
+            <PlantBranch
+              key={child.key}
+              node={child}
+              selected={selected}
+              choose={choose}
+              viewMembers={viewMembers}
+              operations={operations}
+            />
           ))}
           {yardRow && (
             <li>
@@ -195,6 +230,7 @@ export function PlantDirectory({
   nodes = [],
   selected = "",
   choose,
+  viewMembers,
   pick,
   notice,
 }: Partial<TreeProps> & {
@@ -254,6 +290,7 @@ export function PlantDirectory({
                   node={node}
                   selected={selected}
                   choose={choose}
+                  viewMembers={viewMembers}
                   yard={yard}
                   operations={operations}
                 />

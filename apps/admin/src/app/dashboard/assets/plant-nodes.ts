@@ -60,6 +60,18 @@ export function targetLabel(target: PlantTarget) {
   return targetNames[target.kind];
 }
 
+// 只从整站登记派生的原路径定位成员，显示名和原分区名称都不能作为键。
+export function memberPath(node?: PlantNode) {
+  if (!node?.preset || !node.members?.length || node.key !== targetKey(node.preset)) return;
+  const { kind, voltageKv, lineName, arrayName } = node.preset;
+  if (kind === "primary" && voltageKv) return `升压站 / 一次设备 / ${voltageKv} kV 设备`;
+  if (kind === "outgoing" && lineName) return `送出线路「${lineName}」`;
+  if (kind === "collector" && lineName) {
+    const line = `厂区 / 集电线路「${lineName}」`;
+    return arrayName ? `${line} / 方阵「${arrayName}」` : line;
+  }
+}
+
 export function areaBranch(area: Area): PlantNode {
   return { key: area.id, areaId: area.id, name: area.name, children: area.children.map(areaBranch) };
 }

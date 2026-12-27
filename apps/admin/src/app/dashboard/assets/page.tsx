@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { ChartNoAxesCombined, X } from "lucide-react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
@@ -54,7 +55,7 @@ import { LineArchive } from "./plant-line-archive";
 import { PlantLineDetails } from "./plant-line-details";
 import { PlantLinePanel } from "./plant-line-panel";
 import { isLineNode } from "./plant-lines";
-import { findPlantNode, nodeDevices } from "./plant-nodes";
+import { findPlantNode, memberPath, nodeDevices, type PlantNode } from "./plant-nodes";
 import { matchesDestination, originalNodeKey, type ReleaseExpected } from "./plant-release";
 import { PlantTable } from "./plant-table";
 import { initialDisplay, PositionEditor, StationGrid, useAssetMap } from "./position-editor";
@@ -151,6 +152,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   const activeTab = standalone && detailTabId(dialog);
   const opener = useRef<HTMLButtonElement | null>(null);
   const currentView = useRef<HTMLButtonElement>(null);
+  const memberHeading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<(HTMLButtonElement | null)[]>([]);
   const [modelRevision, setModelRevision] = useState(0);
   const [display, setDisplay] = useState(initialDisplay);
@@ -182,6 +184,8 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
     operations,
   );
   const node = findPlantNode(nodes, nodeKey);
+  const showMembers = business === "classifications" && !!ledger;
+  const path = showMembers ? memberPath(node) : undefined;
   const lineView = operations && view === "line";
   const lineTabs = operations && (lineView || isLineNode(node));
   const types = useResource<AssetType[]>(role, comparing ? null : `${base}/types`);
@@ -277,6 +281,16 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
       const line = operations && !members && isLineNode(findPlantNode(nodes, key));
       setView(line ? "line" : assetsViewFor(business, key === station.id));
     }
+  }
+
+  function viewMembers(item: PlantNode) {
+    if (switchNotice) return toast.warning(switchNotice);
+    // 先切回该原路径的完整清单，再将焦点交给表格上方的成员标题。
+    flushSync(() => {
+      choose(item.areaId, item.key);
+      setFilters(emptyFilters);
+    });
+    memberHeading.current?.focus();
   }
 
   function openDetail(target: DetailTarget, section?: DeviceSection) {
@@ -458,6 +472,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                 blocked={switchNotice}
                 pick={(id) => (id === station.id ? choose(id) : pick(id))}
                 choose={(item, members) => choose(item.areaId, item.key, members)}
+                viewMembers={showMembers ? viewMembers : undefined}
               />
             ) : (
               root && <AreaTree root={root} selected={areaId} choose={choose} blocked={switchNotice} />
@@ -596,6 +611,17 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               />
             )}
             <TabsContent value={deviceView}>
+              {path && node && (
+                <h3 ref={memberHeading} tabIndex={-1} className="mx-4 my-2 text-sm wrap-anywhere">
+                  {station.name}（{station.id}） · 厂站原路径 · {path}
+                  <span className="text-muted-foreground block text-xs">
+                    当前成员 {node.members?.length} 台
+                    {node.children.length > 0 && `（含 ${node.children.length} 个方阵）`}
+                    {!fromInventory && tableRows && ` · 筛选结果 ${tableRows.length} 台`}
+                    {" · "}厂站归属按单台设备核对，移出全部成员后该分支不再显示。
+                  </span>
+                </h3>
+              )}
               {destination && (
                 <p role="status" className="bg-muted mx-4 my-2 rounded-md p-3 text-sm wrap-anywhere">
                   {destination.deviceName} · {destination.deviceId} · 原分区 {destination.areaName}（
