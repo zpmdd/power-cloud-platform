@@ -1,13 +1,26 @@
 import { type CSSProperties, type PointerEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { ChevronRight, Folder, GripVertical, PanelLeftClose, PanelLeftOpen, RotateCcw } from "lucide-react";
+import {
+  ChevronRight,
+  Folder,
+  GripVertical,
+  History,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
+  RotateCcw,
+} from "lucide-react";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
+import { useResource } from "@/hooks/use-resource";
 
+import { useStation } from "../_components/scope";
 import { validPositions } from "./area-frames";
 import { type Area, type Asset, flattenAreas } from "./assets";
 import { directoryWidth, dragWidth, keyWidth } from "./directory-width";
+import { BranchNameDialog, type BranchSelection } from "./plant-branch-dialog";
+import { type BranchName, branchNames, branchNamesPath } from "./plant-branch-names";
 import { isLineNode } from "./plant-lines";
 import {
   areaBranch,
@@ -57,15 +70,24 @@ export function PlantBranch({
   selected,
   choose,
   viewMembers,
+  names,
   yard,
   operations,
 }: Omit<TreeProps, "nodes"> & {
   node: PlantNode;
+  names?: {
+    byKey: Map<string, BranchName>;
+    editable: boolean;
+    blocked?: string;
+    open: (selection: BranchSelection) => void;
+  };
   yard?: ReturnType<typeof modelYard>;
   operations?: { openLine?: string; setOpenLine: (key: string) => void };
 }) {
   const yardRow = node === yard?.node ? yard : undefined;
   const path = viewMembers && memberPath(node);
+  const row = path && names?.byKey.get(node.key);
+  const label = names && `${names.editable ? "编辑显示名与查看历史" : "查看显示名历史"} · ${path}`;
   const memberLabel = path && `清除设备筛选并查看全部成员 · ${path} · ${node.members?.length} 台`;
   const containsSelection = !!findPlantNode(node.children, selected);
   const selectedBranch = !!(operations ?? yardRow) && node.children.length > 0 && selected === node.key;
@@ -106,7 +128,7 @@ export function PlantBranch({
         )}
         <button
           type="button"
-          title={node.note}
+          title={row ? `原路径 · ${path} · ${node.note ?? ""}` : node.note}
           aria-pressed={selected === node.key}
           onClick={() => {
             if (selectedBranch) setOpen(true);
@@ -114,7 +136,14 @@ export function PlantBranch({
           }}
           className="hover:bg-muted min-w-0 flex-1 rounded-md px-1 py-1.5 text-left wrap-anywhere aria-pressed:bg-(--series-primary)/10 aria-pressed:text-(--series-primary)"
         >
-          {node.name}
+          {row && row.displayName !== node.name ? (
+            <>
+              {row.displayName}
+              <span className="text-muted-foreground block text-xs">原名 · {node.name}</span>
+            </>
+          ) : (
+            node.name
+          )}
           {node.members && (
             <span className="text-muted-foreground ml-1 text-xs tabular-nums">
               {!node.preset && "未核定 "}
@@ -135,6 +164,20 @@ export function PlantBranch({
             成员
           </Button>
         )}
+        {names && row && path && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={label}
+            aria-haspopup="dialog"
+            title={names.blocked ?? label}
+            disabled={!!names.blocked}
+            onClick={(event) => names.open({ row, path, trigger: event.currentTarget })}
+          >
+            {names.editable ? <Pencil /> : <History />}
+          </Button>
+        )}
       </div>
       {node.children.length > 0 && (
         <ul hidden={!open} id={id} className="ml-2 border-l">
@@ -145,6 +188,7 @@ export function PlantBranch({
               selected={selected}
               choose={choose}
               viewMembers={viewMembers}
+              names={names}
               operations={operations}
             />
           ))}
@@ -244,6 +288,12 @@ export function PlantDirectory({
   const [collapsed, setCollapsed] = useState(false);
   const [width, setWidth] = useState(directoryWidth.initial);
   const business = useBusinessView();
+  const { station, role, changeNotice } = useStation();
+  const showNames = business === "classifications" && !!viewMembers;
+  const directory = useResource<BranchName[]>(role, showNames ? branchNamesPath(station.id) : null);
+  const byKey = directory.data && branchNames(station.id, nodes, directory.data);
+  const [selection, setSelection] = useState<BranchSelection>();
+  const names = byKey && { byKey, editable: role === "operator", blocked: blocked ?? changeNotice, open: setSelection };
   const [openLine, setOpenLine] = useState<string>();
   const operations = business === "operations" ? { openLine, setOpenLine } : undefined;
   const yard =
@@ -294,6 +344,7 @@ export function PlantDirectory({
                   selected={selected}
                   choose={choose}
                   viewMembers={viewMembers}
+                  names={names}
                   yard={yard}
                   operations={operations}
                 />
@@ -302,7 +353,35 @@ export function PlantDirectory({
           )}
         </StationDirectory>
         {notice && <p className="text-muted-foreground mt-2 text-xs">{notice}</p>}
+        {showNames && !byKey && (
+          <div className="text-muted-foreground mt-2 text-xs">
+            {directory.errorStatus === 404 && "暂未提供分支显示名，沿用原名。"}
+            {directory.errorStatus !== 404 && (directory.error !== undefined || directory.data !== undefined) && (
+              <>
+                {directory.error ?? "显示名与本站原路径未能核对。"} 暂按原名显示。
+                <Button type="button" variant="ghost" size="xs" onClick={directory.reload}>
+                  重读显示名
+                </Button>
+              </>
+            )}
+            {!directory.error && directory.data === undefined && "正在读取分支显示名…"}
+          </div>
+        )}
       </div>
+      {selection && selection.row.stationId === station.id && (
+        <BranchNameDialog
+          selection={selection}
+          nodes={nodes}
+          close={(reload) => {
+            setSelection(undefined);
+            if (reload) directory.reload();
+          }}
+          saved={(rows) => {
+            directory.replace(rows);
+            setSelection(undefined);
+          }}
+        />
+      )}
     </aside>
   );
 }
