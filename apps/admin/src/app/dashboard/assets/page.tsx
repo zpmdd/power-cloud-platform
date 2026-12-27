@@ -17,6 +17,7 @@ import { PageHeading } from "../_components/controls";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import type { BusinessView } from "../_components/workspace/business";
+import { WorkspaceDetails } from "../_components/workspace/workspace-tabs";
 import { validPositions } from "./area-frames";
 import { AssetDetails, type Selection } from "./asset-details";
 import { AreaTree, AssetFilters, ClassTree } from "./asset-filters";
@@ -348,39 +349,39 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
         )}
       </PageHeading>
       {operations && deviceTabs.length > 0 && (
-        <fieldset className="flex min-w-0 flex-wrap items-center gap-2">
-          <legend className="sr-only">运维中心与设备详情</legend>
-          <Button size="sm" variant={standalone ? "outline" : "secondary"} aria-pressed={!standalone} onClick={close}>
-            设备运维中心
-          </Button>
-          {deviceTabs.map((id) => {
-            const active = standalone && dialog.id === id;
-            return (
-              <div key={id} className="flex min-w-0 items-center rounded-md border">
-                <Button
-                  size="sm"
-                  variant={active ? "secondary" : "ghost"}
-                  className="min-w-0"
-                  aria-pressed={active}
-                  onClick={() => !active && open(id)}
-                >
-                  <span className="truncate">设备台账详情 · {id}</span>
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`关闭设备台账详情 ${id}`}
-                  onClick={() => {
-                    if (active) close();
-                    setDeviceTabs((tabs) => tabs.filter((tab) => tab !== id));
-                  }}
-                >
-                  <X />
-                </Button>
-              </div>
-            );
-          })}
-        </fieldset>
+        <WorkspaceDetails active={standalone && dialog.id} list={close}>
+          <fieldset className="flex min-w-0 items-center gap-1">
+            <legend className="sr-only">设备台账详情</legend>
+            {deviceTabs.map((id) => {
+              const active = standalone && dialog.id === id;
+              return (
+                <div key={id} className="bg-background flex h-8 items-center rounded-lg border pr-1">
+                  <Button
+                    size="sm"
+                    variant={active ? "secondary" : "ghost"}
+                    className="h-7 max-w-64"
+                    title={`设备台账详情 · ${id}`}
+                    aria-pressed={active}
+                    onClick={() => !active && open(id)}
+                  >
+                    <span className="truncate">设备台账详情 · {id}</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`关闭设备台账详情 ${id}`}
+                    onClick={() => {
+                      if (active) close();
+                      setDeviceTabs((tabs) => tabs.filter((tab) => tab !== id));
+                    }}
+                  >
+                    <X />
+                  </Button>
+                </div>
+              );
+            })}
+          </fieldset>
+        </WorkspaceDetails>
       )}
       {(!root || !groups) && <Pending error={areas.error ?? types.error} reload={refresh} />}
       {catalog.error && <Pending error={`模型分类加载失败，${catalog.error}`} reload={catalog.reload} />}

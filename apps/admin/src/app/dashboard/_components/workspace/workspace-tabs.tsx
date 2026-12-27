@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, type KeyboardEvent, useLayoutEffect, useRef } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { Pin, X } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -52,6 +52,38 @@ export function WorkspaceDetail({
   list: () => void;
   close: () => void;
 }) {
+  return (
+    <WorkspaceDetails active={active} list={list}>
+      <div className="bg-background flex h-8 items-center gap-1 rounded-lg border pr-1">
+        <TabsList className="h-7 p-0" aria-label="当前详情">
+          <TabsTrigger className="px-3 text-[0.8125rem]" value="detail">
+            {title}
+          </TabsTrigger>
+        </TabsList>
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          disabled={disabled}
+          aria-label={`关闭${title}`}
+          onClick={close}
+        >
+          <X />
+        </Button>
+      </div>
+    </WorkspaceDetails>
+  );
+}
+
+export function WorkspaceDetails({
+  active,
+  list,
+  children,
+}: {
+  active: boolean | string;
+  list: () => void;
+  children: ReactNode;
+}) {
   const { detailSlot, returnToList } = useWorkspace();
   useLayoutEffect(() => {
     if (!active) return;
@@ -61,29 +93,12 @@ export function WorkspaceDetail({
     };
   }, [active, list, returnToList]);
   useLayoutEffect(() => {
-    if (active && detailSlot?.parentElement) reveal(detailSlot.parentElement, detailSlot);
+    if (active && detailSlot?.parentElement) {
+      reveal(detailSlot.parentElement, detailSlot.querySelector<HTMLElement>("[aria-pressed=true]") ?? detailSlot);
+    }
   }, [active, detailSlot]);
 
-  const control = (
-    <div className="bg-background flex h-8 items-center gap-1 rounded-lg border pr-1">
-      <TabsList className="h-7 p-0" aria-label="当前详情">
-        <TabsTrigger className="px-3 text-[0.8125rem]" value="detail">
-          {title}
-        </TabsTrigger>
-      </TabsList>
-      <Button
-        type="button"
-        size="icon-xs"
-        variant="ghost"
-        disabled={disabled}
-        aria-label={`关闭${title}`}
-        onClick={close}
-      >
-        <X />
-      </Button>
-    </div>
-  );
-  return detailSlot ? createPortal(control, detailSlot) : control;
+  return detailSlot ? createPortal(children, detailSlot) : children;
 }
 
 export function WorkspaceTabs() {

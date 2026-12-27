@@ -10,21 +10,28 @@ import { useScope } from "../scope";
 import { useMenuWorkspace } from "../workspace/menu-application";
 import { sidebarSections } from "./sidebar-sections";
 
-type Navigation = ReturnType<typeof sidebarSections> & { select: (label: string) => void };
+type Navigation = ReturnType<typeof sidebarSections> & {
+  select: (label: string) => void;
+  setDetail: (target?: string) => void;
+};
 const SectionContext = createContext<Navigation | null>(null);
 
 export function SectionProvider({ children }: { children: ReactNode }) {
   const { current, groups, path } = useMenuWorkspace();
   const { stationId, role, actorId } = useScope();
-  const scope = JSON.stringify([stationId, role, actorId, path]);
+  const [detail, setDetail] = useState<string>();
+  const scope = JSON.stringify([stationId, role, actorId, path, detail]);
   const [preview, setPreview] = useState<{ scope: string; label: string } | null>(null);
-  const section = useMemo(() => sidebarSections(groups, current, preview?.label), [groups, current, preview]);
+  const section = useMemo(
+    () => sidebarSections(groups, current, preview?.label, detail),
+    [groups, current, preview, detail],
+  );
 
   // 分区只切换左栏。实际换页、换站、换身份或应用定制菜单后重新跟随工作台。
   if (preview && (preview.scope !== scope || !section.labels.includes(preview.label))) setPreview(null);
 
   return (
-    <SectionContext.Provider value={{ ...section, select: (label) => setPreview({ scope, label }) }}>
+    <SectionContext.Provider value={{ ...section, setDetail, select: (label) => setPreview({ scope, label }) }}>
       {children}
     </SectionContext.Provider>
   );

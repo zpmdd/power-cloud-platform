@@ -33,8 +33,8 @@ function iconOnly(menu: HTMLElement | null) {
 }
 
 export function NavMain() {
-  const { current, folded, toggleGroup, groups: allGroups } = useMenuWorkspace();
-  const { groups, selected } = useSidebarSections();
+  const { folded, toggleGroup, groups: allGroups } = useMenuWorkspace();
+  const { current, groups, selected } = useSidebarSections();
   const [expanded, setExpanded] = useState<string[]>([]);
   const rows = useMemo(() => sidebarRows(groups, current, folded, expanded), [groups, current, folded, expanded]);
   const { setOpenMobile, isMobile } = useSidebar();

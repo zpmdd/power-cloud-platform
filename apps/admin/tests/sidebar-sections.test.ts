@@ -63,3 +63,13 @@ test("原分组及含固定首页的定制菜单沿用已应用的目录", () =>
   assert.deepEqual(applied.labels, []);
   assert.deepEqual(applied.groups, [custom]);
 });
+
+test("运维中心打开设备详情时选中台账，回到列表恢复运维中心", () => {
+  const source = direct.items[0];
+  const target = model.items[1];
+  const detail = sidebarSections(groups, source, undefined, target.url);
+  assert.equal(detail.current, target);
+  assert.equal(detail.selected, "生产管理");
+  assert.ok(sidebarRows(detail.groups, detail.current, [], []).find((row) => row.id === model.id)?.open);
+  assert.equal(sidebarSections(groups, source).current, source);
+});

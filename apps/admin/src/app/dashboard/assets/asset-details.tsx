@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 import { Layers, MapPin } from "lucide-react";
 
@@ -13,8 +13,11 @@ import { timestamp } from "@/lib/power";
 import { FileButton } from "../_components/controls";
 import { PreviewDialog } from "../_components/preview-dialog";
 import { useStation } from "../_components/scope";
+import { useSidebarSections } from "../_components/sidebar/section-navigation";
 import { Empty, Pending } from "../_components/state";
+import { businessHref } from "../_components/workspace/business";
 import { useMenuApplication } from "../_components/workspace/menu-application";
+import { WorkspaceLink } from "../_components/workspace/workspace";
 import { capacityText, connectedOperating, validOperating } from "../devices/register-operating";
 import type { RegisterRow } from "../devices/registration";
 import { PartTable, RunState } from "./asset-tables";
@@ -394,7 +397,7 @@ export function AssetDetails({
   settings: SettingsResource;
   refresh: () => void;
 }) {
-  const { station: site, role } = useStation();
+  const { station: site, role, hiddenPages } = useStation();
   const menu = useMenuApplication();
   const showDefects = !standalone || (!menu?.status?.checking && menu?.available.some((item) => item.id === "defects"));
   const [blocked, setBlocked] = useState(false);
@@ -422,6 +425,16 @@ export function AssetDetails({
         data.stationId === station.id &&
         data.id === selection.id &&
         (station.deviceIds?.has(data.id) ?? true));
+  const { setDetail } = useSidebarSections();
+  const registerUrl =
+    standalone && matched && !hiddenPages?.includes("devices") && !menu?.status?.checking
+      ? menu?.available.find((page) => page.url === businessHref("devices"))?.url
+      : undefined;
+  useLayoutEffect(() => {
+    if (!registerUrl) return;
+    setDetail(registerUrl);
+    return () => setDetail(undefined);
+  }, [registerUrl, setDetail]);
   const content = (
     <>
       {!data && <Pending {...detail} />}
@@ -549,6 +562,13 @@ export function AssetDetails({
         <div className="flex flex-wrap items-center gap-2 border-b pb-3">
           <h2 className="panel-title">设备台账详情</h2>
           <span className="text-muted-foreground text-xs [overflow-wrap:anywhere] select-all">{selection.id}</span>
+          {registerUrl && !blocked && (
+            <Button asChild variant="outline" size="sm" className="ml-auto">
+              <WorkspaceLink href={`${registerUrl}?deviceId=${encodeURIComponent(selection.id)}`} prefetch={false}>
+                在设备台账中定位
+              </WorkspaceLink>
+            </Button>
+          )}
         </div>
         {content}
       </section>

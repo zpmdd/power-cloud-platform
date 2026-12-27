@@ -8,7 +8,8 @@ function contains(group: PageGroup, current?: Page) {
 }
 
 // 只分配工作台已经开放的目录，首页由固定页签承载。
-export function sidebarSections(groups: PageGroup[], current?: Page, preview?: string) {
+export function sidebarSections(groups: PageGroup[], page?: Page, preview?: string, detail?: string) {
+  const current = (detail && groups.flatMap((group) => group.items).find((item) => item.url === detail)) || page;
   const system: PageGroup[] = [];
   const production: PageGroup[] = [];
   const extra: PageGroup[] = [];
@@ -31,6 +32,7 @@ export function sidebarSections(groups: PageGroup[], current?: Page, preview?: s
     sections[0];
   return {
     labels: system.length || production.length ? sections.map(({ label }) => label) : [],
+    current,
     selected: active?.label,
     groups: active?.groups ?? [],
   };
