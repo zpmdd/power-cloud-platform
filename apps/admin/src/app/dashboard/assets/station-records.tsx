@@ -13,11 +13,12 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useMenuApplication } from "../_components/workspace/menu-application";
 import { statuses as defectStatuses } from "../defects/defects";
+import { inspectionScope } from "../inspections/inspection";
 import { DefectAttributes, DefectTimes } from "../records/defect-summary";
 import { RecordSheet } from "../records/record-sheet";
 import {
   allPlans,
-  annualRows,
+  annualList,
   nameChoice,
   names,
   type Row,
@@ -35,6 +36,7 @@ export function StationRecords({ section }: { section: Section }) {
   const { station, month, role } = useStation();
   const [year, setYear] = useState(month.slice(0, 4));
   const [filters, setFilters] = useState(emptyFilters);
+  const [withdrawals, setWithdrawals] = useState(false);
   const menu = useMenuApplication();
   const view = sections[section];
   const visible = !menu?.status?.checking && menu?.available.some((item) => item.id === "records");
@@ -44,11 +46,12 @@ export function StationRecords({ section }: { section: Section }) {
   );
   const resource = useResource<Source>(role, visible ? stationPath(station.id, recordsPath(section, year)) : null);
   const rows = useMemo(
-    () => resource.data && annualRows(resource.data, station.id, section, year),
-    [resource.data, station.id, section, year],
+    () => resource.data && annualList(resource.data, station.id, section, year, withdrawals),
+    [resource.data, station.id, section, year, withdrawals],
   );
   if (!visible) return <Empty>{menu?.status?.checking ? "正在核对本站菜单…" : "当前菜单未提供站内记录。"}</Empty>;
 
+  const summary = rows && resource.data && !Array.isArray(resource.data) ? resource.data.summary : undefined;
   // 站点和页签切换由外层 key 重建，缺陷换年仍使用同一份本站清单。
   function changeYear(step: number) {
     setFilters(emptyFilters);
@@ -71,17 +74,33 @@ export function StationRecords({ section }: { section: Section }) {
         <Button size="icon-sm" variant="outline" aria-label="刷新本站记录" onClick={resource.reload}>
           <RefreshCw />
         </Button>
+        {section === "inspections" && (
+          <Button
+            variant="outline"
+            size="sm"
+            aria-pressed={withdrawals}
+            onClick={() => {
+              setFilters(emptyFilters);
+              setWithdrawals(!withdrawals);
+            }}
+          >
+            {withdrawals ? "返回有效清单" : "查看撤派留存"}
+          </Button>
+        )}
         <p className="text-muted-foreground w-full text-xs">
-          全站 · 按{view.date}归年 · 东八区 · 虚构记录{rows && ` · 共 ${rows.length} 条`}
+          全站 · 按{view.date}归年 · 东八区 · 虚构记录
+          {summary
+            ? ` · ${inspectionScope(summary)} · ${withdrawals ? "撤派留存（只读）" : "有效清单"}`
+            : rows && ` · 共 ${rows.length} 条`}
         </p>
       </div>
       {!resource.data && <Pending {...resource} />}
       {resource.data && !rows && (
-        <Pending error="记录与当前站点或业务类型不符，请重新加载。" reload={resource.reload} />
+        <Pending error="记录与当前站点、年度或汇总不符，请重新加载。" reload={resource.reload} />
       )}
       {rows?.length === 0 && (
         <Empty>
-          本站 {year} 年暂无{view.label}
+          {withdrawals ? "本年度未单列巡检撤派留存" : `本站 ${year} 年暂无${summary ? "有效" : ""}${view.label}`}
         </Empty>
       )}
       {rows && rows.length > 0 && (
@@ -133,19 +152,21 @@ export function StationRecordList({
         className="flex min-w-0 flex-wrap items-center gap-2 border-b px-4 py-3"
         aria-label={`筛选${view.label}`}
       >
-        <Select value={status} onValueChange={(status) => setFilters({ ...filters, status })}>
-          <SelectTrigger size="sm" aria-label="筛选当前状态">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper">
-            <SelectItem value="all">全部状态</SelectItem>
-            {Object.entries(defects ? defectStatuses : statusNames).map(([key, label]) => (
-              <SelectItem key={key} value={key}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        {!rows[0]?.retainedInspection && (
+          <Select value={status} onValueChange={(status) => setFilters({ ...filters, status })}>
+            <SelectTrigger size="sm" aria-label="筛选当前状态">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              <SelectItem value="all">全部状态</SelectItem>
+              {Object.entries(defects ? defectStatuses : statusNames).map(([key, label]) => (
+                <SelectItem key={key} value={key}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         <Select
           disabled={!choice && !options.length}
           value={choice ? `name:${choice}` : "all"}
@@ -224,7 +245,10 @@ export function StationRecordList({
                 >
                   <td className="col-span-full min-w-0 [overflow-wrap:anywhere] whitespace-normal @2xl:max-w-80">
                     <p className="font-medium">{item.title}</p>
-                    <p className="text-muted-foreground text-xs select-all">#{item.id}</p>
+                    <p className="text-muted-foreground text-xs select-all">
+                      #{item.id}
+                      {item.retainedInspection && ` · V${item.version}`}
+                    </p>
                     {item.category && <p className="mt-1 text-xs whitespace-pre-wrap">任务类别 {item.category}</p>}
                     {item.planName && (
                       <p className="mt-1 text-xs whitespace-pre-wrap">

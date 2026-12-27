@@ -2,7 +2,7 @@ import { type Station, statusNames } from "@/lib/power";
 
 import type { Stats } from "../../assets/assets";
 import type { Stats as DefectStats } from "../../defects/defects";
-import type { Summary } from "../../inspections/inspection";
+import { type DispatchTotals, inspectionScope, type Summary, validCounts } from "../../inspections/inspection";
 import type { Metric } from "../../metering/metering";
 import { reportedSum } from "../../reports/report";
 import type { SiteProfile } from "../../stations/profile";
@@ -113,7 +113,7 @@ export function equipmentTotals(rows: Pick<Stats, "total" | "byType">[]) {
   };
 }
 
-type Counts = Pick<Summary, "total" | "byStatus"> & { inProgressCount: number };
+type Counts = DispatchTotals & Pick<Summary, "byStatus"> & { inProgressCount: number };
 export type Execution = {
   stationId: string;
   year: string;
@@ -151,7 +151,7 @@ export function taskGroups(data: Execution, id: string, month: string, annual: b
     const selected = group.byMonth[Number(month.slice(5)) - 1];
     if (selected?.month !== month) return;
     const row = annual ? group.summary : selected;
-    if (!row?.byStatus) return;
+    if (!row?.byStatus || (key === "inspection" && !validCounts(row))) return;
     const {
       total,
       byStatus: { archived, submitted, assigned, returned },
@@ -174,7 +174,7 @@ export function taskGroups(data: Execution, id: string, month: string, annual: b
       { label: `执行中 · ${statusNames.returned}`, value: returned },
       { label: statusNames.submitted, value: submitted },
     ];
-    rows.push({ title, basis, total, parts, details });
+    rows.push({ title, basis, total, parts, details, scope: key === "inspection" ? inspectionScope(row) : undefined });
   }
   return rows;
 }

@@ -41,7 +41,7 @@ export function Tasks() {
       </div>
       <p>{period} · 本站任务现态</p>
       {!rows && <p role="status">{error ?? (data ? "本站任务统计不完整，请刷新。" : "正在读取任务…")}</p>}
-      {rows?.map(({ title, basis, total, parts, details }) => {
+      {rows?.map(({ title, basis, total, parts, details, scope }) => {
         const first = total ? (parts[0].value / total) * 100 : 0;
         const second = total ? 100 - (parts[2].value / total) * 100 : 0;
         const background = total
@@ -76,6 +76,7 @@ export function Tasks() {
                 <div className="mb-2 font-medium">
                   {period} · 本站{title}
                 </div>
+                {scope && <p className="mb-2">{scope}</p>}
                 <ul className="space-y-1.5 tabular-nums">
                   {details.map(({ label, value }) => (
                     <li key={label} className="flex justify-between gap-2">
@@ -101,7 +102,7 @@ export function Tasks() {
           </div>
         );
       })}
-      <p>选择圆环查看明细。本版按归档计已完成，待填报和已退回计执行中。待审核单列，占比按任务总数计算。</p>
+      <p>选择圆环查看明细。本版按归档计已完成，待填报和已退回计执行中。待审核单列，巡检占比按有效任务总数计算。</p>
     </section>
   );
 }

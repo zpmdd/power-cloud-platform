@@ -21,13 +21,14 @@ import { Empty, Pending } from "../_components/state";
 import { useMenuApplication } from "../_components/workspace/menu-application";
 import { useSearchTabs } from "../_components/workspace/safety-tabs";
 import { statuses as defectStatuses } from "../defects/defects";
+import { inspectionScope } from "../inspections/inspection";
 import { productionStatusNames } from "../production/production";
 import { StationActivity } from "./activity";
 import { DefectAttributes, DefectTimes } from "./defect-summary";
 import { RecordSheet } from "./record-sheet";
 import {
   allPlans,
-  annualRows,
+  annualList,
   nameChoice,
   names,
   type Section,
@@ -66,8 +67,10 @@ function Rows({
   const view = sections[section];
   const { choiceLabel, searchLabel } = view;
   if (!data) return <Pending error={error} reload={reload} />;
-  const items = annualRows(data, station.id, section, year, withdrawals);
+  const items = annualList(data, station.id, section, year, withdrawals);
   if (!items) return <Pending error="记录与本站或所选范围不符，请核对原件后重新加载。" reload={reload} />;
+  if (withdrawals && !Array.isArray(data) && data.summary.issuedCount === undefined)
+    return <Empty>本年度未单列巡检撤派留存，可在巡检任务页按原号核对。</Empty>;
   const options =
     section === "defects"
       ? defectStatuses
@@ -87,6 +90,8 @@ function Rows({
     tasks ? "" : choice,
   );
   const choices = tasks ? planNames : deviceTypes;
+  const retentionLabel = section === "inspections" ? "年度巡检撤派留存" : "年度生产撤派留存";
+  const emptyLabel = section === "inspections" ? "有效巡检任务" : "相关记录";
   const resultLabel = section === "defects" ? "最新消缺结果" : "最近填报";
   const peak = Math.max(1, ...counts);
   const planFiltered = plan.year !== "all" || Boolean(plan.from || plan.to);
@@ -109,8 +114,10 @@ function Rows({
             {withdrawals ? `撤派留存 ${items.length} 条 · 只读` : `共 ${items.length} 条，已归档 ${archived} 条`}
           </h2>
           <p className="text-muted-foreground mt-1 text-xs">
-            {withdrawals ? "按撤派前的计划开始日归年、归月，不计入任务清单。" : `按${view.date}统计。`}
-            {section === "inspections" && "跨日巡检只计一单。"}
+            {withdrawals && section === "production"
+              ? "按撤派前的计划开始日归年、归月，不计入任务清单。"
+              : `按${view.date}统计。`}
+            {!Array.isArray(data) && `${inspectionScope(data.summary)}。跨日巡检只计一单。`}
             点击月份查看明细，筛选仅影响下方列表。
             {section === "defects" && "搜索时加 # 只查编号。"}
           </p>
@@ -191,7 +198,7 @@ function Rows({
           <h3 className="text-sm font-medium tabular-nums" aria-live="polite">
             {bucket ? `${bucket} 月` : "全年"}明细 · {selected.length} 条
             <span className="text-muted-foreground ml-2 text-xs font-normal">
-              已归档 {selected.filter((item) => item.status === "archived").length} 条
+              {withdrawals ? "只读" : `已归档 ${selected.filter((item) => item.status === "archived").length} 条`}
             </span>
           </h3>
         )}
@@ -275,7 +282,7 @@ function Rows({
                 ? "data-table @max-2xl:[&_td]:px-2 @max-2xl:[&_th]:px-2"
                 : "data-table @max-3xl:block @max-3xl:[&_tbody]:block @max-3xl:[&_td]:border-0 @max-3xl:[&_td]:py-1"
             }
-            aria-label={withdrawals ? "年度生产撤派留存" : view.label}
+            aria-label={withdrawals ? retentionLabel : view.label}
           >
             <thead className={tasks ? undefined : "@max-3xl:sr-only"}>
               <tr>
@@ -361,7 +368,11 @@ function Rows({
                     {Object.hasOwn(names, item.status) ? names[item.status] : "状态不明"}
                   </td>
                   <td className="hidden max-w-80 min-w-40 [overflow-wrap:anywhere] whitespace-pre-wrap @3xl:table-cell">
-                    <p className="line-clamp-2">{item.withdrawalReason ?? (item.result || "—")}</p>
+                    <p className="line-clamp-2">
+                      {item.retainedInspection
+                        ? "查看详情核对撤派原因"
+                        : (item.withdrawalReason ?? (item.result || "—"))}
+                    </p>
                   </td>
                   <td className="text-right">
                     <RecordSheet item={item} section={section} reload={reload} />
@@ -376,7 +387,7 @@ function Rows({
           <Empty>
             {items.length
               ? "没有符合当前筛选条件的记录"
-              : `本站 ${year} 年暂无${withdrawals ? "已核实的撤派记录" : "相关记录"}`}
+              : `本站 ${year} 年暂无${withdrawals ? "已核实的撤派记录" : emptyLabel}`}
             {filtered && (
               <Button variant="outline" size="sm" onClick={reset}>
                 清除筛选
@@ -401,7 +412,7 @@ export default function Page() {
   const [year, setYear] = useState(month.slice(0, 4));
   const [showWithdrawals, setShowWithdrawals] = useState(false);
   const section = !tab || (tab === "activity" && role !== "manager") ? "production" : tab;
-  const withdrawals = section === "production" && showWithdrawals;
+  const withdrawals = (section === "production" || section === "inspections") && showWithdrawals;
   const tabs = useSearchTabs("records", section, (value) => {
     setShowWithdrawals(false);
     setTab(value as typeof tab);
@@ -476,7 +487,7 @@ export default function Page() {
           {section === "exchange" && <Exchange key={JSON.stringify([station.id, role, actorId, username])} />}
           {section !== "activity" && section !== "exchange" && (
             <>
-              {section === "production" && (
+              {(section === "production" || section === "inspections") && (
                 <div className="mb-3 flex flex-wrap gap-2">
                   <Button
                     size="sm"

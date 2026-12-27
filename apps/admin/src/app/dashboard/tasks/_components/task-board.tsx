@@ -12,18 +12,20 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useResource } from "@/hooks/use-resource";
 import { localIdentity, stationPath } from "@/lib/api";
-import { statusNames, type Task, type TaskStatus, timestamp } from "@/lib/power";
+import { statusNames, type Task, type TaskStatus } from "@/lib/power";
 
 import { PageHeading } from "../../_components/controls";
 import { useDiscardChanges } from "../../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { useBusinessView } from "../../_components/workspace/business-view";
+import { inspectionTime } from "../../inspections/inspection";
 import { BatchReview } from "./batch-review";
 import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
 import { useTaskFilters } from "./review-list-state";
 import { type EditState, OriginalItemsNotice, TaskDetail, type TaskDraft } from "./task-detail";
-import { type TaskIssue, taskIssue, taskVersionKey } from "./task-history";
+import { hasWithdrawal, type TaskIssue, taskIssue, taskVersionKey } from "./task-history";
+import { Withdrawals } from "./withdrawals";
 import { WorkList } from "./work-list";
 import { matchesWorkTask, taskYear, workTag, workYear } from "./work-task";
 
@@ -138,7 +140,7 @@ export function TaskBoard() {
   const defaultYear = initialYear ? planValue(initialYear) : "all";
   const { status, setStatus, year, setYear, from, setFrom, to, setTo, workPlan, setWorkPlan, query, setQuery, clear } =
     useTaskFilters(entry === "inspection-review", defaultYear);
-  const wrongStation = tasks.data?.some((task) => task.stationId !== station.id);
+  const wrongStation = tasks.data?.some((task) => task.stationId !== station.id || hasWithdrawal(task));
   const all = wrongStation ? [] : (tasks.data ?? []);
   const dirty = all.filter((task) => editing.get(task)?.dirty);
   const busy = all.some((task) => editing.get(task)?.busy);
@@ -185,7 +187,11 @@ export function TaskBoard() {
     else if (editing.get(task)?.dirty) excluded.push({ reason: "有未提交的单笔审核意见" });
     else reviewable.push(task);
   }
-  const selected = filtered.find((task) => task.id === taskId) ?? filtered[0];
+  const missing = tasks.data && !wrongStation && taskId && !all.some((task) => task.id === taskId) ? taskId : undefined;
+  const selected = missing ? undefined : (filtered.find((task) => task.id === taskId) ?? filtered[0]);
+  const retained = tasks.data && !wrongStation && (
+    <Withdrawals key={JSON.stringify([station.id, role, missing])} missing={missing} />
+  );
   function reload() {
     setDrafts(new WeakMap());
     setEditing(new Map());
@@ -215,7 +221,7 @@ export function TaskBoard() {
           detail={`${station.name} · ${role === "manager" ? "只读" : "切换电站将同步工作台"} · 按任务年度筛选，未填写时按计划开始年筛选`}
         />
         {wrongStation ? (
-          <Pending error="任务列表与当前站点不符，请重新加载。" reload={refresh} />
+          <Pending error="有效任务列表与本站或留存范围不符，请重新加载。" reload={refresh} />
         ) : (
           <WorkList
             entry={entry}
@@ -345,6 +351,7 @@ export function TaskBoard() {
             )}
           />
         )}
+        {retained}
         {discardDialog}
       </div>
     );
@@ -382,6 +389,7 @@ export function TaskBoard() {
           </Link>
         </Button>
       </PageHeading>
+      {retained}
       {notice && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200">
           <p role="status" className="mr-auto">
@@ -389,7 +397,7 @@ export function TaskBoard() {
           </p>
           {dirty.length > 0 && !busy && (
             <>
-              {!locked && !dirty.includes(selected) && (
+              {!locked && (!selected || !dirty.includes(selected)) && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -409,11 +417,11 @@ export function TaskBoard() {
         </div>
       )}
       {!tasks.data && <Pending {...tasks} />}
-      {wrongStation && <Pending error="任务列表与当前站点不符，请重新加载。" reload={refresh} />}
+      {wrongStation && <Pending error="有效任务列表与本站或留存范围不符，请重新加载。" reload={refresh} />}
       {tasks.data && !wrongStation && !all.length && (
         <div className="panel">
           <Empty>
-            本站暂无巡检任务
+            本站暂无有效巡检任务
             {role === "operator" && (
               <Button asChild variant="outline">
                 <Link href="/dashboard/plans">选择巡检方案</Link>
@@ -554,7 +562,7 @@ export function TaskBoard() {
                     {workTag(task)}
                     <PlanPeriod task={task} />
                     {!task.plannedDate && !incomplete.get(task)?.historyIncomplete && (
-                      <span>派单 {timestamp(task.history[0].at).slice(0, 16)}</span>
+                      <span>派单 {(inspectionTime(task.history[0].at) || task.history[0].at).slice(0, 16)}</span>
                     )}
                   </span>
                   <span className="text-muted-foreground block truncate text-xs" title={task.workPlan}>

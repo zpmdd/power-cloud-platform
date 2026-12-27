@@ -4,11 +4,11 @@ import { ChevronLeft, ChevronRight, LocateFixed, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { number, statusNames, timestamp } from "@/lib/power";
+import { number, statusNames } from "@/lib/power";
 
 import { PlanPeriod } from "../tasks/_components/plan-period";
 import { HistorySheet } from "./history";
-import { type Inspection, statusColor } from "./inspection";
+import { type Inspection, inspectionTime, statusColor } from "./inspection";
 
 const pageSize = 10;
 
@@ -20,6 +20,7 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
   const inputRef = useRef<HTMLInputElement>(null);
   const taskId = input.trim();
   const locatedId = location === "found" ? taskId : null;
+  const title = tasks[0]?.withdrawn ? "撤派留存 · 只读" : "任务明细";
   const pages = Math.ceil(tasks.length / pageSize);
   const current = Math.min(page, pages);
   const rows = tasks.slice((current - 1) * pageSize, current * pageSize);
@@ -49,7 +50,7 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
   return (
     <section className="panel overflow-hidden">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 @xl:px-5">
-        <h2 className="panel-title">任务明细</h2>
+        <h2 className="panel-title">{title}</h2>
         <span className="text-muted-foreground text-xs tabular-nums">共 {number(tasks.length)} 项 · 最近派单在前</span>
         <form
           className="ml-auto flex min-w-0 flex-[1_1_24rem] items-center gap-2 @3xl:max-w-[32rem]"
@@ -100,7 +101,7 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
         )}
       </div>
       <div className="overflow-x-auto">
-        <table className="data-table @max-2xl:[&_td]:px-2 @max-2xl:[&_th]:px-2" aria-label="巡检任务明细">
+        <table className="data-table @max-2xl:[&_td]:px-2 @max-2xl:[&_th]:px-2" aria-label={`巡检${title}`}>
           <thead>
             <tr>
               <th>巡检任务</th>
@@ -134,7 +135,7 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
                     工作计划 {item.workPlan ?? "未记录"} · 周期 {item.cycle ?? "未记录"}
                   </div>
                   <time className="text-muted-foreground text-xs @2xl:hidden" dateTime={item.assignedAt}>
-                    派单 {timestamp(item.assignedAt).slice(0, 16)}
+                    派单 {inspectionTime(item.assignedAt).slice(0, 16)}
                   </time>
                 </td>
                 <td className="hidden max-w-60 [overflow-wrap:anywhere] whitespace-normal @4xl:table-cell">
@@ -143,15 +144,17 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
                 </td>
                 <td>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className={`size-2 rounded-full ${statusColor[item.status]}`} aria-hidden />
-                    {statusNames[item.status]}
+                    {!item.withdrawn && (
+                      <span className={`size-2 rounded-full ${statusColor[item.status]}`} aria-hidden />
+                    )}
+                    {item.withdrawn ? "已撤派 · 只读" : statusNames[item.status]}
                   </span>
                 </td>
                 <td className="hidden @2xl:table-cell">
-                  <time dateTime={item.assignedAt}>{timestamp(item.assignedAt)}</time>
+                  <time dateTime={item.assignedAt}>{inspectionTime(item.assignedAt)}</time>
                 </td>
                 <td className="hidden @5xl:table-cell">
-                  <time dateTime={item.updatedAt}>{timestamp(item.updatedAt)}</time>
+                  <time dateTime={item.updatedAt}>{inspectionTime(item.updatedAt) || item.updatedAt}</time>
                 </td>
                 <td className="hidden text-right @lg:table-cell">{number(item.submitCount)}</td>
                 <td className="text-right">{number(item.returnCount)}</td>

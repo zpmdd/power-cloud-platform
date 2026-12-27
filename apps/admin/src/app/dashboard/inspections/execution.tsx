@@ -16,7 +16,7 @@ import {
   type Criteria,
   type Execution,
   type Group,
-  headings,
+  gridHeadings,
   matchesQuery,
   monthCells,
   names,
@@ -25,11 +25,12 @@ import {
   taskTypes,
 } from "./execution-data";
 import { Choice } from "./filters";
+import { inspectionScope } from "./inspection";
 import { RateCell } from "./statistics";
 
 const months = Array.from({ length: 12 }, (_, i): [string, string] => [String(i + 1), `${i + 1} 月`]);
 
-function Counts({ row }: { row: Totals }) {
+function Counts({ row, split }: { row: Totals; split: boolean }) {
   return (
     <>
       <td>{number(row.total)}</td>
@@ -41,22 +42,30 @@ function Counts({ row }: { row: Totals }) {
       <RateCell count={row.executedCount} rate={row.executionRate} color="bg-(--series-primary)" />
       <td>{number(row.byStatus.returned)}</td>
       <td>{number(row.returnCount)}</td>
+      {split && (
+        <>
+          <td>{number(row.issuedCount ?? row.total)}</td>
+          <td>{number(row.withdrawnCount ?? 0)}</td>
+        </>
+      )}
     </>
   );
 }
 
 export function MonthlyTable({ group }: { group: Group }) {
   const title = names[group.taskType];
+  const inspection = group.taskType === "inspection";
+  const split = inspection && group.summary.issuedCount !== undefined;
   const basis = group.dateField === "startDate" ? "计划开始月" : "派单月";
   return (
     <section className="panel min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3.5 @xl:px-5">
         <h2 className="panel-title">{title}</h2>
         <span className="text-muted-foreground text-xs">
-          按{basis}统计 · 共 {number(group.summary.total)} 项
+          按{basis}统计 · {inspection ? inspectionScope(group.summary) : `共 ${number(group.summary.total)} 项`}
         </span>
       </div>
-      {group.summary.total ? (
+      {group.summary.total || split ? (
         <div className="overflow-x-auto">
           <table
             className="data-table text-right @max-5xl:[&_td]:px-2 @max-5xl:[&_th]:px-2"
@@ -65,31 +74,40 @@ export function MonthlyTable({ group }: { group: Group }) {
             <thead>
               <tr>
                 <th className="bg-muted sticky left-0 text-left">{basis}</th>
-                <th>总任务</th>
+                <th>{inspection ? "有效任务" : "总任务"}</th>
                 <th>执行中</th>
                 <th>未审核</th>
                 <th>已归档 / 归档率</th>
                 <th>已执行 / 执行率</th>
                 <th>当前退回</th>
                 <th>累计退回次数</th>
+                {split && (
+                  <>
+                    <th>累计派发</th>
+                    <th>已核撤派</th>
+                  </>
+                )}
               </tr>
             </thead>
             <tbody>
               <tr className="bg-muted/40 font-medium">
                 <td className="bg-muted sticky left-0 text-left">区间合计</td>
-                <Counts row={group.summary} />
+                <Counts row={group.summary} split={split} />
               </tr>
               {group.byMonth.map((row) => (
                 <tr key={row.month} className={row.total === 0 ? "text-muted-foreground" : undefined}>
                   <td className="bg-card sticky left-0 text-left">{monthLabel(row.month)}</td>
-                  <Counts row={row} />
+                  <Counts row={row} split={split} />
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ) : (
-        <Empty>所选月份没有{title}</Empty>
+        <Empty>
+          所选月份没有{inspection && "有效"}
+          {title}
+        </Empty>
       )}
     </section>
   );
@@ -113,7 +131,11 @@ export function ExecutionGrid(
           productionDepartment: null,
           project: props.project,
           taskType: group.taskType,
-          months: group.byMonth.map(({ month, total, byStatus, inProgressCount }) => ({
+          months: group.byMonth.map(({ month, total, byStatus, inProgressCount, withdrawnCount }) => ({
+            withdrawnCount:
+              group.taskType === "inspection" && group.summary.issuedCount !== undefined
+                ? (withdrawnCount ?? 0)
+                : undefined,
             month,
             total,
             archived: byStatus.archived,
@@ -122,6 +144,7 @@ export function ExecutionGrid(
           })),
         }));
   const months = rows[0].months;
+  const headings = gridHeadings(rows);
   return (
     <section className="panel min-w-0 overflow-hidden">
       <div className="overflow-x-auto">
@@ -140,7 +163,7 @@ export function ExecutionGrid(
                 </th>
               )}
               {months.map((row) => (
-                <th key={row.month} colSpan={4} scope="colgroup" className="border-l">
+                <th key={row.month} colSpan={headings.length} scope="colgroup" className="border-l">
                   {monthLabel(row.month)}
                 </th>
               ))}
@@ -170,7 +193,7 @@ export function ExecutionGrid(
                 {showType && <td>{names[row.taskType]}</td>}
                 {row.months.map((month) => (
                   <Fragment key={month.month}>
-                    {monthCells(month).map((value, j) => (
+                    {monthCells(month, headings).map((value, j) => (
                       <td key={headings[j]} className={j === 0 ? "border-l" : undefined}>
                         {value === null ? null : number(value)}
                       </td>
@@ -183,7 +206,7 @@ export function ExecutionGrid(
         </table>
       </div>
       <p className="text-muted-foreground border-t p-3 text-xs leading-relaxed">
-        虚构演示数据。生产部与项目部取当前站档。已完成按审核归档计，未审核指已提交待审，执行中含待填报和已退回。整月无任务时四格留空。
+        虚构演示数据。生产部与项目部取当前站档。已完成按审核归档计，未审核指已提交待审，执行中含待填报和已退回。巡检总任务按有效单计，无有效任务时前四格留空。巡检分列只在有明确依据时提供。
       </p>
     </section>
   );
@@ -293,7 +316,7 @@ export function MonthlyExecution({ station }: { station: Station }) {
                 key={`${data.snapshot}:${changed}`}
                 path={`${path}/export?${query}&snapshot=${data.snapshot}`}
                 filename={`${station.id}-任务执行统计-${selection.year}年${selection.startMonth}至${selection.endMonth}月-${taskTypes[selection.taskType]}.csv`}
-                disabled={changed || !data.groups.some((group) => group.summary.total)}
+                disabled={changed || !data.groups.some((group) => group.summary.total || group.summary.withdrawnCount)}
               />
             )}
           </div>

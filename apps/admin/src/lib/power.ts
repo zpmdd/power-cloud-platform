@@ -102,6 +102,19 @@ export type Task = {
   ))[];
 };
 
+// 撤派只在留存和原号回查中出现，不属于可办理的任务阶段。
+export type InspectionReading = Omit<Task, "history"> & {
+  plannedEndDate?: string;
+  readOnly?: boolean;
+  withdrawn?: boolean;
+  withdrawalUnverified?: boolean;
+  originalSchedule?: InspectionPeriod;
+  history: (
+    | Task["history"][number]
+    | { action: "withdraw"; role: "operator"; at: string; note: string; before: InspectionPeriod }
+  )[];
+};
+
 export function allowedActions(role: Role, status: TaskStatus): TaskAction[] {
   if (role === "operator" && (status === "assigned" || status === "returned")) return ["submit"];
   if (role === "reviewer" && status === "submitted") return ["return", "archive"];

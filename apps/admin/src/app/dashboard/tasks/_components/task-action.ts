@@ -1,15 +1,24 @@
 import { ApiError, errorMessage, identityState, isSnapshot, jsonRequest, stationPath } from "@/lib/api";
-import { type Answer, allowedActions, type InspectionRecord, type Role, type Task, type TaskAction } from "@/lib/power";
+import {
+  type Answer,
+  allowedActions,
+  type InspectionReading,
+  type InspectionRecord,
+  type Role,
+  type Task,
+  type TaskAction,
+} from "@/lib/power";
 import { trimFormText } from "@/lib/service-text";
 
 import { dateProblem, type PlannedTask } from "../../plans/plan-dates";
+import { receiptState } from "../../plans/receipt-status";
 import { answerValues } from "./answers";
 import { completionKey, completionValues } from "./inspection-record";
 import { latestPhotos, retainsPhotos, submissionPhotosMatch } from "./photo-checks";
 import { type Photo, photoPayload } from "./photo-files";
 import { readTaskPhoto, requireTaskScope } from "./photo-originals";
 import { samePeriod } from "./plan-period";
-import { taskIssue } from "./task-history";
+import { hasWithdrawal, taskIssue, verifiedWithdrawal } from "./task-history";
 import { taskYear } from "./work-task";
 
 type Operation = {
@@ -112,7 +121,22 @@ async function readReceipt(role: Role, task: Task, signal: AbortSignal) {
   const tasks = await jsonRequest<(Task | null)[]>(role, stationPath(task.stationId, "tasks"), signal);
   if (!Array.isArray(tasks) || tasks.some((item) => item?.stationId !== task.stationId)) return;
   const found = tasks.filter((item) => item?.id === task.id);
-  return found.length === 1 ? found[0] : undefined;
+  if (found.length) return found.length === 1 ? found[0] : undefined;
+  const path = stationPath(task.stationId, `tasks/${encodeURIComponent(task.id)}/withdrawal`);
+  const check = await jsonRequest<{ task: InspectionReading; original: PlannedTask | null; candidate: boolean } | null>(
+    role,
+    path,
+    signal,
+  );
+  if (!check || check.task.stationId !== task.stationId || check.task.id !== task.id) return;
+  if (
+    check.original &&
+    verifiedWithdrawal(check.task) &&
+    sameOrder(task, check.task) &&
+    receiptState(check.original, [], check).kind === "withdrawn"
+  )
+    throw new ApiError(`原号已撤派，留存版本 V${check.task.version}。请在撤派留存中核对，原稿未改动。`, 409);
+  if (hasWithdrawal(check.task)) throw new ApiError("原号撤派资料待核，请只读核对留存，原稿未改动。", 409);
 }
 
 export type AdjustableTask = PlannedTask & {
@@ -175,7 +199,10 @@ export function planChangeProblem(task: AdjustableTask, change: PlanChange) {
 }
 
 // 按派发时的项目顺序和原有历史核对，不使用当前方案替代旧版本。
-function sameOrder(task: AdjustableTask, next: AdjustableTask) {
+function sameOrder(
+  task: Task & { inspectionSnapshot?: string },
+  next: InspectionReading & { inspectionSnapshot?: string },
+) {
   return (
     task.id === next.id &&
     task.title === next.title &&

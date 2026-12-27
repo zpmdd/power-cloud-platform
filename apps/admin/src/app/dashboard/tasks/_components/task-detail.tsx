@@ -15,19 +15,12 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
-import {
-  type Answer,
-  allowedActions,
-  type InspectionItem,
-  roles,
-  type Task,
-  type TaskAction,
-  timestamp,
-} from "@/lib/power";
+import { type Answer, allowedActions, type InspectionItem, roles, type Task, type TaskAction } from "@/lib/power";
 
 import { useDiscardChanges } from "../../_components/discard-changes";
 import { useStation } from "../../_components/scope";
 import { Failure } from "../../_components/state";
+import { inspectionTime } from "../../inspections/inspection";
 import { answerText, answerValues, checkItems, type Value } from "./answers";
 import { InspectionItems, inspectionLabel } from "./inspection-items";
 import { completionValues, latestRecord, recordedPhotos, recordForSubmit, toSeconds } from "./inspection-record";
@@ -148,7 +141,7 @@ export const Timeline = memo(function Timeline({ task }: { task: Task }) {
                   <strong className="text-[0.8125rem] font-medium">{resubmitted ? "重新提交" : name}</strong>
                   <span className="text-muted-foreground text-xs">{roles[entry.role].name}</span>
                   <time dateTime={entry.at} className="text-muted-foreground text-xs tabular-nums @2xl:ml-auto">
-                    {timestamp(entry.at)}
+                    {inspectionTime(entry.at) || entry.at}
                   </time>
                 </div>
                 {entry.note && (

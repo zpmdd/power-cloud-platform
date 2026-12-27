@@ -1,5 +1,5 @@
 import { stationPath } from "@/lib/api";
-import type { Task } from "@/lib/power";
+import type { InspectionReading } from "@/lib/power";
 
 import {
   type Defect,
@@ -8,7 +8,7 @@ import {
   detailPath,
 } from "../defects/defects";
 import { localTimeText } from "../defects/elapsed";
-import type { Inspection, InspectionList } from "../inspections/inspection";
+import { type Inspection, type InspectionList, inspectionTime, validInspectionList } from "../inspections/inspection";
 import { type ProductionTask, productionStatus, productionStatusNames, taskPath } from "../production/production";
 import { overlapsPeriod, startYear } from "../tasks/_components/plan-period";
 
@@ -43,7 +43,7 @@ export const names = { ...productionStatusNames, ...defectStatuses };
 export type Status = keyof typeof names;
 export type Source = ProductionTask[] | InspectionList | Defect[];
 
-export type RecordDetail = ProductionTask | (Task & Inspection) | DefectDetail;
+export type RecordDetail = ProductionTask | (InspectionReading & Inspection) | DefectDetail;
 export type Row = Pick<Inspection, "id" | "version" | "title" | "result"> & {
   section: Section;
   day: string;
@@ -51,6 +51,7 @@ export type Row = Pick<Inspection, "id" | "version" | "title" | "result"> & {
   planName?: string;
   category?: string;
   withdrawalReason?: string;
+  retainedInspection?: Inspection;
   inspectionPlan?: ReturnType<typeof savedInspectionPlan>;
   defect?: { record: Defect; deviceName?: string; description?: string; deviceType?: string };
   status: Status;
@@ -122,6 +123,12 @@ export function reportedDay(at: string) {
   return localTimeText(at)?.slice(0, 10) ?? day;
 }
 
+// 年度接口已限定派单年。先核对两组清单，避免归年不符被本地筛选显示成空年。
+export function annualList(data: Source, station: string, section: Section, year: string, withdrawals = false) {
+  if (section === "inspections" && (Array.isArray(data) || !validInspectionList(data, station, year))) return;
+  return annualRows(data, station, section, year, withdrawals);
+}
+
 // 生产任务按计划开始日，巡检与缺陷按服务端保存的东八区业务日期归属。
 export function annualRows(
   data: Source,
@@ -132,7 +139,8 @@ export function annualRows(
 ): Row[] | undefined {
   if (!Array.isArray(data) && (data.stationId !== station || section !== "inspections")) return;
   const rows: Row[] = [];
-  for (const item of Array.isArray(data) ? data : data.items) {
+  const source = Array.isArray(data) ? data : (data[withdrawals ? "withdrawnItems" : "items"] ?? []);
+  for (const item of source) {
     if (item.stationId !== station || kind(item) !== section) return;
     const { id, status, version, result } = item;
     const fields = { id, status, version, result, section };
@@ -161,7 +169,8 @@ export function annualRows(
     } else {
       rows.push({
         ...fields,
-        day: item.assignedAt.slice(0, 10),
+        day: inspectionTime(item.assignedAt).slice(0, 10),
+        ...(withdrawals && { status: "withdrawn" as const, retainedInspection: item }),
         title: item.title,
         planName: savedText(item.workPlan),
         inspectionPlan: savedInspectionPlan(item),

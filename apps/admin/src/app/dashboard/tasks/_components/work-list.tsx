@@ -406,7 +406,7 @@ export function WorkList({
             </table>
           </div>
         ) : (
-          <Empty>{all.length ? "没有符合条件的巡检任务" : "本站暂无巡检任务"}</Empty>
+          <Empty>{all.length ? "没有符合条件的有效巡检任务" : "本站暂无有效巡检任务"}</Empty>
         ))}
       {table.pager}
       {adjusting && (

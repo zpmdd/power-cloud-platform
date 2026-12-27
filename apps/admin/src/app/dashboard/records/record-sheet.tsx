@@ -16,7 +16,9 @@ import { useResource } from "@/hooks/use-resource";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { matchesRetention } from "../inspections/inspection";
 import { productionStatus } from "../production/production";
+import { hasTaskHistory, hasTaskItems } from "../tasks/_components/task-history";
 import { RecordBody } from "./record-detail";
 import { matches, type RecordDetail, type Row, recordPath, type Section, sections } from "./records";
 
@@ -55,7 +57,12 @@ function Detail({ section, item, reload }: Props) {
   if (!matches(record, station.id, section, item.id)) {
     return <Pending error="详情与所选站点或记录不符，请重新加载列表。" reload={reload} />;
   }
+  const inspection = "assignedAt" in record ? record : undefined;
+  if (item.retainedInspection && (!inspection || !matchesRetention(item.retainedInspection, inspection))) {
+    return <Pending error="原号的撤派资料待核，未能确认留存版本或计划，请重新加载列表。" reload={reload} />;
+  }
   if (
+    section === "production" &&
     item.status === "withdrawn" &&
     (!("startDate" in record) ||
       productionStatus(record) !== "withdrawn" ||
@@ -77,7 +84,9 @@ function Detail({ section, item, reload }: Props) {
           </Button>
         </div>
       )}
-      <BusinessLink section={section} id={record.id} />
+      {(!inspection || (hasTaskHistory(inspection) && hasTaskItems(inspection))) && (
+        <BusinessLink section={section} id={record.id} />
+      )}
       <RecordBody record={record} />
     </div>
   );

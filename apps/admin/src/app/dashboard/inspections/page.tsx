@@ -19,7 +19,15 @@ import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { MonthlyExecution } from "./execution";
 import { InspectionFilters } from "./filters";
-import { defaultFilters, type Filters, type InspectionList, inspectionQuery, type Report } from "./inspection";
+import {
+  defaultFilters,
+  type Filters,
+  type InspectionList,
+  inspectionQuery,
+  matchingCounts,
+  type Report,
+  validInspectionList,
+} from "./inspection";
 import { ExecutionReport, Overview } from "./statistics";
 import { TaskTable } from "./tasks";
 import { WorkExecution } from "./work-execution";
@@ -36,12 +44,18 @@ export default function InspectionsPage() {
   const path = view === "report" ? "inspections/report" : "inspections";
   const result = useResource<InspectionList | Report>(role, monthly ? null : stationPath(station.id, path + query));
   const data = result.data;
+  const [retained, setRetained] = useState(false);
   const wrongStation =
     data &&
-    (data.stationId !== station.id || ("items" in data && data.items.some((task) => task.stationId !== station.id)));
+    (data.stationId !== station.id ||
+      ("items" in data
+        ? !validInspectionList(data, station.id)
+        : !matchingCounts(data.summary, data.byMonth) || !matchingCounts(data.summary, data.byPlan)));
+  const withdrawals = data && "items" in data && data.withdrawnItems?.length ? data.withdrawnItems : undefined;
 
   function apply(next: Filters) {
     if (inspectionQuery(next) === query) result.reload();
+    setRetained(false);
     setFilters(next);
   }
 
@@ -93,18 +107,29 @@ export default function InspectionsPage() {
           <Pending {...plans} />
         ))}
       {plans.data && !data && <Pending {...result} />}
-      {wrongStation && <Pending error="查询结果与当前站点不符，请重新查询。" reload={refresh} />}
+      {wrongStation && <Pending error="查询结果与当前站点、明细或汇总不符，请重新查询。" reload={refresh} />}
       {plans.data && data && !wrongStation && (
         <>
           <Overview summary={data.summary} />
-          <TabsContent value="tasks" className="min-w-0">
-            {"items" in data &&
+          {filters.status === "assigned" && data.summary.withdrawnCount !== undefined && (
+            <p className="text-muted-foreground text-xs">按原派单阶段筛选。已核撤派单单独留存，不计入待填报。</p>
+          )}
+          <TabsContent value="tasks" className="min-w-0 space-y-3">
+            {withdrawals && (
+              <Button size="sm" variant="outline" aria-pressed={retained} onClick={() => setRetained(!retained)}>
+                {retained ? "返回有效清单" : `查看撤派留存（${withdrawals.length}）`}
+              </Button>
+            )}
+            {withdrawals && retained ? (
+              <TaskTable key="retained" tasks={withdrawals} refresh={result.reload} />
+            ) : (
+              "items" in data &&
               (data.items.length ? (
                 <TaskTable tasks={data.items} refresh={result.reload} />
               ) : (
                 <div className="panel">
                   <Empty>
-                    {query ? "没有符合查询条件的巡检任务" : "本站暂无巡检任务"}
+                    {query ? "没有符合查询条件的有效巡检任务" : "本站暂无有效巡检任务"}
                     {query && (
                       <Button variant="outline" size="sm" onClick={() => apply(defaultFilters(month))}>
                         清除筛选
@@ -117,7 +142,8 @@ export default function InspectionsPage() {
                     )}
                   </Empty>
                 </div>
-              ))}
+              ))
+            )}
           </TabsContent>
           <TabsContent value="report" className="min-w-0">
             {"byPlan" in data && <ExecutionReport report={data} />}

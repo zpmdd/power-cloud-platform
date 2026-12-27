@@ -4,12 +4,13 @@ import {
   allowedActions,
   type InspectionItem,
   type InspectionPeriod,
+  type InspectionReading,
   type Task,
   type TaskAction,
   type TaskStatus,
 } from "@/lib/power";
 
-import { dateProblem, type PlannedTask } from "../../plans/plan-dates";
+import { dateProblem } from "../../plans/plan-dates";
 import { checkItems } from "./answers";
 import { taskPhotosConsistent } from "./photo-checks";
 import { samePeriod } from "./plan-period";
@@ -21,10 +22,19 @@ const afterAction: Record<TaskAction, TaskStatus> = {
 };
 
 type HistorySource = Pick<
-  PlannedTask,
-  "historyIncomplete" | "version" | "status" | "plannedDate" | "plannedEndDate" | "workYear"
+  InspectionReading,
+  | "historyIncomplete"
+  | "version"
+  | "status"
+  | "plannedDate"
+  | "plannedEndDate"
+  | "workYear"
+  | "withdrawn"
+  | "readOnly"
+  | "withdrawalUnverified"
+  | "originalSchedule"
 > & {
-  history?: (Task["history"][number] | null)[] | null;
+  history?: (InspectionReading["history"][number] | null)[] | null;
 };
 
 function validPeriod(period?: InspectionPeriod | null) {
@@ -38,7 +48,9 @@ function validPeriod(period?: InspectionPeriod | null) {
   );
 }
 
-export function taskEventNote(event: Task["history"][number]) {
+export function taskEventNote(event: InspectionReading["history"][number]) {
+  if (event.action === "withdraw")
+    return `撤派前计划 ${event.before.plannedDate} 至 ${event.before.plannedEndDate}\n撤派原因 · ${event.note}`;
   if (event.action !== "reschedule") return event.note;
   const { before, after } = event;
   return [
@@ -48,7 +60,23 @@ export function taskEventNote(event: Task["history"][number]) {
   ].join("\n");
 }
 
+export function hasWithdrawal(
+  task: Pick<HistorySource, "withdrawn" | "readOnly" | "withdrawalUnverified" | "originalSchedule" | "history">,
+) {
+  return !!(
+    task.withdrawn ||
+    task.readOnly ||
+    task.withdrawalUnverified ||
+    task.originalSchedule ||
+    (Array.isArray(task.history) && task.history.some((e) => e?.action === "withdraw"))
+  );
+}
+
 export function hasTaskHistory(task: HistorySource) {
+  return !hasWithdrawal(task) && validFlow(task);
+}
+
+function validFlow(task: HistorySource) {
   const { historyIncomplete, history, version, status } = task;
   if (historyIncomplete || !Array.isArray(history) || !history.length || history.length !== version) return false;
 
@@ -75,11 +103,74 @@ export function hasTaskHistory(task: HistorySource) {
       if (after.plannedDate.slice(0, 4) !== (task.workYear || before.plannedDate.slice(0, 4))) return false;
       schedule = after;
     } else {
-      if (event.action === "assign" || !allowedActions(event.role, state).includes(event.action)) return false;
+      if (
+        event.action === "assign" ||
+        event.action === "withdraw" ||
+        !allowedActions(event.role, state).includes(event.action)
+      )
+        return false;
       state = afterAction[event.action];
     }
   }
   return state === status && (!schedule || samePeriod(schedule, task));
+}
+
+// 末版单独核对。之前的版本按原流程校验，不放宽有效单或派发回执的核对规则。
+export function verifiedWithdrawal(task: InspectionReading) {
+  const { history, originalSchedule, version } = task;
+  if (
+    !Array.isArray(history) ||
+    !history.length ||
+    history.length !== version ||
+    task.status !== "assigned" ||
+    task.withdrawn !== true ||
+    task.readOnly !== true ||
+    task.withdrawalUnverified ||
+    task.taskRevision !== undefined ||
+    !originalSchedule ||
+    !validPeriod(originalSchedule) ||
+    task.historyIncomplete ||
+    task.itemsUnverified ||
+    ![task.id, task.stationId, task.title, task.planId, task.cycle, task.workPlan].every(
+      (value) => typeof value === "string" && value.trim(),
+    ) ||
+    !task.planVersion ||
+    !task.inspectionItems?.length ||
+    task.result !== "" ||
+    !Array.isArray(task.answers) ||
+    task.answers.length ||
+    task.photos?.length ||
+    "inspectionRecord" in task
+  )
+    return false;
+  const last = history.at(-1);
+  const first = history[0];
+  const next = history[1];
+  if (
+    last?.action !== "withdraw" ||
+    last.role !== "operator" ||
+    Object.keys(last).length !== 5 ||
+    typeof last.note !== "string" ||
+    !last.note.trim() ||
+    Array.from(last.note).length > 1000 ||
+    !validPeriod(last.before) ||
+    !samePeriod(last.before, task) ||
+    first?.action !== "assign" ||
+    first.note !== task.title ||
+    Object.keys(first).length !== 4 ||
+    (next?.action !== "reschedule" && next?.action !== "withdraw") ||
+    !history.every(
+      (entry, i) =>
+        entry && Number.isFinite(Date.parse(entry.at)) && (!i || Date.parse(entry.at) >= Date.parse(history[i - 1].at)),
+    )
+  )
+    return false;
+  const prior = history.slice(0, -1);
+  return (
+    validFlow({ ...task, history: prior, version: version - 1 }) &&
+    samePeriod(originalSchedule, next.before) &&
+    hasTaskItems(task)
+  );
 }
 
 type ItemSource = Pick<Task, "itemsIncomplete" | "planVersion" | "answers"> & {

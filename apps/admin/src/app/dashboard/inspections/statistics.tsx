@@ -3,7 +3,7 @@ import { Archive, ClipboardCheck, ClipboardList, CornerUpLeft } from "lucide-rea
 import { monthLabel, number, statusNames } from "@/lib/power";
 
 import { Empty } from "../_components/state";
-import { type Report, type Summary, statusColor, statuses } from "./inspection";
+import { inspectionScope, type Report, type Summary, statusColor, statuses } from "./inspection";
 
 function percent(rate: number | null) {
   return rate === null ? "—" : `${rate.toFixed(2)}%`;
@@ -12,7 +12,7 @@ function percent(rate: number | null) {
 export function Overview({ summary }: { summary: Summary }) {
   const { total, byStatus, executedCount, executionRate, archiveRate, returnedTaskCount, returnCount } = summary;
   const metrics = [
-    { label: "巡检任务", icon: ClipboardList, count: total, detail: "项" },
+    { label: "巡检任务", icon: ClipboardList, count: total, detail: "项有效任务" },
     { label: "已执行", icon: ClipboardCheck, count: executedCount, detail: `执行率 ${percent(executionRate)}` },
     { label: "已归档", icon: Archive, count: byStatus.archived, detail: `归档率 ${percent(archiveRate)}` },
     {
@@ -46,6 +46,7 @@ export function Overview({ summary }: { summary: Summary }) {
       <div className="space-y-3 border-t px-4 py-3.5 @xl:px-5">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[0.8125rem]">
           <h2 className="font-medium">当前状态</h2>
+          <span>{inspectionScope(summary)}</span>
           {statuses.map((status) => (
             <span key={status} className="inline-flex items-center gap-1.5">
               <span className={`size-2 rounded-full ${statusColor[status]}`} aria-hidden />
@@ -86,6 +87,7 @@ export function RateCell({ count, rate, color }: { count: number; rate: number |
 }
 
 function Breakdown({ monthly, rows }: { monthly: boolean; rows: Report["byPlan"] | Report["byMonth"] }) {
+  const split = rows.some((row) => row.issuedCount !== undefined);
   const title = monthly ? "按派单月份统计" : "按巡检方案统计";
   return (
     <section className="panel overflow-hidden">
@@ -103,7 +105,13 @@ function Breakdown({ monthly, rows }: { monthly: boolean; rows: Report["byPlan"]
             <thead>
               <tr>
                 <th className="bg-muted sticky left-0 text-left">{monthly ? "派单月份" : "巡检方案"}</th>
-                <th>任务数</th>
+                <th>有效任务数</th>
+                {split && (
+                  <>
+                    <th>累计派发</th>
+                    <th>已核撤派</th>
+                  </>
+                )}
                 <th>已执行 / 执行率</th>
                 <th>已归档 / 归档率</th>
                 <th>待填报</th>
@@ -120,6 +128,12 @@ function Breakdown({ monthly, rows }: { monthly: boolean; rows: Report["byPlan"]
                     {"month" in row ? monthLabel(row.month) : row.planName}
                   </td>
                   <td>{number(row.total)}</td>
+                  {split && (
+                    <>
+                      <td>{number(row.issuedCount ?? row.total)}</td>
+                      <td>{number(row.withdrawnCount ?? 0)}</td>
+                    </>
+                  )}
                   <RateCell count={row.executedCount} rate={row.executionRate} color="bg-(--series-primary)" />
                   <RateCell count={row.byStatus.archived} rate={row.archiveRate} color="bg-(--series-secondary)" />
                   <td>{number(row.byStatus.assigned)}</td>

@@ -6,10 +6,12 @@ import { CorrectionValues } from "../defects/defect-timeline";
 import { elapsedText, levels, timeText } from "../defects/defects";
 import { SurveyEvidence } from "../defects/survey-evidence";
 import { WithdrawnRecord } from "../defects/withdrawal-record";
+import { InspectionTimeline } from "../inspections/history";
+import { inspectionTime } from "../inspections/inspection";
 import { type Item, productionStatus, projectName, type Results, taskIssues } from "../production/production";
 import { maxPhotoBytes, maxPhotos, supportedImage } from "../tasks/_components/photo-files";
 import { PhotoGallery } from "../tasks/_components/photo-gallery";
-import { hasTaskHistory, taskEventNote } from "../tasks/_components/task-history";
+import { hasTaskHistory, hasWithdrawal, taskEventNote } from "../tasks/_components/task-history";
 import { DefectAttributes, DefectTimes } from "./defect-summary";
 import { names, type RecordDetail, savedInspectionPlan, savedText } from "./records";
 
@@ -142,7 +144,7 @@ function Fields({ record }: { record: RecordDetail }) {
         {record.title}
         {version}
       </h3>
-      <p>派单时间 · {timestamp(record.assignedAt)}</p>
+      <p>派单时间 · {inspectionTime(record.assignedAt) || record.assignedAt}</p>
       <p>
         计划日期 · {plan.period.label}　巡检周期 · {plan.cycle}
       </p>
@@ -190,6 +192,7 @@ export function RecordBody({ record }: { record: RecordDetail }) {
       );
   }
   const inspection = "assignedAt" in record ? record : undefined;
+  if (inspection && hasWithdrawal(inspection)) return <InspectionTimeline task={inspection} />;
   if (inspection && !hasTaskHistory(inspection)) return <p role="alert">巡检流转记录不完整，请核实后刷新。</p>;
   let round = 0;
   return (
@@ -220,6 +223,7 @@ export function RecordBody({ record }: { record: RecordDetail }) {
           if (event.action === "submit") round++;
           const resubmitted =
             event.action === "submit" && record.history.some((past, i) => i < index && past.action === "return");
+          const taskTime = inspection ? inspectionTime : timestamp;
           const label = productionEvent?.action === "withdraw" ? "原号已撤派" : actions[event.action];
           return (
             <li key={step} className="space-y-1.5 border-l-2 pl-3">
@@ -232,7 +236,7 @@ export function RecordBody({ record }: { record: RecordDetail }) {
                 {production && <span className="text-muted-foreground text-xs">V{step}</span>}
                 <span className="text-muted-foreground text-xs">{roles[event.role].name}</span>
                 <time className="text-muted-foreground text-xs" dateTime={event.at}>
-                  {defect ? timeText(event.at) : timestamp(event.at)}
+                  {defect ? timeText(event.at) : taskTime(event.at) || event.at}
                 </time>
               </div>
               {productionEvent?.action === "assign" && production?.originalSchedule && (
