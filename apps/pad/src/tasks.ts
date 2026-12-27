@@ -40,6 +40,7 @@ export const labels = {
 export const actions = {
   assign: '派发任务',
   reschedule: '调整计划',
+  withdraw: '撤派',
   submit: '提交结果',
   return: '审核退回',
   archive: '审核归档',
@@ -56,7 +57,8 @@ type TaskEvent = {
   inspectionRecord?: InspectionRecord
 } & (
   | { action: 'reschedule'; before: PlanPeriod; after: PlanPeriod }
-  | { action: Exclude<keyof typeof actions, 'reschedule'> }
+  | { action: 'withdraw'; before: PlanPeriod }
+  | { action: Exclude<keyof typeof actions, 'reschedule' | 'withdraw'> }
 )
 
 export interface Task {
@@ -68,7 +70,14 @@ export interface Task {
   result: string
   version: number
   taskRevision?: string
+  readOnly?: boolean
+  withdrawn?: boolean
+  withdrawalUnverified?: boolean
+  workPlan?: string
+  cycle?: string
   workYear?: string
+  occurrence?: number
+  inspectionSnapshot?: string
   plannedDate?: string
   plannedEndDate?: string
   planVersion?: number
@@ -84,6 +93,7 @@ export interface Task {
 export interface Board {
   station: string
   tasks: Task[]
+  withdrawal?: Task
   incompleteCount: number
   itemIssues: { id: string; title: string; history?: Task['history'] }[]
 }
@@ -121,11 +131,12 @@ function periodText({ plannedDate, plannedEndDate }: PlanPeriod) {
 export function historyLabel(history: TaskEvent[], index: number) {
   const event = history[index]
   const firstChange = history[1]
-  if (firstChange?.action !== 'reschedule') return actions[event.action]
+  if (firstChange?.action !== 'reschedule' && firstChange?.action !== 'withdraw') return actions[event.action]
   const label = `第 ${index + 1} 版 · ${actions[event.action]}`
   if (event.action === 'assign') return `${label} · 首派计划 ${periodText(firstChange.before)}`
   if (event.action === 'reschedule')
     return `${label} · 原计划 ${periodText(event.before)} → 新计划 ${periodText(event.after)}`
+  if (event.action === 'withdraw') return `${label} · 撤派前计划 ${periodText(event.before)}`
   return label
 }
 
@@ -227,6 +238,7 @@ interface Transition {
 const transitions: Record<keyof typeof actions, Transition> = {
   assign: { role: 'operator', from: [null], to: 'assigned' },
   reschedule: { role: 'operator', from: ['assigned'], to: 'assigned' },
+  withdraw: { role: 'operator', from: ['assigned'], to: 'assigned' },
   submit: { role: 'operator', from: ['assigned', 'returned'], to: 'submitted' },
   return: { role: 'reviewer', from: ['submitted'], to: 'returned' },
   archive: { role: 'reviewer', from: ['submitted'], to: 'archived' },
@@ -261,20 +273,29 @@ function checkTask(task: IncomingTask | null, stationId: string) {
       !validRecordedAnswers(items, event.answers, incomplete && event.action === 'submit')
     )
       return 'invalid'
-    if (event.action === 'reschedule') {
-      const { before, after, note } = event
+    if (event.action === 'reschedule' || event.action === 'withdraw') {
+      const { before, note } = event
       if (
-        Object.keys(event).length !== 6 ||
+        Object.keys(event).length !== (event.action === 'withdraw' ? 5 : 6) ||
         !/[^\p{White_Space}\u001c-\u001f]/u.test(note) ||
         [...note].length > LIMIT ||
         !validPeriod(before) ||
-        !validPeriod(after) ||
-        samePeriod(before, after) ||
-        (schedule && !samePeriod(schedule, before)) ||
-        after.plannedDate.slice(0, 4) !== (task.workYear || before.plannedDate.slice(0, 4))
+        (schedule && !samePeriod(schedule, before))
       )
         return 'invalid'
-      schedule = after
+      if (event.action === 'withdraw') {
+        if (event !== task.history.at(-1)) return 'invalid'
+        schedule = before
+      } else {
+        const { after } = event
+        if (
+          !validPeriod(after) ||
+          samePeriod(before, after) ||
+          after.plannedDate.slice(0, 4) !== (task.workYear || before.plannedDate.slice(0, 4))
+        )
+          return 'invalid'
+        schedule = after
+      }
     }
     state = step.to
   }
@@ -282,7 +303,86 @@ function checkTask(task: IncomingTask | null, stationId: string) {
   if (!consistentPhotos(task.photos, task.history)) return 'invalid'
   if (task.historyIncomplete) return noHistory
   if (task.history.length !== task.version || state !== task.status) return 'invalid'
+  if (retained(task)) return incomplete ? 'both' : 'retained'
   return incomplete ? 'items' : 'complete'
+}
+
+// 留存单仍用原办理阶段。待核的原号同样不能当成待填报任务。
+function retained(task: IncomingTask) {
+  return (
+    task.readOnly ||
+    task.withdrawn ||
+    task.withdrawalUnverified ||
+    'originalSchedule' in task ||
+    (Array.isArray(task.history) && task.history.some(event => event?.action === 'withdraw'))
+  )
+}
+
+function unstarted(task: Task) {
+  return (
+    task.status === 'assigned' &&
+    task.result === '' &&
+    task.answers?.length === 0 &&
+    !task.photos?.length &&
+    !('inspectionRecord' in task) &&
+    !task.itemsUnverified
+  )
+}
+
+// 首派和上次看到的单据都要与留存历史相符。下一版的 before 才是当时的计划。
+function matchesAssignment(task: Task, prior: Task) {
+  const next = task.history[prior.version]
+  return (
+    isStationTask(prior, task.stationId) &&
+    unstarted(prior) &&
+    prior.id === task.id &&
+    prior.title === task.title &&
+    prior.planId === task.planId &&
+    prior.planVersion === task.planVersion &&
+    prior.workPlan === task.workPlan &&
+    prior.cycle === task.cycle &&
+    prior.workYear === task.workYear &&
+    prior.occurrence === task.occurrence &&
+    prior.inspectionSnapshot === task.inspectionSnapshot &&
+    JSON.stringify(prior.inspectionItems) === JSON.stringify(task.inspectionItems) &&
+    JSON.stringify(prior.history) === JSON.stringify(task.history.slice(0, prior.version)) &&
+    (next?.action === 'reschedule' || next?.action === 'withdraw') &&
+    samePeriod(prior, next.before)
+  )
+}
+
+type OriginalCheck = { task: Task & { originalSchedule?: PlanPeriod }; original: Task | null; candidate: boolean }
+
+export function verifiedWithdrawal(check: OriginalCheck | null, prior: Task) {
+  if (!check?.original || check.candidate !== false) return
+  const { task, original } = check
+  if (
+    checkTask(task, prior.stationId) !== 'retained' ||
+    task.withdrawn !== true ||
+    task.readOnly !== true ||
+    task.withdrawalUnverified ||
+    'taskRevision' in task ||
+    task.history.at(-1)?.action !== 'withdraw' ||
+    !unstarted(task) ||
+    !task.planVersion ||
+    !task.originalSchedule ||
+    !validPeriod(task.originalSchedule) ||
+    typeof task.workPlan !== 'string' ||
+    !task.workPlan.trim() ||
+    typeof task.cycle !== 'string' ||
+    !task.cycle.trim() ||
+    (task.workYear !== undefined && (typeof task.workYear !== 'string' || !/^[1-9]\d{3}$/.test(task.workYear))) ||
+    (task.occurrence !== undefined && (!Number.isSafeInteger(task.occurrence) || task.occurrence < 1)) ||
+    task.history[0].note !== task.title ||
+    Object.keys(task.history[0]).length !== 4 ||
+    task.history.some((event, i) => i > 0 && Date.parse(event.at) < Date.parse(task.history[i - 1].at)) ||
+    original.version !== 1 ||
+    !samePeriod(original, task.originalSchedule) ||
+    !matchesAssignment(task, original) ||
+    !matchesAssignment(task, prior)
+  )
+    return
+  return task
 }
 
 export function isStationTask(t: IncomingTask | null, stationId: string): t is Task {
@@ -294,7 +394,7 @@ export function isTask(t: IncomingTask | null): t is Task {
 }
 
 export function editable(task: Task) {
-  if (!validRevision(task)) return false
+  if (retained(task) || !validRevision(task)) return false
   if (task.historyIncomplete || !task.history?.length || (task.status !== 'assigned' && task.status !== 'returned'))
     return false
   const { valid, incomplete } = checkItems(task)
@@ -303,7 +403,7 @@ export function editable(task: Task) {
 
 const order = { returned: 0, assigned: 1, submitted: 2, archived: 3 }
 export function prioritize(tasks: Task[]) {
-  return [...tasks].sort((a, b) => order[a.status] - order[b.status])
+  return tasks.filter(task => !retained(task)).sort((a, b) => order[a.status] - order[b.status])
 }
 
 // 站内记录按固定东八区归档。Etc/GMT 的符号相反，-8 表示 UTC+08:00，历史日期也不加夏令时。
@@ -503,16 +603,32 @@ function stationClient(
     const tasks: Task[] = []
     const itemIssues: Board['itemIssues'] = []
     const ids = new Set<string>()
+    let incompleteCount = 0
     for (const task of records) {
       const result = checkTask(task, stationId)
       if (result === 'invalid' || ids.has(task.id)) throw new InvalidTaskList(invalid)
       ids.add(task.id)
+      if (result === 'retained') continue
       if (result === 'complete') tasks.push(task)
+      else incompleteCount++
       if (result === 'items' || result === 'both') {
         itemIssues.push({ id: task.id, title: task.title, history: result === 'items' ? task.history : undefined })
       }
     }
-    return { station: station.name, tasks, incompleteCount: records.length - tasks.length, itemIssues }
+    return { station: station.name, tasks, incompleteCount, itemIssues }
+  }
+
+  async function readWithdrawal(prior: Task, signal: AbortSignal) {
+    if (prior.stationId !== stationId || !prior.planVersion || !unstarted(prior)) return
+    try {
+      const check = await request(`${tasksPath}/${encodeURIComponent(prior.id)}/withdrawal`, undefined, signal)
+      return verifiedWithdrawal(check, prior)
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof AccessDenied) throw error
+      // 旧服务可能没有原号核对入口。有效清单仍可使用，原号去向不作推断。
+      return undefined
+    }
   }
 
   async function readPhoto(task: Task, photo: PhotoRef, signal?: AbortSignal) {
@@ -679,7 +795,7 @@ function stationClient(
     Object.assign(productionRequest, { stationId }),
   )
   const loadStation = (signal?: AbortSignal) => checkStation(signal, productionDenied)
-  return { loadStation, loadBoard, submitTask, readPhoto, verifyNewPhotos, productionRequest: bound }
+  return { loadStation, loadBoard, readWithdrawal, submitTask, readPhoto, verifyNewPhotos, productionRequest: bound }
 }
 
 // 进入演示后才解析配置，非法值由入口提示，不在模块加载时抛错或改用另一套库。

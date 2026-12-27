@@ -37,6 +37,38 @@ interface SheetProps {
   onNext?: () => void
 }
 
+export function WithdrawalNotice({ task, draft }: { task: Task; draft?: Draft }) {
+  return (
+    <div class="notice" role="status">
+      <div>
+        <p>
+          任务 #{task.id} 已撤派 · 第 {task.version} 版 · 只读。请重新选择任务。
+          {draft && (
+            <>原号第 {draft.task.version} 版草稿{draft.temporary ? '仅暂存本页，请勿关闭' : '已保留'}，不会带入其他任务。</>
+          )}
+        </p>
+        <details class="incomplete-history">
+          <summary>查看撤派原因和历次计划（北京时间）</summary>
+          <div>
+            {task.history.map((entry, index) => (
+              <section key={index}>
+                <strong>{historyLabel(task.history, index)}</strong>
+                <p>
+                  <time dateTime={entry.at}>
+                    {new Date(entry.at).toLocaleString('zh-CN', { timeZone: 'Etc/GMT-8', hourCycle: 'h23' })}
+                  </time>
+                  {' · 巡检员 · '}
+                  {entry.note}
+                </p>
+              </section>
+            ))}
+          </div>
+        </details>
+      </div>
+    </div>
+  )
+}
+
 function Timeline({ task }: { task: Task }) {
   const submissions = task.history.filter(entry => entry.action === 'submit')
   return (

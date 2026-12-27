@@ -19,7 +19,7 @@ import { ProductionBoard } from './ProductionBoard'
 import { ProductionDrafts } from './production-drafts'
 import type { StationSwitch } from './StationPicker'
 import { filterTasks, inTab, type Tab, TaskList } from './TaskList'
-import { TaskSheet } from './TaskSheet'
+import { TaskSheet, WithdrawalNotice } from './TaskSheet'
 import {
   AccessDenied,
   type Board,
@@ -119,7 +119,7 @@ function StationWork({
   const [busy, setBusy] = useState<Operation | 'check' | null>(null)
   const pending = useRef<{ action: Operation; controller: AbortController }>()
   const [selection, select] = useState('')
-  const [unavailable, setUnavailable] = useState('')
+  const [unavailable, setUnavailable] = useState<{ id: string; prior?: Task }>()
   const [tab, setTab] = useState<Tab>('全部')
   const [query, setQuery] = useState('')
   const [day, setDay] = useState('')
@@ -130,8 +130,8 @@ function StationWork({
     : prioritize(board?.tasks ?? (verifyFirst ? [] : Array.from(drafts.values(), draft => draft.task)))
   const visible = filterTasks(tasks, tab, query, day)
   const current = unavailable ? undefined : (visible.find(task => task.id === selection) ?? visible[0])
-  const view = useRef({ id: current?.id, tab, query, day })
-  view.current = { id: current?.id, tab, query, day }
+  const view = useRef({ id: current?.id, prior: current, tab, query, day })
+  view.current = { id: current?.id, prior: current ?? unavailable?.prior, tab, query, day }
   const next = day ? filterTasks(tasks, '待处理', '', day)[0] : tasks.find(editable)
   const loading = busy === 'load' || busy === 'check'
   const sending = busy === 'submit'
@@ -144,6 +144,7 @@ function StationWork({
       : issue.message
   const incomplete = denied || problem ? 0 : (board?.incompleteCount ?? 0)
   const ready = !!board && !problem && !busy
+  const withdrawal = !problem && unavailable && board?.withdrawal?.id === unavailable.id ? board.withdrawal : undefined
 
   function begin(action: Operation) {
     const controller = new AbortController()
@@ -275,6 +276,16 @@ function StationWork({
           throw error
         }
       }
+      // 仅在本站有效清单缺少原号时核对。留存记录不参与选单、回执确认或草稿清理。
+      const previous = view.current.prior
+      if (
+        previous &&
+        !latest.tasks.some(task => task.id === previous.id) &&
+        !latest.itemIssues.some(issue => issue.id === previous.id)
+      ) {
+        latest.withdrawal = await client.readWithdrawal(previous, signal)
+        signal.throwIfAborted()
+      }
       // 筛选可能隐藏上次点选的任务，以响应到达时实际显示的完整编号为准。
       const shown = view.current
       const compare =
@@ -288,7 +299,7 @@ function StationWork({
         const choices = compare ? latest.tasks : filterTasks(latest.tasks, '全部', shown.query, shown.day)
         const active = choices.find(task => task.id === id)
         if (!active) {
-          setUnavailable(id)
+          setUnavailable({ id, prior: shown.prior?.id === id ? shown.prior : undefined })
           showDetail(false)
         } else {
           if (!inTab(active, shown.tab)) setTab('全部')
@@ -439,7 +450,7 @@ function StationWork({
   }
 
   function open(id: string) {
-    setUnavailable('')
+    setUnavailable(undefined)
     select(id)
     showDetail(true)
   }
@@ -554,11 +565,12 @@ function StationWork({
         </div>
       )}
       {board && incomplete > 0 && <IncompleteNotice board={board} />}
-      {unavailable && !denied && (
+      {withdrawal && !denied && <WithdrawalNotice task={withdrawal} draft={drafts.get(withdrawal.id)} />}
+      {unavailable && !denied && !withdrawal && (
         <div class="notice" role="alert">
           <AlertTriangle size={20} />
           <p>
-            刷新后，任务 #{unavailable} 已不在当前查询结果中。{drafts.has(unavailable) && '草稿已保留。'}
+            刷新后，任务 #{unavailable.id} 已不在当前查询结果中。{drafts.has(unavailable.id) && '草稿已保留。'}
             {visible.length
               ? '请重新选择任务。'
               : tasks.length
