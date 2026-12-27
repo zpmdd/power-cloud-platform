@@ -23,6 +23,7 @@ import { originalForService } from "./original";
 import { AssessmentAmount } from "./original-fields";
 import { ProgressDialog } from "./progress-dialog";
 import { Attachment } from "./supplement";
+import { TraceDialog } from "./trace-dialog";
 
 type ItemProps = {
   row: Assessment;
@@ -105,7 +106,12 @@ export function GroupItem({ row, view, original, allowItemName, material }: Item
   );
 }
 
-export type GroupView = { group: Group; editing?: boolean; onCloseAutoFocus: (event: Event) => void };
+export type GroupView = {
+  group: Group;
+  editing?: boolean;
+  tracing?: boolean;
+  onCloseAutoFocus: (event: Event) => void;
+};
 
 export function groupView(group: Group, trigger: HTMLButtonElement): GroupView {
   return { group, onCloseAutoFocus: (event) => restoreButtonFocus(trigger, event) };
@@ -119,6 +125,7 @@ export function GroupDetail({
   reload,
   report,
   editing = false,
+  tracing = false,
 }: GroupView & {
   report?: Pick<
     Report,
@@ -127,6 +134,8 @@ export function GroupDetail({
     | "supportsGroupProgress"
     | "supportsGroupBasis"
     | "supportsVerifiedGroupProgress"
+    | "supportsRecordTrace"
+    | "supportsWithdrawal"
     | "groupBases"
   >;
   name: string;
@@ -135,6 +144,7 @@ export function GroupDetail({
 }) {
   const [selected, select] = useState<Assessment>();
   const [progressOpen, setProgressOpen] = useState(false);
+  const title = editing ? "修改两个细则" : "查看两个细则详情";
   const basis =
     report?.supportsGroupBasis === true && report.supportsVerifiedGroupProgress === true
       ? listedGroup(group, report.groupBases)
@@ -154,7 +164,7 @@ export function GroupDetail({
         className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-5xl"
       >
         <DialogHeader>
-          <DialogTitle>{editing ? "修改两个细则" : "查看两个细则详情"}</DialogTitle>
+          <DialogTitle>{tracing ? "选择一笔核对误录" : title}</DialogTitle>
           <DialogDescription>
             选择考核项可查整数台账和处理记录。单价、原单金额和总额各自登记，不推算结算金额。
           </DialogDescription>
@@ -175,7 +185,13 @@ export function GroupDetail({
             <AssessmentAmount amount={group.total} conflicting={group.conflicting} />
           </span>
         </div>
-        {group.original &&
+        {tracing && (
+          <p className="text-sm">
+            请按记录号点击下方一笔考核项，查阅其初登来源和可办条件。一次只核对一笔，选择后不会自动撤回。
+          </p>
+        )}
+        {!tracing &&
+          group.original &&
           (basis ? (
             <Button variant="outline" className="justify-self-start" onClick={() => setProgressOpen(true)}>
               {editing ? "核对整组进度与历史" : "查看整组进度与历史"}
@@ -250,7 +266,17 @@ export function GroupDetail({
             reload={reload}
           />
         )}
-        {selected && (
+        {tracing && selected && report?.supportsRecordTrace && (
+          <TraceDialog
+            key={selected.id}
+            row={selected}
+            site={{ id: group.site.id, name, allowItemName: report.supportsOriginalItemName === true }}
+            supportsWithdrawal={report.supportsWithdrawal === true}
+            close={() => select(undefined)}
+            reload={reload}
+          />
+        )}
+        {!tracing && selected && (
           <AssessmentDialog
             key={selected.id}
             selection={{

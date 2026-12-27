@@ -35,6 +35,7 @@ import {
   sources,
 } from "./group-rows";
 import { AssessmentAmount } from "./original-fields";
+import { TraceDialog } from "./trace-dialog";
 
 const defaults = { start: "1", end: "12", status: "all", groupStatus: "all", source: "auto" };
 const months = Array.from({ length: 12 }, (_, i) => String(i + 1));
@@ -55,6 +56,8 @@ async function readGroups(site: Station, role: Role, signal: AbortSignal, query:
     supportsGroupProgress: report.supportsGroupProgress,
     supportsGroupBasis: report.supportsGroupBasis,
     supportsVerifiedGroupProgress: report.supportsVerifiedGroupProgress,
+    supportsRecordTrace: report.supportsRecordTrace,
+    supportsWithdrawal: report.supportsWithdrawal,
     groupBases: report.groupBases,
     snapshot: report.snapshot,
     groups: assessmentGroups(site, report.records, source),
@@ -171,8 +174,17 @@ function List({ scope }: { scope: Scope }) {
     .filter((g) => matchesGroup(g, filters))
     .sort((a, b) => b.month.localeCompare(a.month));
   const { visible, pager } = useTableRows(groups, {});
-  const [dialog, open] = useState<GroupView | "add" | null>(null);
-  const groupReport = dialog && dialog !== "add" ? reports?.find((r) => r.site.id === dialog.group.site.id) : undefined;
+  const [dialog, open] = useState<GroupView | "add" | "lookup" | null>(null);
+  const traceSites =
+    reports
+      ?.filter((r) => r.supportsRecordTrace === true)
+      .map((r) => ({
+        id: r.site.id,
+        name: label(r.site),
+        allowItemName: r.supportsOriginalItemName === true,
+      })) ?? [];
+  const groupReport =
+    dialog && typeof dialog === "object" ? reports?.find((r) => r.site.id === dialog.group.site.id) : undefined;
   const close = () => open(null);
   const canExport = reports?.every((r) => isSnapshot(r.snapshot));
   return (
@@ -189,6 +201,11 @@ function List({ scope }: { scope: Scope }) {
                 <Button size="sm" disabled={!reports.length} onClick={() => open("add")}>
                   <Plus />
                   新增
+                </Button>
+              )}
+              {traceSites.length > 0 && (
+                <Button variant="outline" size="sm" onClick={() => open("lookup")}>
+                  原号查询
                 </Button>
               )}
               <YearExport
@@ -292,6 +309,9 @@ function List({ scope }: { scope: Scope }) {
               <tbody>
                 {visible.map((group) => {
                   const title = `${label(group.site)} ${group.month} ${group.unit} ${group.reference ?? (group.original ? group.items.map((row) => row.id).join("、") : "整数台账")}`;
+                  const report = reports.find((r) => r.site.id === group.site.id);
+                  const canTrace = report?.supportsRecordTrace === true;
+                  const hint = canTrace ? "按笔核对误录" : "当前服务不支持原号查询，请用查看核对明细";
                   return (
                     <tr key={group.key}>
                       {assessmentCells(group, label(group.site)).map((cell, i) => (
@@ -319,11 +339,24 @@ function List({ scope }: { scope: Scope }) {
                               label={title}
                               onClick={(event) => open({ ...groupView(group, event.currentTarget), editing: true })}
                             />
-                            <span title="删除规则待确认">
-                              <Button variant="ghost" size="icon-sm" aria-label={`${title} 删除待确认`} disabled>
-                                <Trash2 />
-                              </Button>
-                            </span>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className="inline-flex">
+                                  <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label={`${hint} ${title}`}
+                                    disabled={!canTrace}
+                                    onClick={(event) =>
+                                      open({ ...groupView(group, event.currentTarget), tracing: true })
+                                    }
+                                  >
+                                    <Trash2 />
+                                  </Button>
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent>{hint}</TooltipContent>
+                            </Tooltip>
                           </>
                         )}
                       </td>
@@ -337,14 +370,16 @@ function List({ scope }: { scope: Scope }) {
           <p className="text-muted-foreground px-4 py-2 text-xs">
             原单优先按笔取原单，未登记原单的记录取整数台账。两种来源分别汇总。整组考核状态由运行员按原单登记，未登记保留空态，整数台账不适用。逐笔状态单独筛选。
             同站、同月、同单位且标识相同的原单才合并，缺标识逐笔列出。未提供的金额留空，分项缺值不补零。原单金额保留符号和精度，红色标示非零负金额。结算规则待确认。
-            {role === "operator" && "修改可逐笔核对补登条件，整组进度须从原单行单独核对。删除规则待确认。"}
+            {role === "operator" &&
+              "修改可逐笔核对补登条件，整组进度须从原单行单独核对。行末按笔核对误录，仅限有依据的独立人工初登，不撤回整组。"}
             {!canExport && "当前服务未提供可核对的版本，暂不能导出。"}
           </p>
           {pager}
         </>
       )}
       {dialog === "add" && reports && <Register reports={reports} scope={scope} close={close} />}
-      {dialog && dialog !== "add" && (
+      {dialog === "lookup" && traceSites.length > 0 && <TraceDialog sites={traceSites} close={close} />}
+      {dialog && typeof dialog === "object" && (
         <GroupDetail {...dialog} report={groupReport} name={label(dialog.group.site)} close={close} reload={reload} />
       )}
     </section>

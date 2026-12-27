@@ -59,6 +59,8 @@ export type Report = (YearPeriod | { periodType?: "month"; month: string }) & {
   supportsGroupProgress?: boolean;
   supportsGroupBasis?: boolean;
   supportsVerifiedGroupProgress?: boolean;
+  supportsRecordTrace?: boolean;
+  supportsWithdrawal?: boolean;
   groupBases?: Record<string, GroupBasis>;
   availableUnits?: string[];
   items: Item[];
@@ -97,7 +99,13 @@ export type Supplement = {
 export type Detail = Assessment & {
   supplement?: Supplement;
   notice: string;
-  history: { action: "register" | "original" | "confirm"; role: Role; at: string; note: string; version: number }[];
+  history: {
+    action: "register" | "original" | "confirm" | "withdraw";
+    role: Role;
+    at: string;
+    note: string;
+    version: number;
+  }[];
 };
 
 function hasCount(row: Summary | null) {

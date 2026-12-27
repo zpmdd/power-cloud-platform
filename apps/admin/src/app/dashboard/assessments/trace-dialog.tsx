@@ -1,0 +1,211 @@
+import { useState } from "react";
+
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useOperation, useResource } from "@/hooks/use-resource";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
+import { number } from "@/lib/power";
+
+import { useScopeChangeNotice, useStation } from "../_components/scope";
+import { Failure, Pending } from "../_components/state";
+import { Choice } from "../metering/controls";
+import { RecordDetails } from "./assessment-dialog";
+import { type Assessment, kinds, yuan } from "./assessments";
+import { matchesTrace, type RecordTrace, withdrawalBlock, withdrawalRecorded, withdrawalRequest } from "./record-trace";
+
+export function TraceDetails({ trace, allowItemName }: { trace: RecordTrace; allowItemName: boolean }) {
+  const { record, initial, active, registration, withdrawal } = trace;
+  return (
+    <div className="space-y-3 text-sm wrap-anywhere">
+      <p>
+        {trace.month} · {trace.source === "manual" ? "人工初登" : "来源未核明"} ·{" "}
+        {active ? "有效记录" : "已撤回，仅留存，不计入有效汇总"}
+      </p>
+      {initial && (
+        <p>
+          初登原值 V{initial.version}　{initial.itemName} · {number(initial.value)} {initial.unit} ·{" "}
+          {kinds[initial.kind]} {yuan(initial.amountFen)} 元
+        </p>
+      )}
+      {!registration && <p>缺少初登记录。</p>}
+      {withdrawal && <p>退出版本 V{withdrawal.version}，原号与初登信息保留。</p>}
+      <RecordDetails record={record} originalView allowItemName={allowItemName} />
+    </div>
+  );
+}
+
+type TraceSite = { id: string; name: string; allowItemName: boolean };
+type Props = { close: () => void } & (
+  | { sites: TraceSite[] }
+  | { site: TraceSite; row: Assessment; supportsWithdrawal: boolean; reload: () => void }
+);
+
+export function TraceDialog(props: Props) {
+  const { station, role } = useStation();
+  const [siteId, setSiteId] = useState("sites" in props && props.sites.length === 1 ? props.sites[0].id : station.id);
+  const [input, setInput] = useState("");
+  const [lookup, setLookup] = useState("");
+  const site = "sites" in props ? props.sites.find((s) => s.id === siteId) : props.site;
+  const row = "row" in props ? props.row : undefined;
+  const id = row?.id ?? lookup;
+  const base = site && id ? stationPath(site.id, `assessments/${encodeURIComponent(id)}`) : null;
+  const source = useResource<RecordTrace>(role, base ? `${base}/trace` : null);
+  const trace = site && source.data && matchesTrace(source.data, site.id, id, row?.month) ? source.data : undefined;
+  const [reason, setReason] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const { busy, execute, failure } = useOperation();
+  useScopeChangeNotice(busy || reason ? "请先完成或取消单笔误录核对。" : undefined, { month: true, navigation: true });
+  const blocked =
+    trace && "row" in props
+      ? withdrawalBlock(trace, props.row, role, props.supportsWithdrawal)
+      : trace?.withdrawalBlockReason;
+  const eligible = row && trace && !blocked;
+  const ready = eligible && !!reason.trim() && confirmed && !busy && !failure;
+  function save() {
+    if (!ready || !trace || !base || !("row" in props)) return;
+    const body = withdrawalRequest(trace, reason, confirmed);
+    void execute(
+      async (signal) => {
+        const saved = await jsonRequest<RecordTrace>(role, `${base}/withdraw`, signal, { method: "POST", body });
+        if (!withdrawalRecorded(trace, saved, body))
+          throw new ApiError("撤回回执尚未核清，请按原号查阅，勿重复提交。", 409);
+        return saved;
+      },
+      (saved) => {
+        toast.success(`已撤回 ${saved.month} 的一笔误录`, {
+          description: `原号 ${saved.recordId} · V${saved.record.version}，可按原号查询。`,
+        });
+        props.reload();
+      },
+    );
+  }
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) props.close();
+      }}
+    >
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-lg"
+        showCloseButton={!busy}
+        onInteractOutside={(event) => {
+          if (reason) event.preventDefault();
+        }}
+        onEscapeKeyDown={(event) => {
+          if (reason) event.preventDefault();
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>{row ? "核对单笔考核误录" : "考核原号查询"}</DialogTitle>
+          <DialogDescription>
+            {row
+              ? `${site?.name} · ${row.month} · 仅核对所选记录，不处理整组。`
+              : "按原电站和记录号只读查阅，含已撤回记录，不受列表月份和状态限制。"}
+          </DialogDescription>
+        </DialogHeader>
+        {"sites" in props && (
+          <form
+            className="space-y-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!site || !input.trim()) return;
+              if (lookup === input.trim()) source.reload();
+              else setLookup(input.trim());
+            }}
+          >
+            <Choice
+              label="原电站"
+              value={siteId}
+              options={Object.fromEntries(props.sites.map((s) => [s.id, s.name]))}
+              change={(value) => {
+                setSiteId(value);
+                setLookup("");
+              }}
+            />
+            <Label htmlFor="trace-id">原记录号</Label>
+            <div className="flex gap-2">
+              <Input
+                id="trace-id"
+                value={input}
+                required
+                maxLength={224}
+                onChange={(event) => {
+                  setInput(event.target.value);
+                  setLookup("");
+                }}
+              />
+              <Button type="submit" disabled={!site || !input.trim()}>
+                查询
+              </Button>
+            </div>
+          </form>
+        )}
+        {base && !trace && (
+          <Pending
+            error={source.data ? "原号、站点或月份与所选记录不符，请重新核对。" : source.error}
+            reload={source.reload}
+          />
+        )}
+        {trace && site && <TraceDetails trace={trace} allowItemName={site.allowItemName} />}
+        {blocked && (
+          <p role="status" className="rounded-md border p-3 text-sm">
+            {blocked}
+          </p>
+        )}
+        {eligible && trace && (
+          <div className="space-y-3 text-sm wrap-anywhere">
+            <p>
+              撤回后，该站 {trace.month} 的{kinds[trace.record.kind]}有效记录减少一笔，{kinds[trace.record.kind]}
+              合计减少 {yuan(trace.record.amountFen)} 元。明细、年度汇总和导出均不再计入。保留原号，不自动重录。
+            </p>
+            <Label htmlFor="withdrawal-reason">撤回原因（必填）</Label>
+            <Textarea
+              id="withdrawal-reason"
+              maxLength={1000}
+              required
+              value={reason}
+              disabled={busy || !!failure}
+              onChange={(event) => {
+                setReason(event.target.value);
+                setConfirmed(false);
+              }}
+            />
+            <Label className="items-start">
+              <input
+                type="checkbox"
+                checked={confirmed}
+                disabled={busy || !!failure || !reason.trim()}
+                onChange={(event) => setConfirmed(event.target.checked)}
+              />
+              我已核对金额与汇总影响，确认仅撤回误录 {trace.recordId} · V{trace.record.version}
+            </Label>
+          </div>
+        )}
+        <Failure failure={failure} onRefresh={"row" in props ? props.reload : undefined} />
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={props.close}>
+            {eligible ? "取消" : "关闭"}
+          </Button>
+          {eligible && (
+            <Button variant="destructive" disabled={!ready} onClick={save}>
+              {busy ? "正在核对…" : "确认撤回此笔"}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

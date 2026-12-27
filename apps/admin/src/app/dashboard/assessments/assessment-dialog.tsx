@@ -48,7 +48,7 @@ export type Selection = (
   supportsGroupProgress?: boolean;
   supportsGroupBasis?: boolean;
 };
-const actions = { register: "登记", original: "补登原单", confirm: "确认处理" };
+const actions = { register: "登记", original: "补登原单", confirm: "确认处理", withdraw: "撤回误录" };
 
 function originalBlock(selection: Extract<Selection, { id: string }>, record: Detail) {
   if (record.status === "confirmed") return "该笔已确认，资料只读。";
@@ -74,6 +74,7 @@ export function RecordDetails({
   allowItemName: boolean;
 }) {
   const original = record.supplement?.original && originalForService(record.supplement.original, allowItemName);
+  const withdrawn = record.history.some((event) => event.action === "withdraw");
   return (
     <div className="space-y-4">
       <p className="text-sm wrap-anywhere">
@@ -84,7 +85,7 @@ export function RecordDetails({
           [original?.itemName ? "台账考核项" : "考核项", record.itemName],
           ["考核值", `${number(record.value)} ${record.unit}`],
           [`${kinds[record.kind]}金额`, `${yuan(record.amountFen)} 元`],
-          ["逐笔状态", statuses[record.status]],
+          [withdrawn ? "撤回前阶段" : "逐笔状态", statuses[record.status]],
         ].map(([title, value]) => (
           <div key={title}>
             <dt className="text-muted-foreground text-xs">{title}</dt>
@@ -168,7 +169,8 @@ export function AssessmentDialog({
     "id" in selection &&
     detail.data?.stationId === station.id &&
     detail.data.id === selection.id &&
-    detail.data.month === selection.month;
+    detail.data.month === selection.month &&
+    !detail.data.history.some((event) => event.action === "withdraw");
   const confirm = validRecord && detail.data?.status === "pending" && role === "reviewer";
   const blocked = validRecord && detail.data && originalBlock(selection, detail.data);
   const attach = validRecord && role === "operator" && !blocked;
@@ -218,6 +220,10 @@ export function AssessmentDialog({
   const notePlaceholder = confirm ? "填写核对结果，确认后无法重复处理" : "填写登记依据";
   const writing = register || confirm || attach;
   const item = register ? selection.items.find((option) => option.id === itemId) : undefined;
+  function refreshList() {
+    close();
+    refresh();
+  }
 
   return (
     <Dialog
@@ -241,7 +247,7 @@ export function AssessmentDialog({
               {role === "operator" && blocked && <p className="text-muted-foreground text-sm">{blocked}</p>}
             </>
           ) : (
-            <Pending error="记录与所选电站或月份不符。" reload={detail.reload} />
+            <Pending error="记录已退出或与当前选择不符，请刷新列表或按原号查询。" reload={refreshList} />
           ))}
         {writing && (
           <form
@@ -468,13 +474,7 @@ export function AssessmentDialog({
                 onChange={(event) => setNote(event.target.value)}
               />
             </div>
-            <Failure
-              failure={failure}
-              onRefresh={() => {
-                close();
-                refresh();
-              }}
-            />
+            <Failure failure={failure} onRefresh={refreshList} />
           </form>
         )}
         <DialogFooter>
