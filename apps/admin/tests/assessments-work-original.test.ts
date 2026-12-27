@@ -1,4 +1,5 @@
 import type { Assessment, Original } from "../src/app/dashboard/assessments/assessments";
+import { groupView } from "../src/app/dashboard/assessments/group-detail";
 import { assessmentCells, assessmentGroups } from "../src/app/dashboard/assessments/group-rows";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -21,6 +22,31 @@ function sample(id: string, kind: Assessment["kind"], original?: Original): Asse
     registeredAt: "2032-04-01",
   };
 }
+
+test("同站逐月查看虚构考核详情，关闭回到各月原按钮且不滚动", () => {
+  const months = ["2032-12", "2032-11"];
+  const rows = months.map((month) => ({ ...sample(month, "penalty"), month, unit: "分钟" }));
+  const focused: string[] = [];
+  const body = {};
+  const views = assessmentGroups(site, rows).map((group) => {
+    const button = {
+      isConnected: true,
+      ownerDocument: { body, activeElement: body },
+      closest: () => null,
+      focus(options: FocusOptions) {
+        assert.equal(options.preventScroll, true);
+        focused.push(group.month);
+      },
+    } as unknown as HTMLButtonElement;
+    return groupView(group, button);
+  });
+  for (const view of views) {
+    const event = new Event("closeAutoFocus", { cancelable: true });
+    view.onCloseAutoFocus(event);
+    assert.equal(event.defaultPrevented, true);
+  }
+  assert.deepEqual(focused, months);
+});
 
 test("虚构同单奖惩分开精确汇总，原单总额只取登记原文，整数台账仍可单独查看", () => {
   const same = { reference: "虚构单甲", unit: "分", totalYuan: "-6.0700" };

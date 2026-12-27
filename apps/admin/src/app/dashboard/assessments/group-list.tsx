@@ -22,7 +22,7 @@ import { ListTools, useTableRows } from "../organization/list-tools";
 import { useStationBatch } from "../reports/owner-report";
 import { AssessmentDialog } from "./assessment-dialog";
 import { matchesReport, type Report } from "./assessments";
-import { GroupDetail } from "./group-detail";
+import { GroupDetail, type GroupView, groupView } from "./group-detail";
 import {
   assessmentCells,
   assessmentGroups,
@@ -142,7 +142,7 @@ function List({ scope }: { scope: Scope }) {
     .filter((g) => matchesGroup(g, filters))
     .sort((a, b) => b.month.localeCompare(a.month));
   const { visible, pager } = useTableRows(groups, {});
-  const [dialog, open] = useState<Group | "add" | null>(null);
+  const [dialog, open] = useState<GroupView | "add" | null>(null);
   const close = () => open(null);
   const [editing, edit] = useState<Group | null>(null);
   const canExport = reports?.every((r) => isSnapshot(r.snapshot));
@@ -287,7 +287,7 @@ function List({ scope }: { scope: Scope }) {
                           variant="ghost"
                           title="查看"
                           aria-label={`查看 ${title}`}
-                          onClick={() => open(group)}
+                          onClick={(event) => open(groupView(group, event.currentTarget))}
                         >
                           <Eye />
                         </Button>
@@ -334,10 +334,10 @@ function List({ scope }: { scope: Scope }) {
       {dialog === "add" && reports && <Register reports={reports} scope={scope} close={close} />}
       {dialog && dialog !== "add" && (
         <GroupDetail
-          supportsOriginal={reports?.find((r) => r.site.id === dialog.site.id)?.supportsOriginal}
-          supportsGroupProgress={reports?.find((r) => r.site.id === dialog.site.id)?.supportsGroupProgress}
-          group={dialog}
-          name={label(dialog.site)}
+          {...dialog}
+          supportsOriginal={reports?.find((r) => r.site.id === dialog.group.site.id)?.supportsOriginal}
+          supportsGroupProgress={reports?.find((r) => r.site.id === dialog.group.site.id)?.supportsGroupProgress}
+          name={label(dialog.group.site)}
           close={close}
           reload={reload}
         />

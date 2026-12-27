@@ -12,6 +12,7 @@ import {
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { AssessmentDialog } from "./assessment-dialog";
@@ -90,17 +91,23 @@ function ItemRow({
   );
 }
 
+export type GroupView = { group: Group; onCloseAutoFocus: (event: Event) => void };
+
+export function groupView(group: Group, trigger: HTMLButtonElement): GroupView {
+  return { group, onCloseAutoFocus: (event) => restoreButtonFocus(trigger, event) };
+}
+
 export function GroupDetail({
   group,
+  onCloseAutoFocus,
   name,
   close,
   reload,
   supportsOriginal,
   supportsGroupProgress,
-}: {
+}: GroupView & {
   supportsGroupProgress?: boolean;
   supportsOriginal?: boolean;
-  group: Group;
   name: string;
   close: () => void;
   reload: () => void;
@@ -113,7 +120,10 @@ export function GroupDetail({
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-5xl">
+      <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
+        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-5xl"
+      >
         <DialogHeader>
           <DialogTitle>查看两个细则详情</DialogTitle>
           <DialogDescription>
