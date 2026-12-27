@@ -16,15 +16,20 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
-import { jsonRequest, stationPath } from "@/lib/api";
+import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { monthLabel, number, roles, timestamp } from "@/lib/power";
 
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
-import { type Detail, type Item, kinds, parseFen, type Supplement, statuses, yuan } from "./assessments";
+import { type Detail, type Item, kinds, type Original, parseFen, type Supplement, statuses, yuan } from "./assessments";
+import { validOriginal } from "./original";
+import { OriginalDetails, OriginalFields } from "./original-fields";
 import { Attachment, SupplementFields } from "./supplement";
 
-export type Selection = { items: Item[]; supportsSupplement?: boolean } | { id: string; month: string };
+export type Selection = ({ items: Item[]; supportsSupplement?: boolean } | { id: string; month: string }) & {
+  supportsOriginal?: boolean;
+};
+const actions = { register: "登记", original: "补登原单", confirm: "确认处理" };
 
 function RecordDetails({ record }: { record: Detail }) {
   return (
@@ -44,6 +49,7 @@ function RecordDetails({ record }: { record: Detail }) {
       </dl>
       {record.supplement && (
         <div className="space-y-2 text-sm wrap-anywhere">
+          {record.supplement.original && <OriginalDetails data={record.supplement.original} />}
           <p>单价（元）　{record.supplement.unitPrice ?? "未提供"}</p>
           <p className="whitespace-pre-wrap">备注　{record.supplement.remark ?? "未提供"}</p>
           <div className="flex items-center gap-2">
@@ -57,7 +63,7 @@ function RecordDetails({ record }: { record: Detail }) {
           {record.history.map((event) => (
             <li key={event.version} className="space-y-1.5 py-3 last:pb-0">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <span className="text-(--series-primary)">{event.action === "register" ? "登记" : "确认处理"}</span>
+                <span className="text-(--series-primary)">{actions[event.action]}</span>
                 <span className="text-muted-foreground text-xs tabular-nums">
                   {roles[event.role].name} · {timestamp(event.at)} · V{event.version}
                 </span>
@@ -98,6 +104,8 @@ export function AssessmentDialog({
 
   const [supplement, setSupplement] = useState<Supplement>({});
   const [reading, setReading] = useState(false);
+  const [original, setOriginal] = useState<Original>({ unit: "" });
+  const [include, setInclude] = useState(false);
   const register = "items" in selection && role === "operator";
   const validRecord =
     "id" in selection &&
@@ -105,8 +113,24 @@ export function AssessmentDialog({
     detail.data.id === selection.id &&
     detail.data.month === selection.month;
   const confirm = validRecord && detail.data?.status === "pending" && role === "reviewer";
+  const attach =
+    selection.supportsOriginal &&
+    validRecord &&
+    role === "operator" &&
+    detail.data?.status === "pending" &&
+    !detail.data.supplement?.original;
+  const withOriginal = attach || include;
+  const changedOriginal = Object.values(original).some(Boolean);
   useScopeChangeNotice(
-    target && (busy || reading || note || itemId || kind || amount || value || Object.values(supplement).some(Boolean))
+    changedOriginal ||
+      busy ||
+      reading ||
+      note ||
+      itemId ||
+      kind ||
+      amount ||
+      value ||
+      Object.values(supplement).some(Boolean)
       ? "请先保存或取消考核登记。"
       : undefined,
     { navigation: true, month: true },
@@ -114,8 +138,16 @@ export function AssessmentDialog({
   const amountFen = parseFen(amount);
   const validValue = /^[1-9]\d{0,8}$/.test(value);
   const validEntry = register && itemId && kind && validValue && amountFen !== null;
-  const ready = !reading && (validEntry || confirm) && Boolean(note.trim()) && !busy && !failure?.conflict;
-  const submitLabel = register ? "保存登记" : "确认处理";
+  const ready =
+    !reading &&
+    (validEntry || confirm || attach) &&
+    (!withOriginal || validOriginal(original)) &&
+    Boolean(note.trim()) &&
+    !busy &&
+    !failure?.conflict;
+  const submitLabel = attach ? "补登原单" : "保存登记";
+  const actionLabel = confirm ? "确认处理" : submitLabel;
+  const writing = register || confirm || attach;
   const item = register ? selection.items.find((option) => option.id === itemId) : undefined;
 
   return (
@@ -139,13 +171,14 @@ export function AssessmentDialog({
           ) : (
             <Pending error="记录与所选电站或月份不符。" reload={detail.reload} />
           ))}
-        {(register || confirm) && (
+        {writing && (
           <form
             id="assessment-write"
             className="space-y-4"
             onSubmit={(event) => {
               event.preventDefault();
               if (!ready) return;
+              const material = include ? { ...supplement, original } : supplement;
               const body = register
                 ? {
                     month,
@@ -154,18 +187,40 @@ export function AssessmentDialog({
                     value: Number(value),
                     amountFen,
                     note: note.trim(),
-                    ...(selection.supportsSupplement && Object.values(supplement).some(Boolean) ? { supplement } : {}),
+                    ...(selection.supportsSupplement && Object.values(material).some(Boolean)
+                      ? { supplement: material }
+                      : {}),
                   }
-                : { version: detail.data?.version, note: note.trim() };
+                : {
+                    version: detail.data?.version,
+                    note: note.trim(),
+                    ...(attach ? { recordId: detail.data?.id, original } : {}),
+                  };
               void execute(
-                (signal) =>
-                  jsonRequest<Detail>(role, register ? base : `${path}/confirm`, signal, { method: "POST", body }),
+                async (signal) => {
+                  const saved = await jsonRequest<Detail>(role, confirm ? `${path}/confirm` : base, signal, {
+                    method: "POST",
+                    body,
+                  });
+                  if (withOriginal) {
+                    const copy = saved.supplement?.original;
+                    if (
+                      !copy ||
+                      saved.stationId !== station.id ||
+                      saved.month !== ("month" in selection ? selection.month : month) ||
+                      ("id" in selection && selection.id !== saved.id) ||
+                      (Object.keys(original) as (keyof Original)[]).some((key) => copy[key] !== original[key])
+                    )
+                      throw new ApiError("原单回执不符，请刷新后核对。", 409);
+                  }
+                  return saved;
+                },
                 (saved) => {
-                  if (register) close();
+                  if (register || attach) close();
                   else detail.replace(saved);
                   refresh();
-                  toast.success(register ? "已登记，待审核员确认" : "已确认处理", {
-                    description: `${saved.itemName} · ${kinds[saved.kind]} ${yuan(saved.amountFen)} 元`,
+                  toast.success(confirm ? "已确认处理" : "已登记，待审核员确认", {
+                    description: `${saved.itemName} · 台账${kinds[saved.kind]} ${yuan(saved.amountFen)} 元`,
                   });
                 },
               );
@@ -206,7 +261,7 @@ export function AssessmentDialog({
                   </div>
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="assessment-value">考核值{item && `（${item.unit}）`}</Label>
+                  <Label htmlFor="assessment-value">台账考核值{item && `（${item.unit}）`}</Label>
                   <Input
                     id="assessment-value"
                     required
@@ -220,7 +275,7 @@ export function AssessmentDialog({
                   {value && !validValue && <p className="text-destructive text-xs">请输入 1 至 999,999,999 的整数。</p>}
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="assessment-amount">金额（元）</Label>
+                  <Label htmlFor="assessment-amount">台账金额（元）</Label>
                   <Input
                     id="assessment-amount"
                     required
@@ -243,6 +298,17 @@ export function AssessmentDialog({
                       : `对应 ${number(amountFen)} 分，按登记金额保存。`}
                   </p>
                 </div>
+                {selection.supportsSupplement && selection.supportsOriginal && (
+                  <Label>
+                    <input
+                      type="checkbox"
+                      checked={include}
+                      disabled={busy || reading}
+                      onChange={(e) => setInclude(e.target.checked)}
+                    />
+                    同时登记原单（与整数台账分开保存）
+                  </Label>
+                )}
                 {selection.supportsSupplement && (
                   <SupplementFields
                     value={supplement}
@@ -253,15 +319,21 @@ export function AssessmentDialog({
                 )}
               </>
             )}
+            {attach && (
+              <p className="text-muted-foreground text-sm">
+                此待处理记录可补登一次原单，保留台账数值、单价和附件。补登不会确认处理。
+              </p>
+            )}
+            {withOriginal && <OriginalFields data={original} change={setOriginal} disabled={busy || reading} />}
             <div className="space-y-2">
-              <Label htmlFor="assessment-note">{register ? "登记说明" : "处理意见"}</Label>
+              <Label htmlFor="assessment-note">{confirm ? "处理意见" : "登记说明"}</Label>
               <Textarea
                 id="assessment-note"
                 required
                 maxLength={1000}
                 disabled={busy}
                 value={note}
-                placeholder={register ? "填写奖惩事由" : "填写核对结果，确认后无法重复处理"}
+                placeholder={confirm ? "填写核对结果，确认后无法重复处理" : "填写登记依据"}
                 onChange={(event) => setNote(event.target.value)}
               />
             </div>
@@ -278,9 +350,9 @@ export function AssessmentDialog({
           <Button variant="outline" disabled={busy} onClick={close}>
             {register ? "取消" : "关闭"}
           </Button>
-          {(register || confirm) && (
+          {writing && (
             <Button type="submit" disabled={!ready} form="assessment-write">
-              {busy ? "正在保存…" : submitLabel}
+              {busy ? "正在保存…" : actionLabel}
             </Button>
           )}
         </DialogFooter>

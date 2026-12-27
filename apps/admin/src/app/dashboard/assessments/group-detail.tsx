@@ -19,7 +19,17 @@ import { type Assessment, type Detail, kinds, statuses, yuan } from "./assessmen
 import type { Group } from "./group-rows";
 import { Attachment } from "./supplement";
 
-function ItemRow({ row, view, reload }: { row: Assessment; view: () => void; reload: () => void }) {
+function ItemRow({
+  row,
+  view,
+  reload,
+  original,
+}: {
+  row: Assessment;
+  view: () => void;
+  reload: () => void;
+  original: boolean;
+}) {
   const { role } = useStation();
   const source = useResource<Detail>(
     role,
@@ -29,7 +39,7 @@ function ItemRow({ row, view, reload }: { row: Assessment; view: () => void; rel
   if (row.hasSupplement && !detail)
     return (
       <tr>
-        <td colSpan={8}>
+        <td colSpan={original ? 9 : 8}>
           <Pending {...source} />
         </td>
       </tr>
@@ -44,13 +54,14 @@ function ItemRow({ row, view, reload }: { row: Assessment; view: () => void; rel
   ) {
     return (
       <tr>
-        <td colSpan={8}>
+        <td colSpan={original ? 9 : 8}>
           <Pending error="明细已变化，请刷新后核对。" reload={reload} />
         </td>
       </tr>
     );
   }
   const material = detail?.supplement;
+  const data = original ? row.original : undefined;
   return (
     <tr>
       <td>
@@ -65,10 +76,11 @@ function ItemRow({ row, view, reload }: { row: Assessment; view: () => void; rel
         <div className="text-muted-foreground text-xs">{statuses[row.status]}</div>
       </td>
       <td>{kinds[row.kind]}</td>
-      <td>{row.value}</td>
-      <td>{row.unit}</td>
+      <td>{data ? (data.value ?? "未提供") : row.value}</td>
+      <td>{data?.unit ?? row.unit}</td>
       <td>{material?.unitPrice ?? "未提供"}</td>
-      <td>{yuan(row.amountFen)}</td>
+      <td>{data ? (data.amountYuan ?? "未提供") : yuan(row.amountFen)}</td>
+      {original && <td>{data?.totalYuan ?? "未提供"}</td>}
       <td>
         <Attachment image={material?.attachment} item={row.itemName} />
       </td>
@@ -82,7 +94,9 @@ export function GroupDetail({
   name,
   close,
   reload,
+  supportsOriginal,
 }: {
+  supportsOriginal?: boolean;
   group: Group;
   name: string;
   close: () => void;
@@ -99,34 +113,47 @@ export function GroupDetail({
       <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>查看两个细则详情</DialogTitle>
-          <DialogDescription>选择考核项可查看登记与处理记录。单价和金额各自登记，未提供结算总金额。</DialogDescription>
+          <DialogDescription>
+            选择考核项可查整数台账和处理记录。单价、原单金额和总额各自登记，不推算结算金额。
+          </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap justify-between gap-2 text-sm">
           <span>电站名称　{name}</span>
           <span>考核月份　{group.month}</span>
-          <span>总金额（元）　未提供</span>
+          <span>
+            数值来源　{group.original ? "原单" : "整数台账"} {group.reference}
+          </span>
+          <span>总金额（元）　{group.total ?? (group.conflicting ? "原单总额不一致，请逐笔核对" : "未提供")}</span>
         </div>
         <h3 className="panel-title">考核明细</h3>
         <div className="flex flex-wrap gap-4 text-sm tabular-nums">
-          <span>奖励金额　{group.reward ? `${yuan(group.reward.fen)} 元` : "未登记"}</span>
-          <span>惩罚金额　{group.penalty ? `${yuan(group.penalty.fen)} 元` : "未登记"}</span>
+          <span>奖励金额（元）　{group.reward?.amount ?? "未提供"}</span>
+          <span>惩罚金额（元）　{group.penalty?.amount ?? "未提供"}</span>
         </div>
         <div className="overflow-x-auto">
           <table className="data-table tabular-nums" aria-label="考核明细">
             <thead>
               <tr>
-                {["考核项", "考核类型", "考核值", "考核单位", "单价（元）", "考核金额（元）", "附件", "备注"].map(
-                  (h) => (
-                    <th key={h} scope="col">
-                      {h}
-                    </th>
-                  ),
-                )}
+                {[
+                  "考核项",
+                  "考核类型",
+                  "考核值",
+                  "考核单位",
+                  "单价（元）",
+                  "考核金额（元）",
+                  ...(group.original ? ["原单总额（元，勿累加）"] : []),
+                  "附件",
+                  "备注",
+                ].map((h) => (
+                  <th key={h} scope="col">
+                    {h}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>
               {group.items.map((row) => (
-                <ItemRow key={row.id} row={row} view={() => select(row)} reload={reload} />
+                <ItemRow key={row.id} row={row} original={group.original} view={() => select(row)} reload={reload} />
               ))}
             </tbody>
           </table>
@@ -138,7 +165,7 @@ export function GroupDetail({
         </DialogFooter>
         {selected && (
           <AssessmentDialog
-            selection={{ id: selected.id, month: group.month }}
+            selection={{ id: selected.id, month: group.month, supportsOriginal }}
             target={{ id: group.site.id, name, month: group.month }}
             close={() => select(undefined)}
             refresh={reload}

@@ -1,0 +1,68 @@
+import type { Assessment, Original } from "../src/app/dashboard/assessments/assessments";
+import { assessmentCells, assessmentGroups } from "../src/app/dashboard/assessments/group-rows";
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const site = { id: "sample", name: "虚构电站", capacityMW: 1 };
+function sample(id: string, kind: Assessment["kind"], original?: Original): Assessment {
+  return {
+    id,
+    kind,
+    original,
+    stationId: site.id,
+    month: "2032-04",
+    itemId: "example",
+    itemName: "虚构考核项",
+    value: 2,
+    unit: "次",
+    amountFen: 101,
+    version: 1,
+    status: "pending",
+    registeredAt: "2032-04-01",
+  };
+}
+
+test("虚构同单奖惩分开精确汇总，原单总额只取登记原文，整数台账仍可单独查看", () => {
+  const same = { reference: "虚构单甲", unit: "分", totalYuan: "-6.0700" };
+  const rows = [
+    sample("a", "reward", { ...same, value: "0.0100", amountYuan: "999999999999.0001" }),
+    sample("b", "reward", { ...same, value: "0.0012", amountYuan: "0.1000" }),
+    sample("c", "penalty", { ...same, value: "0.0000", amountYuan: "+3.4200" }),
+  ];
+  const [bill] = assessmentGroups(site, rows);
+  assert.deepEqual(assessmentCells(bill, site.name).slice(2, 8), [
+    "分",
+    "0.0112",
+    "999999999999.1001",
+    "0.0000",
+    "+3.4200",
+    "-6.0700",
+  ]);
+  const [ledger] = assessmentGroups(site, rows, "ledger");
+  assert.deepEqual(assessmentCells(ledger, site.name).slice(2, 8), ["次", 4, "2.02", 2, "1.01", null]);
+});
+
+test("同一虚构标识下分和电量各列，未标识单笔和旧台账独立", () => {
+  const ref = { reference: "虚构单乙" };
+  const rows = [
+    sample("a", "penalty", { ...ref, unit: "分", value: "4.0300" }),
+    sample("b", "penalty", { ...ref, unit: "电量(kWh)", value: "7.1401", amountYuan: "1.9000" }),
+    sample("c", "penalty", { unit: "分", totalYuan: "+0.0000" }),
+    sample("d", "reward"),
+  ];
+  const groups = assessmentGroups(site, rows);
+  assert.equal(groups.length, 4);
+  assert.deepEqual(
+    assessmentGroups(site, rows, "original").map((group) => [
+      group.unit,
+      group.penalty?.value,
+      group.penalty?.amount,
+      group.total,
+    ]),
+    [
+      ["分", "4.0300", null, null],
+      ["电量(kWh)", "7.1401", "1.9000", null],
+      ["分", null, null, "+0.0000"],
+    ],
+  );
+});

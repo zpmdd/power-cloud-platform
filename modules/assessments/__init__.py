@@ -9,7 +9,7 @@ from domain import (station_allowed, STATIONS, Problem, check, check_snapshot, n
 
 from modules.evidence.images import decode
 
-from .exports import annual_csv, records_csv
+from .exports import ORIGINAL_DECIMAL, annual_csv, records_csv
 
 NOTICE = "本机虚构台账，金额仅供核对，不参与结算"
 YEAR_FIELDS = {"year", "startMonth", "endMonth"}
@@ -113,8 +113,8 @@ def _list(db, sid, query):
     units = {item["unit"] for item in items}
     units.update(row[0] for row in db.execute(
         "SELECT DISTINCT unit FROM assessments_records WHERE stationId=?", (sid,)))
-    # 仅标记有材料的行。附图在查看对应单笔时才读取。
-    sql = """SELECT r.*, s.recordId AS supplementId FROM assessments_records r
+    # 列表和明细快照仅增加原单数值。附图、备注仍只在单笔详情返回。
+    sql = """SELECT r.*, s.detail AS supplementDetail FROM assessments_records r
              LEFT JOIN assessments_supplements s ON r.stationId=s.stationId AND r.id=s.recordId
              WHERE r.stationId=? AND r.month BETWEEN ? AND ?"""
     params = [sid, start, end]
@@ -129,11 +129,16 @@ def _list(db, sid, query):
             params.append(filters[field])
     rows = [dict(r) for r in db.execute(sql + " ORDER BY registeredAt DESC, pc_order DESC", params)]
     for row in rows:
-        if row.pop("supplementId") is not None:
+        detail = row.pop("supplementDetail")
+        if detail is not None:
             row["hasSupplement"] = True
+            original = json.loads(detail).get("original")
+            if original is not None:
+                row["original"] = original
     # 即便当前结果相同，也要区分不同筛选。全站的单位候选不参与本次明细导出。
     snapshot = report_snapshot(dict(stationId=sid, **period, filters=selected, records=rows))
-    return dict(stationId=sid, **period, notice=NOTICE, supportsSupplement=True, items=items, availableUnits=sorted(units), records=rows,
+    return dict(stationId=sid, **period, notice=NOTICE, supportsSupplement=True, supportsOriginal=True,
+                items=items, availableUnits=sorted(units), records=rows,
                 rewardFen=sum(r["amountFen"] for r in rows if r["kind"] == "reward"),
                 penaltyFen=sum(r["amountFen"] for r in rows if r["kind"] == "penalty"), snapshot=snapshot)
 
@@ -202,10 +207,28 @@ def _register(db, sid, rid, month, item, value, kind, amount, role, at, remark):
     return result.rowcount
 
 
+def _original(fields):
+    check(isinstance(fields, dict) and fields.keys() <= {"unit", "reference", "value", "amountYuan", "totalYuan"},
+          400, "请核对原单字段")
+    check(fields.get("unit") in ("分", "电量(kWh)"), 400, "请选择原单考核单位")
+    if "reference" in fields:
+        ref = fields["reference"]
+        check(isinstance(ref, str) and ref == ref.strip() and ref.isprintable() and 1 <= len(ref) <= 40,
+              400, "请填写不超过 40 字的虚构原单标识")
+    values = fields.keys() & {"value", "amountYuan", "totalYuan"}
+    check(values, 400, "请至少登记一项原单数值")
+    for key in values:
+        check(isinstance(fields[key], str) and ORIGINAL_DECIMAL.fullmatch(fields[key]),
+              400, "原单数值请用十进制文本，整数最多十二位，小数最多四位，可带正负号")
+    return fields
+
+
 def _supplement(fields):
-    check(isinstance(fields, dict) and fields.keys() <= {"unitPrice", "remark", "attachment"},
+    check(isinstance(fields, dict) and fields.keys() <= {"unitPrice", "remark", "attachment", "original"},
           400, "请核对考核补充资料")
     result = {}
+    if "original" in fields:
+        result["original"] = _original(fields["original"])
     if "unitPrice" in fields:
         price = fields["unitPrice"]
         check(isinstance(price, str) and re.fullmatch(r"(0|[1-9][0-9]{0,8})(\.[0-9]{1,4})?", price),
@@ -244,6 +267,34 @@ def _create(db, sid, role, body):
     return _detail(db, sid, rid)
 
 
+def _attach_original(db, sid, role, body):
+    """待处理记录可独立补登一次原单，不改已有台账数值或其他材料。"""
+    check(body.keys() == {"recordId", "version", "original", "note"})
+    rid = body["recordId"]
+    check(isinstance(rid, str) and 1 <= len(rid) <= 224)
+    original = _original(body["original"])
+    remark = note(body)
+    record = _detail(db, sid, rid)
+    version = record["version"]
+    verify_version(body, version)
+    fields = record.get("supplement", {})
+    check("original" not in fields, 409, "该笔已登记原单，请刷新核对")
+    changed = db.execute("""
+        UPDATE assessments_records SET version=version+1
+        WHERE stationId=? AND id=? AND version=? AND status='pending'""", (sid, rid, version))
+    check(changed.rowcount == 1, 409, "记录已变更或已确认，请刷新")
+    detail = json.dumps(dict(fields, original=original), ensure_ascii=False)
+    if "supplement" in record:
+        db.execute("UPDATE assessments_supplements SET detail=? WHERE stationId=? AND recordId=?",
+                   (detail, sid, rid))
+    else:
+        db.execute("INSERT INTO assessments_supplements(stationId, recordId, detail) VALUES (?, ?, ?)",
+                   (sid, rid, detail))
+    db.execute("INSERT INTO assessments_history VALUES (?,?,?,'original',?,?,?)",
+               (sid, rid, version + 1, role, now(), remark))
+    return _detail(db, sid, rid)
+
+
 def _confirm(db, sid, rid, version, role, at, remark):
     changed = db.execute("""
         UPDATE assessments_records SET status='confirmed', version=version+1
@@ -277,6 +328,8 @@ def handle(db, method, sid, tail, query, role, body):
     if method == "POST":
         if not tail:
             check(role == "operator", 403, "仅运行员可登记")
+            if "recordId" in body:
+                return _attach_original(db, sid, role, body)
             return _create(db, sid, role, body)
         if len(tail) == 2 and tail[1] == "confirm":
             check(role == "reviewer", 403, "仅审核员可确认处理")

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { Eye, PencilLine, Plus, Trash2 } from "lucide-react";
 
@@ -23,15 +23,15 @@ import { useStationBatch } from "../reports/owner-report";
 import { AssessmentDialog } from "./assessment-dialog";
 import { matchesReport, type Report } from "./assessments";
 import { GroupDetail } from "./group-detail";
-import { assessmentCells, assessmentGroups, assessmentHeaders, type Group, groupStatuses } from "./group-rows";
+import { assessmentCells, assessmentGroups, assessmentHeaders, type Group, groupStatuses, sources } from "./group-rows";
 
-const defaults = { start: "1", end: "12", status: "all" };
+const defaults = { start: "1", end: "12", status: "all", source: "auto" };
 const months = Array.from({ length: 12 }, (_, i) => String(i + 1));
 function options(list: string[]) {
   return Object.fromEntries(list.map((n) => [n, `${n} 月`]));
 }
 
-async function readGroups(site: Station, role: Role, signal: AbortSignal, query: string) {
+async function readGroups(site: Station, role: Role, signal: AbortSignal, query: string, source: string) {
   const report = await jsonRequest<Report>(role, stationPath(site.id, `assessments?${query}`), signal);
   if (!matchesReport(report, site.id, new URLSearchParams(query), false))
     throw new Error("考核明细与所选电站或月份不符。");
@@ -39,8 +39,9 @@ async function readGroups(site: Station, role: Role, signal: AbortSignal, query:
     site,
     items: report.items,
     supportsSupplement: report.supportsSupplement,
+    supportsOriginal: report.supportsOriginal,
     snapshot: report.snapshot,
-    groups: assessmentGroups(site, report.records),
+    groups: assessmentGroups(site, report.records, source),
   };
 }
 
@@ -58,7 +59,11 @@ function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Sco
   if (next && target)
     return (
       <AssessmentDialog
-        selection={{ items: target.items, supportsSupplement: target.supportsSupplement }}
+        selection={{
+          items: target.items,
+          supportsSupplement: target.supportsSupplement,
+          supportsOriginal: target.supportsOriginal,
+        }}
         target={{ id, name: label(target.site), month: `${filters.year}-${period.padStart(2, "0")}` }}
         close={close}
         refresh={scope.reload}
@@ -114,7 +119,12 @@ function List({ scope }: { scope: Scope }) {
     startMonth: filters.start,
     endMonth: filters.end,
   }).toString();
-  const { rows: reports, error } = useStationBatch(sites, readGroups, query);
+  const read = useCallback(
+    (site: Station, role: Role, signal: AbortSignal, query: string) =>
+      readGroups(site, role, signal, query, filters.source),
+    [filters.source],
+  );
+  const { rows: reports, error } = useStationBatch(sites, read, query);
   const groups = (reports?.flatMap((r) => r.groups) ?? [])
     .filter((g) => filters.status === "all" || g.status === filters.status)
     .sort((a, b) => b.month.localeCompare(a.month));
@@ -140,12 +150,16 @@ function List({ scope }: { scope: Scope }) {
               )}
               <YearExport
                 name={`两个细则-${filters.year}-${filters.start}至${filters.end}月`}
-                headers={assessmentHeaders}
-                rows={groups.map((g) => assessmentCells(g, label(g.site)))}
+                headers={[...assessmentHeaders, "数值来源", "原单标识"]}
+                rows={groups.map((g) => [
+                  ...assessmentCells(g, label(g.site)),
+                  g.original ? "原单" : "台账",
+                  g.reference ?? null,
+                ])}
                 sites={sites}
                 query={query}
                 reports={reports}
-                read={readGroups}
+                read={read}
                 disabled={!canExport}
               />
             </>
@@ -166,6 +180,13 @@ function List({ scope }: { scope: Scope }) {
           value={draft.end}
           options={options(months.slice(Number(draft.start) - 1))}
           change={(end) => setDraft({ ...draft, end })}
+        />
+        数值来源
+        <Choice
+          label="数值来源"
+          value={draft.source}
+          options={sources}
+          change={(source) => setDraft({ ...draft, source })}
         />
         状态
         <Choice
@@ -199,6 +220,9 @@ function List({ scope }: { scope: Scope }) {
                       {h}
                     </th>
                   ))}
+                  <th rowSpan={2} scope="col">
+                    数值来源
+                  </th>
                   <th rowSpan={2} className="bg-muted sticky right-0 border-l">
                     操作
                   </th>
@@ -213,14 +237,18 @@ function List({ scope }: { scope: Scope }) {
               </thead>
               <tbody>
                 {visible.map((group) => {
-                  const title = `${label(group.site)} ${group.month} ${group.unit}`;
+                  const title = `${label(group.site)} ${group.month} ${group.unit} ${group.reference ?? ""}`;
                   return (
                     <tr key={group.key}>
                       {assessmentCells(group, label(group.site)).map((cell, i) => (
                         <td key={assessmentHeaders[i]} className={i >= 3 && i <= 7 ? "text-right" : undefined}>
-                          {cell ?? "未提供"}
+                          {cell ?? (i === 7 && group.conflicting ? "原单总额不一致" : "未提供")}
                         </td>
                       ))}
+                      <td>
+                        {group.original ? "原单" : "台账"}
+                        {group.reference && <div className="text-muted-foreground text-xs">{group.reference}</div>}
+                      </td>
                       <td className="bg-card sticky right-0 border-l">
                         <Button
                           size="icon-sm"
@@ -254,7 +282,8 @@ function List({ scope }: { scope: Scope }) {
           </div>
           {!groups.length && <Empty>当前范围暂无符合条件的考核记录。</Empty>}
           <p className="text-muted-foreground px-4 py-2 text-xs">
-            同站、同月、同单位分别汇总奖惩。状态按整组显示，混合状态单列筛选。来源未提供考核总金额，不推算结算额。
+            原单优先按笔取原单，未登记原单的记录取整数台账。两种来源分别汇总，状态按整组筛选。
+            同站、同月、同单位且标识相同的原单才合并，缺标识逐笔列出。分项缺值时不补零。总额按原单登记，符号及结算规则待确认。
             {role === "operator" && "整组修改及删除规则待确认。"}
             {!canExport && "当前服务未提供可核对的版本，暂不能导出。"}
           </p>
@@ -263,7 +292,13 @@ function List({ scope }: { scope: Scope }) {
       )}
       {dialog === "add" && reports && <Register reports={reports} scope={scope} close={close} />}
       {dialog && dialog !== "add" && (
-        <GroupDetail group={dialog} name={label(dialog.site)} close={close} reload={reload} />
+        <GroupDetail
+          supportsOriginal={reports?.find((r) => r.site.id === dialog.site.id)?.supportsOriginal}
+          group={dialog}
+          name={label(dialog.site)}
+          close={close}
+          reload={reload}
+        />
       )}
     </section>
   );

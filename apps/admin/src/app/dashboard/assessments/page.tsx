@@ -158,7 +158,17 @@ function Records() {
           disabled={!snapshot || (annual ? !summary?.total.count : !data?.records.length)}
         />
         {period === "month" && role === "operator" && (
-          <Button disabled={!data?.items.length} onClick={() => data && setSelection({ items: data.items })}>
+          <Button
+            disabled={!data?.items.length}
+            onClick={() =>
+              data &&
+              setSelection({
+                items: data.items,
+                supportsSupplement: data.supportsSupplement,
+                supportsOriginal: data.supportsOriginal,
+              })
+            }
+          >
             <Plus />
             登记奖惩
           </Button>
@@ -241,6 +251,11 @@ function Records() {
           )}
           {data && data.records.length > 0 && (
             <>
+              {data.records.some((row) => row.original) && (
+                <p className="text-muted-foreground px-4 pb-2 text-xs">
+                  筛选及合计沿用整数台账。原单数值在单笔明细与本页明细导出中独立列示，总额请勿累加。
+                </p>
+              )}
               <dl className="grid grid-cols-2 divide-x border-y">
                 {(["reward", "penalty"] as const).map((kind) => {
                   const reward = kind === "reward";
@@ -280,6 +295,9 @@ function Records() {
                         <tr key={row.id}>
                           <td className="font-medium">
                             {row.itemName}
+                            {row.original && (
+                              <div className="text-muted-foreground text-xs">已登记原单 · {row.original.unit}</div>
+                            )}
                             {period !== "month" && (
                               <div className="text-muted-foreground mt-1 text-xs">{row.month}</div>
                             )}
@@ -312,7 +330,9 @@ function Records() {
                               size="sm"
                               className="text-(--series-primary)"
                               aria-label={`${row.month} ${row.itemName} ${kinds[row.kind]} ${yuan(row.amountFen)} 元，${review ? "查看并处理" : "查看明细"}`}
-                              onClick={() => setSelection({ id: row.id, month: row.month })}
+                              onClick={() =>
+                                setSelection({ id: row.id, month: row.month, supportsOriginal: data.supportsOriginal })
+                              }
                             >
                               {review ? "查看并处理" : "明细"}
                             </Button>

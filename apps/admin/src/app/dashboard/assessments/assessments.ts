@@ -4,7 +4,16 @@ export const kinds = { reward: "奖励", penalty: "惩罚" };
 export const statuses = { pending: "待处理", confirmed: "已确认" };
 
 export type Item = { id: string; name: string; unit: string };
+export type Original = {
+  unit: string;
+  reference?: string;
+  value?: string;
+  amountYuan?: string;
+  totalYuan?: string;
+};
+
 export type Assessment = {
+  original?: Original;
   id: string;
   stationId: string;
   month: string;
@@ -29,6 +38,7 @@ export type Report = (YearPeriod | { periodType?: "month"; month: string }) & {
   stationId: string;
   snapshot?: string;
   supportsSupplement?: boolean;
+  supportsOriginal?: boolean;
   availableUnits?: string[];
   items: Item[];
   records: Assessment[];
@@ -57,6 +67,7 @@ export type AnnualReport = YearPeriod & {
 };
 
 export type Supplement = {
+  original?: Original;
   unitPrice?: string;
   remark?: string;
   attachment?: { name: string; dataUrl: string };
@@ -65,7 +76,7 @@ export type Supplement = {
 export type Detail = Assessment & {
   supplement?: Supplement;
   notice: string;
-  history: { action: "register" | "confirm"; role: Role; at: string; note: string; version: number }[];
+  history: { action: "register" | "original" | "confirm"; role: Role; at: string; note: string; version: number }[];
 };
 
 function hasCount(row: Summary | null) {

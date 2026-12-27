@@ -2,7 +2,11 @@
 
 import csv
 import io
+import re
 import unicodedata
+
+
+ORIGINAL_DECIMAL = re.compile(r"[+-]?(0|[1-9][0-9]{0,11})(\.[0-9]{1,4})?")
 
 
 def _yuan(fen):
@@ -17,11 +21,13 @@ def _cell(value):
     return text
 
 
-def _file(filename, rows):
+def _file(filename, rows, decimals=()):
     stream = io.StringIO(newline="")
     writer = csv.writer(stream, quoting=csv.QUOTE_ALL)
     for row in rows:
-        writer.writerow([_cell(value) for value in row])
+        # 只对严格匹配的原单十进制字段保留前导正负号，文本沿用原清理规则。
+        writer.writerow([value if i in decimals and ORIGINAL_DECIMAL.fullmatch(value) else _cell(value)
+                         for i, value in enumerate(row)])
     return filename, "text/csv", "\ufeff" + stream.getvalue()
 
 
@@ -38,15 +44,21 @@ def records_csv(report):
     kinds = {"reward": "奖励", "penalty": "惩罚"}
     statuses = {"pending": "待处理", "confirmed": "已确认"}
 
+    include = any("original" in row for row in report["records"])
+    columns = ("原单标识", "原单考核单位", "原单考核值", "原单金额（元）", "原单总额（元，勿累加）") if include else ()
+
     def rows():
         yield ("站点编号（本机虚构台账）", "考核月份", "考核项", "考核单位", "考核值",
-               "奖惩类型", "金额（元）", "处理状态", "登记时间", "版本", "记录编号")
+               "奖惩类型", "金额（元）", "处理状态", "登记时间", *columns, "版本", "记录编号")
         for row in report["records"]:
+            original = row.get("original", {})
+            extra = [original.get(key, "") for key in
+                     ("reference", "unit", "value", "amountYuan", "totalYuan")] if include else []
             yield (sid, row["month"], row["itemName"], row["unit"], row["value"],
                    kinds[row["kind"]], _yuan(row["amountFen"]), statuses[row["status"]],
-                   row["registeredAt"], row["version"], row["id"])
+                   row["registeredAt"], *extra, row["version"], row["id"])
 
-    return _file(f"{sid}-assessments-{period}.csv", rows())
+    return _file(f"{sid}-assessments-{period}.csv", rows(), (11, 12, 13) if include else ())
 
 
 def annual_csv(report, group):
