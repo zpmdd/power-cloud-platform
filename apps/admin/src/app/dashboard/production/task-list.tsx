@@ -1,16 +1,21 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { cn } from "cn";
-import { RotateCcw } from "lucide-react";
+import { Check, FileUp, RotateCcw, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useResource } from "@/hooks/use-resource";
 import { allowedActions, statusNames, timestamp } from "@/lib/power";
+import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
+import { ListTools, useTableRows } from "../organization/list-tools";
+import { CreateByPlanButton } from "./dispatch-dialog";
 import { Filter, LocatedNumber, ProjectFilter, SearchField } from "./filters";
+import { ImportDialog } from "./import-dialog";
 import { ListExport } from "./list-export";
 import {
   type Criteria,
@@ -30,8 +35,9 @@ import { TaskDialog } from "./task-dialog";
 import { retainsTask } from "./task-items";
 import { RescheduleDialog, ReviewDialog } from "./task-operations";
 import { allDates, overlapsPeriod, periodError, TaskPeriodFilter } from "./task-period-filter";
+import { initialWorkYear, selectPage } from "./work-entry";
 
-const titles = { execute: "待执行任务", review: "待审核的执行结果", history: "生产任务维护" };
+const titles = { create: "生产任务新建", execute: "待执行任务", review: "待审核的执行结果", history: "生产任务维护" };
 const tones = {
   assigned: "bg-blue-500/10 text-(--series-primary)",
   submitted: "bg-amber-500/10 text-amber-800 dark:text-amber-300",
@@ -55,6 +61,8 @@ type Props = {
   rows: ProductionTask[];
   refresh: () => void;
   saved: (task: ProductionTask) => void;
+  issued: (tasks: ProductionTask[]) => void;
+  imported: (tasks: ProductionTask[]) => void;
 };
 
 export function TaskList({
@@ -68,9 +76,18 @@ export function TaskList({
   locateRequest,
   refresh,
   saved,
+  issued,
+  imported,
 }: Props) {
-  const { role, station, month } = useStation();
-  const [filters, setFilters] = useState(clear);
+  const { role, station, month, stations, changeNotice, update } = useStation();
+  const entry = useBusinessView();
+  const business = !!entry && !locatedId && !fromRecord;
+  const creating = mode === "create";
+  const [importOpen, setImportOpen] = useState(false);
+  const defaults = { ...clear, year: business ? initialWorkYear(entry, mode, month) : "" };
+  const [filters, setFilters] = useState(defaults);
+  const sites = stationOptions(stations);
+  const result = useRef<HTMLHeadingElement>(null);
   const [number, setNumber] = useState("");
   const [period, setPeriod] = useState(allDates);
   const [selected, setSelected] = useState(() =>
@@ -80,9 +97,10 @@ export function TaskList({
   );
   const [adjusting, setAdjusting] = useState<ProductionTask>();
   const [selection, setChecked] = useState<ProductionTask[]>([]);
+  const [choosing, setChoosing] = useState(false);
   const [decision, setDecision] = useState<Review["action"]>();
-  const maintenance = mode === "history";
-  const byPeriod = maintenance && !locatedId && (period.from !== "" || period.to !== "");
+  const maintenance = mode === "history" || creating;
+  const byPeriod = (business || maintenance) && !locatedId && (period.from !== "" || period.to !== "");
   const dateError = byPeriod ? periodError(period) : "";
   const enhanced = versionedPlans(data.plans);
   const batch = enhanced && mode === "review" && role === "reviewer";
@@ -91,7 +109,8 @@ export function TaskList({
     filters,
     data.tasks.some((task) => !!task.project),
   );
-  const remote = useResource<ProductionTask[]>(role, maintenance && query ? `${taskPath(station.id)}?${query}` : null);
+  const remoteQuery = mode === "history" && !!query;
+  const remote = useResource<ProductionTask[]>(role, remoteQuery ? `${taskPath(station.id)}?${query}` : null);
   const years = [
     month.slice(0, 4),
     ...data.tasks.flatMap((task) => (task.startDate ? [task.startDate.slice(0, 4)] : [])),
@@ -101,37 +120,48 @@ export function TaskList({
     ...data.plans.map((plan) => [plan.id, plan.name]),
   ]);
   const startPrefix = filters.month ? `${filters.year}-${filters.month}` : filters.year;
-  const matching =
-    maintenance && query
-      ? remote.data
-      : rows.filter(
-          (task) =>
-            (!filters.category || task.category === filters.category) &&
-            (!filters.planId || task.planId === filters.planId) &&
-            (!filters.status || task.status === filters.status) &&
-            (!startPrefix || task.startDate.startsWith(startPrefix)) &&
-            (task.title.includes(filters.q.trim()) || task.planName.includes(filters.q.trim())),
-        );
+  const matching = remoteQuery
+    ? remote.data
+    : rows.filter(
+        (task) =>
+          (!filters.category || task.category === filters.category) &&
+          (!filters.planId || task.planId === filters.planId) &&
+          (!filters.status || task.status === filters.status) &&
+          (!startPrefix || task.startDate.startsWith(startPrefix)) &&
+          (task.title.includes(filters.q.trim()) || task.planName.includes(filters.q.trim())),
+      );
 
   const needle = number.trim().replace(/^#/, "").toLowerCase();
   const filtering = query || filters.project || needle || byPeriod;
   const shown = matching?.filter((task) => {
     if (task.stationId !== station.id || (filters.project && projectName(task) !== filters.project)) return false;
     if (locatedId) return task.id === locatedId;
+    if (business && !task.title.includes(filters.q.trim())) return false;
     if (dateError || (byPeriod && !overlapsPeriod(task, period))) return false;
     return task.id.toLowerCase().includes(needle) || task.approvalRequestId?.toLowerCase().includes(needle);
   });
   const canAct = (mode === "execute" && role === "operator") || (mode === "review" && role === "reviewer");
   const versions = new Map(selection.map((task) => [task.id, task]));
-  const reviewable = batch ? (shown?.filter((task) => task.status === "submitted" && hasTaskHistory(task)) ?? []) : [];
+  const overview = remoteQuery ? new Map(rows.map((task) => [task.id, task])) : undefined;
+  const { visible, first, pager } = useTableRows(shown ?? [], {});
+  const screen = business ? visible : (shown ?? []);
+  const adjustList = business && maintenance && canAdjust;
+  const selectable = batch || adjustList;
+  const reviewable = selectable
+    ? (shown?.filter(
+        (task) => task.status === (batch ? "submitted" : "assigned") && hasTaskHistory(task) && !listMismatch(task),
+      ) ?? [])
+    : [];
+  const pageRows = business ? reviewable.filter((row) => screen.includes(row)) : reviewable;
   const checked = reviewable.filter((task) => {
     const selected = versions.get(task.id);
     return selected && retainsTask(selected, task);
   });
   const checkedIds = new Set(checked.map((task) => task.id));
+  const checkedOnPage = pageRows.filter((t) => checkedIds.has(t.id)).length;
   const selectionChanged = selection.length !== checked.length;
+  const canReview = checked.length > 0 && !selectionChanged;
   // 维护页按条件另查清单，同版工单不能因切换数据来源丢失或替换已见依据。
-  const overview = maintenance && query ? new Map(rows.map((task) => [task.id, task])) : undefined;
   function listMismatch(task: ProductionTask) {
     const known = overview?.get(task.id);
     return known && known.version === task.version && known.taskRevision !== task.taskRevision;
@@ -142,166 +172,326 @@ export function TaskList({
   }
 
   function change(patch: Partial<Criteria>) {
+    first();
+    setChoosing(false);
     setChecked([]);
     setDecision(undefined);
     setFilters((current) => ({ ...current, ...patch }));
   }
 
-  return (
-    <section className="panel overflow-hidden">
-      <div className="space-y-3 p-4 @xl:px-5">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="panel-title">{titles[mode]}</h2>
-          <span role="status" className="text-muted-foreground text-xs tabular-nums">
-            本站共 {rows.length} 条{shown && (filtering || locatedId) && ` · 当前显示 ${shown.length} 条`}
-            {mode === "execute" && canAct && " · 运行员可填报或补充"}
-            {mode === "review" && canAct && " · 审核员可退回或归档"}
-            {!canAct && !canAdjust && " · 本页只读"}
-            {!locatedId && " · 年度和月份按计划开始日筛选"}
-          </span>
-          {!fromRecord && <ListExport title={titles[mode]} rows={shown ?? []} />}
-        </div>
-        {locatedId && <LocatedNumber kind="工单" id={locatedId} clear={clearLocation} />}
-        <div className={locatedId ? "hidden" : "flex flex-wrap gap-2"}>
-          <SearchField value={filters.q} change={(q) => change({ q })} />
-          <Input
-            className="w-48 max-w-full"
-            type="search"
-            aria-label="工单或申请编号、尾号"
-            placeholder="工单或申请编号、尾号"
-            value={number}
+  function reset() {
+    change(defaults);
+    setNumber("");
+    setPeriod(allDates);
+  }
+  const stageStatuses: Record<string, string> =
+    mode === "review"
+      ? { submitted: statusNames.submitted }
+      : { assigned: statusNames.assigned, returned: statusNames.returned };
+  const conditions = (
+    <>
+      <ProjectFilter
+        current={currentProject}
+        rows={data.tasks}
+        value={filters.project}
+        change={(project) => change({ project })}
+      />
+      {business && (
+        <label className="flex min-w-0 items-center gap-2 text-sm">
+          电站名称
+          <select
+            className="bg-background h-9 max-w-52 rounded-md border px-2"
+            value={station.id}
+            title={changeNotice ?? sites.label(station)}
+            disabled={!!changeNotice}
             onChange={(event) => {
-              setNumber(event.target.value);
-              setChecked([]);
-              setDecision(undefined);
+              const stationId = event.target.value;
+              if (!changeNotice && sites.selectable(stationId)) update({ stationId });
             }}
-          />
-          <ProjectFilter
-            current={currentProject}
-            rows={data.tasks}
-            value={filters.project}
-            change={(project) => change({ project })}
-          />
-          <Filter
-            label="方案"
-            quoteNames
-            options={plans}
-            value={filters.planId}
-            change={(planId) => change({ planId })}
-          />
-          <Filter
-            label="类别"
-            quoteNames
-            options={Object.fromEntries([...data.plans, ...data.tasks].map((row) => [row.category, row.category]))}
-            value={filters.category}
-            change={(category) => change({ category })}
-          />
-          <Filter
-            label="年度"
-            options={Object.fromEntries(years.map((year) => [year, `${year} 年`]))}
-            value={filters.year}
-            change={(year) => change({ year, month: "" })}
-          />
-          <Filter
-            label="月份"
-            options={months}
-            disabled={!filters.year}
-            value={filters.month}
-            change={(value) => change({ month: value })}
-          />
-          {mode !== "review" && (
-            <Filter
-              label="状态"
-              options={maintenance ? statusNames : { assigned: statusNames.assigned, returned: statusNames.returned }}
-              value={filters.status}
-              change={(status) => change({ status })}
-            />
+          >
+            {sites.sites.map((site) => (
+              <option key={site.id} value={site.id} disabled={!sites.selectable(site.id)}>
+                {sites.label(site)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <Filter
+        label="年度"
+        options={Object.fromEntries(years.map((year) => [year, `${year} 年`]))}
+        value={filters.year}
+        change={(year) => change({ year, month: "" })}
+      />
+      <Filter
+        label={business ? "工作计划" : "方案"}
+        quoteNames
+        options={plans}
+        value={filters.planId}
+        change={(planId) => change({ planId })}
+      />
+      <Filter
+        label={business ? "任务类别" : "类别"}
+        quoteNames
+        options={Object.fromEntries([...data.plans, ...data.tasks].map((row) => [row.category, row.category]))}
+        value={filters.category}
+        change={(category) => change({ category })}
+      />
+      {business && <span className="text-sm">工作任务</span>}
+      <SearchField
+        value={filters.q}
+        change={(q) => change({ q })}
+        placeholder={business ? "请输入工作任务" : undefined}
+      />
+      {(business || mode !== "review") && (
+        <Filter
+          label="状态"
+          options={maintenance ? statusNames : stageStatuses}
+          value={filters.status}
+          change={(status) => change({ status })}
+        />
+      )}
+      <Filter
+        label="月份"
+        options={months}
+        disabled={!filters.year}
+        value={filters.month}
+        change={(month) => change({ month })}
+      />
+      <Input
+        className="w-48 max-w-full"
+        type="search"
+        aria-label="工单或申请编号、尾号"
+        placeholder="工单或申请编号、尾号"
+        value={number}
+        onChange={(event) => {
+          setNumber(event.target.value);
+          change({});
+        }}
+      />
+      {(maintenance || business) && (
+        <TaskPeriodFilter
+          value={period}
+          change={(next) => {
+            setPeriod(next);
+            change({});
+          }}
+          error={dateError}
+        />
+      )}
+    </>
+  );
+  const heading = (
+    <>
+      {titles[mode]}
+      <span role="status" className="text-muted-foreground ml-2 text-xs font-normal">
+        本站共 {rows.length} 条{shown && (filtering || locatedId) && ` · 当前显示 ${shown.length} 条`}
+        {creating && " · 列表显示已下达工单，按方案新建和导入均需确认后下达"}
+        {mode === "execute" && canAct && " · 运行员可填报或补充"}
+        {mode === "review" && canAct && " · 审核员可退回或归档"}
+        {!canAct && !canAdjust && " · 本页只读"}
+        {!locatedId && " · 年度和月份按计划开始日筛选"}
+      </span>
+    </>
+  );
+  const actions = (
+    <>
+      {batch && business && (
+        <Button
+          size="sm"
+          disabled={!canReview}
+          aria-expanded={choosing && canReview}
+          onClick={() => setChoosing(!choosing)}
+        >
+          批量审核
+        </Button>
+      )}
+      {creating && canAdjust && (
+        <>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!data.plans.some((plan) => plan.items.length)}
+            onClick={() => setImportOpen(true)}
+          >
+            <FileUp />
+            导入
+          </Button>
+          <CreateByPlanButton plans={data.plans} currentProject={currentProject} refresh={refresh} issued={issued} />
+        </>
+      )}
+      {adjustList && (
+        <>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={checked.length !== 1 || selectionChanged}
+            onClick={() => setAdjusting(checked[0])}
+          >
+            修改计划日期
+          </Button>
+          {selection.length > 0 && (
+            <Button size="sm" variant="ghost" onClick={() => setChecked([])}>
+              清空已选 {selection.length} 项
+            </Button>
           )}
-          {(filtering || number) && (
+        </>
+      )}
+      {!fromRecord && <ListExport title={titles[mode]} rows={shown ?? []} />}
+    </>
+  );
+  return (
+    <section className="panel min-w-0 overflow-hidden">
+      {business && mode !== "execute" ? (
+        <ListTools
+          label={titles[mode]}
+          summary={heading}
+          actions={actions}
+          filtering={!!filtering}
+          reset={reset}
+          refresh={refresh}
+          onSearch={first}
+        >
+          {conditions}
+        </ListTools>
+      ) : (
+        <div className="space-y-3 p-4 @xl:px-5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 ref={result} tabIndex={-1} className="panel-title">
+              {heading}
+            </h2>
+            {actions}
+          </div>
+          {locatedId ? (
+            <LocatedNumber kind="工单" id={locatedId} clear={clearLocation} />
+          ) : (
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                first();
+                result.current?.focus();
+              }}
+            >
+              {conditions}
+              {business && (
+                <Button type="submit" size="sm" title="条件即时生效，定位到筛选结果">
+                  <Search />
+                  搜索
+                </Button>
+              )}
+              {(business || filtering || number) && (
+                <Button type="button" variant="outline" size="sm" onClick={reset}>
+                  <RotateCcw />
+                  重置
+                </Button>
+              )}
+            </form>
+          )}
+        </div>
+      )}
+      {creating && canAdjust && importOpen && (
+        <ImportDialog
+          currentProject={currentProject}
+          close={() => setImportOpen(false)}
+          refresh={refresh}
+          imported={imported}
+        />
+      )}
+      {batch && shown && (business || shown.length > 0) && (
+        <div className="flex flex-wrap items-center gap-2 border-t px-4 py-2">
+          <span className="text-muted-foreground mr-auto text-xs" role="status">
+            已选 {checked.length} / {reviewable.length} 条可审工单
+            {reviewable.length < shown.length && ` · ${shown.length - reviewable.length} 条资料不完整，仅可查看`}
+          </span>
+          {selectionChanged && (
             <Button
               variant="outline"
               onClick={() => {
-                change(clear);
-                setNumber("");
-                setPeriod(allDates);
+                setChecked([]);
+                setDecision(undefined);
               }}
             >
-              <RotateCcw />
-              重置
+              所选工单有变，清空重选
             </Button>
           )}
-        </div>
-        {maintenance && !locatedId && <TaskPeriodFilter value={period} change={setPeriod} error={dateError} />}
-        {batch && shown && shown.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-muted-foreground mr-auto text-xs" role="status">
-              已选 {checked.length} / {reviewable.length} 条可审工单
-              {reviewable.length < shown.length && ` · ${shown.length - reviewable.length} 条资料不完整，仅可查看`}
-            </span>
-            {selectionChanged && (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setChecked([]);
-                  setDecision(undefined);
-                }}
-              >
-                所选工单有变，清空重选
+          {(!business || (choosing && canReview)) && (
+            <>
+              <Button variant="outline" disabled={!canReview} onClick={() => setDecision("return")}>
+                批量退回
               </Button>
-            )}
-            <Button
-              variant="outline"
-              disabled={!checked.length || selectionChanged}
-              onClick={() => setDecision("return")}
-            >
-              批量退回
-            </Button>
-            <Button disabled={!checked.length || selectionChanged} onClick={() => setDecision("archive")}>
-              批量通过
-            </Button>
-          </div>
-        )}
-      </div>
+              <Button disabled={!canReview} onClick={() => setDecision("archive")}>
+                批量通过
+              </Button>
+            </>
+          )}
+        </div>
+      )}
       {!shown && <Pending {...remote} />}
-      {shown && !shown.length && !dateError && (
+      {!business && shown && !shown.length && !dateError && (
         <Empty>
           {locatedId && "本页未找到该工单，请刷新后在维护查询中按编号核对。"}
           {!locatedId && (filtering ? "没有符合筛选条件的生产任务" : `暂无${maintenance ? "生产任务" : titles[mode]}`)}
         </Empty>
       )}
-      {shown && shown.length > 0 && (
+      {shown && (business || shown.length > 0) && (
         <div className="overflow-x-auto">
           <table className="data-table @max-lg:**:is-[td,th]:px-2">
             <thead>
               <tr>
-                {batch && (
+                {selectable && (
                   <th className="w-8">
                     <input
                       type="checkbox"
                       className="accent-primary size-4 align-middle"
-                      aria-label="全选当前筛选的待审工单"
+                      aria-label={business ? "全选本页可操作工单" : "全选当前筛选的待审工单"}
                       ref={(node) => {
-                        if (node) node.indeterminate = checked.length > 0 && checked.length < reviewable.length;
+                        if (node) node.indeterminate = checkedOnPage > 0 && checkedOnPage < pageRows.length;
                       }}
-                      disabled={!reviewable.length}
-                      checked={reviewable.length > 0 && checked.length === reviewable.length}
+                      disabled={!pageRows.length}
+                      checked={pageRows.length > 0 && checkedOnPage === pageRows.length}
                       onChange={(event) => {
+                        setChoosing(false);
                         setDecision(undefined);
-                        setChecked(event.target.checked ? reviewable : []);
+                        setChecked(selectPage(checked, pageRows, event.target.checked));
                       }}
                     />
                   </th>
                 )}
+                {business && (
+                  <>
+                    <th>项目部</th>
+                    <th>电站名称</th>
+                    <th>工作计划</th>
+                  </>
+                )}
                 <th>工作任务</th>
-                <th className="hidden @3xl:table-cell">工作计划</th>
-                <th className="hidden @lg:table-cell">计划起止日期</th>
+                {business ? (
+                  <>
+                    <th>任务类别</th>
+                    <th>计划开始日期</th>
+                    <th>计划结束日期</th>
+                  </>
+                ) : (
+                  <>
+                    <th className="hidden @3xl:table-cell">工作计划</th>
+                    <th className="hidden @lg:table-cell">计划起止日期</th>
+                  </>
+                )}
                 <th>状态</th>
                 <th className="hidden @5xl:table-cell">最近操作</th>
                 <th className="text-right">操作</th>
               </tr>
             </thead>
             <tbody>
-              {shown.map((task) => {
+              {business && !screen.length && (
+                <tr>
+                  <td colSpan={selectable ? 11 : 10} className="text-muted-foreground py-8 text-center">
+                    {dateError ? "请核对查询日期" : "暂无数据"}
+                  </td>
+                </tr>
+              )}
+              {screen.map((task) => {
                 const issue = taskIssues(task) || (listMismatch(task) && "工单核对依据已变化，请刷新");
                 const complete = !issue;
                 const actions = maintenance || !complete ? [] : allowedActions(role, task.status);
@@ -312,15 +502,16 @@ export function TaskList({
                 if (actions.includes("archive")) action = "审核结果";
                 return (
                   <tr key={task.id}>
-                    {batch && (
+                    {selectable && (
                       <td>
                         <input
                           type="checkbox"
                           className="accent-primary size-4 align-middle"
                           aria-label={`选择${taskLabel(task)}`}
-                          disabled={!complete}
+                          disabled={!pageRows.includes(task)}
                           checked={checkedIds.has(task.id)}
                           onChange={(event) => {
+                            setChoosing(false);
                             setDecision(undefined);
                             setChecked(
                               event.target.checked ? [...checked, task] : checked.filter((item) => item.id !== task.id),
@@ -328,6 +519,16 @@ export function TaskList({
                           }}
                         />
                       </td>
+                    )}
+                    {business && (
+                      <>
+                        <td className="max-w-40 wrap-anywhere">{projectName(task)}</td>
+                        <td className="max-w-40 wrap-anywhere">{sites.label(station)}</td>
+                        <td className="max-w-60 wrap-anywhere whitespace-pre-wrap">
+                          {task.planName}
+                          <p className="text-muted-foreground text-xs">{task.cycle}</p>
+                        </td>
+                      </>
                     )}
                     <td>
                       <p className="font-medium [overflow-wrap:anywhere] whitespace-normal">{task.title}</p>
@@ -338,11 +539,14 @@ export function TaskList({
                         title={task.id}
                         className="text-muted-foreground mt-1 text-xs [overflow-wrap:anywhere] whitespace-normal"
                       >
-                        <span className="whitespace-nowrap">工单 #{task.id.slice(-10)}</span> · {task.category}
+                        <span className="whitespace-nowrap">工单 #{task.id.slice(-10)}</span>
+                        {!business && ` · ${task.category}`}
                       </p>
-                      <p className="text-muted-foreground mt-1 text-xs [overflow-wrap:anywhere] whitespace-normal">
-                        项目部　{projectName(task)}
-                      </p>
+                      {!business && (
+                        <p className="text-muted-foreground mt-1 text-xs [overflow-wrap:anywhere] whitespace-normal">
+                          项目部　{projectName(task)}
+                        </p>
+                      )}
                       {requestId && !locateRequest && (
                         <p className="text-muted-foreground mt-1 text-xs" title={requestId}>
                           申请 #{requestId.slice(-10)}
@@ -360,19 +564,31 @@ export function TaskList({
                           申请 #{requestId.slice(-10)}
                         </Button>
                       )}
-                      <p className="text-muted-foreground mt-1 text-xs @lg:hidden">
-                        {task.startDate} 至 {task.endDate}
-                      </p>
+                      {!business && (
+                        <p className="text-muted-foreground mt-1 text-xs @lg:hidden">
+                          {task.startDate} 至 {task.endDate}
+                        </p>
+                      )}
                     </td>
-                    <td className="hidden max-w-60 [overflow-wrap:anywhere] whitespace-normal @3xl:table-cell">
-                      {task.planName}
-                      <p className="text-muted-foreground mt-1 text-xs">{task.cycle}</p>
-                    </td>
-                    <td className="hidden @lg:table-cell">
-                      {task.startDate}
-                      <span className="text-muted-foreground mx-1.5">至</span>
-                      {task.endDate}
-                    </td>
+                    {business ? (
+                      <>
+                        <td className="wrap-anywhere whitespace-pre-wrap">{task.category}</td>
+                        <td>{task.startDate}</td>
+                        <td>{task.endDate}</td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="hidden max-w-60 [overflow-wrap:anywhere] whitespace-normal @3xl:table-cell">
+                          {task.planName}
+                          <p className="text-muted-foreground mt-1 text-xs">{task.cycle}</p>
+                        </td>
+                        <td className="hidden @lg:table-cell">
+                          {task.startDate}
+                          <span className="text-muted-foreground mx-1.5">至</span>
+                          {task.endDate}
+                        </td>
+                      </>
+                    )}
                     <td>
                       <span className={cn("rounded-md px-1.5 py-0.5 text-xs font-medium", tones[task.status])}>
                         {statusNames[task.status]}
@@ -399,6 +615,7 @@ export function TaskList({
                         onClick={() => setSelected(task)}
                         aria-label={`${action} ${task.title} ${taskLabel(task)}`}
                       >
+                        {business && actions.includes("submit") && <Check />}
                         {action}
                       </Button>
                     </td>
@@ -409,6 +626,7 @@ export function TaskList({
           </table>
         </div>
       )}
+      {business && !!shown?.length && pager}
       {batch && decision && selection.length > 0 && (
         <ReviewDialog
           action={decision}
@@ -426,7 +644,8 @@ export function TaskList({
           refresh={refresh}
           saved={(task) => {
             setAdjusting(undefined);
-            if (maintenance && query) remote.reload();
+            setChecked([]);
+            if (remoteQuery) remote.reload();
             saved(task);
           }}
         />

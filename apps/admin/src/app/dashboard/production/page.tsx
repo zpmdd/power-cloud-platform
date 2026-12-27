@@ -13,7 +13,6 @@ import { stationPath } from "@/lib/api";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
-import { productionTab } from "../_components/workspace/business";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { MenuDestination, useMenuApplication } from "../_components/workspace/menu-application";
 import { type ApprovalBatch, batchEnabled } from "./approval-batch";
@@ -38,6 +37,8 @@ import {
 import { RecordLink, type RecordTarget } from "./record-link";
 import { RequestPanel } from "./request-panel";
 import { TaskList } from "./task-list";
+import { WorkDispatch } from "./work-dispatch";
+import { initialWorkTab } from "./work-entry";
 
 const feedback = {
   assigned: "已调整计划日期",
@@ -56,7 +57,7 @@ export default function Page() {
       ? profile.data.project
       : undefined;
   const entry = useBusinessView();
-  const [tab, setTab] = useState<string>(() => productionTab(entry));
+  const [tab, setTab] = useState<string>(() => initialWorkTab(entry));
   const instruction =
     entry === "production-create" ? "按方案新建，先核对本站执行项和日期" : "生产任务与巡检分开，执行后审核结果";
   const tabList = useRef<HTMLDivElement>(null);
@@ -161,6 +162,11 @@ export default function Page() {
     });
   }
 
+  function imported(batch: ProductionTask[]) {
+    setImportIds(batch.map((task) => task.id));
+    issued(batch);
+  }
+
   function saved(task: ProductionTask) {
     if (!data) return;
     if (data.tasks.some((row) => row.id === task.id)) {
@@ -185,7 +191,8 @@ export default function Page() {
         reload={refresh}
         detail={
           <>
-            {station.name} · 虚构演示 · {entry === "dispatch" ? "按项目部下达，先选择电站并核对工作计划" : instruction}
+            {station.name} · 虚构演示 ·{" "}
+            {entry === "dispatch" ? "按本站方案下达，跨站任务可选按项目部下达" : instruction}
             {role === "manager" && " · 只读"}
           </>
         }
@@ -208,7 +215,7 @@ export default function Page() {
             refresh={refresh}
           />
         )}
-        {data && !record && versioned && role === "operator" && (
+        {data && !record && versioned && role === "operator" && view !== "create" && (
           <CreateByPlanButton
             key={station.id}
             plans={data.plans}
@@ -224,14 +231,17 @@ export default function Page() {
           </Button>
         )}
       </PageHeading>
-      {data && !record && profile.error && (view === "plans" || view === "requests") && (
-        <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
-          <span>暂时无法读取本站档案，已有记录仍显示各自保存的项目部。</span>
-          <Button variant="outline" size="sm" onClick={profile.reload}>
-            重试读取档案
-          </Button>
-        </div>
-      )}
+      {data &&
+        !record &&
+        profile.error &&
+        (view === "plans" || view === "requests" || view === "dispatch" || view === "create") && (
+          <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
+            <span>暂时无法读取本站档案，已有记录仍显示各自保存的项目部。</span>
+            <Button variant="outline" size="sm" onClick={profile.reload}>
+              重试读取档案
+            </Button>
+          </div>
+        )}
       {linkError && (
         <div className="panel flex flex-wrap items-center gap-3 p-4" role="alert">
           <span className="text-destructive text-sm">{linkError}</span>
@@ -250,7 +260,9 @@ export default function Page() {
         <Tabs value={view} onValueChange={show} className="min-w-0 gap-4">
           <div className="overflow-x-auto border-b">
             <TabsList ref={tabList} variant="line" aria-label="生产计划任务" className="mb-0.5 gap-2 @lg:gap-4">
-              <TabsTrigger value="plans">生产方案</TabsTrigger>
+              {entry === "dispatch" && <TabsTrigger value="dispatch">工作任务下达</TabsTrigger>}
+              {entry === "production-create" && <TabsTrigger value="create">生产任务新建</TabsTrigger>}
+              <TabsTrigger value="plans">{entry === "production-plans" ? "生产计划方案" : "生产方案"}</TabsTrigger>
               {versioned && (
                 <TabsTrigger value="requests">
                   执行前预审
@@ -278,6 +290,17 @@ export default function Page() {
               <TabsTrigger value="history">维护查询</TabsTrigger>
             </TabsList>
           </div>
+          {entry === "dispatch" && (
+            <TabsContent value="dispatch" className="min-w-0">
+              <WorkDispatch
+                key={JSON.stringify([station.id, role, actorId, username])}
+                plans={data.plans}
+                currentProject={currentProject}
+                issued={issued}
+                refresh={refresh}
+              />
+            </TabsContent>
+          )}
           <TabsContent value="plans">
             <PlanPanel
               plans={data.plans}
@@ -288,10 +311,7 @@ export default function Page() {
               currentProject={currentProject}
               initialId={planId}
               issued={issued}
-              imported={(batch) => {
-                setImportIds(batch.map((task) => task.id));
-                issued(batch);
-              }}
+              imported={imported}
               requestSaved={requests ? requestSaved : undefined}
               refresh={refresh}
               planSaved={(plan) => {
@@ -342,26 +362,30 @@ export default function Page() {
               refresh={refresh}
             />
           )}
-          {(["execute", "review", "history"] as const).map((mode) => (
-            <TabsContent key={mode} value={mode} className="min-w-0">
-              <TaskList
-                key={record ? `record-${record.id}` : locatedId}
-                fromRecord={!!record && mode === "history"}
-                locatedId={record?.id ?? locatedId}
-                clearLocation={() => show(mode)}
-                locateRequest={!record && requests ? (id) => show("requests", id) : undefined}
-                mode={mode}
-                currentProject={currentProject}
-                data={data}
-                rows={{ execute: execution, review, history: tasks }[mode]}
-                saved={saved}
-                refresh={() => {
-                  show(mode);
-                  resource.reload();
-                }}
-              />
-            </TabsContent>
-          ))}
+          {(["create", "execute", "review", "history"] as const)
+            .filter((mode) => mode !== "create" || entry === "production-create")
+            .map((mode) => (
+              <TabsContent key={mode} value={mode} className="min-w-0">
+                <TaskList
+                  key={record ? `record-${record.id}` : locatedId}
+                  fromRecord={!!record && mode === "history"}
+                  locatedId={record?.id ?? locatedId}
+                  clearLocation={() => show(mode)}
+                  locateRequest={!record && requests ? (id) => show("requests", id) : undefined}
+                  mode={mode}
+                  currentProject={currentProject}
+                  data={data}
+                  rows={{ create: tasks, execute: execution, review, history: tasks }[mode]}
+                  issued={issued}
+                  imported={imported}
+                  saved={saved}
+                  refresh={() => {
+                    show(mode);
+                    resource.reload();
+                  }}
+                />
+              </TabsContent>
+            ))}
         </Tabs>
       )}
     </div>

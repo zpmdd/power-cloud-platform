@@ -32,6 +32,7 @@ import {
 } from "./production";
 import { planExportPath } from "./production-csv";
 import { RequestDialog } from "./request-dialog";
+import { WorkPlans } from "./work-plans";
 
 type Props = Pick<Production, "plans" | "plansSnapshot" | "tasks"> & {
   filters: PlanFilters;
@@ -79,7 +80,10 @@ export function PlanPanel(props: Props) {
   // 重读后原类别可能已无方案，仍保留选项和筛空结果。
   const categories = new Set(plans.map((row) => row.category));
   if (category) categories.add(category);
-  const itemsFirst = useBusinessView() === "production-items";
+  const entry = useBusinessView();
+  const itemsFirst = entry === "production-items";
+  const directory = entry === "production-plans" || itemsFirst;
+  const [workPlan, setWorkPlan] = useState("");
   const [selected, setSelected] = useState(initialId);
   const [dialog, setDialog] = useState<"new" | "edit" | "history" | "assign" | "batch" | "request" | "import" | null>(
     null,
@@ -89,103 +93,155 @@ export function PlanPanel(props: Props) {
   const descriptions = supportsDescriptions(plans);
   const editable = role === "operator" && versioned;
   const hasImportPlan = plans.some((item) => item.stationId === station.id && item.items.length > 0);
-  const matches = plans.filter(
-    (plan) =>
-      (!category || plan.category === category) &&
-      [plan.name, plan.title, plan.description ?? ""].some((value) => value.includes(query.trim())),
+  const matches = plans.filter((plan) =>
+    itemsFirst
+      ? (!workPlan || plan.id === workPlan) && plan.title.includes(query.trim())
+      : (!category || plan.category === category) &&
+        [plan.name, plan.title, plan.description ?? ""].some((value) => value.includes(query.trim())),
   );
-  const plan = matches.find((row) => row.id === selected) ?? matches[0];
+  const plan = matches.find((row) => row.id === selected) ?? (directory && !workPlan ? undefined : matches[0]);
+  const exportButton = (
+    <FileButton
+      key={download.path}
+      path={download.path}
+      disabled={!download.path}
+      filename={`生产方案清单-${station.id}（虚构）.csv`}
+    />
+  );
   return (
-    <div className="panel grid overflow-hidden @3xl:grid-cols-[minmax(19rem,2fr)_3fr]">
-      <section className="min-w-0 border-b @3xl:border-r @3xl:border-b-0">
-        <div className="space-y-3 p-4 @xl:p-5">
-          <div className="flex items-baseline justify-between">
-            <h2 className="panel-title">生产计划方案</h2>
-            {editable && (
-              <Button size="sm" variant="outline" onClick={() => setDialog("new")}>
-                <Plus />
-                新增方案
-              </Button>
-            )}
-          </div>
-          {currentProject && (
-            <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">本站档案项目部　{currentProject}</p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <SearchField
-              value={query}
-              change={(query) => changeFilters({ ...filters, query })}
-              placeholder={descriptions ? "搜索方案名称、任务或说明" : undefined}
-            />
-            <Filter
-              label="类别"
-              quoteNames
-              value={category}
-              change={(category) => changeFilters({ ...filters, category })}
-              options={Array.from(categories, (name): [string, string] => [name, name])}
-            />
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-muted-foreground text-xs">
-              当前筛选 {matches.length} 个方案
-              {download.path && (matches.length ? descriptions && " · 导出含方案说明" : " · 仅导出表头")}
-            </span>
-            <FileButton
-              key={download.path}
-              path={download.path}
-              disabled={!download.path}
-              filename={`生产方案清单-${station.id}（虚构）.csv`}
-            />
-          </div>
-          {download.notice && (
-            <p role="status" className="text-muted-foreground text-xs">
+    <div
+      className={
+        directory
+          ? "panel min-w-0 overflow-hidden"
+          : "panel grid overflow-hidden @3xl:grid-cols-[minmax(19rem,2fr)_3fr]"
+      }
+    >
+      {directory ? (
+        <>
+          <WorkPlans
+            items={itemsFirst}
+            plans={plans}
+            rows={matches}
+            active={plan}
+            select={setSelected}
+            query={query}
+            search={(query) => {
+              setSelected("");
+              changeFilters({ ...filters, query });
+            }}
+            planId={workPlan}
+            filterPlan={(id) => {
+              setSelected(id);
+              setWorkPlan(id);
+            }}
+            refresh={refresh}
+            reset={() => {
+              setSelected("");
+              setWorkPlan("");
+              changeFilters(emptyPlanFilters);
+            }}
+            edit={
+              editable
+                ? (row) => {
+                    if (row) setSelected(row.id);
+                    setDialog(row ? "edit" : "new");
+                  }
+                : undefined
+            }
+            actions={!itemsFirst && exportButton}
+          />
+          {!itemsFirst && download.notice && (
+            <p role="status" className="px-4 py-2 text-sm">
               {download.notice}
             </p>
           )}
-          {editable && (
-            <div className="space-y-1.5 border-t pt-3">
-              <Button variant="outline" disabled={!hasImportPlan} onClick={() => setDialog("import")}>
-                <FileUp />
-                导入生产任务 CSV
-              </Button>
-              <p className="text-muted-foreground text-xs">
-                {hasImportPlan ? "直接下达，不走可选执行前预审。" : "请先在本站维护含执行项的生产方案。"}
-              </p>
+        </>
+      ) : (
+        <section className="min-w-0 border-b @3xl:border-r @3xl:border-b-0">
+          <div className="space-y-3 p-4 @xl:p-5">
+            <div className="flex items-baseline justify-between">
+              <h2 className="panel-title">生产计划方案</h2>
+              {editable && (
+                <Button size="sm" variant="outline" onClick={() => setDialog("new")}>
+                  <Plus />
+                  新增方案
+                </Button>
+              )}
             </div>
-          )}
-        </div>
-        <div className="max-h-56 divide-y overflow-y-auto border-t @3xl:max-h-[calc(100dvh-24rem)] @3xl:min-h-48">
-          {matches.map((row) => (
-            <button
-              key={row.id}
-              type="button"
-              aria-pressed={row.id === plan.id}
-              onClick={() => setSelected(row.id)}
-              className="hover:bg-muted/50 flex w-full items-center justify-between gap-3 border-l-2 border-transparent px-4 py-3.5 text-left transition-colors focus-visible:-outline-offset-2 aria-pressed:border-(--series-primary) aria-pressed:bg-(--series-primary)/5 @xl:px-5"
-            >
-              <span className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
-                <span className="block font-medium">{row.name}</span>
-                {row.description && (
-                  <span className="text-muted-foreground line-clamp-2 text-xs leading-5">{row.description}</span>
-                )}
-                <span className="text-muted-foreground block text-xs">
-                  {row.category} · {row.cycle} · {row.items.length} 个执行项
-                </span>
+            {currentProject && (
+              <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">本站档案项目部　{currentProject}</p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <SearchField
+                value={query}
+                change={(query) => changeFilters({ ...filters, query })}
+                placeholder={descriptions ? "搜索方案名称、任务或说明" : undefined}
+              />
+              <Filter
+                label="类别"
+                quoteNames
+                value={category}
+                change={(category) => changeFilters({ ...filters, category })}
+                options={Array.from(categories, (name): [string, string] => [name, name])}
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-muted-foreground text-xs">
+                当前筛选 {matches.length} 个方案
+                {download.path && (matches.length ? descriptions && " · 导出含方案说明" : " · 仅导出表头")}
               </span>
-              <ChevronRight aria-hidden className="text-muted-foreground size-4 shrink-0" />
-            </button>
-          ))}
-        </div>
-        {!plans.length && <Empty>本站暂无生产方案{editable && "，可先新增方案。"}</Empty>}
-        {plans.length > 0 && !plan && (
-          <Empty>
-            没有匹配的生产方案
-            <Button variant="outline" size="sm" onClick={() => changeFilters(emptyPlanFilters)}>
-              重置筛选
-            </Button>
-          </Empty>
-        )}
-      </section>
+              {exportButton}
+            </div>
+            {download.notice && (
+              <p role="status" className="text-muted-foreground text-xs">
+                {download.notice}
+              </p>
+            )}
+            {editable && (
+              <div className="space-y-1.5 border-t pt-3">
+                <Button variant="outline" disabled={!hasImportPlan} onClick={() => setDialog("import")}>
+                  <FileUp />
+                  导入生产任务 CSV
+                </Button>
+                <p className="text-muted-foreground text-xs">
+                  {hasImportPlan ? "直接下达，不走可选执行前预审。" : "请先在本站维护含执行项的生产方案。"}
+                </p>
+              </div>
+            )}
+          </div>
+          <div className="max-h-56 divide-y overflow-y-auto border-t @3xl:max-h-[calc(100dvh-24rem)] @3xl:min-h-48">
+            {matches.map((row) => (
+              <button
+                key={row.id}
+                type="button"
+                aria-pressed={row.id === plan?.id}
+                onClick={() => setSelected(row.id)}
+                className="hover:bg-muted/50 flex w-full items-center justify-between gap-3 border-l-2 border-transparent px-4 py-3.5 text-left transition-colors focus-visible:-outline-offset-2 aria-pressed:border-(--series-primary) aria-pressed:bg-(--series-primary)/5 @xl:px-5"
+              >
+                <span className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+                  <span className="block font-medium">{row.name}</span>
+                  {row.description && (
+                    <span className="text-muted-foreground line-clamp-2 text-xs leading-5">{row.description}</span>
+                  )}
+                  <span className="text-muted-foreground block text-xs">
+                    {row.category} · {row.cycle} · {row.items.length} 个执行项
+                  </span>
+                </span>
+                <ChevronRight aria-hidden className="text-muted-foreground size-4 shrink-0" />
+              </button>
+            ))}
+          </div>
+          {!plans.length && <Empty>本站暂无生产方案{editable && "，可先新增方案。"}</Empty>}
+          {plans.length > 0 && !plan && (
+            <Empty>
+              没有匹配的生产方案
+              <Button variant="outline" size="sm" onClick={() => changeFilters(emptyPlanFilters)}>
+                重置筛选
+              </Button>
+            </Empty>
+          )}
+        </section>
+      )}
       {plan && (
         <section className="min-w-0 space-y-5 p-4 @xl:p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -204,7 +260,6 @@ export function PlanPanel(props: Props) {
               </Button>
             )}
           </div>
-          {itemsFirst && <PlanWorkItems plan={plan} tasks={tasks} />}
           {descriptions && (
             <div className="space-y-1 text-sm">
               <h3 className="font-medium">方案说明</h3>
@@ -244,7 +299,7 @@ export function PlanPanel(props: Props) {
               可直接下达，也可提请执行前预审。预审通过后才生成工单。
             </p>
           )}
-          {!itemsFirst && <PlanWorkItems plan={plan} tasks={tasks} />}
+          <PlanWorkItems plan={plan} tasks={tasks} />
           {dialog === "history" && <PlanHistory plan={plan} close={close} />}
           {editable && requestSaved && dialog === "request" && (
             <RequestDialog

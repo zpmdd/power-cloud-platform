@@ -43,7 +43,10 @@ type CreateProps = {
   issued: (tasks: ProductionTask[]) => void;
 };
 
-type Props = CreateProps & { close: () => void } & ({ plan: Plan; batch: boolean } | { plan?: undefined; batch: true });
+type Props = CreateProps & { close: () => void; initialSchedule?: Schedule } & (
+    | { plan: Plan; batch: boolean }
+    | { plan?: undefined; batch: true }
+  );
 
 export function CreateByPlanButton({ plans, currentProject, refresh, issued }: CreateProps) {
   const { role, station } = useStation();
@@ -102,10 +105,10 @@ export function DispatchDialog(props: Props) {
   return <DispatchForm key={JSON.stringify([station.id, month, props.batch, plan?.id, plan?.version])} {...props} />;
 }
 
-function DispatchForm({ plan, plans, currentProject, batch, close, refresh, issued }: Props) {
+function DispatchForm({ plan, plans, currentProject, batch, close, refresh, issued, initialSchedule }: Props) {
   const { role, station, month } = useStation();
   const { busy, failure, execute } = useOperation();
-  const [initialDates] = useState(() => datesFor(month));
+  const [initialDates] = useState(() => initialSchedule ?? datesFor(month));
   const [initialRows] = useState<Row[]>(() => {
     const others = batch ? plans.filter((item) => item.id !== plan?.id && item.stationId === station.id) : [];
     const ordered = plan ? [plan, ...others] : others;
