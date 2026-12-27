@@ -8,6 +8,13 @@ export const eventTypes = {
   nearMiss: "未遂",
   other: "其他",
 };
+export const accidentTypes = {
+  person: "人身事故",
+  equipment: "设备事故",
+  traffic: "交通事故",
+  fire: "火灾事故",
+};
+export const accidentOptions = { unrecorded: "未登记", ...accidentTypes };
 export const eventStatuses = {
   reported: "已登记",
   analyzed: "已初步分析",
@@ -43,6 +50,7 @@ type Revision = { version: number; role: Role; at: string };
 type Common = { id: string; stationId: string; version: number; project: string };
 export type Incident = Common & {
   type: keyof typeof eventTypes;
+  accidentType?: keyof typeof accidentTypes;
   status: keyof typeof eventStatuses;
   description: string;
   occurredAt: string;
@@ -88,6 +96,7 @@ export type Detail = IncidentDetail | ToolDetail;
 export type Results = {
   stationId: string;
   supportsLoans?: boolean;
+  accidentCounts?: Partial<Record<keyof typeof accidentTypes, number>>;
   asOf: string;
   warningDays: number;
   items: (Incident | Tool)[];
@@ -97,6 +106,10 @@ export type Results = {
 export function mutation(kind: Kind, form: FormData, current?: Detail, editing = false) {
   const data: Record<string, unknown> = Object.fromEntries(form);
   if (current) data.version = current.version;
+  if (kind === "events" && data.accidentType === "unrecorded") {
+    if (editing && current && "description" in current && current.accidentType) data.accidentType = null;
+    else delete data.accidentType;
+  }
   if (kind === "events" && data.foundAt === "") {
     if (current && editing) data.foundAt = null;
     else delete data.foundAt;

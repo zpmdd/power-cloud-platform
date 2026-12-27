@@ -22,12 +22,22 @@ import { EventExport } from "./event-export";
 import { RecordImports } from "./imports";
 import { RecordDialog } from "./record-dialog";
 import { Records } from "./record-table";
-import { type Detail, dueLabels, eventStatuses, eventTypes, type Kind, type Results, toolStatuses } from "./records";
+import {
+  accidentOptions,
+  accidentTypes,
+  type Detail,
+  dueLabels,
+  eventStatuses,
+  eventTypes,
+  type Kind,
+  type Results,
+  toolStatuses,
+} from "./records";
 import { demoRule, loanStates, validLoan } from "./tool-loan";
 import { LoanRecords } from "./tool-loans";
 
 const blankDiscovery = { foundFrom: "", foundTo: "", allMonths: false };
-const blank = { project: "", category: "", status: "", loanStatus: "", q: "", ...blankDiscovery };
+const blank = { project: "", category: "", accidentType: "", status: "", loanStatus: "", q: "", ...blankDiscovery };
 type Filters = typeof blank;
 
 function Filter({
@@ -97,6 +107,7 @@ export default function EquipmentPage() {
     events && current.foundFrom !== "" && current.foundTo !== "" && current.foundFrom > current.foundTo;
   if (events) {
     if (!allMonths) params.set("month", month);
+    if (current.accidentType) params.set("accidentType", current.accidentType);
     if (current.foundFrom) params.set("foundFrom", current.foundFrom);
     if (current.foundTo) params.set("foundTo", current.foundTo);
   }
@@ -122,11 +133,19 @@ export default function EquipmentPage() {
           );
         }
         if (!("description" in item) || (!allMonths && item.occurredAt.slice(0, 7) !== month)) return true;
+        if (current.accidentType && (item.accidentType ?? "unrecorded") !== current.accidentType) return true;
         if (!byDiscovery) return false;
         const day = item.foundAt?.slice(0, 10);
         return !day || day < current.foundFrom || (!!current.foundTo && day > current.foundTo);
       }));
   const data = mismatch ? undefined : list.data;
+  const counts = data?.accidentCounts;
+  const declarations =
+    counts &&
+    Object.entries(accidentTypes).flatMap(([key, name]) => {
+      const count = counts[key as keyof typeof accidentTypes];
+      return count ? [`${name} ${count} 次`] : [];
+    });
   const projects = Object.fromEntries((data?.projects ?? []).map((name) => [name, name]));
   const readOnly = role === "manager" || (!events && role === "reviewer");
 
@@ -145,7 +164,7 @@ export default function EquipmentPage() {
 
   function saved(record: Detail) {
     const corrected = "description" in record && record.history.at(-1)?.action === "correct";
-    if (!dialog?.id || corrected) {
+    if (record.version === 1 || corrected) {
       filter(blank);
       if ("occurredAt" in record) update({ month: record.occurredAt.slice(0, 7) });
     }
@@ -249,6 +268,14 @@ export default function EquipmentPage() {
               options={events ? eventTypes : dueLabels}
               change={(category) => filter({ category })}
             />
+            {events && (
+              <Filter
+                label="事故类别（自述）"
+                options={accidentOptions}
+                value={current.accidentType}
+                change={(accidentType) => filter({ accidentType })}
+              />
+            )}
             <Filter
               label="状态"
               value={current.status}
@@ -369,6 +396,12 @@ export default function EquipmentPage() {
                 {events && <EventExport rows={data.items} />}
                 {!events && data.supportsLoans && <LoanRecords />}
               </div>
+              {events && current.project && !allMonths && declarations && (
+                <p className="text-muted-foreground px-4 pb-3 text-xs wrap-anywhere @xl:px-5">
+                  {current.project} · {month} 发生 · 当前筛选内的虚构自述 ·{" "}
+                  {declarations.join("，") || "暂无事故类别登记"}。未登记不代表无事故。
+                </p>
+              )}
             </>
           )}
           <Records

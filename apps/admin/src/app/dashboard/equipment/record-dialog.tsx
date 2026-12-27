@@ -23,6 +23,7 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import {
+  accidentOptions,
   actionLabels,
   type Detail,
   type EventSnapshot,
@@ -42,16 +43,18 @@ function Choice({
   name,
   options,
   initial,
+  required = true,
 }: {
   label: string;
   name: string;
   options: Record<string, string>;
   initial?: string;
+  required?: boolean;
 }) {
   return (
     <div className="space-y-2">
       <Label htmlFor={name}>{label}</Label>
-      <Select required name={name} defaultValue={initial}>
+      <Select required={required} name={name} defaultValue={initial}>
         <SelectTrigger id={name} className="w-full">
           <SelectValue placeholder={`请选择${label}`} />
         </SelectTrigger>
@@ -95,6 +98,16 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
       <div className="grid gap-4 sm:grid-cols-2">
         <Project project={event?.project ?? project} />
         <Choice name="type" label="事件类型" options={eventTypes} initial={event?.type} />
+        <Choice
+          name="accidentType"
+          required={false}
+          label="事故类别（自述，选填）"
+          options={accidentOptions}
+          initial={event?.accidentType ?? "unrecorded"}
+        />
+        <p className="text-muted-foreground self-end text-xs leading-relaxed">
+          仅供本机虚构自述，不作事故认定。请与事件类型分别填写。无资料时保留“未登记”。
+        </p>
       </div>
       <div className="space-y-2">
         <div className="grid gap-4 sm:grid-cols-2">
@@ -156,6 +169,7 @@ function Snapshot({ label, data }: { label: string; data: EventSnapshot }) {
       <p className="font-medium">
         {label} · V{data.version} · {eventTypes[data.type]} · {data.project}
       </p>
+      <p>事故类别（自述） · {accidentOptions[data.accidentType ?? "unrecorded"]}</p>
       <p className="whitespace-pre-wrap">{data.description}</p>
       <p className="text-muted-foreground text-xs tabular-nums">
         发生 {timestamp(data.occurredAt)} · 发现 {data.foundAt ? timestamp(data.foundAt) : "未知"}
@@ -178,6 +192,7 @@ function EventTracking({ event }: { event: IncidentDetail }) {
         <p className="text-muted-foreground text-xs">
           事件编号 {event.id} · 登记于 {timestamp(event.history[0].at)}
         </p>
+        <p>事故类别（自述） · {accidentOptions[event.accidentType ?? "unrecorded"]}</p>
         <p className="whitespace-pre-wrap">{event.description}</p>
         <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
           <span>发生时间 {timestamp(event.occurredAt)}</span>

@@ -7,7 +7,16 @@ import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { useTableRows } from "../organization/list-tools";
-import { eventStatuses, eventTypes, type Incident, type Kind, type Results, type Tool, toolStatuses } from "./records";
+import {
+  accidentOptions,
+  eventStatuses,
+  eventTypes,
+  type Incident,
+  type Kind,
+  type Results,
+  type Tool,
+  toolStatuses,
+} from "./records";
 import { CheckDue, EventStatus } from "./status";
 import { LoanCell } from "./tool-loans";
 
@@ -31,6 +40,7 @@ export function Records(props: TableProps) {
           项目部: (item) => item.project,
           电站名称: () => station.name,
           类型: (item) => eventTypes[item.type],
+          "事故类别（自述）": (item) => accidentOptions[item.accidentType ?? "unrecorded"],
           事件描述: (item) => item.description,
           发生时间: (item) => timestamp(item.occurredAt),
           发现时间: (item) => (item.foundAt ? timestamp(item.foundAt) : "未知"),

@@ -2,6 +2,7 @@
 import calendar
 import json
 import re
+from collections import Counter
 from datetime import date, datetime, timedelta
 from uuid import uuid4
 
@@ -25,8 +26,10 @@ TRANSITIONS = {
 }
 EVENT_STATUSES = {"reported"} | {step[2] for step in TRANSITIONS.values()}
 EVENT_TYPES = {"person", "equipment", "fire", "environment", "nearMiss", "other"}
+# 事故类别只来自明确填写的虚构自述，不能用同名事件类型代填。
+ACCIDENT_TYPES = ("person", "equipment", "traffic", "fire")
 EVENT_FIELDS = ("project", "type", "occurredAt", "description")
-EVENT_EDITABLE = {*EVENT_FIELDS, "foundAt"}
+EVENT_EDITABLE = {*EVENT_FIELDS, "foundAt", "accidentType"}
 TOOL_STATUSES = {"stored", "testing", "retired"}
 DUE_STATUSES = {"missing", "overdue", "today", "soon", "later"}
 WARNING_DAYS = 30
@@ -69,6 +72,8 @@ def _event_fields(body, at):
                  type=_choice(body, "type", "事件类型", EVENT_TYPES),
                  description=_text(body, "description", "事件描述", 1000),
                  occurredAt=_event_time(body, "occurredAt", "发生时间", at))
+    if body.get("accidentType") is not None:
+        event["accidentType"] = _choice(body, "accidentType", "自述事故类别", ACCIDENT_TYPES)
     # 缺少发现时间的历史事件和旧样表保留原字段，不以发生或登记时间代填。
     if body.get("foundAt") is not None:
         event["foundAt"] = _event_time(body, "foundAt", "发现时间", at)
@@ -134,6 +139,7 @@ def _correct_event(db, sid, ident, body, at):
     history.append(dict(version=version + 1, action="correct", status="reported",
                         role="operator", at=at, note=reason, before=before, after=after))
     event.pop("foundAt", None)
+    event.pop("accidentType", None)
     event.update(fields, version=version + 1)
     return event
 
@@ -316,7 +322,8 @@ def _present(entry, kind, role, today):
 
 def _filters(kind, query):
     allowed = {"project", "q", "status"}
-    allowed.update({"type", "month", "foundFrom", "foundTo"} if kind == "events" else {"dueStatus", "loanStatus"})
+    allowed.update({"type", "accidentType", "month", "foundFrom", "foundTo"} if kind == "events"
+                   else {"dueStatus", "loanStatus"})
     check(query.keys() <= allowed, 400, "不支持此筛选项")
     values = {}
     for key, items in query.items():
@@ -335,11 +342,19 @@ def _filters(kind, query):
     if "foundFrom" in values and "foundTo" in values:
         check(values["foundFrom"] <= values["foundTo"], 400, "发现起始日期不能晚于结束日期")
     for key, options in (("status", EVENT_STATUSES if kind == "events" else TOOL_STATUSES),
-                         ("type", EVENT_TYPES), ("dueStatus", DUE_STATUSES),
+                         ("type", EVENT_TYPES), ("accidentType", (*ACCIDENT_TYPES, "unrecorded")),
+                         ("dueStatus", DUE_STATUSES),
                          ("loanStatus", ("ready", "borrowed", "blocked"))):
         if key in values:
             check(values[key] in options, 400, "筛选值无效")
     return values
+
+
+def accident_counts(events):
+    """对已按站点、发生时段和项目部筛选的当前事件计数。没有自述依据的类别留空。"""
+    return dict(Counter(event["accidentType"] for event in events
+                        if event.get("project") and event.get("occurredAt")
+                        and event.get("accidentType") in ACCIDENT_TYPES))
 
 
 def _list(db, sid, kind, query, role, today):
@@ -348,6 +363,7 @@ def _list(db, sid, kind, query, role, today):
     start = filters.pop("foundFrom", "")
     end = filters.pop("foundTo", "")
     loan_status = filters.pop("loanStatus", "")
+    accident = filters.pop("accidentType", "")
     keyword = filters.pop("q", "").casefold()
     search = ("project", "description") if kind == "events" else (
         "project", "name", "code", "model", "location", "serialNumber", "remarks")
@@ -357,27 +373,32 @@ def _list(db, sid, kind, query, role, today):
                       (sid, kind))
     for row in rows:
         item = _present(json.loads(row[0]), kind, role, today)
-        projects.add(item["project"])
+        if item.get("project"):
+            projects.add(item["project"])
         if loan_status and item["loan"]["state"] != loan_status:
             continue
-        if month and item["occurredAt"][:7] != month:
+        if accident and (item.get("accidentType") or "unrecorded") != accident:
+            continue
+        if month and (item.get("occurredAt") or "")[:7] != month:
             continue
         if start or end:
             day = (item.get("foundAt") or "")[:10]
             if not day or (start and day < start) or (end and day > end):
                 continue
-        if any(item[k] != v for k, v in filters.items()):
+        if any(item.get(k) != v for k, v in filters.items()):
             continue
-        if keyword and not any(keyword in item[k].casefold() for k in search):
+        if keyword and not any(keyword in (item.get(k) or "").casefold() for k in search):
             continue
         del item["history"]
         result.append(item)
     if kind == "events":
-        result.sort(key=lambda item: item["occurredAt"], reverse=True)
+        result.sort(key=lambda item: item.get("occurredAt") or "", reverse=True)
     else:
         result.sort(key=lambda item: (item["nextCheckDate"] or "9999-12-31", item["code"]))
     data = dict(stationId=sid, asOf=today.isoformat(), warningDays=WARNING_DAYS,
                 projects=sorted(projects), items=result)
+    if kind == "events" and month and filters.get("project"):
+        data["accidentCounts"] = accident_counts(result)
     if kind == "tools":
         data["supportsLoans"] = True
     return data

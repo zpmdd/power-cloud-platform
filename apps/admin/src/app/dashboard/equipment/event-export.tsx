@@ -6,7 +6,7 @@ import { downloadName } from "@/lib/download-name";
 import { type Station, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
-import { eventStatuses, eventTypes, type Results } from "./records";
+import { accidentTypes, eventStatuses, eventTypes, type Results } from "./records";
 
 function cell(value: string | number) {
   const text = String(value).replaceAll("\0", "");
@@ -19,7 +19,7 @@ function cell(value: string | number) {
   return `"${prefix}${text.replaceAll('"', '""')}"`;
 }
 
-function eventCsv(station: Station, rows: Results["items"]) {
+export function eventCsv(station: Station, rows: Results["items"]) {
   const header = [
     "电站编号",
     "电站（虚构）",
@@ -32,6 +32,7 @@ function eventCsv(station: Station, rows: Results["items"]) {
     "完成时间（东八区）",
     "处理状态",
     "版本",
+    "事故类别（虚构自述）",
   ];
   const lines = rows.map((item) => {
     if (item.stationId !== station.id || !("description" in item)) throw new Error("本站事件记录不符");
@@ -47,6 +48,7 @@ function eventCsv(station: Station, rows: Results["items"]) {
       item.completedAt ? timestamp(item.completedAt) : "",
       eventStatuses[item.status],
       item.version,
+      item.accidentType ? accidentTypes[item.accidentType] : "",
     ];
   });
   return `\uFEFF${[header, ...lines].map((line) => line.map(cell).join(",")).join("\r\n")}\r\n`;
