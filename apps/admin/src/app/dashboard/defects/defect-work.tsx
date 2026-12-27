@@ -14,7 +14,6 @@ import { stationOptions } from "@/lib/station-options";
 import { StationSelect } from "../_components/header/station-select";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
-import { businessHref } from "../_components/workspace/business";
 import { ListTools } from "../organization/list-tools";
 import { DefectDetail, type useEditGuard } from "./defect-detail";
 import { type Defect, queryFor, statuses } from "./defects";
@@ -86,41 +85,10 @@ export function DefectWork({
     report.reload();
   }
 
-  // 工作台重选同一地址不会重新挂载页面。仅在当前详情处理本页链接，沿用关闭时的草稿保护。
   useEffect(() => {
     if (!detail) return;
     detailPanel.current?.focus();
   }, [detail]);
-  useEffect(() => {
-    if (!detail) return;
-    const path = businessHref(review ? "resolution-review" : "defects");
-    function reselect(event: MouseEvent) {
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey
-      )
-        return;
-      const link = event.target instanceof Element ? event.target.closest("a[aria-current=page]") : null;
-      if (
-        !(link instanceof HTMLAnchorElement) ||
-        link.target ||
-        link.hasAttribute("download") ||
-        link.origin !== location.origin ||
-        link.pathname !== path ||
-        link.search ||
-        link.hash
-      )
-        return;
-      event.preventDefault();
-      guard.request(() => open(null));
-    }
-    document.addEventListener("click", reselect, true);
-    return () => document.removeEventListener("click", reselect, true);
-  }, [detail, review, guard, open]);
 
   return (
     <>

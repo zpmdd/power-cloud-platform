@@ -1,10 +1,10 @@
 import { useId, useState } from "react";
 
-import { ChevronDown, ChevronRight, X } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { stationOptions } from "@/lib/station-options";
@@ -14,6 +14,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { businessHref } from "../_components/workspace/business";
 import { useMenuApplication } from "../_components/workspace/menu-application";
+import { WorkspaceDetail } from "../_components/workspace/workspace-tabs";
 import { type Defect, statuses } from "../defects/defects";
 import { Choice, optionsFor } from "../defects/fields";
 import { ListTools, useTableRows } from "../organization/list-tools";
@@ -245,15 +246,7 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
       {manage ? (
         <Tabs value={tab} onValueChange={setTab}>
           {detail && (
-            <div className="flex items-center gap-1">
-              <TabsList variant="line">
-                <TabsTrigger value="list">缺陷共享管理</TabsTrigger>
-                <TabsTrigger value="detail">查看缺陷详情</TabsTrigger>
-              </TabsList>
-              <Button variant="ghost" size="icon-sm" aria-label="关闭查看缺陷详情" onClick={close}>
-                <X />
-              </Button>
-            </div>
+            <WorkspaceDetail title="查看缺陷详情" active={tab === "detail"} list={() => setTab("list")} close={close} />
           )}
           <TabsContent value="list" forceMount className="min-w-0 data-[state=inactive]:hidden">
             {list}

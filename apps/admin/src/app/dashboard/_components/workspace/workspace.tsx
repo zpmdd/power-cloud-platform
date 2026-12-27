@@ -5,10 +5,12 @@ import {
   createContext,
   type Dispatch,
   type ReactNode,
+  type RefObject,
   type SetStateAction,
   useContext,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   useTransition,
 } from "react";
@@ -25,6 +27,9 @@ import { distinctTabs, initialWorkspace, pathOf, readWorkspace, visit, type Work
 
 type Workspace = WorkspaceState & {
   path: string;
+  detailSlot: HTMLDivElement | null;
+  setDetailSlot: Dispatch<SetStateAction<HTMLDivElement | null>>;
+  returnToList: RefObject<(() => void) | null>;
   navigating: boolean;
   openPage: (href: string, event?: { preventDefault(): void }) => void;
   togglePin: (path: string) => void;
@@ -75,6 +80,8 @@ function WorkspaceSession({ children }: { children: ReactNode }) {
   const path = usePathname();
   const [state, setState] = useState<WorkspaceState | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [detailSlot, setDetailSlot] = useState<HTMLDivElement | null>(null);
+  const returnToList = useRef<(() => void) | null>(null);
   const [navigating, startTransition] = useTransition();
   useLayoutEffect(() => {
     // 关闭当前标签后可能中途重选原页。等跳转结束再登记，路径不变时也能恢复标签。
@@ -95,6 +102,11 @@ function WorkspaceSession({ children }: { children: ReactNode }) {
 
   // 新页面就绪前，旧正文仍挂载。只在跨页时阻止新编辑，保留同页的定位与改选。
   function openPage(href: string, event?: { preventDefault(): void }) {
+    if (href === path && returnToList.current) {
+      event?.preventDefault();
+      returnToList.current();
+      return;
+    }
     if (pathOf(href) === path) {
       if (!event) router.push(href);
       return;
@@ -131,6 +143,9 @@ function WorkspaceSession({ children }: { children: ReactNode }) {
     <WorkspaceContext.Provider
       value={{
         ...ws,
+        detailSlot,
+        setDetailSlot,
+        returnToList,
         path,
         navigating,
         openPage,

@@ -27,6 +27,7 @@ import { ReportStation } from "../_components/report-station";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
+import { WorkspaceDetail } from "../_components/workspace/workspace-tabs";
 import { CategoryDialog } from "./category-dialog";
 import { CategoryWork } from "./category-work";
 import { DefectDetail, DefectSummary, useEditGuard } from "./defect-detail";
@@ -126,6 +127,15 @@ export default function DefectsPage() {
   }
   return (
     <Tabs value={detail ? "detail" : view} onValueChange={leave} className="min-w-0 gap-4">
+      {detail && (
+        <WorkspaceDetail
+          title="查看详情"
+          active
+          disabled={orders.guard.saving}
+          list={() => leave("work")}
+          close={() => leave("work")}
+        />
+      )}
       <PageHeading
         title="缺陷消缺"
         detail={
@@ -149,20 +159,6 @@ export default function DefectsPage() {
           )}
           {work && (
             <TabsTrigger value="work">{entry === "resolution-review" ? "消缺审核" : "缺陷故障管理"}</TabsTrigger>
-          )}
-          {detail && (
-            <div className="flex items-center">
-              <TabsTrigger value="detail">查看详情</TabsTrigger>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                disabled={orders.guard.saving}
-                aria-label="关闭查看详情"
-                onClick={() => leave("work")}
-              >
-                <X />
-              </Button>
-            </div>
           )}
           <TabsTrigger value="orders">
             <ClipboardList />

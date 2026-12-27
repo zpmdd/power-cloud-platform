@@ -1,17 +1,19 @@
 "use client";
 
-import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
+import { Fragment, type KeyboardEvent, useLayoutEffect, useRef } from "react";
 
 import { Pin, X } from "lucide-react";
+import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
+import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { useScope } from "../scope";
 import { homeHref } from "./business";
 import { useMenuWorkspace } from "./menu-application";
 import { pageFor, pageLabel, pathOf } from "./navigation";
 import { TabManager } from "./tab-manager";
-import { WorkspaceLink } from "./workspace";
+import { useWorkspace, WorkspaceLink } from "./workspace";
 
 function showEdges(strip: HTMLElement) {
   strip.toggleAttribute("data-start", strip.scrollLeft > 1);
@@ -36,8 +38,56 @@ function focusTab(strip: HTMLElement, page: string) {
   return true;
 }
 
+// 详情跟随当前业务页。保留已打开的列表，不把工单号或临时标签写入浏览历史。
+export function WorkspaceDetail({
+  title,
+  active,
+  disabled,
+  list,
+  close,
+}: {
+  title: string;
+  active: boolean;
+  disabled?: boolean;
+  list: () => void;
+  close: () => void;
+}) {
+  const { detailSlot, returnToList } = useWorkspace();
+  useLayoutEffect(() => {
+    if (!active) return;
+    returnToList.current = list;
+    return () => {
+      returnToList.current = null;
+    };
+  }, [active, list, returnToList]);
+  useLayoutEffect(() => {
+    if (active && detailSlot?.parentElement) reveal(detailSlot.parentElement, detailSlot);
+  }, [active, detailSlot]);
+
+  const control = (
+    <div className="bg-background flex h-8 items-center gap-1 rounded-lg border pr-1">
+      <TabsList className="h-7 p-0" aria-label="当前详情">
+        <TabsTrigger className="px-3 text-[0.8125rem]" value="detail">
+          {title}
+        </TabsTrigger>
+      </TabsList>
+      <Button
+        type="button"
+        size="icon-xs"
+        variant="ghost"
+        disabled={disabled}
+        aria-label={`关闭${title}`}
+        onClick={close}
+      >
+        <X />
+      </Button>
+    </div>
+  );
+  return detailSlot ? createPortal(control, detailSlot) : control;
+}
+
 export function WorkspaceTabs() {
-  const { tabs, pinned, path, closeTabs, openPage, available, current } = useMenuWorkspace();
+  const { tabs, pinned, path, closeTabs, openPage, available, current, setDetailSlot } = useMenuWorkspace();
   const { mayLeave } = useScope();
   const track = useRef<HTMLDivElement>(null);
   const pending = useRef("");
@@ -124,47 +174,49 @@ export function WorkspaceTabs() {
           const Icon = fixed && route !== homeHref ? Pin : page.icon;
           const label = pageLabel(page, available);
           return (
-            <div
-              key={page.url}
-              data-active={active}
-              className="text-muted-foreground hover:bg-muted data-[active=true]:border-border data-[active=true]:bg-background flex h-8 max-w-full shrink-0 items-center rounded-lg border border-transparent text-[0.8125rem] data-[active=true]:font-medium data-[active=true]:text-(--series-primary) data-[active=true]:shadow-xs"
-            >
-              <WorkspaceLink
-                prefetch={false}
-                href={href}
-                aria-current={active ? "page" : undefined}
-                aria-keyshortcuts={fixed || tabs.length === 1 ? undefined : "Delete"}
-                tabIndex={active || (!current && index === 0) ? 0 : -1}
-                onFocus={(event) => {
-                  const item = event.currentTarget.parentElement;
-                  if (track.current && item) reveal(track.current, item);
-                }}
-                onKeyDown={(event) => move(event, route)}
-                onAuxClick={(event) => {
-                  if (event.button === 1) {
-                    event.preventDefault();
-                    close(route, active);
-                  }
-                }}
-                className="focus-visible:ring-ring flex h-full min-w-0 items-center gap-1.5 rounded-md px-2 whitespace-nowrap focus-visible:ring-2 focus-visible:ring-inset"
+            <Fragment key={page.url}>
+              <div
+                data-active={active}
+                className="text-muted-foreground hover:bg-muted data-[active=true]:border-border data-[active=true]:bg-background flex h-8 max-w-full shrink-0 items-center rounded-lg border border-transparent text-[0.8125rem] data-[active=true]:font-medium data-[active=true]:text-(--series-primary) data-[active=true]:shadow-xs"
               >
-                {Icon && <Icon className="size-3.5 shrink-0" />}
-                <span className="truncate">{label}</span>
-              </WorkspaceLink>
-
-              {!fixed && tabs.length > 1 && (
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  className="text-muted-foreground hover:bg-muted-foreground/15 size-7 shrink-0 max-md:h-10 max-md:w-9 pointer-coarse:size-10"
-                  aria-label={`关闭标签 ${label}`}
-                  tabIndex={active ? 0 : -1}
-                  onClick={() => close(route, true)}
+                <WorkspaceLink
+                  prefetch={false}
+                  href={href}
+                  aria-current={active ? "page" : undefined}
+                  aria-keyshortcuts={fixed || tabs.length === 1 ? undefined : "Delete"}
+                  tabIndex={active || (!current && index === 0) ? 0 : -1}
+                  onFocus={(event) => {
+                    const item = event.currentTarget.parentElement;
+                    if (track.current && item) reveal(track.current, item);
+                  }}
+                  onKeyDown={(event) => move(event, route)}
+                  onAuxClick={(event) => {
+                    if (event.button === 1) {
+                      event.preventDefault();
+                      close(route, active);
+                    }
+                  }}
+                  className="focus-visible:ring-ring flex h-full min-w-0 items-center gap-1.5 rounded-md px-2 whitespace-nowrap focus-visible:ring-2 focus-visible:ring-inset"
                 >
-                  <X />
-                </Button>
-              )}
-            </div>
+                  {Icon && <Icon className="size-3.5 shrink-0" />}
+                  <span className="truncate">{label}</span>
+                </WorkspaceLink>
+
+                {!fixed && tabs.length > 1 && (
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    className="text-muted-foreground hover:bg-muted-foreground/15 size-7 shrink-0 max-md:h-10 max-md:w-9 pointer-coarse:size-10"
+                    aria-label={`关闭标签 ${label}`}
+                    tabIndex={active ? 0 : -1}
+                    onClick={() => close(route, true)}
+                  >
+                    <X />
+                  </Button>
+                )}
+              </div>
+              {active && <div className="shrink-0 empty:hidden" ref={setDetailSlot} />}
+            </Fragment>
           );
         })}
       </div>
