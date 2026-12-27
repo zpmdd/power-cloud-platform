@@ -87,9 +87,17 @@ def _decode_task(row):
     return data
 
 
-def _task_view(task):
+def _task_view(task, *, original=None):
     # 办理依据仅随可办工单返回。残缺提示和删减过的照片组不能代替原记录。
     task.pop("taskRevision", None)
+    if _has_withdrawal(task):
+        task["readOnly"] = True
+        if original is not None:
+            task["withdrawn"] = True
+            task["originalSchedule"] = {k: original[k] for k in ("startDate", "endDate")}
+        else:
+            task["withdrawalUnverified"] = True
+        return task
     if not valid_task_history(task):
         return task
     if not valid_task_items(task):
@@ -106,7 +114,7 @@ def _task(db, sid, key):
     return _decode_task(row)
 
 
-def _tasks(db, sid, query):
+def _tasks(db, sid, query, *, scope="effective"):
     filters = dict(category="category=?", planId="planId=?", status="status=?",
                    year="substr(startDate,1,4)=?", month="substr(startDate,1,7)=?",
                    q="instr(planName,?)>0 OR instr(title,?)>0")
@@ -130,7 +138,29 @@ def _tasks(db, sid, query):
     sql = f"SELECT * FROM production_tasks WHERE {' AND '.join(where)} ORDER BY pc_order DESC"
     tasks = (_decode_task(row) for row in db.execute(sql, params))
     selected = [task for task in tasks if project is None or task.get("project") == project]
-    return [_task_view(task) for task in photos.inspect_list(db, sid, selected)]
+    retained = [task for task in selected if _has_withdrawal(task)]
+    tasks = photos.inspect_list(db, sid, retained if scope == "withdrawn" else selected)
+    originals = _direct_originals(db, sid, retained)
+    rows = [_task_view(task, original=originals.get(task["id"])) for task in tasks]
+    return _task_scope(rows, scope)
+
+
+def _task_scope(rows, scope):
+    if scope == "history":
+        return rows
+    if scope == "withdrawn":
+        return [row for row in rows if row.get("withdrawn")]
+    # 未核实的记录沿用旧清单的资料不全读法，统计仍由流转核对阻止，不能静默减数。
+    return [row for row in rows if not row.get("withdrawn")]
+
+
+def _plan_counts(rows):
+    if not all(valid_task_history(row) and valid_task_items(row) and not row.get("photosUnavailable")
+               for row in rows):
+        return None
+    withdrawn = sum(1 for row in rows if row.get("withdrawn"))
+    executed = sum(any(event["action"] == "submit" for event in row["history"]) for row in rows)
+    return dict(issued=len(rows), effective=len(rows) - withdrawn, withdrawn=withdrawn, executed=executed)
 
 
 def _date(value):
@@ -365,16 +395,54 @@ def valid_task_items(task):
         return False
 
 
+def _has_withdrawal(task):
+    history = task.get("history")
+    return isinstance(history, list) and any(
+        isinstance(event, dict) and event.get("action") == "withdraw" for event in history)
+
+
+def _unstarted(task):
+    # 仅用于新读法。旧单缺少派发快照时仍走原有四态校验。
+    if task.get("status") != "assigned" or task.get("photosUnavailable") or not valid_task_items(task):
+        return False
+    first = task["history"][0]
+    if (first.keys() != {"action", "role", "at", "note", "planVersion", "project", "description"}
+            or first["role"] != "operator" or first["note"] != task.get("planName")
+            or type(first["planVersion"]) is not int or first["planVersion"] < 1
+            or not isinstance(first["description"], str)
+            or not isinstance(first["project"], str) or not first["project"].strip()):
+        return False
+    try:
+        _dates(task)
+        previous = datetime.fromisoformat(first["at"])
+        for event in task["history"][1:]:
+            fields = {"action", "role", "at", "note", "before"}
+            if event["action"] == "reschedule":
+                fields.add("after")
+            elif event["action"] != "withdraw":
+                return False
+            at = datetime.fromisoformat(event["at"])
+            if (event.keys() != fields or at < previous or _text(event["note"]) != event["note"]
+                    or event["before"].keys() != {"startDate", "endDate"}
+                    or ("after" in event and event["after"].keys() != {"startDate", "endDate"})):
+                return False
+            previous = at
+    except (Problem, TypeError, ValueError):
+        return False
+    return True
+
+
 def valid_task_history(task):
     """核对生产工单字典的流转记录，供变更和执行统计共用，不补写缺失字段。"""
     # 从首版起，每个工单版本对应一次流转。方案版本、说明和项目部是后加的快照字段。
     history = task.get("history")
     version = task.get("version")
-    if not isinstance(history, list) or not history or type(version) is not int or len(history) != version:
+    if (not isinstance(history, list) or not history or type(version) is not int or len(history) != version
+            or task.get("withdrawalUnverified")):
         return False
     status = None
     schedule = None
-    for event in history:
+    for index, event in enumerate(history, 1):
         if not isinstance(event, dict):
             return False
         at = event.get("at")
@@ -403,6 +471,12 @@ def valid_task_history(task):
             if previous == changed or (schedule is not None and previous != schedule):
                 return False
             schedule = changed
+        elif action == "withdraw":
+            # 撤派终止办理，不增加第五种办理状态，也不进入可提交的动作表。
+            if (index != version or status != "assigned" or role != "operator"
+                    or event.get("before") != dict(startDate=task.get("startDate"), endDate=task.get("endDate"))
+                    or not _unstarted(task)):
+                return False
         else:
             if not isinstance(action, str) or action not in _ACTIONS:
                 return False
@@ -417,11 +491,91 @@ def valid_task_history(task):
     return status == task.get("status")
 
 
+def _original_assignment(task, plan):
+    """用首个调期前的日期和当时的方案版本反核首版工单。"""
+    history = task["history"]
+    dates = history[1]["before"] if len(history) > 1 else task
+    original = dict(task, version=1, history=history[:1], startDate=dates["startDate"], endDate=dates["endDate"])
+    fields = ("id", "name", "title", "category", "cycle")
+    if (plan["stationId"] != task["stationId"] or type(plan["version"]) is not int
+            or not all(isinstance(plan[k], str) and plan[k].strip() for k in fields)):
+        return None
+    expected = _snapshot(plan, original, history[0]["project"])
+    return original if all(original[k] == value for k, value in expected.items()) else None
+
+
+def _direct_receipts(originals, receipts):
+    # 批量、文件和普通下达可有完全相同的首事件，须同时核对单笔请求和冻结回执。
+    matched, seen = {}, set()
+    for request_id, payload, response in receipts:
+        try:
+            saved = json.loads(response)
+            key = saved.get("id") if isinstance(saved, dict) else None
+            if not isinstance(key, str) or key not in originals:
+                continue
+            if key in seen:
+                matched.pop(key, None)
+                continue
+            seen.add(key)
+            original = originals[key]
+            batch, rows = json.loads(payload)
+            if (not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128
+                    or batch is not False or not isinstance(rows, list) or len(rows) != 1):
+                continue
+            row = rows[0]
+            if (isinstance(row, dict) and {"planId", "startDate", "endDate"} <= row.keys()
+                    <= {"planId", "startDate", "endDate", "planVersion", "project"}
+                    and _snapshot_digest(row) == _snapshot_digest({k: original[k] for k in row})
+                    and _snapshot_digest(saved) == _snapshot_digest(original)):
+                matched[key] = original
+        except (TypeError, ValueError, RecursionError):
+            continue
+    return matched
+
+
+def _direct_originals(db, sid, tasks):
+    originals, plans = {}, {}
+    for task in tasks:
+        if (task["stationId"] != sid or not task["id"].startswith("prod-")
+                or not valid_task_history(task)):
+            continue
+        # 末次撤派已在流转核对中检查过执行情况。
+        if task["history"][-1]["action"] != "withdraw" and not _unstarted(task):
+            continue
+        try:
+            key = task["planId"], task["planVersion"]
+            if key not in plans:
+                row = db.execute("""SELECT snapshot FROM production_plan_revisions
+                    WHERE stationId=? AND planId=? AND version=?""", (sid, *key)).fetchone()
+                plans[key] = templates._read_snapshot(row[0]) if row else None
+            original = _original_assignment(task, plans[key]) if plans[key] else None
+            if original:
+                originals[task["id"]] = original
+        except (Problem, KeyError, TypeError, ValueError, AttributeError, RecursionError):
+            continue
+    if not originals:
+        return {}
+    sql = """SELECT requestId,payload,response FROM production_dispatch_requests
+        WHERE stationId=? AND instr(payload,'[false,')=1"""
+    params = [sid]
+    if len(originals) == 1:
+        sql += " AND instr(response,?)>0"
+        params.append(next(iter(originals)))
+    return _direct_receipts(originals, db.execute(sql, params))
+
+
+def _withdrawal_view(task, original, role):
+    view = _task_view(task, original=original)
+    candidate = role == "operator" and original is not None and "taskRevision" in view
+    return dict(task=view, original=original, candidate=candidate)
+
+
 def _current_task(db, sid, task_id, body):
     task = _task(db, sid, task_id)
     check(type(body.get("version")) is int, 400, "任务版本须为整数")
     check(body["version"] == task["version"], 409, "记录已变更，请刷新")
     check(valid_task_history(task), 409, "工单流转资料不完整或与当前版本不符，仅可查看，请核实")
+    check(not _has_withdrawal(task), 409, "该工单已有撤派记录，仅可查看")
     check(valid_task_items(task), 409, "生产工单执行项或历次填报结果不完整或不一致，仅可查看，请核实")
     if "taskRevision" in body:
         revision = body["taskRevision"]
@@ -544,6 +698,13 @@ def handle(db, method, sid, tail, query, role, body):
         if len(tail) == 3 and tail[0] == "plans" and tail[2] == "history":
             check(not query)
             return templates.history(db, sid, tail[1])
+        if len(tail) == 3 and tail[0] == "plans" and tail[2] == "tasks":
+            check("planId" not in query, 400, "方案编号请使用路径中的原号")
+            templates.version(db, sid, tail[1])
+            rows = _tasks(db, sid, dict(query, planId=[tail[1]]), scope="history")
+            return dict(stationId=sid, planId=tail[1], tasks=rows, counts=_plan_counts(rows))
+        if tail == ["withdrawals"]:
+            return _tasks(db, sid, query, scope="withdrawn")
         if len(tail) == 3 and tail[:2] == ["requests", "review"]:
             check(not query, 400, "预审回执查询不接受筛选参数")
             return approvals.receipt(db, sid, role, tail[2])
@@ -562,9 +723,15 @@ def handle(db, method, sid, tail, query, role, body):
                 return photos.download(db, _task(db, sid, tail[1]), tail[3])
             if len(tail) == 1:
                 return _tasks(db, sid, query)
-            if len(tail) == 2:
+            if len(tail) == 2 or (len(tail) == 3 and tail[2] == "withdrawal"):
                 check(not query)
-                return _task_view(photos.inspect(db, _task(db, sid, tail[1])))
+                task = photos.inspect(db, _task(db, sid, tail[1]))
+                original = None
+                if len(tail) == 3 or _has_withdrawal(task):
+                    original = _direct_originals(db, sid, [task]).get(task["id"])
+                if len(tail) == 3:
+                    return _withdrawal_view(task, original, role)
+                return _task_view(task, original=original)
     if method in ("POST", "PUT"):
         check(not query and isinstance(body, dict))
         with _atomic(db):
