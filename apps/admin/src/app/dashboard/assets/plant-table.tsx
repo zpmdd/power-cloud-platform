@@ -1,6 +1,6 @@
 import { type ComponentProps, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { LocateFixed, LockKeyhole, LockKeyholeOpen, MapPin, MapPinPen, PencilLine } from "lucide-react";
+import { Eye, LocateFixed, LockKeyhole, LockKeyholeOpen, MapPin, MapPinPen, PencilLine } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -451,14 +451,18 @@ export function PlantAction({
   classification?: boolean;
   operations?: boolean;
 }) {
-  const label = action === "查看" ? `${deviceName} 台账详情` : `${action} ${deviceName}`;
+  const isView = action === "查看";
+  const label = isView ? `${deviceName} 台账详情` : `${action} ${deviceName}`;
   if (classification || props.disabled || action === "登记投运状态" || (action === "地图定位" && !operations)) {
     return <Button {...props} aria-label={label} title={title} />;
   }
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button {...props} aria-label={label} />
+        <Button {...props} aria-label={label}>
+          {isView && <Eye />}
+          {props.children}
+        </Button>
       </TooltipTrigger>
       <TooltipContent side="top">{action}</TooltipContent>
     </Tooltip>

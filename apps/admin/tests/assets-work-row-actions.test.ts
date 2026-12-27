@@ -16,7 +16,7 @@ test("虚构设备行按业务为查看、设置经纬度和地图定位显示�
     createElement(
       TooltipProvider,
       null,
-      createElement(PlantAction, { deviceName, action: "查看" }, "查看"),
+      createElement(PlantAction, { deviceName, action: "查看", size: "sm", variant: "outline" }, "查看"),
       createElement(PlantAction, position, createElement(MapPinPen)),
       createElement(PlantAction, { ...map, operations: true }, createElement(LocateFixed)),
       createElement(
@@ -30,7 +30,8 @@ test("虚构设备行按业务为查看、设置经纬度和地图定位显示�
   );
   const buttons = html.match(/<button\b[^>]*>/g) ?? [];
   assert.equal(buttons.length, 6);
-  assert.match(html, />查看<\/button>/);
+  assert.equal(html.match(/lucide-eye\b/g)?.length, 1);
+  assert.match(html, /lucide-eye.*<\/svg>\s*查看<\/button>/);
   assert.match(buttons[0], /aria-label="虚构设备甲 台账详情"/);
   assert.match(buttons[1], /aria-label="设置经纬度 虚构设备甲"/);
   assert.match(buttons[2], /aria-label="地图定位 虚构设备甲"/);
