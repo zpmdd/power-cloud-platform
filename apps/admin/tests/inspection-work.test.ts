@@ -7,6 +7,7 @@ import { ExecutionGrid } from "../src/app/dashboard/inspections/execution";
 import type { PlannedTask } from "../src/app/dashboard/plans/plan-dates";
 import { answerValues, checkItems } from "../src/app/dashboard/tasks/_components/answers";
 import { recordedPhotos, recordForSubmit } from "../src/app/dashboard/tasks/_components/inspection-record";
+import { PlanFilter, workPlanOptions } from "../src/app/dashboard/tasks/_components/task-board";
 import { TaskFacts, TaskItems } from "../src/app/dashboard/tasks/_components/work-fields";
 import { WorkActionButton, WorkStationCell } from "../src/app/dashboard/tasks/_components/work-list";
 import { workStatus } from "../src/app/dashboard/tasks/_components/work-task";
@@ -33,6 +34,28 @@ const task: PlannedTask = {
     { action: "submit", role: "operator", at: "2027-05-01T10:00:00+08:00", note: "正常" },
   ],
 };
+
+test("巡检审核重读后保留所选工作计划全名，改选或重置只列当前候选", () => {
+  const name = "虚构月计划:分区一";
+  const value = `value:${name}`;
+  const current = [{ workPlan: "虚构周计划" }];
+  const options = workPlanOptions("inspection-review", current, value);
+  assert.deepEqual(options, [name, "虚构周计划"]);
+  const html = renderToStaticMarkup(
+    createElement(PlanFilter, {
+      label: "工作计划",
+      value,
+      options,
+      change: () => undefined,
+      disabled: false,
+      quoteNames: true,
+    }),
+  );
+  assert.ok(html.includes(`title="「${name}」"`));
+  assert.ok(html.includes(`>「${name}」</span>`));
+  assert.deepEqual(workPlanOptions("inspection-review", current, "value:虚构周计划"), ["虚构周计划"]);
+  assert.deepEqual(workPlanOptions("inspection-review", current, "all"), ["虚构周计划"]);
+});
 
 test("虚构巡检审核列表以站名格和审核按钮触发浮签，保留全文和任务编号", () => {
   const html = renderToStaticMarkup(

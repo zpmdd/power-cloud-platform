@@ -18,6 +18,7 @@ import { PageHeading } from "../../_components/controls";
 import { useDiscardChanges } from "../../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
+import type { BusinessView } from "../../_components/workspace/business";
 import { useBusinessView } from "../../_components/workspace/business-view";
 import { inspectionTime } from "../../inspections/inspection";
 import { BatchReview } from "./batch-review";
@@ -52,6 +53,21 @@ function planValue(value?: string) {
   return value?.trim() ? `value:${value.trim()}` : "missing";
 }
 
+function isWorkList(entry: BusinessView | undefined) {
+  return entry === "inspection-create" || entry === "inspection-review" || entry === "inspection-maintain";
+}
+
+export function workPlanOptions(
+  entry: BusinessView | undefined,
+  tasks: readonly Pick<Task, "workPlan">[],
+  value: string,
+) {
+  const names = new Set(tasks.map((task) => task.workPlan?.trim() ?? "").filter(Boolean));
+  // 重读后有效单可能已不含所选计划，只为当前清单筛选保留其原名。
+  if (isWorkList(entry) && value.startsWith("value:")) names.add(value.slice("value:".length));
+  return [...names].sort((a, b) => a.localeCompare(b, "zh-CN"));
+}
+
 function issueSummary(issues: Iterable<Pick<TaskIssue, "reason">>) {
   const counts = new Map<string, number>();
   for (const { reason } of issues) counts.set(reason, (counts.get(reason) ?? 0) + 1);
@@ -65,7 +81,7 @@ function editLabel(state?: EditState) {
   return "修改未提交";
 }
 
-function PlanFilter({
+export function PlanFilter({
   label,
   value,
   options,
@@ -161,11 +177,7 @@ export function TaskBoard() {
   if (initialYear) years.add(initialYear);
   if (year.startsWith("value:")) years.add(year.slice("value:".length));
   const yearChoices = [...years].sort().reverse();
-  const planNames = new Set(all.map((task) => task.workPlan?.trim() ?? "").filter(Boolean));
-  // 最后一张有效单撤派后，仍显示正在生效的工作计划筛选。
-  if ((entry === "inspection-create" || entry === "inspection-maintain") && workPlan.startsWith("value:"))
-    planNames.add(workPlan.slice(6));
-  const plans = [...planNames].sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const plans = workPlanOptions(entry, all, workPlan);
   const keyword = query.trim().toLowerCase();
   const reversed = !!from && !!to && from > to;
   const matching = all.filter(
@@ -210,7 +222,7 @@ export function TaskBoard() {
     tasks.replace(all.map((task) => updated.get(task.id) ?? task));
     setEditing((previous) => new Map(Array.from(previous).filter(([task]) => !updated.has(task.id))));
   }
-  if (entry === "inspection-create" || entry === "inspection-review" || entry === "inspection-maintain") {
+  if (isWorkList(entry)) {
     const modes = {
       "inspection-review": "review",
       "inspection-create": "view",
