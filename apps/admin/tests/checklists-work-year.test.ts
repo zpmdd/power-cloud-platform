@@ -96,3 +96,34 @@ test("切换到按年输入时提示年份和已选范围，保留原搜索与�
   assert.match(html, /aria-label="记录年份".*placeholder="请选择年份"/);
   assert.match(html, /搜索.*重置.*2028-03.*请先搜索再导出/);
 });
+
+test("按年查询月检得到空表时，项目部控件仍显示所选原名并保留查询原值", () => {
+  const idle = () => undefined;
+  const year = "2025";
+  const filters = historySearch({ status: "draft" }, { project, year });
+  assert.equal(filters.project, project);
+  assert.equal(filters.year, year);
+  const html = renderToStaticMarkup(
+    createElement(HistoryPanel, {
+      history: {
+        data: { stationId, reports: [], options: { projects: [], months: [], items: [], categories: [] } },
+        filters,
+        setFilters: idle,
+        query: new URLSearchParams({ status: "draft", project, year }).toString(),
+        error: undefined,
+        replace: idle,
+        reload: idle,
+        target: (reportId) => ({ reportId }),
+      },
+      listFirst: true,
+      open: idle,
+      refresh: idle,
+      yearInput: { value: year, change: idle },
+    }),
+  );
+  const trigger = html.match(/<button[^>]*aria-label="项目部"[^>]*>.*?<\/button>/)?.[0];
+  assert.ok(trigger?.includes(`title="${project}"`));
+  assert.ok(trigger?.includes(`>${project}</span>`));
+  assert.match(html, /填报记录 0 份.*暂无数据/);
+  assert.doesNotMatch(html, /新输入尚未应用/);
+});

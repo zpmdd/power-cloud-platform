@@ -525,7 +525,7 @@ export function HistoryPanel({
 }) {
   const { filters, setFilters, data } = history;
   const [keyword, setKeyword] = useState("");
-  const [period, setPeriod] = useState<Pick<Filters, "project" | "month">>({});
+  const [period, setPeriod] = useState<Pick<Filters, "project" | "month">>({ project: filters.project });
   const year = yearInput?.value;
   const next = historySearch(filters, { ...(listFirst ? period : filters), year, q: keyword });
   const pendingPeriod = next.project !== filters.project || next.month !== filters.month || year !== filters.year;
@@ -538,6 +538,10 @@ export function HistoryPanel({
     return (value: string) => setFilters(changeHistoryFilter(filters, field, value));
   }
   const scoped = !!filters.categoryId || !!filters.itemId || !!filters.q;
+  // 年度候选仅含当年有月报的项目部。保留控件当前选值，不带回上一年的其他候选。
+  const projects = options?.projects ?? [];
+  const projectOptions: ChoiceOption[] = projects.map((name) => [name, name]);
+  if (next.project && !projects.includes(next.project)) projectOptions.unshift([next.project, next.project]);
   const months = options?.months ?? [];
   const monthOptions: [string, string][] = months.map((month) => [month, monthLabel(month)]);
   if (filters.month && !months.includes(filters.month)) {
@@ -561,16 +565,13 @@ export function HistoryPanel({
                 <span className="text-sm">项目部</span>
                 <Choice
                   label="项目部"
-                  value={(listFirst ? period.project : filters.project) ?? "all"}
+                  value={next.project ?? "all"}
                   onChange={
                     listFirst
                       ? (value) => setPeriod({ ...period, project: value === "all" ? undefined : value })
                       : pick("project")
                   }
-                  options={[
-                    ["all", "全部项目部"],
-                    ...options.projects.map((project): [string, string] => [project, project]),
-                  ]}
+                  options={[["all", "全部项目部"], ...projectOptions]}
                 />
               </>
             )}
