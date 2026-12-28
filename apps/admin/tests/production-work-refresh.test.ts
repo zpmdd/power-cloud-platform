@@ -1,6 +1,11 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { Filter, ProjectFilter } from "../src/app/dashboard/production/filters";
 import { workPlanId } from "../src/app/dashboard/production/plan-directory";
-import { emptyPlanFilters, type Plan } from "../src/app/dashboard/production/production";
-import { type TaskSearch, taskListQuery } from "../src/app/dashboard/production/task-list";
+import { emptyPlanFilters, type Plan, type ProductionTask } from "../src/app/dashboard/production/production";
+import { type TaskSearch, taskFilterOptions, taskListQuery } from "../src/app/dashboard/production/task-list";
 import { allDates, overlapsPeriod } from "../src/app/dashboard/production/task-period-filter";
 import { initialWorkYear } from "../src/app/dashboard/production/work-entry";
 import { taskRows } from "../src/app/dashboard/production/work-tasks";
@@ -83,4 +88,59 @@ test("虚构维护清单重读时保留远端条件，按下达年度、开始�
   assert.deepEqual([current.filters.year, current.filters.month, current.number], ["2033", "02", "#301"]);
   assert.deepEqual(current.period, search.period);
   assert.ok(overlapsPeriod({ startDate: "2033-02-16", endDate: "2033-02-18" }, current.period));
+});
+
+test("虚构生产任务重读后按原编号显示同名工作计划及已查年度、类别和项目部", () => {
+  const { year, category, planId, project } = search.filters;
+  const plan: Plan = {
+    stationId: "sample",
+    id: "plan-a",
+    name: "虚构巡视方案",
+    title: "虚构巡视",
+    category: "虚构巡查",
+    cycle: "每月",
+    months: [2],
+    items: [{ id: "item", type: "text", label: "虚构记录" }],
+  };
+  const task: ProductionTask = {
+    ...plan,
+    id: "sample-301",
+    planId,
+    planName: plan.name,
+    category,
+    project,
+    workYear: year,
+    startDate: "2032-02-10",
+    endDate: "2032-02-20",
+    status: "submitted",
+    version: 2,
+    result: "虚构巡视记录",
+    itemResults: { item: "虚构记录" },
+    history: [],
+  };
+  const month = "2032-06";
+  const before = taskFilterOptions({ plans: [plan], tasks: [task] }, month, true);
+  const retained = { ...search, planName: before.plans.get(planId) };
+  const data = { plans: [plan], tasks: [] };
+  const { years, categories, plans } = taskFilterOptions(data, month, false, retained);
+  assert.equal(before.years[year], years[year]);
+  assert.equal(years[year], "2033 年");
+  assert.equal(categories[category], category);
+  assert.deepEqual([...plans.keys()], [plan.id, planId]);
+  const change = () => undefined;
+  const html = renderToStaticMarkup(
+    createElement(Filter, {
+      label: "工作计划",
+      value: planId,
+      options: Object.fromEntries(plans),
+      quoteNames: true,
+      change,
+    }),
+  );
+  assert.ok(html.includes(`>「${plan.name}」 · ${planId}</span>`));
+  const projects = renderToStaticMarkup(
+    createElement(ProjectFilter, { value: project, rows: data.tasks, retainValue: true, change }),
+  );
+  assert.ok(projects.includes(`title="${project}"`));
+  assert.deepEqual([...taskFilterOptions(data, month, false, defaults("history")).plans.keys()], [plan.id]);
 });

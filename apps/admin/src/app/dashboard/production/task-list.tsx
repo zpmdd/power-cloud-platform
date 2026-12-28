@@ -59,7 +59,7 @@ const months: [string, string][] = Array.from({ length: 12 }, (_, index) => [
   `${index + 1} 月`,
 ]);
 
-export type TaskSearch = { filters: Criteria; number: string; period: typeof allDates };
+export type TaskSearch = { filters: Criteria; number: string; period: typeof allDates; planName?: string };
 
 type Props = {
   mode: keyof typeof titles;
@@ -96,6 +96,35 @@ export function taskListQuery(
     tasks.some((task) => !!task.project),
   );
   return { ...search, approvedOnly, byWorkYear, query, remoteQuery: mode === "history" && !!query };
+}
+
+export function taskFilterOptions(
+  data: Pick<Production, "tasks" | "plans">,
+  month: string,
+  byWorkYear: boolean,
+  retained?: TaskSearch,
+) {
+  const years = [
+    month.slice(0, 4),
+    ...data.tasks.flatMap((task) =>
+      task.startDate ? [(byWorkYear && task.workYear) || task.startDate.slice(0, 4)] : [],
+    ),
+  ];
+  const plans = new Map(data.tasks.map((task) => [task.planId, task.planName]));
+  for (const plan of data.plans) plans.set(plan.id, plan.name);
+  const categories = [...data.plans, ...data.tasks].map((row) => row.category);
+  // 只为当前查询补齐显示。计划按原号匹配，仍在目录里的名称优先。
+  if (retained) {
+    const { year, category, planId } = retained.filters;
+    if (year) years.push(year);
+    if (category) categories.push(category);
+    if (planId && retained.planName && !plans.has(planId)) plans.set(planId, retained.planName);
+  }
+  return {
+    years: Object.fromEntries(years.map((year) => [year, `${year} 年`])),
+    plans,
+    categories: Object.fromEntries(categories.map((category) => [category, category])),
+  };
 }
 
 export function TaskTitle({ title, workYear }: Pick<ProductionTask, "title" | "workYear">) {
@@ -169,16 +198,7 @@ export function TaskList({
   const batch = enhanced && mode === "review" && role === "reviewer";
   const canAdjust = enhanced && !fromRecord && mode !== "review" && role === "operator";
   const remote = useResource<ProductionTask[]>(role, remoteQuery ? `${taskPath(station.id)}?${query}` : null);
-  const years = [
-    month.slice(0, 4),
-    ...data.tasks.flatMap((task) =>
-      task.startDate ? [(byWorkYear && task.workYear) || task.startDate.slice(0, 4)] : [],
-    ),
-  ];
-  const plans = Object.fromEntries([
-    ...data.tasks.map((task) => [task.planId, task.planName]),
-    ...data.plans.map((plan) => [plan.id, plan.name]),
-  ]);
+  const { years, plans, categories } = taskFilterOptions(data, month, byWorkYear, retained?.search);
   const startPrefix = filters.month ? `${filters.year}-${filters.month}` : filters.year;
   const matching = remoteQuery
     ? remote.data
@@ -240,7 +260,9 @@ export function TaskList({
     setChoosing(false);
     setChecked([]);
     setDecision(undefined);
-    setSearch({ filters: { ...filters, ...patch }, number, period, ...range });
+    const next = { ...filters, ...patch };
+    const planName = retained && next.planId ? plans.get(next.planId) : undefined;
+    setSearch({ filters: next, planName, number, period, ...range });
   }
 
   function reset() {
@@ -258,6 +280,7 @@ export function TaskList({
     <>
       <ProjectFilter
         showLabel={taskPage}
+        retainValue={!!retained}
         current={currentProject}
         rows={data.tasks}
         value={filters.project}
@@ -287,7 +310,7 @@ export function TaskList({
       <Filter
         label="年度"
         showLabel={taskPage}
-        options={Object.fromEntries(years.map((year) => [year, `${year} 年`]))}
+        options={years}
         value={filters.year}
         change={(year) => change({ year, month: "" })}
       />
@@ -295,7 +318,7 @@ export function TaskList({
         label={business ? "工作计划" : "方案"}
         showLabel={taskPage}
         quoteNames
-        options={plans}
+        options={Object.fromEntries(plans)}
         value={filters.planId}
         change={(planId) => change({ planId })}
       />
@@ -303,7 +326,7 @@ export function TaskList({
         label={business ? "任务类别" : "类别"}
         showLabel={taskPage}
         quoteNames
-        options={Object.fromEntries([...data.plans, ...data.tasks].map((row) => [row.category, row.category]))}
+        options={categories}
         value={filters.category}
         change={(category) => change({ category })}
       />

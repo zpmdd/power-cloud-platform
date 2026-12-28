@@ -12,14 +12,17 @@ export function ProjectFilter({
   value,
   change,
   showLabel,
+  retainValue,
 }: {
   current?: string;
   rows: { project?: string }[];
   value: string;
   change: (project: string) => void;
   showLabel?: boolean;
+  retainValue?: boolean;
 }) {
   const names = new Set([...(current ? [current] : []), ...rows.map(projectName), noProject]);
+  if (retainValue && value) names.add(value);
   return (
     <Filter
       label="项目部"
