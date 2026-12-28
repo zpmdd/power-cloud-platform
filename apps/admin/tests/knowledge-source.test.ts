@@ -1,5 +1,6 @@
 import type { Detail } from "../src/app/dashboard/defects/defects";
 import { type KnowledgeCase, recorded } from "../src/app/dashboard/knowledge/case-info";
+import { caseOptions } from "../src/app/dashboard/knowledge/case-search";
 import {
   duration,
   finalSubmission,
@@ -45,6 +46,54 @@ const source: KnowledgeCase = {
   version: 1,
   changedAt: "2026-12-01T00:55:00+08:00",
 };
+
+test("知识与共享分别按原号合并现行目录和虚构历史案例，切换设备后可重选同名类别", () => {
+  const current = {
+    id: "fictional-current",
+    deviceType: source.deviceType,
+    name: "虚构现名",
+    enabled: true,
+    limitHours: 4,
+  };
+  const history = {
+    ...source,
+    id: "fictional-weather",
+    deviceType: "气象站",
+    categoryId: "fictional-first",
+    categoryName: "虚构测量缺失",
+    currentCategoryName: null,
+    categoryVersion: null,
+    categoryEnabled: null,
+    limitHours: null,
+    limitStatus: null,
+  };
+  const library = [
+    { ...source, categoryId: current.id },
+    history,
+    { ...history, id: "fictional-second-case", categoryId: "fictional-second" },
+    { ...history, id: "fictional-another-case" },
+  ];
+  const shares = [
+    ...library,
+    { ...history, id: "fictional-extra", shared: false, deviceType: "箱变", categoryId: "fictional-box" },
+  ];
+  const all = caseOptions([current], library, source.stationId, false, "");
+  assert.deepEqual(all.types, [source.deviceType, history.deviceType]);
+  assert.deepEqual(
+    all.options.map((option) => option.value),
+    [current.id, history.categoryId, "fictional-second"],
+  );
+  assert.equal(all.options[0].label, "逆变器 · 「虚构现名」");
+  const selected = caseOptions([current], library, source.stationId, false, history.deviceType);
+  assert.deepEqual(
+    selected.options.map((option) => option.label),
+    ["「虚构测量缺失」（历史案例） · fictional-first", "「虚构测量缺失」（历史案例） · fictional-second"],
+  );
+  const managed = caseOptions([current], shares, source.stationId, true, "");
+  assert.deepEqual(managed.types, [...all.types, "箱变"]);
+  assert.equal(managed.options.at(-1)?.value, "fictional-box");
+  assert.deepEqual(caseOptions([current], library, source.stationId, false, ""), all);
+});
 
 const photo = { id: "first", name: "虚构样例.png", mime: "image/png", size: 100 } as const;
 const operator = { role: "operator", at: source.reportedAt as string, note: "" } as const;

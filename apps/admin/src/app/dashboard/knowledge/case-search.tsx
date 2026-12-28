@@ -12,6 +12,7 @@ import { MonthSelect } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import type { KnowledgeCase } from "./case-info";
+import { matchesCase } from "./case-source";
 import { CaseTable } from "./case-table";
 
 export type Category = {
@@ -25,7 +26,8 @@ export type Category = {
 
 type SearchProps = {
   manage: boolean;
-  choices: Category[];
+  unfiltered: Pick<ReturnType<typeof useResource<KnowledgeCase[]>>, "data" | "error" | "reload">;
+  options: FilterOption[];
   deviceType: string;
   categoryId: string;
   setCategoryId: (id: string) => void;
@@ -34,19 +36,35 @@ type SearchProps = {
 
 type FilterOption = { value: string; name: string; label: string };
 
-function categoryOptions(choices: Category[], deviceType: string) {
+export function caseOptions(
+  choices: Category[],
+  rows: KnowledgeCase[],
+  stationId: string,
+  manage: boolean,
+  deviceType: string,
+) {
+  const types = new Set<string>();
+  const options = new Map<string, FilterOption>();
   const counts = new Map<string, number>();
-  const options = choices.map(({ id, deviceType: type, name, enabled }) => {
+  function add(type: string, id: string | null | undefined, name: string, suffix: string) {
+    if (type) types.add(type);
+    if (!id?.trim() || options.has(id) || (deviceType && type !== deviceType)) return;
     const prefix = deviceType ? "" : `${type} · `;
-    const label = `${prefix}「${name}」${enabled ? "" : "（停用）"}`;
-    counts.set(label, (counts.get(label) ?? 0) + 1);
-    return { value: id, name, label };
-  });
-  // 旧目录若有同类别名、同状态的不同记录，用完整编号区分。
-  for (const option of options) {
-    if (counts.get(option.label) !== 1) option.label += ` · ${option.value}`;
+    const label = `${prefix}「${name || id}」${suffix}`;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    options.set(id, { value: id, name, label });
   }
-  return options;
+  for (const item of choices) add(item.deviceType, item.id, item.name, item.enabled ? "" : "（停用）");
+  // 仅补本页签可见案例的原号。历史名称不代表当前启停或时限。
+  for (const row of rows) {
+    if (!matchesCase(row, stationId, row.id, manage)) continue;
+    add(row.deviceType, row.categoryId, row.categoryName, "（历史案例）");
+  }
+  // 同名的现行类别和历史类别都显示完整编号。
+  for (const option of options.values()) {
+    if (counts.get(option.name) !== 1) option.label += ` · ${option.value}`;
+  }
+  return { types: [...types], options: [...options.values()] };
 }
 
 function CaseFilter({
@@ -94,7 +112,15 @@ function CaseFilter({
   );
 }
 
-export function CaseSearch({ manage, choices, deviceType, categoryId, setCategoryId, resetDevice }: SearchProps) {
+export function CaseSearch({
+  manage,
+  unfiltered,
+  options,
+  deviceType,
+  categoryId,
+  setCategoryId,
+  resetDevice,
+}: SearchProps) {
   const { station, role, month } = useStation();
   const dateId = useId();
   const [shared, setShared] = useState("all");
@@ -116,7 +142,9 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
   const editing = manage && search.trim() !== keyword;
   const resource = manage ? "knowledge/shares" : "knowledge";
   const path = stationPath(station.id, resource + (query.size ? `?${query}` : ""));
-  const result = useResource<KnowledgeCase[]>(role, reversed || editing ? null : path);
+  // 无服务筛选时，候选与表格共用同一次读取。筛选结果不反向缩小候选。
+  const subset = useResource<KnowledgeCase[]>(role, query.size && !reversed && !editing ? path : null);
+  const result = query.size || reversed || editing ? subset : unfiltered;
   const legacy = result.data?.some((row) => !Object.hasOwn(row, "discoveredAt"));
   // 在已授权并命中其它条件的结果内切换位置，保留空位置与“全部”的区别。
   const locations = new Set(result.data?.map((row) => row.location || ""));
@@ -125,6 +153,11 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
   const filtered = query.size > 0 || location !== null;
   const filters = Object.fromEntries(query);
   if (location !== null) filters.location = location;
+
+  function refresh() {
+    if (query.size) subset.reload();
+    unfiltered.reload();
+  }
 
   function reset() {
     resetDevice();
@@ -151,7 +184,7 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
           <CaseFilter
             field="故障类别"
             value={categoryId || "all"}
-            options={categoryOptions(choices, deviceType)}
+            options={options}
             change={(value) => setCategoryId(value === "all" ? "" : value)}
           />
           <CaseFilter
@@ -266,6 +299,9 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
         )}
       </div>
       {!reversed && editing && <Empty>关键词已更改，请按回车或点击查询。</Empty>}
+      {query.size > 0 && unfiltered.error && (
+        <Pending error={`历史候选未载入：${unfiltered.error}`} reload={unfiltered.reload} />
+      )}
       {!reversed && !editing && !result.data && <Pending {...result} />}
       {visible && visible.length > 0 && (
         <CaseTable
@@ -273,7 +309,7 @@ export function CaseSearch({ manage, choices, deviceType, categoryId, setCategor
           rows={visible}
           manage={manage}
           filters={manage && filtered && !legacy ? filters : undefined}
-          refresh={result.reload}
+          refresh={refresh}
         />
       )}
       {visible?.length === 0 && (

@@ -14,7 +14,8 @@ import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
-import { CaseSearch, type Category } from "./case-search";
+import type { KnowledgeCase } from "./case-info";
+import { CaseSearch, type Category, caseOptions } from "./case-search";
 import { KnowledgeWork } from "./work-page";
 
 export default function Page() {
@@ -23,7 +24,7 @@ export default function Page() {
   if (entry === "knowledge" || entry === "shared-cases") {
     return <KnowledgeWork key={JSON.stringify([entry, station.id, role, actorId])} manage={entry === "shared-cases"} />;
   }
-  return <KnowledgeTabs />;
+  return <KnowledgeTabs key={JSON.stringify([station.id, role, actorId])} />;
 }
 
 function KnowledgeTabs() {
@@ -32,11 +33,26 @@ function KnowledgeTabs() {
   const [view, setView] = useState("library");
   const [deviceType, setDeviceType] = useState("");
   const [categoryId, setCategoryId] = useState("");
+  const manage = view === "shares";
+  const cases = useResource<KnowledgeCase[]>(
+    role,
+    categories.data && view !== "categories"
+      ? stationPath(station.id, manage ? "knowledge/shares" : "knowledge")
+      : null,
+  );
+  const { types, options } = caseOptions(categories.data ?? [], cases.data ?? [], station.id, manage, deviceType);
   const choices = categories.data?.filter((c) => !deviceType || c.deviceType === deviceType) ?? [];
 
   function chooseDevice(value: string) {
     setDeviceType(value);
     setCategoryId("");
+  }
+
+  function changeView(next: string) {
+    // 页签之间只沿用现行目录中的条件，各自的历史候选由本页签重新读取。
+    if (deviceType && !choices.length) chooseDevice("");
+    else if (categoryId && !choices.some((c) => c.id === categoryId)) setCategoryId("");
+    setView(next);
   }
 
   function findCases(category: Category) {
@@ -54,7 +70,7 @@ function KnowledgeTabs() {
       />
       {!categories.data && <Pending {...categories} />}
       {categories.data && (
-        <Tabs value={view} onValueChange={setView} className="gap-4">
+        <Tabs value={view} onValueChange={changeView} className="gap-4">
           <TabsList
             variant="line"
             className="w-full justify-start gap-2 border-b ps-0 *:data-[slot=tabs-trigger]:flex-none"
@@ -64,23 +80,20 @@ function KnowledgeTabs() {
             <TabsTrigger value="categories">故障类别</TabsTrigger>
           </TabsList>
           <div className="grid items-start gap-4 @5xl:grid-cols-[11rem_minmax(0,1fr)]">
-            <DeviceGroups
-              types={[...new Set(categories.data.map((c) => c.deviceType))]}
-              value={deviceType}
-              choose={chooseDevice}
-            />
-            {["library", "shares"].map((tab) => (
-              <TabsContent key={tab} value={tab} className="min-w-0">
+            <DeviceGroups types={types} value={deviceType} choose={chooseDevice} />
+            {view !== "categories" && (
+              <TabsContent key={view} value={view} className="min-w-0">
                 <CaseSearch
-                  manage={tab === "shares"}
-                  choices={choices}
+                  manage={manage}
+                  unfiltered={cases}
+                  options={options}
                   deviceType={deviceType}
                   categoryId={categoryId}
                   setCategoryId={setCategoryId}
                   resetDevice={() => chooseDevice("")}
                 />
               </TabsContent>
-            ))}
+            )}
             <TabsContent value="categories" className="min-w-0">
               <CategoryTable choices={choices} findCases={findCases} />
             </TabsContent>
