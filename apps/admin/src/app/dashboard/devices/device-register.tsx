@@ -152,6 +152,34 @@ function DevicePanel({ selected, children }: { selected: DeviceRow; children: (d
   );
 }
 
+export function DeviceTypeFilter({
+  devices,
+  value,
+  onChange,
+}: {
+  devices: Pick<Device, "type">[];
+  value: string;
+  onChange: (type: string) => void;
+}) {
+  // 重读清单后当前筛选值可能暂时没有对应选项，框内文字直接取输入值。
+  const all = "全部类型";
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger aria-label="设备类型">
+        <SelectValue>{value === defaults.type ? all : value}</SelectValue>
+      </SelectTrigger>
+      <SelectContent position="popper">
+        <SelectItem value={defaults.type}>{all}</SelectItem>
+        {Array.from(new Set(devices.map((device) => device.type))).map((kind) => (
+          <SelectItem key={kind} value={kind}>
+            {kind}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const { station, role, changeNotice } = useStation();
   const list = useResource<ListedDevice[]>(role, stationPath(station.id, "devices"));
@@ -481,19 +509,11 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
               </Select>
               <div className="flex items-center gap-2">
                 设备类型
-                <Select value={filters.type} onValueChange={(type) => change({ ...filters, type })}>
-                  <SelectTrigger aria-label="设备类型">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent position="popper">
-                    <SelectItem value="all">全部类型</SelectItem>
-                    {Array.from(new Set(devices.map((device) => device.type))).map((kind) => (
-                      <SelectItem key={kind} value={kind}>
-                        {kind}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <DeviceTypeFilter
+                  devices={devices}
+                  value={filters.type}
+                  onChange={(type) => change({ ...filters, type })}
+                />
               </div>
               <label htmlFor="register-query" className="flex min-w-0 flex-1 basis-60 items-center gap-2">
                 <span className="shrink-0">关键字</span>
