@@ -82,6 +82,15 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
     cases.reload();
     orders.reload();
   }
+  const deviceTypeField = (
+    <WorkChoice
+      width="w-40"
+      label="设备类型"
+      value={query.deviceType}
+      options={types}
+      onChange={(type) => choose(type)}
+    />
+  );
   const list = (
     <div className={manage ? "min-w-0" : "grid items-start gap-4 @4xl:grid-cols-[15rem_minmax(0,1fr)]"}>
       {!manage && (
@@ -159,16 +168,10 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
           onSearch={first}
           refresh={refresh}
         >
-          {manage && <StationChoice />}
-          <WorkChoice
-            width="w-40"
-            label="设备类型"
-            value={query.deviceType}
-            options={types}
-            onChange={(type) => choose(type)}
-          />
           {manage && (
             <>
+              <StationChoice />
+              {deviceTypeField}
               <WorkChoice
                 label="状态"
                 value={query.status}
@@ -195,6 +198,7 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
               onChange={(event) => change({ keyword: event.target.value })}
             />
           </label>
+          {!manage && deviceTypeField}
           {manage && (
             <div className="flex w-full flex-wrap items-center gap-2 text-sm">
               发现时间
