@@ -26,7 +26,7 @@ import {
   Wrench,
 } from "lucide-react";
 
-import { type BusinessView, businessEntries, businessHref, homeHref } from "./business";
+import { type BusinessView, businessEntries, businessHref, findBusiness, homeHref } from "./business";
 
 // Each phrase starts with the visible topic followed by its aliases.
 // The workspace tab manager also uses the combined keyword string.
@@ -595,6 +595,21 @@ export const pathOf = (href: string) => href.split("?")[0];
 export function pageFor(href: string, available = workspacePages) {
   const url = available === workspacePages || available === pages ? pathOf(href) : href;
   return available.find((page) => page.url === url);
+}
+
+// 工作台入口按业务键匹配，独立模块按实际地址匹配，不沿用侧栏合并后的父项。
+export function pageHeadingTitle(title: string, view?: BusinessView, path?: string, available = workspacePages) {
+  const href = view ? businessHref(view) : path;
+  const page = href && pageFor(href, available);
+  if (!page || (!view && (!page.alternateOf || page.id.startsWith("work-")))) return title;
+
+  // 同一页面还会渲染独立的方案、演练、权限面板和多站对比，保留这些对象的标题。
+  const section = view ? findBusiness(view)?.section : page.id;
+  if (section === "assets" && title === "多站设备统计") return title;
+  if (section === "standards" || section === "tickets" || section === "devices" || section === "organization") {
+    if (title !== pages.find(({ id }) => id === section)?.title) return title;
+  }
+  return page.title;
 }
 
 type SearchLink = { page: Page; topic: string };

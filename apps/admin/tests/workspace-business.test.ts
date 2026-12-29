@@ -1,4 +1,10 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { PageHeading } from "../src/app/dashboard/_components/controls";
 import { businessEntries, businessHref, homeHref } from "../src/app/dashboard/_components/workspace/business";
+import { BusinessContext } from "../src/app/dashboard/_components/workspace/business-view";
 import { accountGroups, visibleWorkspace } from "../src/app/dashboard/_components/workspace/menu-apply";
 import {
   availablePages,
@@ -6,6 +12,7 @@ import {
   defaultGroups,
   initialWorkspace,
   pageFor,
+  pageHeadingTitle,
   pages,
   searchGroups,
   visit,
@@ -14,6 +21,50 @@ import {
 } from "../src/app/dashboard/_components/workspace/navigation";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("工作台页头首次渲染直接采用对应页签名，保留只读限制和独立标题", () => {
+  for (const [value, title, expected] of [
+    ["operations", "电站概览", "设备运维"],
+    ["operations", "设备运维中心", "设备运维"],
+    ["classifications", "厂站模型", "设备模型分类"],
+    ["tickets", "两票档案", "两票管理"],
+    ["defect-statistics", "缺陷登记与消缺", "缺陷统计"],
+    ["knowledge", "缺陷知识库", "缺陷知识库"],
+    ["assessments", "两个细则管理", "两个细则考核"],
+    ["defects", "缺陷登记与消缺", "缺陷登记与消缺"],
+    ["generation-plan", "发电计划与计量", "发电计划与计量"],
+    ["terminals", "PAD 终端", "PAD 终端"],
+    ["generation-month", "电量统计", "发电量统计"],
+    ["generation-year", "电量统计", "生产电量年度统计"],
+    ["monthly-analysis", "电量统计", "月度电量分析"],
+    ["standards", "巡检方案", "巡检方案"],
+    ["operations", "多站设备统计", "多站设备统计"],
+    ["tickets", "两票流程演练", "两票流程演练"],
+    ["tickets", "两票流转回查", "两票流转回查"],
+  ] as const) {
+    const heading = createElement(PageHeading, { title, detail: "只读" });
+    const html = renderToStaticMarkup(createElement(BusinessContext.Provider, { value }, heading));
+    assert.ok(html.includes(`<h1>${expected}</h1>`), value);
+    assert.ok(html.includes("只读"));
+  }
+  const standalone = renderToStaticMarkup(createElement(PageHeading, { title: "虚构任务", detail: null }));
+  assert.ok(standalone.includes("<h1>虚构任务</h1></div>"));
+});
+
+test("原模块按实际地址取页签标题，不覆盖定制菜单、独立面板和同页内嵌方案", () => {
+  for (const page of workspacePages.filter((item) => item.alternateOf && !item.id.startsWith("work-"))) {
+    const title = page.id === "daily" ? "生产日报" : page.formerTitle;
+    assert.ok(title);
+    assert.equal(pageHeadingTitle(title, undefined, page.url), page.title, page.url);
+  }
+  assert.equal(pageHeadingTitle("生产日报", undefined, "/dashboard/daily"), "发电日报");
+  assert.equal(pageHeadingTitle("缺陷知识与共享", undefined, "/dashboard/knowledge"), "故障类别与案例");
+  assert.equal(pageHeadingTitle("电量报表", undefined, "/dashboard/reports"), "电量综合报表");
+  assert.equal(pageHeadingTitle("生产日报", undefined, "/dashboard/daily", pages), "生产日报");
+  assert.equal(pageHeadingTitle("巡检方案", undefined, "/dashboard/standards"), "巡检方案");
+  assert.equal(pageHeadingTitle("菜单管理 · 角色权限", undefined, "/dashboard/organization"), "菜单管理 · 角色权限");
+  assert.equal(pageHeadingTitle("用户管理 · 部门成员", undefined, businessHref("departments")), "用户管理 · 部门成员");
+});
 
 test("菜单合并后，所有业务入口和原模块地址仍可独立打开、固定与恢复", () => {
   const registered = [

@@ -41,6 +41,10 @@ type Workspace = WorkspaceState & {
 
 const WorkspaceContext = createContext<Workspace | null>(null);
 
+export function useWorkspacePath() {
+  return useContext(WorkspaceContext)?.path;
+}
+
 export function useWorkspace() {
   const value = useContext(WorkspaceContext);
   if (!value) throw new Error("缺少工作台上下文");

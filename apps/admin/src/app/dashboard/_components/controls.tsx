@@ -14,8 +14,10 @@ import { monthLabel } from "@/lib/power";
 
 import { useStation } from "./scope";
 import { ViewHint } from "./view-hint";
-import { findBusiness } from "./workspace/business";
 import { useBusinessView } from "./workspace/business-view";
+import { useMenuApplication } from "./workspace/menu-application";
+import { pageHeadingTitle } from "./workspace/navigation";
+import { useWorkspacePath } from "./workspace/workspace";
 
 export function PageHeading({
   title,
@@ -29,11 +31,13 @@ export function PageHeading({
   reload?: () => void;
 }) {
   const view = useBusinessView();
+  const path = useWorkspacePath();
+  const menu = useMenuApplication();
   return (
     <div className="work-heading">
       <div className="work-heading-info">
-        <h1>{(view && findBusiness(view)?.title) ?? title}</h1>
-        <div>{detail}</div>
+        <h1>{pageHeadingTitle(title, view, path, menu?.available)}</h1>
+        {detail != null && typeof detail !== "boolean" && detail !== "" && <div>{detail}</div>}
       </div>
       <div className="work-heading-actions">
         {children}
