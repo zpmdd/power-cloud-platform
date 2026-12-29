@@ -30,85 +30,84 @@ export function choiceLabel(name: string) {
   return `「${name}」`;
 }
 
-export function FilterChoice({
-  label,
-  value,
-  options,
-  userNamed,
-  change,
-}: {
+type ChoiceProps = {
   label: string;
   value: string;
   options: [string, string][];
   userNamed?: boolean;
   change: (next: string) => void;
-}) {
+};
+
+export function ChoiceInput({ label, value, options, userNamed, change }: ChoiceProps) {
   const all = `全部${label}`;
   const choices = value && !options.some(([id]) => id === value) ? [[value, value], ...options] : options;
   const items = choices.map(([id, name]) => ({ id, name, text: userNamed ? choiceLabel(name) : name }));
   const selected = items.find((item) => item.id === value)?.text ?? all;
   return (
-    <div className="grid min-w-0 gap-2">
-      <span className="text-sm leading-none font-medium">{label}</span>
-      <Select value={`v${value}`} onValueChange={(next) => change(next.slice(1))}>
-        <SelectTrigger
-          aria-label={label}
-          title={selected}
-          className="w-full min-w-0 *:data-[slot=select-value]:min-w-0"
-        >
-          <SelectValue>
-            <span className="truncate whitespace-pre">{selected}</span>
-          </SelectValue>
-        </SelectTrigger>
-        <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
-          <SelectItem value="v" title={all}>
-            {all}
+    <Select value={`v${value}`} onValueChange={(next) => change(next.slice(1))}>
+      <SelectTrigger aria-label={label} title={selected} className="w-full min-w-0 *:data-[slot=select-value]:min-w-0">
+        <SelectValue>
+          <span className="truncate whitespace-pre">{selected}</span>
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
+        <SelectItem value="v" title={all}>
+          {all}
+        </SelectItem>
+        {items.map(({ id, name, text }) => (
+          <SelectItem
+            key={id}
+            value={`v${id}`}
+            textValue={name}
+            title={text}
+            className="wrap-anywhere whitespace-pre-wrap"
+          >
+            {text}
           </SelectItem>
-          {items.map(({ id, name, text }) => (
-            <SelectItem
-              key={id}
-              value={`v${id}`}
-              textValue={name}
-              title={text}
-              className="wrap-anywhere whitespace-pre-wrap"
-            >
-              {text}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+export function FilterChoice({ labelAction, ...props }: ChoiceProps & { labelAction?: ReactNode }) {
+  return (
+    <div data-field="" className="grid min-w-0 gap-2 text-sm font-medium">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        {props.label}
+        {labelAction}
+      </div>
+      <ChoiceInput {...props} />
     </div>
   );
 }
 
-const HeadingSlot = createContext<HTMLDivElement | null>(null);
+const PeriodSlot = createContext<HTMLDivElement | null>(null);
 
-// 页签独立于按月或身份重建的正文。各栏仍管理自己的操作，键盘顺序保持标题、页签、正文。
+// 月份由记录页管理，页签在切月、切栏时保持挂载和键盘焦点。
 export function TrainingSections({ children }: { children: ReactNode }) {
+  const { role } = useStation();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   return (
     <>
-      <div className="contents" ref={setSlot} />
-      <TabsList aria-label="安全培训与持证" className="max-w-full">
-        <TabsTrigger value="records">培训工作填报</TabsTrigger>
-        <TabsTrigger value="certificates">证件台账</TabsTrigger>
-        <TabsTrigger value="statistics">持证统计</TabsTrigger>
-      </TabsList>
-      <HeadingSlot.Provider value={slot}>{children}</HeadingSlot.Provider>
+      <PageHeading title="安全培训与持证" detail={role !== "operator" ? "只读" : null}>
+        <TabsList aria-label="安全培训与持证">
+          <TabsTrigger value="records" aria-label="培训工作填报">
+            培训
+          </TabsTrigger>
+          <TabsTrigger value="certificates">证件台账</TabsTrigger>
+          <TabsTrigger value="statistics">持证统计</TabsTrigger>
+        </TabsList>
+        <div className="contents" ref={setSlot} />
+      </PageHeading>
+      <PeriodSlot.Provider value={slot}>{children}</PeriodSlot.Provider>
     </>
   );
 }
 
-export function Heading({ children }: { children?: ReactNode }) {
-  const { station, role } = useStation();
-  const slot = useContext(HeadingSlot);
-  if (!slot) return null;
-  return createPortal(
-    <PageHeading title="安全培训与持证" detail={`${station.name} · 虚构样例${role === "operator" ? "" : " · 只读"}`}>
-      {children}
-    </PageHeading>,
-    slot,
-  );
+export function TrainingPeriod({ children }: { children: ReactNode }) {
+  const slot = useContext(PeriodSlot);
+  return slot && createPortal(children, slot);
 }
 
 export function Field({ label, name, ...props }: ComponentProps<typeof Input> & { label: string; name: string }) {

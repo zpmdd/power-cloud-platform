@@ -52,37 +52,29 @@ function breakdown(ledger: Summary, group: Group): (Drill & { detail: string; co
   }));
 }
 
-export function Statistics({
-  ledger,
-  group,
-  setGroup,
-  open,
-}: {
-  ledger: Summary;
-  group: Group;
-  setGroup: (value: Group) => void;
-  open: (value: Drill) => void;
-}) {
+export function CertificateGroups({ group, setGroup }: { group: Group; setGroup: (value: Group) => void }) {
+  return (
+    <fieldset aria-label="统计分组" className="bg-muted flex min-w-0 flex-wrap gap-1 rounded-lg p-1">
+      {(Object.keys(groups) as Group[]).map((key) => (
+        <Button
+          size="sm"
+          key={key}
+          aria-pressed={group === key}
+          variant={group === key ? "default" : "ghost"}
+          onClick={() => setGroup(key)}
+        >
+          按{groups[key]}
+        </Button>
+      ))}
+    </fieldset>
+  );
+}
+
+export function Statistics({ ledger, group, open }: { ledger: Summary; group: Group; open: (value: Drill) => void }) {
   const rows = breakdown(ledger, group);
   const total = ledger.summary;
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4">
-        <fieldset aria-label="统计分组" className="bg-muted flex min-w-0 flex-wrap gap-1 rounded-lg p-1">
-          {(Object.keys(groups) as Group[]).map((key) => (
-            <Button
-              size="sm"
-              key={key}
-              aria-pressed={group === key}
-              variant={group === key ? "default" : "ghost"}
-              onClick={() => setGroup(key)}
-            >
-              按{groups[key]}
-            </Button>
-          ))}
-        </fieldset>
-        {total.expired > 0 && <p className="text-muted-foreground text-sm">去重人数含持过期证件人员</p>}
-      </div>
       <div className="min-w-0 [&>figure]:rounded-none [&>figure]:border-0">
         <StatisticsChart
           key={group}
@@ -240,8 +232,7 @@ export function CertificateMatrix({
   return (
     <>
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 pb-3">
-        <h2 className="panel-title">持证分布</h2>
-        <span className="text-muted-foreground text-sm">类别按份统计，人数按站内编号去重</span>
+        <h2 className="panel-title">部门与项目持证分布（份）</h2>
       </div>
       <div className="overflow-x-auto">
         <table className="data-table" aria-label="部门和项目部持证情况">

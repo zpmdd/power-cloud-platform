@@ -116,14 +116,8 @@ export function RevisionDialog({ row, back, saved, close, refresh }: Props) {
             )}
             <div className="min-w-0 space-y-2 sm:col-span-2">
               <Label htmlFor="safety-reason">变更原因（必填）</Label>
-              <Textarea
-                id="safety-reason"
-                name="reason"
-                required
-                maxLength={1000}
-                placeholder={check ? "请说明修改检查计划的原因" : "请说明调整责任人或期限的原因"}
-              />
-              <p className="text-muted-foreground text-xs">保存后状态不变，变更前后的内容和原因可在处理记录中查看。</p>
+              <Textarea id="safety-reason" name="reason" required maxLength={1000} />
+              <p className="text-muted-foreground text-sm">保存不改变状态，修改内容与原因留档。</p>
             </div>
           </fieldset>
           {invalid && (

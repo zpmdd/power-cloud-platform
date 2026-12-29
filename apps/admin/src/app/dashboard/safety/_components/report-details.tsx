@@ -67,10 +67,10 @@ export function ReportDetails({ target, report, project, query, close, openRecor
           <DialogTitle>
             {title} · {count} {unit}
           </DialogTitle>
-          <DialogDescription className="text-xs leading-relaxed [overflow-wrap:anywhere] tabular-nums">
+          <DialogDescription className="text-sm leading-relaxed wrap-anywhere tabular-nums">
             {station.name} · {project ? `项目部「${project}」` : "本站全部项目"} · {report.startDate} 至{" "}
             {report.endDate}（北京时间）
-            {"count" in target && "。检查与隐患明细按打开时的记录查询，若有变动请刷新报表。"}
+            {"count" in target && " · 打开时查询最新记录"}
           </DialogDescription>
         </DialogHeader>
         {scopeMismatch && <Pending error="明细与所选项目部不符，请重试。" reload={request.reload} />}
@@ -97,25 +97,17 @@ export function ReportDetails({ target, report, project, query, close, openRecor
                   placeholder={ticket ? "搜索标题、编号、项目部、状态或日期" : "搜索标题、编号或日期"}
                 />
               </div>
-              {results && (
-                <span role="status" className="text-muted-foreground text-xs">
+              {results && (search || results.length !== count) && (
+                <span role="status" className="text-muted-foreground text-sm">
                   共 {results.length} 条明细
                 </span>
               )}
             </div>
-            {action && (
-              <p className="text-muted-foreground text-xs">
-                每次操作单独列示。版本对应当次操作，状态和详情展示当前记录。
-              </p>
-            )}
-            {balance && (
-              <p className="text-muted-foreground text-xs">
-                按当时未销号的隐患列示，发现日可能早于本期。状态展示当前记录。
-              </p>
-            )}
+            {action && <p className="text-muted-foreground text-sm">按次列出操作版本，状态和详情取当前记录。</p>}
+            {balance && <p className="text-muted-foreground text-sm">当时未销号的隐患含往期结转，状态取当前记录。</p>}
             {"rows" in target && (
-              <p className="text-muted-foreground text-xs">
-                本站全范围，含无项目归属记录。
+              <p className="text-muted-foreground text-sm">
+                含未填项目部的记录。
                 {ticket && "按归档日列示，含作废留档。完成时间可能在其他周期。"}
                 {target.metric === "events" && "按业务日期列示，状态取当前记录。"}
                 {target.metric === "patrols" && "按首次派发日列示有效巡检单，含已归档。"}
@@ -168,7 +160,7 @@ export function ReportDetails({ target, report, project, query, close, openRecor
                           <td className="align-top">{row.date}</td>
                           <td className="max-w-64 min-w-40 [overflow-wrap:anywhere] whitespace-normal">
                             <span className="line-clamp-2">{row.title}</span>
-                            <span className="text-muted-foreground text-xs">
+                            <span className="text-muted-foreground text-sm">
                               #{row.id}
                               {version && ` · V${version}`}
                             </span>

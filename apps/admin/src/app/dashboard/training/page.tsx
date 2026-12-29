@@ -21,7 +21,13 @@ export default function Page() {
   const scope = station.id + role;
   if (tabs.pending) return tabs.pending;
   return (
-    <Tabs {...tabs.interactions} value={view} onValueChange={tabs.onValueChange} className={`${styles.page} gap-4`}>
+    <Tabs
+      data-training=""
+      {...tabs.interactions}
+      value={view}
+      onValueChange={tabs.onValueChange}
+      className={`${styles.page} gap-4`}
+    >
       {tabs.destination}
       <TrainingSections>
         {view === "records" ? (

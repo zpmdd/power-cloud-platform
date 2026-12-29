@@ -343,8 +343,9 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
             {check ? "检查详情" : "隐患详情"}
             <Status row={row} />
           </DialogTitle>
-          <DialogDescription className="text-xs [overflow-wrap:anywhere]">
+          <DialogDescription className="text-sm wrap-anywhere">
             {station.name} · #{row.id} · V{row.version}
+            {readOnly && " · 只读"}
           </DialogDescription>
         </DialogHeader>
         {editing && !editable && (
@@ -352,11 +353,9 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
             已加载最新详情，当前状态无法再修改。
           </p>
         )}
-        {readOnly && (
+        {readOnly && cancelledInspection(row) && (
           <p className="bg-muted rounded-lg p-3 text-sm">
-            {cancelledInspection(row)
-              ? "原计划已撤销，原号和历次修订只读保留，不再执行、修改或计入待检查。"
-              : "按原号只读查看最新记录及处理历史。"}
+            原计划已撤销，保留原号和历次修订，不再执行、修改或计入待检查。
           </p>
         )}
         <Summary row={row} />
@@ -408,7 +407,7 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
               <Pending {...linked} />
             )}
             {Boolean(outstanding) && (
-              <p className="text-destructive text-xs">尚有 {outstanding} 项隐患未销号，全部销号后才可归档检查。</p>
+              <p className="text-destructive text-sm">尚有 {outstanding} 项隐患未销号，全部销号后才可归档检查。</p>
             )}
           </section>
         )}
@@ -439,7 +438,7 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
               required
               aria-invalid={!dateValid}
             />
-            {!dateValid && <p className="text-destructive text-xs">请填写不晚于今天的检查日期。</p>}
+            {!dateValid && <p className="text-destructive text-sm">请填写不晚于今天的检查日期。</p>}
             <div className="grid gap-3 pt-1 sm:grid-cols-2">
               {countFields.map((key) => (
                 <div key={key} className="space-y-2">
@@ -455,11 +454,11 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
                 </div>
               ))}
             </div>
-            <p className="text-muted-foreground text-xs">
-              虚构检查自述。两项分别按实际检查日计入本项目周月报，留空不计，填 0 表示实报零项。
+            <p className="text-muted-foreground text-sm">
+              虚构自报项按检查日计入项目周月报。留空不计，填 0 表示实报零项。
             </p>
             {!countsValid && (
-              <p role="alert" className="text-destructive text-xs">
+              <p role="alert" className="text-destructive text-sm">
                 数量须为可准确表示的非负整数。
               </p>
             )}
@@ -482,11 +481,11 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
                 setCompletedAt(input.validity.valid ? input.value : null);
               }}
             />
-            <p className="text-muted-foreground text-xs">
-              虚构整改自述，按完成日列入周月报。重提留空只保留历次记录，提交后仍需复查。
+            <p className="text-muted-foreground text-sm">
+              虚构整改自报按完成日列入周月报，仍需复查。重提留空仅保留历史。
             </p>
             {!completionValid && (
-              <p role="alert" className="text-destructive text-xs">
+              <p role="alert" className="text-destructive text-sm">
                 请填写发现日开始至当前之间的有效完成时间，或清空此项。
               </p>
             )}

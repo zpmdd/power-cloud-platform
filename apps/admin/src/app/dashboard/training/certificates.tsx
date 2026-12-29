@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Ban, History, Pencil, Plus } from "lucide-react";
+import { Ban, History, Info, Pencil, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,12 +13,13 @@ import { stationPath } from "@/lib/api";
 import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
-import { ListTools } from "../organization/list-tools";
+import { ListTools, RowInfo } from "../organization/list-tools";
 import { RowCommand, RowMore } from "../safety/_components/row-more";
 import { certificateScope, organizationChoices, statuses } from "./certificate-filters";
 import { CertificateHistory, type HistoryPanel, VoidDialog } from "./certificate-history";
-import { Editor, type Entry, Field, FilterChoice, Heading, useVisibleSelection } from "./shared";
+import { Editor, type Entry, Field, FilterChoice, useVisibleSelection } from "./shared";
 import {
+  CertificateGroups,
   CertificateMatrix,
   certificateColumns,
   type Drill,
@@ -123,6 +124,19 @@ export function Certificates({ statistics }: { statistics: boolean }) {
     exportQuery.set("includeScope", "1");
   }
   const filename = statistics ? `certificates-${exportGroups[group]}` : "certificates";
+  const organizationMode = !statistics && (
+    <Button
+      type="button"
+      variant="link"
+      size="sm"
+      className="px-0"
+      aria-label={split ? "合并选择部门和项目部" : "分开选择部门和项目部"}
+      disabled={independent}
+      onClick={() => setSeparate(!separate)}
+    >
+      {split ? "合并选择" : "分开选择"}
+    </Button>
+  );
   function reviewVoid(item: Certificate) {
     if (!editor && !history && !voidItem && current.includes(item)) setVoidItem(item);
   }
@@ -135,20 +149,15 @@ export function Certificates({ statistics }: { statistics: boolean }) {
   }
   return (
     <>
-      <Heading />
       <TabsContent value={statistics ? "statistics" : "certificates"} className="panel min-w-0 overflow-hidden">
         <ListTools
           key={label}
           label={label}
           summary={
-            <>
-              {label}
-              {ledger && (
-                <span className="text-muted-foreground ml-2 text-xs font-normal tabular-nums">
-                  当前在册 · 去重 {ledger.summary.people} 人 · {ledger.summary.total} 份证件 · 状态计算日 {ledger.asOf}
-                </span>
-              )}
-            </>
+            <span className="text-(length:--work-body) tabular-nums">
+              在册 {ledger?.summary.total ?? "—"} 份 · 去重 {ledger?.summary.people ?? "—"} 人
+              {ledger && <span className="text-muted-foreground ml-3 font-normal">状态计算日 {ledger.asOf}</span>}
+            </span>
           }
           filtering={!!query.size}
           reset={() => setFilters(defaults)}
@@ -173,6 +182,7 @@ export function Certificates({ statistics }: { statistics: boolean }) {
                   <CertificateVoidButton selected={selection.single} review={reviewVoid} />
                 </>
               )}
+              {statistics && !!ledger?.summary.total && <CertificateGroups group={group} setGroup={setGroup} />}
               <FileButton
                 key={exportQuery.toString()}
                 path={`${path}/export?${exportQuery}`}
@@ -192,102 +202,101 @@ export function Certificates({ statistics }: { statistics: boolean }) {
               )}
             </>
           }
+          columns={
+            <RowInfo label="持证统计口径" icon={<Info aria-hidden />}>
+              <p>按当前在册证件统计，含过期证件。人数按站内人员编号去重。</p>
+              <p>即将到期含复审日及此前 30 天，7 天内为其中一部分。</p>
+            </RowInfo>
+          }
         >
-          <div data-filters="">
-            {!split && (
-              <FilterChoice
-                label="部门/项目部"
-                value={selected?.key ?? ""}
-                options={choices.map(({ key, label }) => [key, label])}
-                change={(key) => {
-                  const row = choices.find((choice) => choice.key === key);
-                  setFilters({ ...filters, department: row?.department ?? "", project: row?.project ?? "" });
-                }}
-              />
-            )}
-            {split &&
-              (["department", "project"] as const).map((field) => (
-                <FilterChoice
-                  key={field}
-                  label={facets[field]}
-                  value={filters[field]}
-                  options={(ledger?.filters[field] ?? []).map((name) => [name, name])}
-                  userNamed
-                  change={(value) => setFilters({ ...filters, [field]: value })}
-                />
-              ))}
-            {(!statistics || filters.personId) && (
-              <FilterChoice
-                label="姓名"
-                value={filters.personId}
-                options={(ledger?.byPerson ?? []).map(({ person, personId }) => [personId, `${person} · ${personId}`])}
-                userNamed
-                change={(personId) => setFilters({ ...filters, personId })}
-              />
-            )}
+          {!split ? (
             <FilterChoice
-              label={statistics ? "证件类型" : facets.category}
-              value={filters.category}
-              options={(statistics ? categories : (ledger?.filters.category ?? [])).map((name) => [name, name])}
+              label="部门/项目部"
+              labelAction={organizationMode}
+              value={selected?.key ?? ""}
+              options={choices.map(({ key, label }) => [key, label])}
+              change={(key) => {
+                const row = choices.find((choice) => choice.key === key);
+                setFilters({ ...filters, department: row?.department ?? "", project: row?.project ?? "" });
+              }}
+            />
+          ) : (
+            <FilterChoice
+              label={facets.department}
+              labelAction={organizationMode}
+              value={filters.department}
+              options={(ledger?.filters.department ?? []).map((name) => [name, name])}
               userNamed
-              change={(category) => setFilters({ ...filters, category })}
+              change={(department) => setFilters({ ...filters, department })}
             />
-            <div className="grid gap-2">
-              <Label htmlFor="training-filter-person">人员姓名或编号</Label>
-              <Input
-                type="search"
-                id="training-filter-person"
-                maxLength={60}
-                placeholder="姓名或人员编号"
-                value={filters.person}
-                onChange={(event) => setFilters({ ...filters, person: event.target.value })}
-              />
-            </div>
+          )}
+          {split && (
             <FilterChoice
-              label="复审状态"
-              value={filters.status}
-              options={Object.entries(statuses)}
-              change={(status) => setFilters({ ...filters, status })}
+              label={facets.project}
+              value={filters.project}
+              options={(ledger?.filters.project ?? []).map((name) => [name, name])}
+              userNamed
+              change={(project) => setFilters({ ...filters, project })}
             />
-            <div className="grid min-w-0 gap-2">
-              <Label htmlFor="training-review-from">复审日期起</Label>
-              <Input
-                type="date"
-                id="training-review-from"
-                value={filters.reviewFrom}
-                max={filters.reviewTo || "9999-12-31"}
-                min="1000-01-01"
-                onChange={(e) => setFilters({ ...filters, reviewFrom: e.target.value })}
-              />
-            </div>
-            <div className="grid min-w-0 gap-2">
-              <Label htmlFor="training-review-to">复审日期止</Label>
-              <Input
-                type="date"
-                id="training-review-to"
-                value={filters.reviewTo}
-                min={filters.reviewFrom || "1000-01-01"}
-                max="9999-12-31"
-                onChange={(e) => setFilters({ ...filters, reviewTo: e.target.value })}
-              />
-            </div>
+          )}
+          {(!statistics || filters.personId) && (
+            <FilterChoice
+              label="姓名"
+              value={filters.personId}
+              options={(ledger?.byPerson ?? []).map(({ person, personId }) => [personId, `${person} · ${personId}`])}
+              userNamed
+              change={(personId) => setFilters({ ...filters, personId })}
+            />
+          )}
+          <FilterChoice
+            label={statistics ? "证件类型" : facets.category}
+            value={filters.category}
+            options={(statistics ? categories : (ledger?.filters.category ?? [])).map((name) => [name, name])}
+            userNamed
+            change={(category) => setFilters({ ...filters, category })}
+          />
+          <div data-field="">
+            <Label htmlFor="training-filter-person">人员姓名或编号</Label>
+            <Input
+              type="search"
+              id="training-filter-person"
+              maxLength={60}
+              value={filters.person}
+              onChange={(event) => setFilters({ ...filters, person: event.target.value })}
+            />
           </div>
-          {!statistics && (
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              className="px-0"
-              disabled={independent}
-              onClick={() => setSeparate(!separate)}
-            >
-              {split ? "合并选择部门/项目部" : "分开选择部门和项目部"}
-            </Button>
-          )}
-          {!statistics && independent && ledger && (
-            <span className="text-muted-foreground text-xs">当前组合不在清单中，保留独立筛选。</span>
-          )}
+          <FilterChoice
+            label="复审状态"
+            value={filters.status}
+            options={Object.entries(statuses)}
+            change={(status) => setFilters({ ...filters, status })}
+          />
+          <div data-field="">
+            <Label htmlFor="training-review-from">复审日期起</Label>
+            <Input
+              type="date"
+              id="training-review-from"
+              value={filters.reviewFrom}
+              max={filters.reviewTo || "9999-12-31"}
+              min="1000-01-01"
+              onChange={(e) => setFilters({ ...filters, reviewFrom: e.target.value })}
+            />
+          </div>
+          <div data-field="">
+            <Label htmlFor="training-review-to">复审日期止</Label>
+            <Input
+              type="date"
+              id="training-review-to"
+              value={filters.reviewTo}
+              min={filters.reviewFrom || "1000-01-01"}
+              max="9999-12-31"
+              onChange={(e) => setFilters({ ...filters, reviewTo: e.target.value })}
+            />
+          </div>
         </ListTools>
+        {!statistics && independent && ledger && (
+          <p className="text-muted-foreground px-4 pb-3 text-sm">当前组合不在清单中，保留独立筛选。</p>
+        )}
         {!ledger && <Pending {...request} />}
         {ledger && (
           <>
@@ -299,7 +308,7 @@ export function Certificates({ statistics }: { statistics: boolean }) {
             {statistics ? (
               <>
                 {ledger.summary.total > 0 && (
-                  <Statistics key={ledger.snapshot} ledger={ledger} group={group} setGroup={setGroup} open={setDrill} />
+                  <Statistics key={ledger.snapshot} ledger={ledger} group={group} open={setDrill} />
                 )}
                 <CertificateMatrix
                   items={ledger.certificates}
@@ -317,9 +326,6 @@ export function Certificates({ statistics }: { statistics: boolean }) {
                 cancel={editable ? reviewVoid : undefined}
               />
             )}
-            <p className="text-muted-foreground border-t px-4 py-3 text-sm">
-              即将到期含复审日及此前 30 天。往月查询按当前在册证件统计。
-            </p>
           </>
         )}
       </TabsContent>
@@ -355,9 +361,10 @@ export function Certificates({ statistics }: { statistics: boolean }) {
             max="9999-12-31"
             defaultValue={editor.entry?.reviewDate}
           />
-          <p className="text-muted-foreground self-end text-xs leading-relaxed">
-            同一人员的各类证件共用人员编号。编号以字母或数字开头，可含点、短横线和下划线。
-          </p>
+          <details className="self-end text-sm">
+            <summary className="cursor-pointer font-medium">人员与证件编号规则</summary>
+            <p>同一人员共用人员编号。两种编号均以字母或数字开头，可含点、短横线和下划线。</p>
+          </details>
         </Editor>
       )}
     </>
@@ -393,7 +400,7 @@ function Details({
         <DialogHeader>
           <DialogTitle className="pr-5 leading-snug wrap-anywhere">{drill.label}</DialogTitle>
           <DialogDescription className="wrap-anywhere whitespace-pre-wrap">
-            {station.name} · 当前在册证件明细 · 筛选范围 · {certificateScope(query)}
+            {station.name} · {certificateScope(query)}
           </DialogDescription>
         </DialogHeader>
         {!data &&

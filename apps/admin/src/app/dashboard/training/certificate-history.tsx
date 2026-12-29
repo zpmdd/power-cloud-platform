@@ -95,8 +95,7 @@ export function CertificateHistory({ panel, path, close }: PanelProps & { panel:
         <DialogHeader>
           <DialogTitle>{id ? "证件历史" : "作废记录"}</DialogTitle>
           <DialogDescription>
-            {station.name} ·{" "}
-            {id ? "按版本倒序排列，原有记录从首次留存的版本起展示。" : "按作废时的证件信息查找，不受在册筛选条件影响。"}
+            {station.name} · {id ? "从首次留存版本起，最新在前。" : "按作废时的信息查询，不受在册筛选影响。"}
           </DialogDescription>
         </DialogHeader>
         {picked && (
@@ -119,7 +118,6 @@ export function CertificateHistory({ panel, path, close }: PanelProps & { panel:
                   id="voided-person"
                   type="search"
                   maxLength={60}
-                  placeholder="姓名或人员编号"
                   value={filters.person}
                   onChange={(e) => setFilters({ ...filters, person: e.target.value })}
                 />

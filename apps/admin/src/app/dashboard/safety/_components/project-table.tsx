@@ -444,7 +444,7 @@ export function ProjectTable({ data, rows }: { data: ProjectData; rows: ProjectR
               <DialogTitle>安全管理月报 · {data.period}</DialogTitle>
               <DialogDescription className="wrap-anywhere">
                 {data.stationId} · {projectName(detail)} · {data.startDate} 至 {data.endDate} · 版本{" "}
-                {detail.snapshot.slice(0, 12)} · 虚构演示
+                {detail.snapshot.slice(0, 12)}
               </DialogDescription>
             </DialogHeader>
             <BreakdownTable rows={[detail]} />

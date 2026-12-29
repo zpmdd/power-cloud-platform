@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { createPreviewViewportRef, previewSize } from "../src/app/dashboard/training/image-preview";
 import {
+  CertificateGroups,
   CertificateMatrix,
   certificateColumns,
   certificateMatrix,
@@ -73,9 +74,9 @@ test("持证复审图随表格分组按份计数，去重人数与七天内复�
     ["byDepartment", "「虚构部门甲」"],
     ["byPerson", "虚构人员 · DEMO-01"],
   ] as const) {
-    const html = renderToStaticMarkup(
-      createElement(Statistics, { ledger, group, setGroup: () => undefined, open: () => undefined }),
-    );
+    const tabs = renderToStaticMarkup(createElement(CertificateGroups, { group, setGroup: () => undefined }));
+    assert.equal(tabs.match(/aria-pressed="true"/g)?.length, 1);
+    const html = renderToStaticMarkup(createElement(Statistics, { ledger, group, open: () => undefined }));
     assert.ok(html.includes(`aria-label="${label}，有效 1 份，即将到期 2 份，已过期 0 份"`));
     assert.ok(html.includes(`${label} · 全部证件 3 证，查看明细`));
     assert.ok(html.includes(`${label} · 7 天内复审 1 证，查看明细`));

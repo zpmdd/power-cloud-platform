@@ -105,3 +105,39 @@
     position: static;
   }
 }
+
+/* 字段与清单按钮共用工作台栅格，附加条件单独占满一行。 */
+.page:is([data-safety], [data-training])
+  form[id]
+  > div
+  > [data-field]
+  :is([data-slot="input"], [data-slot="select-trigger"]) {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--foreground);
+}
+
+.page[data-training] form[id] [data-field] button:not([data-slot="select-trigger"]) {
+  min-height: 28px;
+}
+
+.page[data-safety] form[id] > div > [data-expanded-filters] {
+  grid-column: 1 / -1;
+}
+
+@container management (width >= 740px) {
+  .page[data-safety] form[id] > div > [data-actions][data-wide] {
+    grid-column: span 4;
+  }
+}
+
+@container management (width >= 980px) {
+  .page [data-filters][data-week]:not([hidden]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 6em minmax(0, 1.7fr) max-content;
+  }
+
+  .page [data-week] [data-wide] {
+    grid-column: auto;
+  }
+}

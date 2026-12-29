@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { CalendarDays, ChevronRight } from "lucide-react";
+import { CalendarDays, ChevronRight, Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -10,6 +10,7 @@ import { FileButton, MonthSelect } from "../../_components/controls";
 import { useStation } from "../../_components/scope";
 import { Pending } from "../../_components/state";
 import { inspectionScope } from "../../inspections/inspection";
+import { RowInfo } from "../../organization/list-tools";
 import { ReportDetails } from "./report-details";
 import { type Breakdown, type Metric, measures, type SafetyMetric, stationRows } from "./report-metrics";
 import { CompletionList } from "./report-tickets";
@@ -111,6 +112,13 @@ export function SafetyReport({
               </SelectContent>
             </Select>
           )}
+          {data && (
+            <RowInfo label="汇总统计口径" icon={<Info aria-hidden />}>
+              {version && <p>汇总版本 {version} · 导出时核对版本</p>}
+              <p>退回按退回日统计，重新提交另计。未填项目部的检查和隐患仅计入全站汇总。</p>
+              {!scope.project && <p>两票按归档日统计，含作废留档，不能据此判定审批结果或执行率。</p>}
+            </RowInfo>
+          )}
           <FileButton
             key={path ?? "disabled"}
             path={path ?? ""}
@@ -121,13 +129,9 @@ export function SafetyReport({
       </div>
       {data ? (
         <>
-          {report.legacy ? (
+          {report.legacy && (
             <p role="status" className="border-b px-4 py-2 text-sm @xl:px-5">
               旧版服务无法核对版本，仅可查看统计和明细，暂不支持导出。
-            </p>
-          ) : (
-            <p className="text-muted-foreground border-b px-4 py-2 text-sm @xl:px-5">
-              报表版本 <span className="font-mono">{version}</span> · 导出按此版本核对
             </p>
           )}
           <ReportSummary key={query} data={data} query={query} overview={overview} {...scope} />
@@ -269,12 +273,9 @@ function ReportSummary({
           复查退回 {number(data.returnCount)} 次<ChevronRight />
         </Button>
       </div>
-      <p className="text-muted-foreground px-4 pb-2.5 text-sm leading-relaxed @xl:px-5">
-        退回按退回日计，重提另计。未填项目部的检查和隐患仅计入全站汇总。
-      </p>
       {project ? (
         <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-sm @xl:px-5">
-          <span>项目汇总与导出不含全站的事件、两票和巡检派发。</span>
+          <span>本项汇总与导出不含事件、两票或巡检派发。</span>
           <Button variant="outline" size="sm" onClick={showStation}>
             查看全站
           </Button>
@@ -283,10 +284,9 @@ function ReportSummary({
         <section className="border-t">
           <div className="bg-muted/30 text-muted-foreground flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-sm @xl:px-5">
             <h3 className="text-foreground font-medium">本站概览 · 含无项目归属记录</h3>
-            <span>两票按归档日计，含作废留档，不能据此判定审批结果或执行率。</span>
+            <CompletionList report={data} />
           </div>
           <StationOverview overview={overview} view={select} />
-          <CompletionList report={data} />
         </section>
       )}
       {selected && (

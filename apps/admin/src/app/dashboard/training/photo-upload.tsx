@@ -34,9 +34,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
   const workspace = !!useBusinessView();
   const canAppend = item && canAppendOriginals(item) && canMaintainLesson(role, workspace, item.workStatus);
   const maintenanceHint =
-    role === "operator"
-      ? "已完成的培训在工作台仅可查看和下载。需要补充资料时，请到独立的安全培训与持证页维护。"
-      : "当前角色可预览和下载原件，仅本站运行员可追加。";
+    role === "operator" ? "已完成的培训在工作台只读，补充原件请到“安全培训与持证”。" : "原件只读，仅本站运行员可追加。";
   const [session] = useState(() => photoSession(role, station.id));
   const input = useRef<HTMLInputElement>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
@@ -157,14 +155,12 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
   const section = item && (
     <section className="space-y-3 border-t pt-4">
       <h3 className="font-medium">
-        附件列表 · 上传原图 {item.photos.length} 张{item.pdfs && ` · PDF 原件 ${item.pdfs.length} 份`}
+        原件 · 图片 {item.photos.length} 张{item.pdfs && ` · PDF 原件 ${item.pdfs.length} 份`}
       </h3>
-      {!item.pdfs && (
-        <p className="text-muted-foreground text-xs">当前服务不支持 PDF 原件清单，可继续查看原图和生成材料。</p>
-      )}
+      {!item.pdfs && <p className="text-muted-foreground text-sm">当前服务不支持 PDF 原件清单。</p>}
       <Originals key={item.version} session={session} item={item} />
-      <p className="text-muted-foreground text-xs leading-relaxed">
-        仅限本机虚构样例。原件可能包含附加信息，请勿使用现场照片或人员资料。附件不能证明逐人签到或审批完成。
+      <p className="text-muted-foreground text-sm leading-relaxed">
+        仅限本机虚构样例。原件可能含附加信息，禁用现场照片和人员资料。附件不能证明逐人签到或审批完成。
       </p>
       {canAppend ? (
         <div className="bg-muted/30 space-y-2 rounded-lg border p-3">
@@ -226,7 +222,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
               </>
             )}
           </div>
-          <p className="text-muted-foreground text-xs">
+          <p className="text-muted-foreground text-sm">
             每次 1–3 张 PNG 或 JPEG，每张不超过 512 KiB。{item.pdfs && "PDF 须单独追加，每次 1 份，不超过 512 KiB。"}
             原样保存，追加后不能删除或替换。
           </p>
@@ -313,9 +309,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
           )}
         </div>
       ) : (
-        <p className="text-muted-foreground text-xs">
-          {canAppendOriginals(item) ? maintenanceHint : "原件清单只读，可预览或下载已存资料。"}
-        </p>
+        <p className="text-muted-foreground text-sm">{canAppendOriginals(item) ? maintenanceHint : "原件只读。"}</p>
       )}
     </section>
   );

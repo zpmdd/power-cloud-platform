@@ -92,6 +92,7 @@ export function ProjectReport({ week, department, project, projects, initialMont
     <section className="panel min-w-0 overflow-hidden">
       <form
         data-filters=""
+        data-week={isWeek ? "" : undefined}
         className="border-b p-4 text-sm"
         onSubmit={(event) => {
           event.preventDefault();
@@ -193,7 +194,7 @@ export function ProjectReport({ week, department, project, projects, initialMont
       </form>
       {dirty && (
         <p role="status" className="p-4 text-sm">
-          {searchHint}，请搜索后查看或导出。
+          {searchHint}，搜索后生效。
         </p>
       )}
       {!dirty && !report && <Pending error={error} reload={result.reload} />}
@@ -209,11 +210,12 @@ export function ProjectReport({ week, department, project, projects, initialMont
           <ProjectTable data={report} rows={rows} />
           {!rows.length && <Empty>本期暂无符合条件的项目记录</Empty>}
           <details className="text-muted-foreground space-y-2 border-t px-4 py-3 text-sm leading-relaxed">
-            <summary className="cursor-pointer">
-              统计口径 · 版本 {(project && rows.length ? rows[0].snapshot : report.snapshot).slice(0, 12)}
-            </summary>
+            <summary className="cursor-pointer">分项统计口径</summary>
+            <p>
+              分项版本 {(project && rows.length ? rows[0].snapshot : report.snapshot).slice(0, 12)} · 导出时核对版本
+            </p>
             <ReportBasis ticketColumns={report.ticketColumns} />
-            <p>生产部按站点档案所属项目匹配，未填项目部的记录单列。导出核对当前版本。</p>
+            <p>生产部按站点档案所属项目匹配，未填项目部的记录单列。</p>
           </details>
         </>
       )}

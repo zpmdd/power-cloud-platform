@@ -41,9 +41,7 @@ export function InspectionArchive({ close, open }: Props) {
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>检查原号档案</DialogTitle>
-          <DialogDescription>
-            {station.name} · 按完整编号查看本站最新状态和历次记录，不受台账筛选影响。
-          </DialogDescription>
+          <DialogDescription>{station.name} · 按完整编号查询，不受台账筛选影响。</DialogDescription>
         </DialogHeader>
         <form
           className="flex gap-2"
@@ -112,7 +110,7 @@ export function CancellationBasis({ row }: { row: Inspection }) {
       )}
       <p>
         本站关联隐患 {row.linkedHazardCount ?? "未核清"}{" "}
-        项（含已销号）。仅撤销本单，保留原号和历次记录，不再执行或修改。改期请用“修改”。
+        项（含已销号）。仅撤销本单，保留原号和历次记录，不再执行或修改。
       </p>
     </div>
   );

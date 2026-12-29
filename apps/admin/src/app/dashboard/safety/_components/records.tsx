@@ -1,10 +1,11 @@
 import { type ComponentProps, useState } from "react";
 
 import { cn } from "cn";
-import { Ban, ChevronDown, FileUp, History, PencilLine, Plus, Search } from "lucide-react";
+import { Ban, ChevronDown, FileUp, History, PencilLine, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { type Role, timestamp } from "@/lib/power";
 
@@ -70,12 +71,12 @@ export function HazardSource({ inspectionId }: Pick<Hazard, "inspectionId">) {
   if (inspectionId === null) source = "独立登记，未关联检查";
   else if (inspectionId?.trim()) source = `关联检查 #${inspectionId}`;
   return (
-    <div className="space-y-1 [overflow-wrap:anywhere]">
-      <p className="font-medium">隐患来源 · {source}</p>
-      <p className="text-muted-foreground text-xs leading-relaxed">
+    <details className="space-y-1 wrap-anywhere">
+      <summary className="cursor-pointer font-medium">隐患来源 · {source}</summary>
+      <p className="text-muted-foreground text-sm leading-relaxed">
         调整责任人和期限会保留原号、发现日期和检查关联。历次调整、整改、退回与复查销号可在处理记录中查看。
       </p>
-    </div>
+    </details>
   );
 }
 
@@ -132,7 +133,7 @@ export function RecordTools({
     <ListTools {...tools}>
       {children}
       {extra && (
-        <div className="order-last min-w-0 basis-full">
+        <div data-expanded-filters="" className="order-last min-w-0 basis-full">
           <HazardConditions {...extra} />
         </div>
       )}
@@ -261,7 +262,7 @@ export function Records({
   const workHint = checks ? "检查单位 / 检查内容" : "位置 / 内容";
   const legacyHint = checks ? "检查内容、单位、检查人或编号" : "位置、隐患内容、责任人或编号";
   const fields = (
-    <div data-filters="">
+    <>
       {changeProject && (
         <>
           <div data-field="">
@@ -291,18 +292,15 @@ export function Records({
         </Select>
       </div>
       <div data-field="">
-        关键字
-        <div className="relative min-w-0">
-          <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
-          <Input
-            type="search"
-            className="pl-8"
-            aria-label={checks ? "搜索检查" : "搜索隐患"}
-            placeholder={changeProject ? workHint : legacyHint}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </div>
+        <Label htmlFor={`safety-search-${kind}`}>关键字</Label>
+        <Input
+          id={`safety-search-${kind}`}
+          type="search"
+          aria-label={checks ? "搜索检查" : "搜索隐患"}
+          placeholder={changeProject ? workHint : legacyHint}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
       </div>
       {checks && (
         <InspectionConditions
@@ -311,7 +309,7 @@ export function Records({
           change={setInspectionFilters}
         />
       )}
-      <div data-actions="" data-wide="">
+      <div data-actions="" data-wide={checks ? undefined : ""}>
         <Button
           type="button"
           variant={limitPeriod ? "secondary" : "outline"}
@@ -334,10 +332,10 @@ export function Records({
           </Button>
         )}
       </div>
-    </div>
+    </>
   );
   const summary = !error && !unavailable && !pending && (
-    <span role="status" className="text-muted-foreground text-xs tabular-nums">
+    <span role="status" className="text-muted-foreground text-sm tabular-nums">
       {limitPeriod && (checks ? "按检查日，未执行按计划日" : "按发现日")}
       {!limitPeriod && (hasDates ? "指定日期" : "全部日期")}
       {` · ${rows.length} 条`}
@@ -418,7 +416,7 @@ export function Records({
         </RecordTools>
       ) : (
         <div className="flex flex-wrap items-center gap-2 p-4 @xl:px-5">
-          {fields}
+          <div data-filters="">{fields}</div>
           {hasFilters && (
             <Button variant="ghost" size="sm" onClick={clear}>
               清除筛选
@@ -437,7 +435,7 @@ export function Records({
           {error || "报表站点或周期与当前选择不符，请刷新后重试。"}
         </p>
       )}
-      {!error && !unavailable && pending && <Empty>等待报表的起止日期。也可清除筛选，查看全部日期。</Empty>}
+      {!error && !unavailable && pending && <Empty>正在读取本期起止日期。</Empty>}
       {!error && !unavailable && !pending && (
         <div className="overflow-x-auto">
           <table data-ledger="" className="data-table" aria-label={checks ? "安全生产检查台账" : "隐患排查治理台账"}>

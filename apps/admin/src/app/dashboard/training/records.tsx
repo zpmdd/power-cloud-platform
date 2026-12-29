@@ -31,7 +31,7 @@ import { Materials } from "./materials";
 import { detailPath } from "./photo-requests";
 import { usePhotos } from "./photo-upload";
 import { useTrainingOpener } from "./return-focus";
-import { choiceLabel, Editor, Field, FilterChoice, Heading, useVisibleSelection } from "./shared";
+import { ChoiceInput, choiceLabel, Editor, Field, TrainingPeriod, useVisibleSelection } from "./shared";
 import { canCheckTermination } from "./termination";
 import { TerminationDialog } from "./termination-dialog";
 import {
@@ -165,7 +165,8 @@ export function Records() {
   const editable = role === "operator";
   const [mode, setMode] = useState<ProjectMode>("projectExact");
   const [filters, setFilters] = useState(emptyFilters);
-  const [editor, setEditor] = useState<{ entry?: Lesson }>();
+  const [editor, setEditor] = useState<{ entry?: Lesson } | undefined>(undefined);
+  const initialWorkStatus = editor?.entry?.workStatus;
   const [detail, setDetail] = useState<{ record: Lesson; workStatuses?: WorkStatuses }>();
   const detailOpener = useTrainingOpener(!!detail);
   const [target, setTarget] = useState<{ record: Lesson; toolbar: boolean }>();
@@ -261,9 +262,32 @@ export function Records() {
   else if (dateFrom) period = `自 ${dateFrom} 起`;
   else if (dateTo) period = `截至 ${dateTo}`;
 
+  const projectSwitch = (
+    <fieldset className="flex min-w-0 flex-wrap gap-1">
+      <legend className="sr-only">项目部匹配方式</legend>
+      {(Object.keys(projectModes) as ProjectMode[]).map((key) => (
+        <Button
+          key={key}
+          type="button"
+          className="px-1.5"
+          variant={mode === key ? "default" : "ghost"}
+          aria-label={projectModes[key]}
+          size="sm"
+          aria-pressed={mode === key}
+          onClick={() => {
+            if (mode !== key && project.trim()) change("titleExact", "");
+            table.first();
+            setMode(key);
+          }}
+        >
+          {key === "projectExact" ? "全称" : "关键词"}
+        </Button>
+      ))}
+    </fieldset>
+  );
   return (
     <>
-      <Heading>
+      <TrainingPeriod>
         {range ? (
           <Button
             variant="outline"
@@ -277,16 +301,16 @@ export function Records() {
         ) : (
           <MonthSelect />
         )}
-      </Heading>
+      </TrainingPeriod>
       <TabsContent value="records" className="panel min-w-0 overflow-hidden">
         <ListTools
           label="培训记录"
           summary={
             <>
-              {period} 培训记录
+              {period}
               {data && (
                 <span className="text-muted-foreground ml-2 text-sm font-normal tabular-nums">
-                  {data.records.length} 条记录 · 已签到{" "}
+                  {data.records.length} 场 · 已签到{" "}
                   {data.attendedCount ?? data.records.filter((row) => row.attendees > 0).length} 场 · 签到{" "}
                   {data.attendees} 人次
                   {data.terminatedCount !== undefined && (
@@ -334,176 +358,142 @@ export function Records() {
             </>
           }
         >
-          <div className="w-full min-w-0 space-y-3">
-            <div data-filters="">
-              {work && exact && (
-                <FilterChoice
-                  label="项目部"
-                  value={project}
-                  userNamed
-                  options={projects.map((name) => [name, name])}
-                  change={(value) => change("project", value)}
-                />
-              )}
-              <div className="grid min-w-0 gap-2">
-                <Label htmlFor="training-date-from">培训日期起</Label>
-                <Input
-                  type="date"
-                  id="training-date-from"
-                  min="1000-01-01"
-                  max={dateTo || "9999-12-31"}
-                  value={dateFrom}
-                  aria-invalid={invalidRange}
-                  onChange={(event) => change("dateFrom", event.target.value)}
-                />
-              </div>
-              <div className="grid min-w-0 gap-2">
-                <Label htmlFor="training-date-to">培训日期止</Label>
-                <Input
-                  type="date"
-                  id="training-date-to"
-                  min={dateFrom || "1000-01-01"}
-                  max="9999-12-31"
-                  value={dateTo}
-                  aria-invalid={invalidRange}
-                  onChange={(event) => change("dateTo", event.target.value)}
-                />
-              </div>
-              <div className="grid min-w-0 gap-2">
-                <Label htmlFor="training-filter-title-exact">培训项目</Label>
-                <Select
-                  value={`v${titleExact}`}
-                  onValueChange={(value) => change("titleExact", value.slice(1))}
-                  disabled={!data || (!titles?.length && !titleExact)}
-                >
-                  <SelectTrigger
-                    id="training-filter-title-exact"
-                    className="w-full min-w-0 *:data-[slot=select-value]:min-w-0"
-                    title={titleLabel}
-                  >
-                    <SelectValue>
-                      <span className="truncate whitespace-pre">{titleLabel}</span>
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
-                    <SelectItem value="v" title={allTitles}>
-                      {allTitles}
-                    </SelectItem>
-                    {titles?.map((name) => {
-                      const label = choiceLabel(name);
-                      return (
-                        <SelectItem
-                          key={name}
-                          value={`v${name}`}
-                          textValue={name}
-                          title={label}
-                          className="wrap-anywhere whitespace-pre-wrap"
-                        >
-                          {label}
-                        </SelectItem>
-                      );
-                    })}
-                  </SelectContent>
-                </Select>
-              </div>
-              {(Object.keys(searchLabels) as (keyof typeof searchLabels)[])
-                .filter((key) => !(work && exact && key === "title"))
-                .map((key) => (
-                  <div key={key} className="grid min-w-0 gap-2">
-                    <Label htmlFor={`training-filter-${key}`}>{searchLabels[key]}关键词</Label>
-                    <Input
-                      id={`training-filter-${key}`}
-                      type="search"
-                      placeholder={`输入${searchLabels[key]}关键词`}
-                      value={filters[key]}
-                      maxLength={100}
-                      onChange={(event) => change(key, event.target.value)}
-                    />
-                  </div>
-                ))}
+          <div data-field="">
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              项目部
+              {projectSwitch}
             </div>
-            <div data-filters="">
-              <fieldset className="bg-muted flex min-w-0 flex-wrap gap-1 rounded-lg p-1">
-                <legend className="sr-only">项目部匹配方式</legend>
-                {(Object.keys(projectModes) as ProjectMode[]).map((key) => (
-                  <Button
-                    key={key}
-                    type="button"
-                    variant={mode === key ? "outline" : "ghost"}
-                    size="sm"
-                    aria-pressed={mode === key}
-                    onClick={() => {
-                      if (mode !== key && project.trim()) change("titleExact", "");
-                      table.first();
-                      setMode(key);
-                    }}
-                  >
-                    {projectModes[key]}
-                  </Button>
-                ))}
-              </fieldset>
-              <div data-field="">
-                {work && exact ? "培训项目名称关键词" : projectModes[mode]}
-                {work && exact ? (
-                  <Input
-                    type="search"
-                    aria-label="培训项目名称关键词"
-                    placeholder="培训项目名称关键词"
-                    maxLength={100}
-                    value={filters.title}
-                    onChange={(event) => change("title", event.target.value)}
-                    className="min-w-0 flex-1 basis-48"
-                  />
-                ) : (
-                  <Input
-                    type="search"
-                    aria-label={projectModes[mode]}
-                    aria-describedby="training-project-help"
-                    placeholder={exact ? "选择或输入项目部全称" : "输入部分项目部名称"}
-                    list={exact ? "training-project-options" : undefined}
-                    value={project}
-                    className="min-w-0 flex-1 basis-48"
-                    maxLength={60}
-                    onChange={(e) => change("project", e.target.value)}
-                  />
-                )}
-              </div>
-              <datalist id="training-project-options">
-                {projects.map((name) => (
-                  <option key={name} value={name} />
-                ))}
-              </datalist>
-              <div data-field="" data-wide="">
-                综合关键词
+            {work && exact ? (
+              <ChoiceInput
+                label="项目部"
+                value={project}
+                userNamed
+                options={projects.map((name) => [name, name])}
+                change={(value) => change("project", value)}
+              />
+            ) : (
+              <>
                 <Input
                   type="search"
-                  aria-label="综合关键词，搜索培训项目、内容或负责人"
-                  placeholder="项目、内容或负责人"
-                  className="min-w-0 flex-1 basis-52"
-                  value={keyword}
-                  maxLength={100}
-                  onChange={(e) => change("keyword", e.target.value)}
+                  aria-label={projectModes[mode]}
+                  aria-describedby="training-project-help"
+                  placeholder={exact ? "选择或输入项目部全称" : "输入部分项目部名称"}
+                  list={exact ? "training-project-options" : undefined}
+                  value={project}
+                  className="min-w-0 flex-1 basis-48"
+                  maxLength={60}
+                  onChange={(e) => change("project", e.target.value)}
                 />
-              </div>
-            </div>
-            <p id="training-project-help" className="sr-only">
-              {exact ? "项目部按全称匹配。" : "项目部按关键词匹配。"}
-            </p>
-            {data && !titles && (
-              <p role="status" className="text-muted-foreground text-xs">
-                当前服务未提供培训项目候选，可按月和综合关键词查找。{!data.snapshot && "暂不支持导出培训记录。"}
-              </p>
-            )}
-            {missingTitle && (
-              <p role="alert" className="text-destructive text-sm">
-                所选培训项目已不在当前范围，请重选培训项目或重置筛选。
-              </p>
+                <datalist id="training-project-options">
+                  {projects.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+                <span id="training-project-help" className="sr-only">
+                  {exact ? "项目部按全称匹配。" : "项目部按关键词匹配。"}
+                </span>
+              </>
             )}
           </div>
+          <div data-field="">
+            <Label htmlFor="training-date-from">培训日期起</Label>
+            <Input
+              type="date"
+              id="training-date-from"
+              min="1000-01-01"
+              max={dateTo || "9999-12-31"}
+              value={dateFrom}
+              aria-invalid={invalidRange}
+              onChange={(event) => change("dateFrom", event.target.value)}
+            />
+          </div>
+          <div data-field="">
+            <Label htmlFor="training-date-to">培训日期止</Label>
+            <Input
+              type="date"
+              id="training-date-to"
+              min={dateFrom || "1000-01-01"}
+              max="9999-12-31"
+              value={dateTo}
+              aria-invalid={invalidRange}
+              onChange={(event) => change("dateTo", event.target.value)}
+            />
+          </div>
+          <div data-field="">
+            <Label htmlFor="training-filter-title-exact">培训项目</Label>
+            <Select
+              value={`v${titleExact}`}
+              onValueChange={(value) => change("titleExact", value.slice(1))}
+              disabled={!data || (!titles?.length && !titleExact)}
+            >
+              <SelectTrigger
+                id="training-filter-title-exact"
+                className="w-full min-w-0 *:data-[slot=select-value]:min-w-0"
+                title={titleLabel}
+              >
+                <SelectValue>
+                  <span className="truncate whitespace-pre">{titleLabel}</span>
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
+                <SelectItem value="v" title={allTitles}>
+                  {allTitles}
+                </SelectItem>
+                {titles?.map((name) => {
+                  const label = choiceLabel(name);
+                  return (
+                    <SelectItem
+                      key={name}
+                      value={`v${name}`}
+                      textValue={name}
+                      title={label}
+                      className="wrap-anywhere whitespace-pre-wrap"
+                    >
+                      {label}
+                    </SelectItem>
+                  );
+                })}
+              </SelectContent>
+            </Select>
+          </div>
+          {(Object.keys(searchLabels) as (keyof typeof searchLabels)[]).map((key) => (
+            <div key={key} data-field="">
+              <Label htmlFor={`training-filter-${key}`}>{searchLabels[key]}关键词</Label>
+              <Input
+                id={`training-filter-${key}`}
+                type="search"
+                value={filters[key]}
+                maxLength={100}
+                onChange={(event) => change(key, event.target.value)}
+              />
+            </div>
+          ))}
+          <div data-field="">
+            综合关键词
+            <Input
+              type="search"
+              aria-label="综合关键词，搜索培训项目、内容或负责人"
+              placeholder="项目、内容或负责人"
+              className="min-w-0 flex-1 basis-52"
+              value={keyword}
+              maxLength={100}
+              onChange={(e) => change("keyword", e.target.value)}
+            />
+          </div>
         </ListTools>
+        {data && !titles && (
+          <p role="status" className="text-muted-foreground px-4 pb-3 text-sm">
+            当前服务未提供培训项目候选，可按月和综合关键词查询。{!data.snapshot && "暂不支持导出培训记录。"}
+          </p>
+        )}
+        {missingTitle && (
+          <p role="alert" className="text-destructive px-4 pb-3 text-sm">
+            培训项目已不在当前范围，请重选或重置。
+          </p>
+        )}
         {invalidRange && (
           <p role="alert" className="text-destructive px-4 pb-4 text-sm">
-            培训起始日期不能晚于结束日期，请调整日期范围。
+            培训起始日期不能晚于结束日期。
           </p>
         )}
         {!invalidRange && !data && (
@@ -633,12 +623,12 @@ export function Records() {
           {data?.workStatuses && (
             <div className="grid min-w-0 gap-2">
               <Label htmlFor="training-progress">状态（工作进度）</Label>
-              <Select name="workStatus" defaultValue={editor.entry?.workStatus ?? "unregistered"}>
+              <Select name="workStatus" defaultValue={initialWorkStatus ?? "unregistered"}>
                 <SelectTrigger id="training-progress" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {!editor.entry?.workStatus && <SelectItem value="unregistered">未登记</SelectItem>}
+                  {!initialWorkStatus && <SelectItem value="unregistered">未登记</SelectItem>}
                   {Object.entries(data.workStatuses).map(([value, label]) => (
                     <SelectItem key={value} value={value}>
                       {label}
@@ -676,10 +666,9 @@ export function Records() {
               maxLength={500}
               defaultValue={editor.entry?.assessment}
             />
-            <p className="text-muted-foreground text-xs">
-              {data?.workStatuses && "工作进度由填报人选择，与签到、评估阶段分开。已完成的记录在工作台仅供查看。"}
-              保存时按记录生成进度图和 PDF 摘要，均为虚构样例。
-            </p>
+            {data?.workStatuses && (
+              <p className="text-muted-foreground text-sm">工作进度独立于签到和评估，已完成的培训在工作台只读。</p>
+            )}
           </div>
         </Editor>
       )}
@@ -785,7 +774,7 @@ function RecordDetail({
           className="max-h-[90dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-5xl"
         >
           <RecordDetailLayout
-            description={`${station.name} · 培训号 ${record.id} · V${record.version} · 虚构样例`}
+            description={`${station.name} · 培训号 ${record.id} · V${record.version}`}
             busy={!!photos.busy}
             onClose={requestClose}
           >
@@ -796,23 +785,23 @@ function RecordDetail({
                 <TerminationDetails item={item} />
                 <dl className="grid gap-3 sm:grid-cols-3">
                   <div>
-                    <dt className="text-muted-foreground text-xs">项目部</dt>
+                    <dt className="text-muted-foreground text-sm">项目部</dt>
                     <dd>{item.project}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground text-xs">负责人</dt>
+                    <dt className="text-muted-foreground text-sm">负责人</dt>
                     <dd>{item.owner}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground text-xs">{item.terminated ? "终止前工作进度" : "工作进度"}</dt>
+                    <dt className="text-muted-foreground text-sm">{item.terminated ? "终止前工作进度" : "工作进度"}</dt>
                     <dd>{workLabel(item.workStatus, workStatuses)}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground text-xs">培训日期</dt>
+                    <dt className="text-muted-foreground text-sm">培训日期</dt>
                     <dd>{item.date}</dd>
                   </div>
                   <div className="sm:col-span-2">
-                    <dt className="text-muted-foreground text-xs">培训项目</dt>
+                    <dt className="text-muted-foreground text-sm">培训项目</dt>
                     <dd className="whitespace-pre-wrap">{item.title}</dd>
                   </div>
                 </dl>
@@ -826,7 +815,6 @@ function RecordDetail({
                   </h3>
                   <p className="leading-relaxed whitespace-pre-wrap">{item.assessment || "暂无评估记录"}</p>
                 </div>
-                {item.workStatus === null && <p className="text-muted-foreground text-sm">暂无工作进度登记</p>}
                 {!!item.workHistory?.length && (
                   <details className="space-y-2">
                     <summary className="cursor-pointer font-medium">
@@ -844,17 +832,15 @@ function RecordDetail({
                 )}
                 {photos.section ??
                   (item.photoUploads === undefined && !item.terminated ? (
-                    <p className="text-muted-foreground text-sm">
-                      当前服务仅显示自动生成材料，升级服务后可追加和查看本机虚构原件。
-                    </p>
+                    <p className="text-muted-foreground text-sm">当前服务仅提供自动生成材料，暂不支持原件。</p>
                   ) : (
                     <Pending error="原件清单缺失或顺序有误，请刷新列表后再查看。" reload={refresh} />
                   ))}
-                <h3 className="border-t pt-4 font-medium">自动生成材料 · 培训进度图与 PDF</h3>
-                <p className="text-muted-foreground text-xs">
-                  根据当前培训记录生成，上传原件另列。
-                  {item.terminated && `当前为已终止的 V${item.version}，原件保留上传时的编号和版本。`}
-                </p>
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t pt-4">
+                  <h3 className="font-medium">自动生成材料</h3>
+                  <span className="text-muted-foreground text-sm">记录更新于 {timestamp(item.updatedAt)}</span>
+                </div>
+                {item.terminated && <p className="text-muted-foreground text-sm">原件保留上传时的编号和版本。</p>}
                 {Array.isArray(item.attachments) && item.attachments.length === 2 ? (
                   <Materials
                     key={item.version}
@@ -866,9 +852,6 @@ function RecordDetail({
                 ) : (
                   <p role="status">当前记录未提供生成材料。</p>
                 )}
-                <p className="text-muted-foreground text-xs">
-                  V{item.version} · 更新于 {timestamp(item.updatedAt)} · 进度图与 PDF 由虚构记录生成
-                </p>
               </div>
             )}
           </RecordDetailLayout>

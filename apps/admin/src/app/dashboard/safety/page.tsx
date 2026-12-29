@@ -120,16 +120,13 @@ export default function SafetyPage() {
   );
   if (tabs.pending) return tabs.pending;
   return (
-    <div {...tabs.interactions} className={`${styles.page} space-y-4`}>
+    <div {...tabs.interactions} data-safety="" className={`${styles.page} space-y-4`}>
       {tabs.destination}
       {reportFirst ? (
         <div className="work-heading">
           <div className="work-heading-info">
             <h1>安全管理报表</h1>
-            <div>
-              {station.name} · 虚构演示 · {week || month}
-              {role === "manager" && " · 只读"}
-            </div>
+            {role === "manager" && <span>只读</span>}
           </div>
           <div className="work-heading-actions">
             <ReportPeriod week={week} selectWeek={recentWeek} changeWeek={setSelectedWeek} />
@@ -141,15 +138,7 @@ export default function SafetyPage() {
           </div>
         </div>
       ) : (
-        <PageHeading
-          title="安全隐患管理"
-          detail={
-            <>
-              {station.name} · 虚构演示{role === "manager" && " · 只读"}
-            </>
-          }
-          reload={refresh}
-        >
+        <PageHeading title="安全隐患管理" detail={role === "manager" ? "只读" : null} reload={refresh}>
           {!ledgerFirst && (
             <ProjectSelect value={project} change={setProject} projects={projects} label="按项目部筛选台账和统计" />
           )}

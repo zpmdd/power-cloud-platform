@@ -27,4 +27,6 @@ test("隐患主条件与已展开的虚构附加条件同属放大镜控制的�
   assert.match(form[2], /value="虚构位置"/);
   assert.match(form[2], /title="「虚构责任人」"/);
   assert.match(form[2], /value="2032-04-01"/);
+  assert.match(form[2], /<button(?=[^>]*type="button")[^>]*aria-label="日期筛选口径"/);
+  assert.doesNotMatch(form[2], /含起止日/);
 });

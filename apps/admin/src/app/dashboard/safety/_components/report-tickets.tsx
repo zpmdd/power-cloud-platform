@@ -192,27 +192,24 @@ function CompletionDetails({ report }: { report: Report }) {
 export function CompletionList({ report }: { report: Report }) {
   const { station } = useStation();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 @xl:px-5">
-      <span className="text-muted-foreground text-xs">单独核对本期有明确完成时间的档案，可跨归档月份。</span>
-      <Dialog>
-        <DialogTrigger asChild>
-          <Button size="sm" variant="outline">
-            <CalendarCheck />
-            按完成时间核对两票
-          </Button>
-        </DialogTrigger>
-        <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-5xl">
-          <DialogHeader className="pr-6">
-            <DialogTitle>按完成时间核对两票 · {report.period}</DialogTitle>
-            <DialogDescription className="text-xs leading-relaxed wrap-anywhere tabular-nums">
-              {station.name} · 全站 · {report.startDate} 至 {report.endDate}（北京时间）
-              <br />
-              仅列完成时间落在本期的档案，归档日不限。清单按所选票种导出，与归档数量分开核对。
-            </DialogDescription>
-          </DialogHeader>
-          <CompletionDetails report={report} />
-        </DialogContent>
-      </Dialog>
-    </div>
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="outline">
+          <CalendarCheck />
+          按完成时间核对两票
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-5xl">
+        <DialogHeader className="pr-6">
+          <DialogTitle>按完成时间核对两票 · {report.period}</DialogTitle>
+          <DialogDescription className="text-sm leading-relaxed wrap-anywhere tabular-nums">
+            {station.name} · 全站 · {report.startDate} 至 {report.endDate}（北京时间）
+            <br />
+            按本期完成时间和所选票种查询、导出，归档日不限。
+          </DialogDescription>
+        </DialogHeader>
+        <CompletionDetails report={report} />
+      </DialogContent>
+    </Dialog>
   );
 }
