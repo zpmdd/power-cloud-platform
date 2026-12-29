@@ -14,7 +14,14 @@ import type { Model, ModelFile } from "./assets";
 
 type Sheet = { stationId: string; model: string; id: string; pdfBase64: string; fields: [string, string][] };
 
-function DocumentPage({ sheet }: { sheet: Sheet }) {
+function sheetScope(file: ModelFile, model: Model, count = model.parameters?.length) {
+  if (file.id !== "sheet" || file.uploadedAt !== null) return;
+  const samples = model.sampleParameters?.length;
+  const included = count === undefined ? "仅列目录基础参数" : `仅列 ${count} 项目录基础参数`;
+  return samples ? `${included}，不含详情中的 ${samples} 项独立演示样本。` : `${included}。`;
+}
+
+function DocumentPage({ sheet, scope }: { sheet: Sheet; scope?: string }) {
   const [url, setUrl] = useState<string>();
   const [textOnly, setTextOnly] = useState(false);
   useEffect(() => {
@@ -32,7 +39,9 @@ function DocumentPage({ sheet }: { sheet: Sheet }) {
   }, [sheet.pdfBase64]);
   const text = (
     <section className="bg-card space-y-3 p-4 text-sm">
-      <h3 className="panel-title">设备型号 · {sheet.model} · 虚构样例</h3>
+      <h3 className="panel-title">
+        {scope ? "目录基础参数节选" : "设备型号"} · {sheet.model} · 虚构样例
+      </h3>
       <dl className="divide-y">
         {sheet.fields.map(([label, value]) => (
           <div key={label} className="grid gap-2 py-3 sm:grid-cols-2">
@@ -46,13 +55,19 @@ function DocumentPage({ sheet }: { sheet: Sheet }) {
   );
   return (
     <div className="space-y-2 p-3">
+      {scope && <p className="text-muted-foreground text-sm">按需生成，未上传。{scope}</p>}
       {url && (
         <Button size="sm" variant="outline" onClick={() => setTextOnly(!textOnly)}>
           {textOnly ? "查看 PDF" : "查看同页文字"}
         </Button>
       )}
       {url && !textOnly ? (
-        <object aria-label="型号参数 PDF" data={url} type="application/pdf" className="h-[66dvh] w-full">
+        <object
+          aria-label={scope ? "目录基础参数节选 PDF" : "型号参数 PDF"}
+          data={url}
+          type="application/pdf"
+          className="h-[66dvh] w-full"
+        >
           {text}
         </object>
       ) : (
@@ -62,7 +77,8 @@ function DocumentPage({ sheet }: { sheet: Sheet }) {
   );
 }
 
-function ModelFileContent({ model, file }: { model: string; file: ModelFile }) {
+function ModelFileContent({ model: entry, file }: { model: Model; file: ModelFile }) {
+  const { model } = entry;
   const { station, role } = useStation();
   const source = useResource<Sheet>(
     role,
@@ -80,7 +96,7 @@ function ModelFileContent({ model, file }: { model: string; file: ModelFile }) {
     )
   )
     return <Pending error="附件与当前站点、型号或文件不符" reload={source.reload} />;
-  return <DocumentPage sheet={sheet} />;
+  return <DocumentPage sheet={sheet} scope={sheetScope(file, entry, sheet.fields.length)} />;
 }
 
 export function ModelFiles({ model }: { model: Model }) {
@@ -109,7 +125,12 @@ export function ModelFiles({ model }: { model: Model }) {
             {model.attachments?.map((file, index) => (
               <tr key={file.id}>
                 <td>{index + 1}</td>
-                <td>{file.name}</td>
+                <td>
+                  {file.name}
+                  <p className="text-muted-foreground text-xs whitespace-normal empty:hidden">
+                    {sheetScope(file, model)}
+                  </p>
+                </td>
                 <td>{file.uploadedAt ? timestamp(file.uploadedAt) : "按需生成，未上传"}</td>
                 <td>
                   <Button
@@ -130,7 +151,7 @@ export function ModelFiles({ model }: { model: Model }) {
       </div>
       {current && (
         <PreviewDialog title={current.name} onClose={() => setCurrent(undefined)}>
-          <ModelFileContent model={model.model} file={current} />
+          <ModelFileContent model={model} file={current} />
         </PreviewDialog>
       )}
     </section>

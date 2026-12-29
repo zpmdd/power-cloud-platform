@@ -11,8 +11,12 @@ class ReferenceTest(TestCase):
         parameters = catalog.details(model["model"], [])["parameters"]
         sheet = model_reference.data_sheet("虚构站", model, parameters)
         self.assertEqual(sheet["model"], model["model"])
-        self.assertEqual(sheet["id"], model["attachments"][0]["id"])
-        self.assertEqual(dict(sheet["fields"])["额定功率"], "100 kW")
+        attachment = model["attachments"][0]
+        self.assertEqual(sheet["id"], attachment["id"])
+        self.assertIn("目录基础参数节选", attachment["name"])
+        self.assertIn(model["model"], attachment["name"])
+        self.assertIsNone(attachment["uploadedAt"])
+        self.assertEqual(sheet["fields"], [("额定功率", "100 kW"), ("交流电压", "400 V")])
         self.assertTrue(b64decode(sheet["pdfBase64"]).startswith(b"%PDF-"))
         sample = model["sampleParameters"]
         self.assertEqual(sample[0], dict(name="最大输入电压", value=967, unit="V"))

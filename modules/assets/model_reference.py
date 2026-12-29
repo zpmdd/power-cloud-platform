@@ -33,7 +33,7 @@ def model_info(code, kind):
     return dict(
         productName="虚构组串式变流设备", modelNote="虚构样本，仅供参数阅读演示。",
         sampleParameters=[dict(name=name, value=value, unit=unit) for name, value, unit in _INVERTER],
-        attachments=[dict(id="sheet", name="虚构型号参数表.pdf", uploadedAt=None)],
+        attachments=[dict(id="sheet", name=f"目录基础参数节选（虚构型号 {code}）.pdf", uploadedAt=None)],
     )
 
 
@@ -42,7 +42,7 @@ def data_sheet(sid, model, parameters):
     fields = [(p["name"], f'{p["value"]} {p["unit"]}'.strip()) for p in parameters]
     pages = [dict(heading=model["model"], fields=fields)]
     return dict(stationId=sid, model=model["model"], id="sheet", fields=fields,
-                pdfBase64=b64encode(render_pdf("设备型号", pages)).decode("ascii"))
+                pdfBase64=b64encode(render_pdf("目录基础参数节选", pages)).decode("ascii"))
 
 
 def device_info(dev):
