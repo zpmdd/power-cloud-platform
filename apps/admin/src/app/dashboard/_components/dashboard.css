@@ -13,6 +13,10 @@
     --font-sans: var(--font-zh, system-ui);
   }
 
+  html[data-font-zh="notoSansSC"] body:has([data-dashboard]) {
+    font-weight: 450;
+  }
+
   html[data-font-size="medium"]:has([data-dashboard]) {
     font-size: 112.5%;
   }

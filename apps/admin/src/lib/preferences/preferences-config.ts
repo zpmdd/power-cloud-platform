@@ -35,7 +35,7 @@ export const PREFERENCE_REGISTRY = {
 
   font_zh: definePreference({
     values: chineseFontKeys,
-    defaultValue: "system",
+    defaultValue: "notoSansSC",
     attribute: "data-font-zh",
   }),
 

@@ -7,18 +7,18 @@ export const fontLabels = {
 export type FontKey = keyof typeof fontLabels;
 export const fontKeys = Object.keys(fontLabels) as FontKey[];
 
-// 优先使用平台中文界面字体。缺少中文黑体时使用随后台打包的 Noto 字体。
+// 默认黑体优先使用随包可变字体，系统黑体保留本机字体优先的顺序。
 const platformChinese =
-  '"PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", "Noto Sans SC"';
+  '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Noto Sans SC"';
 const systemChinese = `${platformChinese}, "Noto Sans SC Variable", system-ui, sans-serif`;
 
 export const chineseFontOptions = [
-  { key: "system", label: "系统黑体", family: systemChinese },
   {
     key: "notoSansSC",
     label: "Noto 简体黑体",
     family: `"Noto Sans SC Variable", ${platformChinese}, system-ui, sans-serif`,
   },
+  { key: "system", label: "系统黑体", family: systemChinese },
   {
     key: "notoSerifSC",
     label: "Noto 简体宋体",

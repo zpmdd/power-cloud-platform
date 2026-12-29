@@ -4,6 +4,7 @@ import {
   tabGroups,
   visit,
 } from "../src/app/dashboard/_components/workspace/navigation";
+import { chineseFontOptions } from "../src/lib/fonts/options";
 import { allowedActions, type Energy, reconcile, timestamp, validReading } from "../src/lib/power";
 import {
   GUEST_PREFERENCES_KEY,
@@ -92,6 +93,20 @@ test("三套主题各自决定明暗，新用户默认海岳蓝大字号全宽",
   assert.equal(PREFERENCE_DEFAULTS.content_layout, "full-width");
 });
 
+test("默认中文优先随包可变黑体，保留系统黑体、宋体和楷体选择", () => {
+  const defaults = normalizePreferences({});
+  assert.equal(defaults.font_zh, "notoSansSC");
+  const font = chineseFontOptions.find(({ key }) => key === defaults.font_zh);
+  assert.deepEqual(font?.family.split(", ").slice(0, 3), [
+    '"Noto Sans SC Variable"',
+    '"Microsoft YaHei UI"',
+    '"Microsoft YaHei"',
+  ]);
+  for (const font_zh of ["system", "notoSerifSC", "wenkai"]) {
+    assert.equal(normalizePreferences({ ...defaults, font_zh }).font_zh, font_zh);
+  }
+});
+
 test("迁移旧配色及原显示模式只更新主题，保留独立字体、宽度与布局", () => {
   const saved = { font_size: "medium", font_zh: "wenkai", sidebar_width: 196, content_layout: "centered" };
   for (const theme_preset of ["government-blue", "energy-green", "default", "brutalist", "soft-pop", "tangerine"]) {
@@ -150,17 +165,22 @@ test("首屏脚本按有效主题直接设置明暗，旧模式不影响字号�
     ["government-blue", "system", "haiyue-blue", "light"],
   ]) {
     attributes.set("data-theme-preset", PREFERENCE_DEFAULTS.theme_preset);
-    storage.set(GUEST_PREFERENCES_KEY, JSON.stringify({ theme_preset, theme_mode, font_size: "medium" }));
+    attributes.set("data-font-zh", PREFERENCE_DEFAULTS.font_zh);
+    storage.set(
+      GUEST_PREFERENCES_KEY,
+      JSON.stringify({ theme_preset, theme_mode, font_size: "medium", font_zh: "system" }),
+    );
     runInNewContext(script, { document, localStorage });
     assert.equal(attributes.get("data-theme-preset"), expected);
     assert.equal(attributes.get("data-theme-mode"), mode);
     assert.equal(attributes.get("data-font-size"), "medium");
+    assert.equal(attributes.get("data-font-zh"), "system");
     assert.equal(classes.has("dark"), mode === "dark");
     assert.equal(style.colorScheme, mode);
   }
 });
 
-test("三主题跨页切换同步明暗，恢复设置回到海岳蓝、系统黑体、大字号和全宽", (t) => {
+test("三主题跨页切换同步明暗，恢复字体与恢复全部设置各自保留正确范围", (t) => {
   const { a, b, attributes, storage, classes, style } = preferencePages(t);
   const { refresh, setPreference, resetPreferences } = a.getState();
   assert.equal(attributes.get("data-theme-preset"), "haiyue-blue");
@@ -168,13 +188,19 @@ test("三主题跨页切换同步明暗，恢复设置回到海岳蓝、系统�
   assert.equal(attributes.get("data-content-layout"), "full-width");
   setPreference("font_size", "small");
   setPreference("content_layout", "centered");
-  setPreference("font_zh", "notoSansSC");
+  setPreference("font_zh", "system");
   setPreference("theme_preset", "spruce-green");
   refresh();
   assert.equal(a.getState().values.theme_preset, "spruce-green");
   assert.equal(attributes.get("data-font-size"), "small");
   assert.equal(attributes.get("data-content-layout"), "centered");
+  assert.equal(attributes.get("data-font-zh"), "system");
+  resetPreferences(["font_zh", "font", "font_latin_mode", "font_size"]);
   assert.equal(attributes.get("data-font-zh"), "notoSansSC");
+  assert.equal(attributes.get("data-font-size"), "large");
+  assert.equal(attributes.get("data-theme-preset"), "spruce-green");
+  assert.equal(attributes.get("data-content-layout"), "centered");
+  setPreference("font_zh", "notoSerifSC");
   setPreference("theme_preset", "obsidian-blue");
   b.getState().refresh();
   assert.equal(b.getState().resolvedThemeMode, "dark");
@@ -189,7 +215,7 @@ test("三主题跨页切换同步明暗，恢复设置回到海岳蓝、系统�
   assert.equal(attributes.get("data-theme-preset"), "haiyue-blue");
   assert.equal(attributes.get("data-font-size"), "large");
   assert.equal(attributes.get("data-content-layout"), "full-width");
-  assert.equal(attributes.get("data-font-zh"), "system");
+  assert.equal(attributes.get("data-font-zh"), "notoSansSC");
   assert.equal(storage.get(GUEST_PREFERENCES_KEY), JSON.stringify(PREFERENCE_DEFAULTS));
 });
 
