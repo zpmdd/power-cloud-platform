@@ -2,7 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { StatisticsChart } from "../src/app/dashboard/_components/statistics-chart";
+import { revealReading, StatisticsChart } from "../src/app/dashboard/_components/statistics-chart";
 import { categoryAxis, chartModel, linePaths } from "../src/app/dashboard/_components/statistics-chart-model";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -85,4 +85,54 @@ test("虚构年报首个有效月可为零，空月仍可选，细小非零数�
   assert.match(buttons[9], /aria-pressed="true"/);
   assert.match(buttons[9], /tabindex="0"/i);
   assert.match(buttons[10], /11 月，计划 525.0000 万千瓦时，实绩 1.4536 万千瓦时/);
+});
+
+test("虚构年报缩窄后仅定位离开视区的选中月，等宽通知保留手动横滚", (t) => {
+  let resize: () => void = () => assert.fail("图表未开始监听尺寸变化");
+  const disconnect = t.mock.fn();
+  const original = globalThis.ResizeObserver;
+  t.after(() => {
+    if (original) globalThis.ResizeObserver = original;
+    else Reflect.deleteProperty(globalThis, "ResizeObserver");
+  });
+  globalThis.ResizeObserver = class {
+    constructor(private readonly notify: ResizeObserverCallback) {}
+    observe(target: Element) {
+      assert.equal(target, plot);
+      resize = () => this.notify([], this);
+    }
+    disconnect = disconnect;
+    unobserve = disconnect;
+  };
+
+  const bounds = (left: number, width: number) => ({ left, width, right: left + width });
+  let month = 10;
+  const plot = {
+    clientWidth: 600,
+    scrollWidth: 600,
+    scrollLeft: 0,
+    getBoundingClientRect: () => bounds(80, plot.clientWidth),
+    querySelector: (selector: string) => {
+      assert.equal(selector, 'button[aria-pressed="true"]');
+      return { getBoundingClientRect: () => bounds(80 + (month - 1) * 50 - plot.scrollLeft, 50) };
+    },
+  };
+  const detach = revealReading(plot as unknown as HTMLDivElement);
+  assert.equal(plot.scrollLeft, 0);
+  plot.clientWidth = 200;
+  resize();
+  assert.equal(plot.scrollLeft, 375);
+  plot.clientWidth = 180;
+  resize();
+  assert.equal(plot.scrollLeft, 375);
+  plot.scrollLeft = 80;
+  resize();
+  assert.equal(plot.scrollLeft, 80);
+  month = 4;
+  plot.scrollLeft = 300;
+  plot.clientWidth = 210;
+  resize();
+  assert.equal(plot.scrollLeft, 70);
+  detach?.();
+  assert.equal(disconnect.mock.callCount(), 1);
 });

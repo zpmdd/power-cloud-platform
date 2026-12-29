@@ -151,12 +151,24 @@ function move(event: KeyboardEvent<HTMLButtonElement>, index: number, count: num
   event.currentTarget.parentElement?.querySelectorAll("button")[next]?.focus();
 }
 
-// 窄屏的首个有效月份可能在可视范围外。仅滚动图内横轴，不移动页面或焦点。
-function revealReading(plot: HTMLDivElement | null) {
-  const point = plot?.querySelector<HTMLElement>('button[aria-pressed="true"]');
-  if (plot && point && point.offsetLeft + point.offsetWidth > plot.clientWidth) {
-    plot.scrollLeft = point.offsetLeft - (plot.clientWidth - point.offsetWidth) / 2;
-  }
+// 只在挂载或图内宽度变化时定位选中项，保留手动横滚和临时悬浮读数。
+export function revealReading(plot: HTMLDivElement | null) {
+  if (!plot) return;
+  let width = 0;
+  const reveal = () => {
+    const view = plot.getBoundingClientRect();
+    if (!view.width || view.width === width) return;
+    width = view.width;
+    if (plot.scrollWidth <= plot.clientWidth) return;
+    const point = plot.querySelector('button[aria-pressed="true"]')?.getBoundingClientRect();
+    if (point && (point.left < view.left || point.right > view.right)) {
+      plot.scrollLeft += point.left - view.left - (width - point.width) / 2;
+    }
+  };
+  reveal();
+  const observer = new ResizeObserver(reveal);
+  observer.observe(plot);
+  return () => observer.disconnect();
 }
 
 export function StatisticsChart(props: Props) {
