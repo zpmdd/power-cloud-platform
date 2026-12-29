@@ -316,6 +316,8 @@ def _changes(sid, resource, tail, result):
             yield "organization", "保存部门电站草案", result["departmentId"], result["version"]
         elif tail == ["users"]:
             yield "organization", "新增人员档案", result["createdUserId"], result["version"]
+        elif tail == ["roles"]:
+            yield "organization", "新增目录角色", result["createdRoleId"], result["version"]
         elif tail == ["departments"]:
             yield "organization", "新增部门", result["createdDepartmentId"], result["version"]
         elif tail[0] in labels:

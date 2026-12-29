@@ -8,7 +8,7 @@
 
 | 方法和后缀 | 请求与响应 |
 | --- | --- |
-| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、departmentEditing、departmentSorting、departmentCreatedAt、profileCreatedAt、menuLayoutEditing、stationDrafts、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
+| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、departmentEditing、departmentSorting、departmentCreatedAt、profileCreatedAt、roleCreation、menuLayoutEditing、stationDrafts、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
 | GET /station-drafts/{departmentId} | 按当前站和本站部门稳定编号读取最新虚构选站草案及可核对范围 |
 | PUT /station-drafts/{departmentId} | 仅运行员。提交 organizationVersion、version、coveredStationIds、stationIds，返回与 GET 同结构的新版本 |
 | GET /departments | 部门数组。id、parentId、name、code、kind、enabled。按父子顺序排列，根的 parentId 为 null。可传 name、code、kind、enabled |
@@ -20,6 +20,7 @@
 | POST /users | 确认新建，返回保存后的本站完整快照及 `createdUserId`。该编号仅随本次创建回执返回 |
 | GET /users/{id} | id、name、enabled、primaryDepartmentId、otherDepartmentIds、roleIds |
 | GET /roles 或 /roles/{id} | 角色数组或单项。id、code、name、scope、departmentIds、assignable、createdAt、displayOrder、permissions。displayOrder 是虚构档案独立设置的只读显示顺序，仅用于目录展示和排序。列表可传 name、code、assignable、createdFrom、createdTo |
+| POST /roles | 只收 version、name、code。新增本站虚构目录角色，返回完整新目录及仅本次回执携带的 createdRoleId |
 | GET /menus | 树形目录的有序节点数组。id、parentId、name、sort、component、actions。actions 为动作标识到中文名称的映射。可传 roleId，仅保留角色的动作和上级目录。页面同级排序不改变目录 |
 | GET /menu-layout | 本站虚构菜单方案，包含 stationId、fictional、applied、version、savedAt、nodes |
 | GET /menu-layout/navigation | 已存方案的导航预览。可传一个非空的本站岗位编号 roleId。返回 stationId、fictional、applied、version、roleId、nodes |
@@ -158,6 +159,16 @@ PUT 只接受接口表所列四项。两个版本均取自本次 GET。覆盖数
 沿用 `organization_state`、`organization_role_settings` 和 `organization_history`。初始化保留旧档案、版本和已存草案，不补造历史。若新增岗位的默认名称或权限字符与已有自定义值重复，只给新岗位的冲突字段加后缀并记住该值。草案按稳定编号匹配，不自动勾选新增岗位。当前预览按最新目录计算，已选的资产管理员和运行观察员可显示新增动作。
 
 每次保存和历史写入共用同一事务。试算、冲突和失败不新增记录。历史记录含 stationId、version、at、kind（user、role、draft 或 department）、subjectId、before、after、labels、impact、applied。首次保存草案时 before 为空。labels 保留当时的角色、用户或部门名称。档案的 impact 记录按修改前版本试算的影响。新保存的草案另含 `forecast` 数组，每项冻结当时的 userId、name、permissions、reason。后续改名或调岗不会改写旧记录，缺少 forecast 的历史仍按原选择回看。
+
+## 新增虚构目录角色
+
+完整快照中 `roleCreation: true` 表示服务支持新增。仅在原目录维护条件满足时提交，旧服务缺标志时沿用原查阅和修改。示例请求为 `{"version":3,"name":"虚构资料岗","code":"demo_index"}`。名称和权限字符沿用修改时的格式与本站唯一规则，字符保存为大写。
+
+新增与组织版本、调整历史共用一次事务。服务以站号、`-RV` 和创建后的组织版次生成稳定编号，创建时间取服务端东八区时间。示例在组织第 3 版新增后，目录为第 4 版，`createdRoleId` 为本站的 `-RV4` 号，`applied` 仍为 `false`。按此编号查询单项和历史，后续改名、改字符都保留原号及创建时间。未取得回执时先重读目录及对应版本历史，核对站号、编号和首版内容。
+
+新定义带 `catalogOnly: true`，初始 `assignable: false`、`displayOrder: null`、`scope: "CUSTOM"`、`departmentIds: []`、`permissions: []`。此空范围显示为“未配置”。不复制岗位、不绑定人员、不自动列入授权草案，不创建账号或发布权限。后续修改仍按原角色修改接口办理。
+
+创建记录使用 `kind: "role"`、`created: true` 和同号 `subjectId`，历史原件 `before` 为 `null`，`after` 保留含 `catalogOnly: true` 的完整首版。为兼容原界面，读取时将创建前一栏显示为同号 `exists: false` 的“未创建”占位。修订历史仍保留实际前后值。当前目录按本站创建原件还原自建定义，再按稳定编号套用当前名称、字符和新分配开关。旧记录缺少明确来源标识时不推断为自建。沿用原表，无需迁改或补写内置角色。
 
 ## 如何解读影响
 

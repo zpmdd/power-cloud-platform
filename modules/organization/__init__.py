@@ -36,7 +36,7 @@ def _read(db, sid):
     row = db.execute("SELECT * FROM organization_state WHERE station=?", (sid,)).fetchone()
     check(row, 404, "本站暂无组织档案")
     roles = catalog.roles(sid)
-    history.apply_settings(db, sid, roles)
+    history.apply_settings(db, sid, roles, row["version"])
     baseline = dict(departmentIds=[f"{sid}-PRD"],
                     roleIds=[r["id"] for r in roles if "station.read" in r["permissions"]],
                     userIds=[])
@@ -55,7 +55,7 @@ def read_for_access(db):
 
 
 def _snapshot(data):
-    return dict(data, departmentSorting=True, menuLayoutEditing=True, stationDrafts=True,
+    return dict(data, departmentSorting=True, roleCreation=True, menuLayoutEditing=True, stationDrafts=True,
                 loginActions=catalog.login_actions(), loginGuide=catalog.login_guide(),
                 preview=preview(data, data["draft"] or data["baseline"]))
 
@@ -242,6 +242,14 @@ def handle(db, method, sid, tail, query, role, body, *, candidate_station_ids=No
         if trial:
             return impact
         data["departments"] = tree
+    elif method == "POST" and tail == ["roles"]:
+        verify_version(body, data["version"])
+        check(set(body) == {"version", "name", "code"}, 400, "新增目录角色仅接受版本、名称和权限字符")
+        kind = "role"
+        before, after = None, history.blank_role(sid, data["version"] + 1, at)
+        check(all(item["id"] != after["id"] for item in data["roles"]), 409, "目录角色编号已存在，请刷新核对")
+        _edit_role(data, after, dict(body, assignable=False))
+        data["roles"].append(after)
     elif method == "PUT" and len(tail) == 2 and tail[0] == "roles":
         verify_version(body, data["version"])
         kind = "role"
@@ -260,7 +268,7 @@ def handle(db, method, sid, tail, query, role, body, *, candidate_station_ids=No
         raise Problem(404, "组织资源不存在")
     check(before != after, 400, "没有需要保存的调整")
     departments.stage(db, data, kind == "department")
-    if kind == "department":
+    if kind in ("department", "role"):
         changed = db.execute("UPDATE organization_state SET version=version+1 WHERE station=? AND version=?",
                              (sid, data["version"])).rowcount
     else:
@@ -273,6 +281,9 @@ def handle(db, method, sid, tail, query, role, body, *, candidate_station_ids=No
     data["version"] += 1
     snapshot = _snapshot(data)
     history.record(db, snapshot, at, kind, before, after, impact)
-    if creating:
+    if kind == "role" and before is None:
+        check(_read(db, sid) == data, 409, "新增目录角色回读不一致，请刷新核对")
+        snapshot["createdRoleId"] = after["id"]
+    elif creating:
         snapshot["createdDepartmentId" if kind == "department" else "createdUserId"] = after["id"]
     return _with_creation_times(db, snapshot)

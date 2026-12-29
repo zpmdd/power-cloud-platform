@@ -1,6 +1,8 @@
 """站点内的虚构目录调整。历史保留当时的显示名称，不依赖日后改名。"""
 import json
 
+from domain import check
+
 from .preview import memberships
 
 
@@ -48,9 +50,43 @@ def reserve_defaults(db, sid, roles):
                        (sid, role["id"], name, code, role["assignable"]))
 
 
-def apply_settings(db, sid, roles):
+def blank_role(sid, version, at):
+    return dict(id=f"{sid}-RV{version}", createdAt=at, displayOrder=None, catalogOnly=True,
+                scope="CUSTOM", departmentIds=[], permissions=[], assignable=False)
+
+
+def _created_roles(db, sid, settings, version):
+    # 编号只定位首版，必须有明确的本站创建原件才能还原目录定义。
+    prefix = f"{sid}-RV"
+    versions = []
+    for key in settings:
+        suffix = key.removeprefix(prefix)
+        if key.startswith(prefix) and suffix.isdecimal() and len(suffix) <= len(str(version)):
+            number = int(suffix)
+            if 1 < number <= version and suffix == str(number):
+                versions.append(number)
+    versions.sort()
+    for start in range(0, len(versions), 500):
+        batch = versions[start:start + 500]
+        marks = ",".join("?" for _ in batch)
+        rows = db.execute(f"""SELECT version,subject,at,detail FROM organization_history
+                              WHERE station=? AND kind='role' AND version IN ({marks}) ORDER BY version""",
+                          (sid, *batch))
+        for number, key, at, raw in rows:
+            event = json.loads(raw)
+            if event.get("created") is not True or event["after"].get("catalogOnly") is not True:
+                continue
+            role = blank_role(sid, number, at)
+            check(event["before"] is None and key in settings and key == role["id"]
+                  and all(k in event["after"] and event["after"][k] == value for k, value in role.items()),
+                  409, "目录角色创建记录不一致，请核对")
+            yield role
+
+
+def apply_settings(db, sid, roles, version):
     rows = db.execute("SELECT * FROM organization_role_settings WHERE station=?", (sid,))
     settings = {row["id"]: row for row in rows}
+    roles.extend(_created_roles(db, sid, settings, version))
     for role in roles:
         row = settings.get(role["id"])
         if row:
@@ -95,11 +131,12 @@ def record(db, data, at, kind, before, after, impact=None):
                       (station,id,name,code,assignable) VALUES(?,?,?,?,?) ON CONFLICT(station,id) DO NOTHING""",
                               (sid, after["id"], *values))
         if not inserted.rowcount:
+            check(before is not None, 409, "目录角色编号已存在，请刷新核对")
             db.execute("""UPDATE organization_role_settings SET name=?,code=?,assignable=?
                           WHERE station=? AND id=?""", (*values, sid, after["id"]))
     labels = _labels(data, kind, before, after, impact)
     detail = dict(before=before, after=after, labels=labels, impact=impact)
-    if kind == "user" and before is None:
+    if kind in ("user", "role") and before is None:
         detail["created"] = True
     if kind == "department":
         detail["created"] = before is None
@@ -134,4 +171,6 @@ def read(db, sid, subject=None, *, include_departments=False):
             # 旧界面会直接读取调整前的部门和角色。只在返回时提供占位值，历史原件保留 null。
             entry["before"] = dict(exists=False, id=entry["subjectId"], name="未建档", enabled=False,
                                    primaryDepartmentId="", otherDepartmentIds=[], roleIds=[])
+        elif entry["kind"] == "role" and entry.get("created") and entry["before"] is None:
+            entry["before"] = dict(exists=False, id=entry["subjectId"], name="未创建", code="", assignable=False)
     return entries
