@@ -1,0 +1,44 @@
+/* 曜石蓝 */
+:root[data-theme-preset="obsidian-blue"] {
+  --radius: 4px;
+  --work-row-height: 44px;
+  --background: #111820;
+  --foreground: #f0f5fa;
+  --card: #1c2632;
+  --primary: #8cc8ff;
+  --primary-foreground: #102233;
+  --primary-hover: #b1daff;
+  --secondary: #1c2632;
+  --muted: #263544;
+  --muted-foreground: #b1c2d3;
+  --accent: #293f53;
+  --accent-foreground: #c2e3ff;
+  --border: #354557;
+  --input: #688097;
+  --table-header: #222f3d;
+  --row-selected: #263f55;
+  --cell-selected: #304f69;
+  --destructive: #ff948d;
+  --success: #74dfba;
+  --warning: #f3ba61;
+  --axis-ink: #ccdae7;
+  --chart-2: #74dfba;
+  --chart-3: #b1c2d3;
+  --chart-4: #c6baff;
+  --chart-5: #f3ba61;
+  --color-blue-500: #76b8f3;
+  --color-blue-600: #315f86;
+  --color-blue-700: #244e71;
+
+  --sidebar: #111820;
+  --sidebar-foreground: #d7e2ee;
+  --sidebar-heading: #f0f5fa;
+  --sidebar-primary: #8cc8ff;
+  --sidebar-primary-foreground: #102233;
+  --sidebar-field: #202c39;
+  --sidebar-quiet: #b1c2d3;
+  --sidebar-accent: #263f55;
+  --sidebar-accent-foreground: #8cc8ff;
+  --sidebar-border: #354557;
+  --sidebar-ring: #8cc8ff;
+}

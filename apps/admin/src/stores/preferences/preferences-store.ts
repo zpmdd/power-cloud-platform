@@ -12,7 +12,7 @@ import {
   type PreferenceValueMap,
   validPreference,
 } from "@/lib/preferences/preferences-config";
-import type { ResolvedThemeMode } from "@/lib/preferences/theme";
+import { type ResolvedThemeMode, themeMode } from "@/lib/preferences/theme";
 
 export type PreferencesState = {
   values: PreferenceValueMap;
@@ -56,7 +56,7 @@ export function createPreferencesStore() {
     }
     return {
       values: PREFERENCE_DEFAULTS,
-      resolvedThemeMode: "light",
+      resolvedThemeMode: themeMode(PREFERENCE_DEFAULTS.theme_preset),
       failed: false,
       refresh: () => {
         const saved = readSaved();

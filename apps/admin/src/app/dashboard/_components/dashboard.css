@@ -5,7 +5,7 @@
     --font-sans: var(--font-latin, var(--font-geist-sans)), var(--font-zh, system-ui);
     --font-mono: var(--font-sans);
     font-family: var(--font-sans);
-    font-size: 0.85rem;
+    font-size: 0.8rem;
     font-variant-numeric: tabular-nums;
   }
 
@@ -19,6 +19,37 @@
 
   html[data-font-size="large"]:has([data-dashboard]) {
     font-size: 125%;
+  }
+}
+
+.theme-switcher {
+  height: 36px;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 0 8px;
+  border-color: transparent;
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.theme-switcher:is(:hover, [aria-expanded="true"]) {
+  background: var(--accent);
+}
+
+.theme-switcher > svg {
+  width: 14px;
+  height: 14px;
+}
+
+@container workbench (width < 1060px) {
+  .theme-switcher .theme-name {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .theme-switcher .theme-name {
+    display: none;
   }
 }
 
@@ -80,24 +111,11 @@ html[data-content-layout="centered"] .workspace-frame {
   max-width: var(--breakpoint-2xl, 96rem);
 }
 
-/* Shared tones also apply to thumbnails portalled outside the sidebar. */
-:root {
-  --series-primary: var(--color-blue-600);
-  --series-secondary: var(--color-teal-700);
-  --series-muted: var(--color-slate-500);
-  --axis-ink: color-mix(in oklab, var(--foreground) 74%, var(--card));
-}
-.dark {
-  --series-primary: var(--color-blue-400);
-  --series-secondary: var(--color-teal-400);
-  --series-muted: var(--color-slate-300);
-}
-
 /* Shared surfaces keep the same hierarchy in every Studio theme. */
 @layer components {
   .panel {
     min-width: 0;
-    border-radius: var(--radius-xl);
+    border-radius: var(--radius);
     border: 1px solid var(--border);
     background: var(--card);
     color: var(--card-foreground);
@@ -113,22 +131,27 @@ html[data-content-layout="centered"] .workspace-frame {
   .data-table {
     width: 100%;
     text-align: left;
-    font-size: 0.8125rem;
+    font-size: 0.8rem;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
   .data-table :is(th, td) {
-    padding: 0.5rem 0.75rem;
+    padding: 0.3rem 0.75rem;
     border-block-end: 1px solid var(--border);
   }
 
   .data-table th {
-    background: color-mix(in srgb, var(--muted) 65%, transparent);
+    height: 44px;
+    background: var(--table-header);
     color: var(--muted-foreground);
     font-size: 0.75rem;
     line-height: 1.4;
     font-weight: 600;
+  }
+
+  .data-table tbody tr {
+    height: var(--work-row-height);
   }
 
   .data-table tbody tr:last-child td {

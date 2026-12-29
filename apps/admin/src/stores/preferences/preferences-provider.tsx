@@ -1,12 +1,11 @@
 "use client";
 
-import { createContext, use, useEffect, useLayoutEffect, useState } from "react";
+import { createContext, use, useLayoutEffect, useState } from "react";
 
 import { Toaster } from "sonner";
 import { type StoreApi, useStore } from "zustand";
 
 import { GUEST_PREFERENCES_KEY } from "@/lib/preferences/preferences-config";
-import { applyThemeMode, subscribeToSystemTheme } from "@/lib/preferences/theme-utils";
 
 import { createPreferencesStore, type PreferencesState } from "./preferences-store";
 
@@ -14,7 +13,6 @@ const PreferencesStoreContext = createContext<StoreApi<PreferencesState> | null>
 
 export function PreferencesStoreProvider({ children }: { children: React.ReactNode }) {
   const [store] = useState(createPreferencesStore);
-  const mode = useStore(store, (state) => state.values.theme_mode);
   const theme = useStore(store, (state) => state.resolvedThemeMode);
 
   useLayoutEffect(() => {
@@ -26,15 +24,6 @@ export function PreferencesStoreProvider({ children }: { children: React.ReactNo
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, [store]);
-
-  useEffect(() => {
-    if (mode !== "system") return;
-    function resolve() {
-      store.setState({ resolvedThemeMode: applyThemeMode("system") });
-    }
-    resolve();
-    return subscribeToSystemTheme(resolve);
-  }, [mode, store]);
 
   return (
     <PreferencesStoreContext.Provider value={store}>

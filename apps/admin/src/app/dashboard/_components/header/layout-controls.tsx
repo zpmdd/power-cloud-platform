@@ -8,13 +8,12 @@ import { useShallow } from "zustand/react/shallow";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { PREFERENCE_REGISTRY } from "@/lib/preferences/preferences-config";
-import { THEME_PRESET_OPTIONS } from "@/lib/preferences/theme";
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
+import { ThemeSwitcher } from "./theme-switcher";
 import { TypographyControls } from "./typography-controls";
 
 function PreferenceStatus() {
@@ -57,35 +56,20 @@ function PreferenceStatus() {
 export function LayoutControls() {
   const id = useId();
   const [tab, setTab] = useState("typography");
-  const { values, resolvedThemeMode, setPreference, resetPreferences } = usePreferencesStore(
+  const { values, setPreference, resetPreferences } = usePreferencesStore(
     useShallow((state) => ({
       values: state.values,
-      resolvedThemeMode: state.resolvedThemeMode,
       setPreference: state.setPreference,
       resetPreferences: state.resetPreferences,
     })),
   );
 
   const {
-    theme_mode: themeMode,
-    theme_preset: themePreset,
     content_layout: contentLayout,
     navbar_style: navbarStyle,
     sidebar_variant: variant,
     sidebar_collapsible: collapsible,
   } = values;
-
-  const onThemePresetChange = (value: string) => {
-    const preset = PREFERENCE_REGISTRY.theme_preset.values.find((preset) => preset === value);
-    if (!preset) return;
-    setPreference("theme_preset", preset);
-  };
-
-  const onThemeModeChange = (value: string) => {
-    const mode = PREFERENCE_REGISTRY.theme_mode.values.find((mode) => mode === value);
-    if (!mode) return;
-    setPreference("theme_mode", mode);
-  };
 
   const onContentLayoutChange = (value: string) => {
     const layout = PREFERENCE_REGISTRY.content_layout.values.find((layout) => layout === value);
@@ -170,54 +154,8 @@ export function LayoutControls() {
             className="focus-visible:outline-ring min-w-0 space-y-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
           >
             <div className="space-y-1">
-              <Label id={`${id}-preset`} className="text-xs font-medium">
-                主题预设
-              </Label>
-              <Select value={themePreset} onValueChange={onThemePresetChange}>
-                <SelectTrigger size="sm" className="w-full text-xs" aria-label="主题预设">
-                  <SelectValue placeholder="预设" />
-                </SelectTrigger>
-                <SelectContent aria-labelledby={`${id}-preset`}>
-                  <SelectGroup aria-labelledby={`${id}-preset`}>
-                    {THEME_PRESET_OPTIONS.map((preset) => (
-                      <SelectItem key={preset.value} className="text-xs" value={preset.value}>
-                        <span
-                          className="size-2.5 rounded-full"
-                          style={{
-                            backgroundColor: resolvedThemeMode === "dark" ? preset.primary.dark : preset.primary.light,
-                          }}
-                        />
-                        {preset.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1">
-              <Label id={`${id}-mode`} className="text-xs font-medium">
-                显示主题
-              </Label>
-              <ToggleGroup
-                aria-labelledby={`${id}-mode`}
-                size="sm"
-                spacing={0}
-                variant="outline"
-                type="single"
-                value={themeMode}
-                onValueChange={onThemeModeChange}
-              >
-                <ToggleGroupItem value="light" aria-label="切换到浅色主题">
-                  浅色
-                </ToggleGroupItem>
-                <ToggleGroupItem value="dark" aria-label="切换到深色主题">
-                  深色
-                </ToggleGroupItem>
-                <ToggleGroupItem value="system" aria-label="跟随系统主题">
-                  跟随系统
-                </ToggleGroupItem>
-              </ToggleGroup>
+              <p className="text-xs font-medium">主题</p>
+              <ThemeSwitcher inSettings />
             </div>
 
             <div className="space-y-1">

@@ -10,7 +10,7 @@ import {
   normalizePreferences,
   PREFERENCE_DEFAULTS,
 } from "../src/lib/preferences/preferences-config";
-import { THEME_PRESET_OPTIONS } from "../src/lib/preferences/theme";
+import { THEME_PRESET_OPTIONS, themeMode } from "../src/lib/preferences/theme";
 import { createPreferencesStore } from "../src/stores/preferences/preferences-store";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
@@ -76,55 +76,59 @@ test("工作台只接收已注册的页面，重新打开移出关闭记录并�
   assert.deepEqual(tabGroups(state, daily).find((group) => group.label === "固定")?.items, [energy]);
 });
 
-test("六套主题按展示顺序排列，保留原有四个预设键和显示模式", () => {
-  const presets = [
-    ["government-blue", "政务蓝"],
-    ["energy-green", "绿色能源"],
-    ["default", "原项目配色"],
-    ["brutalist", "粗犷"],
-    ["soft-pop", "柔和"],
-    ["tangerine", "柑橘"],
-  ];
+test("三套主题各自决定明暗，新用户默认海岳蓝大字号全宽", () => {
   assert.deepEqual(
-    THEME_PRESET_OPTIONS.map(({ value, label }) => [value, label]),
-    presets,
+    THEME_PRESET_OPTIONS.map(({ value, label }) => [value, label, themeMode(value)]),
+    [
+      ["haiyue-blue", "海岳蓝", "light"],
+      ["spruce-green", "云杉青", "light"],
+      ["obsidian-blue", "曜石蓝", "dark"],
+    ],
   );
-  for (const [theme_preset] of presets) {
-    for (const theme_mode of ["light", "dark", "system"]) {
-      const saved = { theme_preset, theme_mode, sidebar_width: 196, font_size: "medium", sidebar_variant: "inset" };
-      assert.deepEqual(normalizePreferences(saved), { ...PREFERENCE_DEFAULTS, ...saved });
-    }
-  }
+  assert.equal(PREFERENCE_DEFAULTS.theme_preset, "haiyue-blue");
+  assert.equal(PREFERENCE_DEFAULTS.font_size, "large");
+  assert.equal(PREFERENCE_DEFAULTS.content_layout, "full-width");
 });
 
-test("新用户和无效预设回退到政务蓝，独立保留有效偏好", () => {
-  assert.equal(PREFERENCE_DEFAULTS.theme_preset, "government-blue");
-  for (const raw of [null, undefined, {}, { theme_preset: "" }, { theme_preset: ["default"] }]) {
-    assert.equal(normalizePreferences(raw).theme_preset, "government-blue");
+test("迁移旧配色及原显示模式只更新主题，保留独立字体、宽度与布局", () => {
+  const saved = { font_size: "medium", font_zh: "wenkai", sidebar_width: 196, content_layout: "centered" };
+  for (const theme_preset of ["government-blue", "energy-green", "default", "brutalist", "soft-pop", "tangerine"]) {
+    for (const theme_mode of ["dark", "light", "system"]) {
+      assert.deepEqual(normalizePreferences({ ...saved, theme_preset, theme_mode }), {
+        ...PREFERENCE_DEFAULTS,
+        ...saved,
+      });
+    }
   }
-  const normalized = normalizePreferences({
-    theme_mode: "dark",
-    sidebar_width: 500,
-    theme_preset: "invalid",
-    font_size: "large",
-  });
-  assert.equal(normalized.theme_mode, "dark");
-  assert.equal(normalized.theme_preset, "government-blue");
-  assert.equal(normalized.font_size, "large");
-  assert.equal(normalized.sidebar_width, 236);
+  for (const raw of [null, undefined, {}, { theme_preset: "" }, { theme_preset: ["default"] }]) {
+    assert.equal(normalizePreferences(raw).theme_preset, "haiyue-blue");
+  }
+  assert.equal(normalizePreferences({ sidebar_width: 500 }).sidebar_width, 236);
 });
 
 function preferencePages(t: TestContext) {
-  const storage = new Map([[GUEST_PREFERENCES_KEY, JSON.stringify({ theme_preset: "default" })]]);
+  const storage = new Map([[GUEST_PREFERENCES_KEY, JSON.stringify({ theme_preset: "default", theme_mode: "dark" })]]);
   const attributes = new Map([["data-theme-mode", "light"]]);
+  const classes = new Set<string>();
   const documentElement = {
     getAttribute: attributes.get.bind(attributes),
     setAttribute: attributes.set.bind(attributes),
-    classList: { contains: () => false },
+    style: { colorScheme: "light" },
+    classList: {
+      contains: (name: string) => classes.has(name),
+      add: (name: string) => classes.add(name),
+      remove: (name: string) => classes.delete(name),
+      toggle: (name: string, on: boolean) => (on ? classes.add(name) : classes.delete(name)),
+    },
   };
   const localStorage = { getItem: (key: string) => storage.get(key) ?? null, setItem: storage.set.bind(storage) };
-  Object.assign(globalThis, { document: { documentElement }, window: { localStorage } });
+  Object.assign(globalThis, {
+    document: { documentElement },
+    window: { localStorage },
+    requestAnimationFrame: (callback: FrameRequestCallback) => callback(0),
+  });
   t.after(() => {
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame");
     Reflect.deleteProperty(globalThis, "document");
     Reflect.deleteProperty(globalThis, "window");
   });
@@ -132,26 +136,36 @@ function preferencePages(t: TestContext) {
   const b = createPreferencesStore();
   a.getState().refresh();
   b.getState().refresh();
-  return { a, b, attributes, storage, localStorage };
+  return { a, b, attributes, storage, localStorage, classes, style: documentElement.style };
 }
 
-test("读取旧预设不覆盖，恢复默认设置使用政务蓝、系统黑体、大字号和全宽", (t) => {
-  const { a, attributes, storage } = preferencePages(t);
+test("三主题跨页切换同步明暗，恢复设置回到海岳蓝、系统黑体、大字号和全宽", (t) => {
+  const { a, b, attributes, storage, classes, style } = preferencePages(t);
   const { refresh, setPreference, resetPreferences } = a.getState();
-  assert.equal(attributes.get("data-theme-preset"), "default");
+  assert.equal(attributes.get("data-theme-preset"), "haiyue-blue");
   assert.equal(attributes.get("data-font-size"), "large");
   assert.equal(attributes.get("data-content-layout"), "full-width");
   setPreference("font_size", "small");
   setPreference("content_layout", "centered");
   setPreference("font_zh", "notoSansSC");
-  setPreference("theme_preset", "energy-green");
+  setPreference("theme_preset", "spruce-green");
   refresh();
-  assert.equal(a.getState().values.theme_preset, "energy-green");
+  assert.equal(a.getState().values.theme_preset, "spruce-green");
   assert.equal(attributes.get("data-font-size"), "small");
   assert.equal(attributes.get("data-content-layout"), "centered");
   assert.equal(attributes.get("data-font-zh"), "notoSansSC");
+  setPreference("theme_preset", "obsidian-blue");
+  b.getState().refresh();
+  assert.equal(b.getState().resolvedThemeMode, "dark");
+  assert.equal(attributes.get("data-theme-preset"), "obsidian-blue");
+  assert.equal(classes.has("dark"), true);
+  assert.equal(style.colorScheme, "dark");
   resetPreferences();
-  assert.equal(attributes.get("data-theme-preset"), "government-blue");
+  b.getState().refresh();
+  assert.equal(b.getState().resolvedThemeMode, "light");
+  assert.equal(classes.has("dark"), false);
+  assert.equal(style.colorScheme, "light");
+  assert.equal(attributes.get("data-theme-preset"), "haiyue-blue");
   assert.equal(attributes.get("data-font-size"), "large");
   assert.equal(attributes.get("data-content-layout"), "full-width");
   assert.equal(attributes.get("data-font-zh"), "system");
@@ -162,22 +176,22 @@ test("跨页通知迟到时保留其他页的配色、宽度和字号，局部�
   const { a, b } = preferencePages(t);
   const first = a.getState();
   const second = b.getState();
-  first.setPreference("theme_preset", "energy-green");
+  first.setPreference("theme_preset", "spruce-green");
   second.setPreference("sidebar_width", 207);
   first.refresh();
-  assert.equal(a.getState().values.theme_preset, "energy-green");
+  assert.equal(a.getState().values.theme_preset, "spruce-green");
   assert.equal(a.getState().values.sidebar_width, 207);
   second.setPreference("font_size", "medium");
-  first.setPreference("theme_preset", "tangerine");
+  first.setPreference("theme_preset", "obsidian-blue");
   assert.equal(a.getState().values.font_size, "medium");
   second.resetPreferences(["font_size"]);
   first.refresh();
   assert.equal(a.getState().values.font_size, "large");
-  assert.deepEqual(a.getState().values, { ...PREFERENCE_DEFAULTS, theme_preset: "tangerine", sidebar_width: 207 });
-  first.setPreference("theme_preset", "soft-pop");
-  second.setPreference("theme_preset", "default");
+  assert.deepEqual(a.getState().values, { ...PREFERENCE_DEFAULTS, theme_preset: "obsidian-blue", sidebar_width: 207 });
+  first.setPreference("theme_preset", "spruce-green");
+  second.setPreference("theme_preset", "haiyue-blue");
   first.refresh();
-  assert.equal(a.getState().values.theme_preset, "default");
+  assert.equal(a.getState().values.theme_preset, "haiyue-blue");
 });
 
 test("禁写时保留本页改动，通知和重试分别合并其他页的最新值", (t) => {
@@ -185,13 +199,13 @@ test("禁写时保留本页改动，通知和重试分别合并其他页的最�
   const denied = t.mock.method(localStorage, "setItem", () => {
     throw new Error("模拟存储已满");
   });
-  a.getState().setPreference("theme_preset", "energy-green");
+  a.getState().setPreference("theme_preset", "spruce-green");
   a.getState().setPreference("font_zh", "wenkai");
   denied.mock.restore();
   b.getState().setPreference("sidebar_width", 320);
   a.getState().refresh();
   assert.equal(a.getState().failed, true);
-  assert.equal(a.getState().values.theme_preset, "energy-green");
+  assert.equal(a.getState().values.theme_preset, "spruce-green");
   assert.equal(a.getState().values.sidebar_width, 320);
   b.getState().setPreference("font_size", "small");
   a.getState().flush();
@@ -199,7 +213,7 @@ test("禁写时保留本页改动，通知和重试分别合并其他页的最�
   b.getState().refresh();
   assert.deepEqual(b.getState().values, {
     ...PREFERENCE_DEFAULTS,
-    theme_preset: "energy-green",
+    theme_preset: "spruce-green",
     font_zh: "wenkai",
     font_size: "small",
     sidebar_width: 320,
@@ -208,7 +222,7 @@ test("禁写时保留本页改动，通知和重试分别合并其他页的最�
 
 test("暂时读不到存储时不以默认值回写，恢复后重试只保存本页改动", (t) => {
   const { a, b, localStorage, storage } = preferencePages(t);
-  b.getState().setPreference("theme_preset", "energy-green");
+  b.getState().setPreference("theme_preset", "spruce-green");
   const saved = storage.get(GUEST_PREFERENCES_KEY);
   const denied = t.mock.method(localStorage, "getItem", () => {
     throw new Error("模拟读取失败");
@@ -223,7 +237,7 @@ test("暂时读不到存储时不以默认值回写，恢复后重试只保存�
   a.getState().flush();
   assert.equal(a.getState().failed, false);
   b.getState().refresh();
-  assert.equal(b.getState().values.theme_preset, "energy-green");
+  assert.equal(b.getState().values.theme_preset, "spruce-green");
   assert.equal(b.getState().values.sidebar_width, 195);
 });
 
@@ -232,7 +246,7 @@ test("存储为空时可正常保存，损坏记录只允许明确恢复全部�
   storage.clear();
   a.getState().setPreference("sidebar_width", 195);
   b.getState().refresh();
-  assert.equal(b.getState().values.theme_preset, "government-blue");
+  assert.equal(b.getState().values.theme_preset, "haiyue-blue");
   assert.equal(b.getState().values.sidebar_width, 195);
   storage.set(GUEST_PREFERENCES_KEY, "{");
   a.getState().resetPreferences(["font_size"]);

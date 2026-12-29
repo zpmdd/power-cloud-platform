@@ -6,7 +6,7 @@ import {
   SIDEBAR_COLLAPSIBLE_VALUES,
   SIDEBAR_VARIANT_VALUES,
 } from "./layout";
-import { THEME_MODE_VALUES, THEME_PRESET_VALUES } from "./theme";
+import { THEME_PRESET_VALUES } from "./theme";
 
 // The same allowlist governs the early theme script, local storage and in-page changes.
 function definePreference<const Values extends readonly string[]>(definition: {
@@ -21,15 +21,9 @@ const expanded = { values: [true, false], defaultValue: true } as const;
 export const GUEST_PREFERENCES_KEY = "power-cloud.preferences.v1";
 
 export const PREFERENCE_REGISTRY = {
-  theme_mode: definePreference({
-    values: THEME_MODE_VALUES,
-    defaultValue: "light",
-    attribute: "data-theme-mode",
-  }),
-
   theme_preset: definePreference({
     values: THEME_PRESET_VALUES,
-    defaultValue: "government-blue",
+    defaultValue: "haiyue-blue",
     attribute: "data-theme-preset",
   }),
 

@@ -1,62 +1,15 @@
-export const THEME_MODE_OPTIONS = [
-  { label: "浅色", value: "light" },
-  { label: "深色", value: "dark" },
-  { label: "跟随系统", value: "system" },
-] as const;
-
-export const THEME_MODE_VALUES = THEME_MODE_OPTIONS.map((o) => o.value);
-export type ThemeMode = (typeof THEME_MODE_VALUES)[number];
-export type ResolvedThemeMode = "light" | "dark";
-
-// --- generated:themePresets:start ---
+export const DARK_THEME_PRESET = "obsidian-blue";
 
 export const THEME_PRESET_OPTIONS = [
-  {
-    label: "政务蓝",
-    value: "government-blue",
-    primary: { light: "#116cc1", dark: "#8ccbff" },
-  },
-  {
-    label: "绿色能源",
-    value: "energy-green",
-    primary: { light: "#087253", dark: "#61e1ad" },
-  },
-  {
-    label: "原项目配色",
-    value: "default",
-    primary: {
-      light: "oklch(0.205 0 0)",
-      dark: "oklch(0.922 0 0)",
-    },
-  },
-  {
-    label: "粗犷",
-    value: "brutalist",
-    primary: {
-      light: "oklch(0.6489 0.237 26.9728)",
-      dark: "oklch(0.7044 0.1872 23.1858)",
-    },
-  },
-  {
-    label: "柔和",
-    value: "soft-pop",
-    primary: {
-      light: "oklch(0.5106 0.2301 276.9656)",
-      dark: "oklch(0.6801 0.1583 276.9349)",
-    },
-  },
-  {
-    label: "柑橘",
-    value: "tangerine",
-    primary: {
-      light: "oklch(0.64 0.17 36.44)",
-      dark: "oklch(0.64 0.17 36.44)",
-    },
-  },
+  { value: "haiyue-blue", label: "海岳蓝", primary: "#315f86" },
+  { value: "spruce-green", label: "云杉青", primary: "#00695e" },
+  { value: DARK_THEME_PRESET, label: "曜石蓝", primary: "#8cc8ff" },
 ] as const;
 
-export const THEME_PRESET_VALUES = THEME_PRESET_OPTIONS.map((p) => p.value);
+export const THEME_PRESET_VALUES = THEME_PRESET_OPTIONS.map((preset) => preset.value);
+export type ThemePreset = (typeof THEME_PRESET_VALUES)[number];
+export type ResolvedThemeMode = "light" | "dark";
 
-export type ThemePreset = (typeof THEME_PRESET_OPTIONS)[number]["value"];
-
-// --- generated:themePresets:end ---
+export function themeMode(preset: ThemePreset): ResolvedThemeMode {
+  return preset === DARK_THEME_PRESET ? "dark" : "light";
+}
