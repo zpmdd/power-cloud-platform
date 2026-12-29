@@ -43,13 +43,20 @@ export function DailyTable({
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="panel-title">{daily ? "日报明细" : "生产日报"}</h2>
-          <span className="text-muted-foreground text-xs tabular-nums">
-            本月已报 {energy.days.length} / {daysInMonth} 天 · 已报合计 {number(sum)} kWh
-          </span>
+          {daily && (
+            <span className="text-muted-foreground tabular-nums">
+              本月已报 {energy.days.length} / {daysInMonth} 天 · 合计 {number(sum)} kWh
+            </span>
+          )}
+          {!daily && rows.length > shown.length && (
+            <span className="text-muted-foreground tabular-nums">
+              前 {shown.length} 条 / 共 {rows.length} 条
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Select value={filter} onValueChange={setFilter}>
-            <SelectTrigger size="sm" className="text-xs" aria-label="筛选日报">
+            <SelectTrigger size="sm" aria-label="筛选日报">
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper">
@@ -154,11 +161,6 @@ export function DailyTable({
             查看全部日期
           </Button>
         </Empty>
-      )}
-      {!daily && rows.length > shown.length && (
-        <div className="text-muted-foreground border-t px-4 py-2.5 text-xs">
-          当前显示 {shown.length} 条，共 {rows.length} 条
-        </div>
       )}
     </section>
   );

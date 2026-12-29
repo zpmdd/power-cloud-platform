@@ -92,7 +92,6 @@ function Detail({ section, item, reload }: Props) {
 }
 
 export function RecordSheet({ section, item, reload }: Props) {
-  const { station } = useStation();
   return (
     <Sheet>
       <SheetTrigger asChild>
@@ -112,9 +111,7 @@ export function RecordSheet({ section, item, reload }: Props) {
         <SheetHeader className="shrink-0 gap-1 border-b pr-12">
           <SheetTitle>{sections[section].label}详情</SheetTitle>
           <SheetDescription className="leading-relaxed [overflow-wrap:anywhere] text-[length:var(--work-label)]">
-            {station.name} · 只读 · 东八区
-            <br />
-            <span className="select-all">#{item.id}</span>
+            <span className="select-all">#{item.id}</span> · 只读 · 东八区
           </SheetDescription>
           <SheetClose asChild>
             <Button className="absolute top-3 right-3" variant="ghost" size="icon-sm" aria-label="关闭详情">

@@ -177,7 +177,7 @@ function Equipment({ sites, profiles }: { sites: Station[]; profiles?: SiteProfi
         {stats ? (
           <>
             {modules != null && `组件接入台账 ${number(modules)} 条 · `}
-            {profiles ? `块数仅计已登记 ${blocks.reported}/${sites.length} 站` : "组件块数未提供。"}
+            {profiles ? `块数已登记 ${blocks.reported}/${sites.length} 站` : "组件块数未提供。"}
           </>
         ) : (
           (error ?? "正在读取设备…")
@@ -199,17 +199,17 @@ function Defects() {
     <section className={styles.panel}>
       <h3>
         <OverviewLink view="defect-statistics" label="缺陷概况" />
-        <small>本站 · {month}</small>
+        <small>本站 · {month} 报缺</small>
       </h3>
       <div className={styles.pair}>
         <div>
-          月新增缺陷
+          新增缺陷
           <b>
             {valid ? number(data.total) : "—"} <small>条</small>
           </b>
         </div>
         <div>
-          月合格
+          同月合格
           <b>
             {result?.qualified != null ? (
               <>
@@ -221,7 +221,7 @@ function Defects() {
           </b>
         </div>
       </div>
-      <p>{valid ? `按报缺日统计 · ${coverage}` : (error ?? (data ? "本站缺陷数未提供" : "正在读取缺陷…"))}</p>
+      <p>{valid ? coverage : (error ?? (data ? "本站缺陷数未提供" : "正在读取缺陷…"))}</p>
     </section>
   );
 }
@@ -237,7 +237,7 @@ function StationReadings({ rows }: { rows: SiteEnergy[] }) {
   const { sites, label, selectable } = stationOptions(stations);
   return (
     <details className={styles.readings}>
-      <summary>逐站发电量 · 万千瓦时</summary>
+      <summary>逐站实报发电量 · 万千瓦时</summary>
       <div>
         <table aria-label="授权站逐站发电量（万千瓦时）">
           <thead>
@@ -260,14 +260,13 @@ function StationReadings({ rows }: { rows: SiteEnergy[] }) {
                     {label(sites[i])}
                   </button>
                 </th>
-                <td>{amount(monthly.actualKwh, "万 kWh")}</td>
-                <td>{amount(annual.actualKwh, "万 kWh")}</td>
+                <td>{monthly.actualKwh === null ? "未报" : amount(monthly.actualKwh, "万 kWh")}</td>
+                <td>{annual.actualKwh === null ? "未报" : amount(annual.actualKwh, "万 kWh")}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p>仅计实报 · — 未报</p>
     </details>
   );
 }
@@ -411,7 +410,7 @@ export default function Home() {
             <RefreshCw />
           </Button>
         </div>
-        <h1>{options.label(station)}</h1>
+        <h1>{full ? options.label(station) : "电站总览"}</h1>
         <div>
           <Clock />
           <Button

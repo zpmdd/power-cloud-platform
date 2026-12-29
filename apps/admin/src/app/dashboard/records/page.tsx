@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 
-import { ArrowUpRight, Search } from "lucide-react";
+import { ArrowUpRight, Info, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +23,7 @@ import { useMenuApplication } from "../_components/workspace/menu-application";
 import { useSearchTabs } from "../_components/workspace/safety-tabs";
 import { statuses as defectStatuses } from "../defects/defects";
 import { inspectionScope } from "../inspections/inspection";
-import { useTableRows } from "../organization/list-tools";
+import { RowInfo, useTableRows } from "../organization/list-tools";
 import { productionStatusNames } from "../production/production";
 import { StationActivity } from "./activity";
 import { DefectAttributes, DefectTimes } from "./defect-summary";
@@ -113,13 +113,19 @@ function Rows({
     <section className="panel @container min-w-0">
       <header className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
         <h2 className="panel-title">
-          {year} 年 · {withdrawals ? "撤派留存" : view.label} {items.length} 条
+          按{withdrawals && section === "production" ? "撤派前计划开始日" : view.date}统计
         </h2>
-        <span className="text-muted-foreground text-[length:var(--work-label)]">
-          {withdrawals && section === "production" ? "按撤派前计划开始日" : `按${view.date}`}
-          {withdrawals ? " · 只读，不计入有效任务" : ` · 已归档 ${archived} 条`}
-          {!Array.isArray(data) && ` · ${inspectionScope(data.summary)}`}
-        </span>
+        <div className="flex flex-wrap items-center gap-x-3 tabular-nums">
+          {Array.isArray(data) ? <span>共 {items.length} 条</span> : <span>{inspectionScope(data.summary)}</span>}
+          <span className="text-muted-foreground">
+            {withdrawals ? "只读 · 不计入有效任务" : `已归档 ${archived} 条`}
+          </span>
+          {section === "inspections" && (
+            <RowInfo label="巡检日期范围" icon={<Info aria-hidden />}>
+              先按派单日归年。计划起止日取相交区间，含首尾，筛选时排除计划日期缺失或异常的记录。
+            </RowInfo>
+          )}
+        </div>
       </header>
       {items.length > 0 && (
         <RecordMonths
@@ -264,24 +270,20 @@ function Rows({
         )}
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3">
-        {planError ? (
+        {planError && (
           <p role="alert" className="text-destructive text-sm">
             {planError}
           </p>
-        ) : (
+        )}
+        {!planError && filtered && (
           <h3 className="flex flex-wrap items-baseline gap-x-2 font-medium tabular-nums" aria-live="polite">
-            {bucket ? `${bucket} 月` : "全年"}明细 · {selected.length} 条
+            {bucket ? `${bucket} 月` : "全年"}筛选结果 · {selected.length} 条
             {!withdrawals && (
               <span className="text-muted-foreground font-normal">
                 已归档 {selected.filter((item) => item.status === "archived").length} 条
               </span>
             )}
           </h3>
-        )}
-        {section === "inspections" && (
-          <span className="text-muted-foreground mr-auto text-[length:var(--work-label)]">
-            {year} 年派单 · 计划日期取交集，含首尾{planFiltered && " · 排除日期缺失或异常"}
-          </span>
         )}
         <div className="ml-auto flex flex-wrap gap-2">
           <Button
@@ -430,7 +432,7 @@ export default function Page() {
   if (view !== "exchange") return <Records />;
   return (
     <div className="min-w-0 space-y-4">
-      <PageHeading title="采集与共享" detail={`${station.name} · 虚构演练 · 东八区`} />
+      <PageHeading title="采集与共享" detail={null} />
       <Exchange key={JSON.stringify([station.id, role, actorId, username])} />
     </div>
   );
@@ -465,11 +467,7 @@ function Records() {
   if (tabs.pending) return tabs.pending;
   return (
     <div className="@container min-w-0 space-y-4">
-      <PageHeading
-        title="站内记录"
-        detail={`${station.name} · 虚构演示 · ${section === "activity" ? "东八区时间，管理者只读" : "东八区"}`}
-        reload={view ? response.reload : undefined}
-      >
+      <PageHeading title="站内记录" detail={null} reload={view ? response.reload : undefined}>
         {view && (
           <Button variant="outline" asChild>
             <Link href={view.href}>

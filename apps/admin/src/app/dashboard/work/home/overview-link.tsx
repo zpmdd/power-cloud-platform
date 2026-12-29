@@ -20,12 +20,7 @@ export function overviewLinkContent(view: BusinessView, title: string, label?: s
     const hint = "统计页初始显示全年生产任务，可切换至巡检";
     return {
       name: `${label}，查看${title}。${hint}`,
-      content: (
-        <span>
-          {label}
-          <small className="block text-balance">默认全年生产 · 可切巡检</small>
-        </span>
-      ),
+      content: label,
     };
   }
   if (view !== "generation-month" && view !== "generation-year")
@@ -36,7 +31,7 @@ export function overviewLinkContent(view: BusinessView, title: string, label?: s
     name: [label, action, title, scope].filter(Boolean).join("，"),
     content: (
       <span>
-        {label} <small className="inline-block">{action}</small>
+        {label}
         {scope && <small className="block">{scope}</small>}
       </span>
     ),
@@ -63,7 +58,7 @@ export function OverviewLink({ view, label, showReportScope, ...events }: Props)
       onNavigate={fromCard ? () => requestOverviewStation(stations, station.id) : undefined}
       prefetch={false}
       aria-label={name}
-      title={page.title}
+      title={name}
     >
       {content}
       <ArrowUpRight />

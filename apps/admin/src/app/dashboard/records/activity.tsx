@@ -161,7 +161,9 @@ function ActivityTable({ items }: { items: Activity[] }) {
       >
         <thead className="bg-card sticky top-0 z-10 @max-3xl:sr-only">
           <tr>
-            <th>操作时间</th>
+            <th className="whitespace-normal" aria-sort="descending">
+              操作时间（东八区）
+            </th>
             <th>业务</th>
             <th>操作</th>
             <th>对象编号或日期</th>
@@ -179,6 +181,7 @@ function ActivityTable({ items }: { items: Activity[] }) {
               <td className="col-span-full">
                 <time className="block whitespace-normal @3xl:w-[11ch]" dateTime={item.at}>
                   {timestamp(item.at)}
+                  <span className="@3xl:hidden">（东八区）</span>
                 </time>
               </td>
               <td className="whitespace-normal @3xl:max-w-[145px]">
@@ -251,11 +254,9 @@ export function StationActivity() {
   return (
     <section className="panel overflow-hidden">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b p-4 @xl:px-5">
-        <div>
-          <h2 className="panel-title">本站业务变更</h2>
-          <p className="text-muted-foreground mt-1 text-[length:var(--work-label)]">
-            仅含启用记录后的成功变更 · 最新在前
-          </p>
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <h2 className="panel-title">成功变更</h2>
+          <span className="text-muted-foreground">启用记录后 · 只读</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Select value={resource} onValueChange={selectResource}>

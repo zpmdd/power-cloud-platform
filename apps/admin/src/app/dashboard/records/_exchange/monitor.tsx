@@ -195,10 +195,7 @@ function Correction({ data, writer, openMessage, m }: Props & { m: Message }) {
 export function Messages({ data, writer, openMessage }: Props) {
   if (!data.messages.length) return <Empty>本站尚未接收虚构样例。</Empty>;
   return (
-    <Table
-      label={`采集回执 · ${data.messages.length} 条`}
-      headers={["消息 / 来源 / 延迟", "业务关联 / 接收快照", "接收状态", "后续处理"]}
-    >
+    <Table label="采集回执" headers={["消息 / 来源 / 延迟", "业务关联 / 接收快照", "接收状态", "后续处理"]}>
       {data.messages.map((m) => {
         const corrected = data.messages.find((row) => row.correctsId === m.id);
         const replay = replaySample(m);
@@ -262,7 +259,7 @@ export function Publications({ data, writer, inbox }: { data: Overview; writer?:
   if (!rows.length) return <Empty>{inbox ? "该收件箱暂无成功投递。" : "暂无本地发布记录。"}</Empty>;
   return (
     <Table
-      label={inbox ? `已入箱 · ${rows.length} 条` : `投递监控 · 每条最多手动重试 ${data.maxRetries} 次`}
+      label={inbox ? `已入箱 · ${rows.length} 条` : "投递记录"}
       headers={["消息 / 来源 / 延迟", "业务关联 / 接收快照", "本地收件箱 / 最近投递", "状态与历史"]}
     >
       {rows.map((p) => {

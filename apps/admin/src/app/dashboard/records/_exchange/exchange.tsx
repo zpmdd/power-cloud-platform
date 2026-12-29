@@ -2,18 +2,18 @@
 
 import { type ReactNode, useMemo, useRef, useState } from "react";
 
-import { RefreshCw } from "lucide-react";
+import { Info, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { roles } from "@/lib/power";
 
 import { useDiscardChanges } from "../../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../../_components/scope";
 import { Failure, Pending } from "../../_components/state";
 import { ViewHint } from "../../_components/view-hint";
+import { RowInfo } from "../../organization/list-tools";
 import {
   type Draft,
   draftFor,
@@ -116,24 +116,6 @@ function Workspace({
   const open = data.alerts.filter((a) => a.status === "open").length;
   return (
     <div ref={panel} className="@container min-w-0 space-y-4 wrap-anywhere text-[length:var(--work-body)]">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h2 className="font-semibold">
-          {roles[scope.role].name} · {editable ? "本机演练" : "只读"}
-        </h2>
-        <span className="text-muted-foreground">原业务只读，不连接设备或外发</span>
-        <ViewHint text="刷新演练">
-          <Button
-            className="ml-auto"
-            variant="outline"
-            size="icon-sm"
-            disabled={busy}
-            onClick={refresh}
-            aria-label="刷新演练"
-          >
-            <RefreshCw />
-          </Button>
-        </ViewHint>
-      </div>
       {busy ? <p role="status">正在提交，请勿重复操作…</p> : draftNotice}
       {view.notice && (
         <p role="status" className="bg-muted rounded-lg p-3">
@@ -142,10 +124,10 @@ function Workspace({
       )}
       <Failure failure={failure} onRefresh={refresh} />
       <Tabs value={view.tab} onValueChange={(tab) => change({ tab })} className="min-w-0 gap-4">
-        <div className="min-w-0 overflow-x-auto">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <TabsList
             aria-label="采集与共享演练"
-            className="max-w-full gap-1 group-data-horizontal/tabs:h-auto @max-3xl:grid @max-3xl:w-full @max-3xl:grid-cols-2 [&_button]:h-auto [&_button]:min-h-[32px] [&_button]:whitespace-normal [&_button]:text-[length:var(--work-body)]"
+            className="max-w-full shrink-0 flex-wrap gap-1 group-data-horizontal/tabs:h-auto [&_button]:h-auto [&_button]:min-h-[32px] [&_button]:flex-auto [&_button]:whitespace-nowrap [&_button]:text-[length:var(--work-body)]"
           >
             <TabsTrigger value="messages" disabled={busy}>
               采集消息（{data.messages.length}）
@@ -157,9 +139,26 @@ function Workspace({
               本地收件箱（{data.inbox.length}）
             </TabsTrigger>
             <TabsTrigger value="alerts" disabled={busy}>
-              告警记录（{open} 未恢复）
+              告警记录（未恢复 {open}）
             </TabsTrigger>
           </TabsList>
+          <div className="ml-auto flex max-w-full items-center gap-1.5">
+            <span className="text-muted-foreground">{editable ? "原业务只读" : "只读"} · 不接设备、不外发</span>
+            <RowInfo label="采集与投递规则" icon={<Info aria-hidden />}>
+              <p>仅用虚构编号，同一来源的各类消息共用编号。每条消息向同一订阅仅发布一次。</p>
+              <p>有效电量读数为 0–1,000,000,000 kWh 的整数，异常读数会被拒收并触发告警。</p>
+              <p>时间均为东八区。投递失败后最多手动重试 {data.maxRetries} 次。</p>
+              {data.serverTime && <p>样例基准 {data.serverTime.slice(0, 19).replace("T", " ")}</p>}
+              {data.delayThresholdSeconds != null && (
+                <p>发生至接收超过 {data.delayThresholdSeconds} 秒为延迟。同来源、同类别的下一条及时消息可恢复告警。</p>
+              )}
+            </RowInfo>
+            <ViewHint text="刷新演练">
+              <Button variant="outline" size="icon-sm" disabled={busy} onClick={refresh} aria-label="刷新演练">
+                <RefreshCw />
+              </Button>
+            </ViewHint>
+          </div>
         </div>
         <TabsContent value="messages" className="min-w-0 space-y-4">
           {writer && <ReceiveForm data={data} writer={writer} draft={view.draft} change={editDraft} />}
@@ -180,10 +179,7 @@ function Workspace({
         <TabsContent value="inbox" className="min-w-0 space-y-4">
           <Inbox data={data} refresh={refresh} box={view.inbox ?? ""} setBox={(inbox) => change({ inbox })} />
         </TabsContent>
-        <TabsContent value="alerts" className="min-w-0 space-y-3">
-          <p className="text-muted-foreground">
-            超过 {data.delayThresholdSeconds} 秒为延迟，同来源、同类的下一条及时消息可恢复告警。
-          </p>
+        <TabsContent value="alerts" className="min-w-0">
           <Alerts data={data} writer={writer} openMessage={openMessage} />
         </TabsContent>
       </Tabs>

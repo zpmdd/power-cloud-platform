@@ -87,8 +87,7 @@ function EnergyFields({ data, draft, change, disabled, locked }: Fields<EnergyDr
   const defects = data.defects.filter((d) => d.deviceId === draft.deviceId);
   const missingTask = draft.taskId !== null && !data.tasks.some((t) => t.id === draft.taskId);
   const emptyTask = data.tasks.length ? "不关联" : "暂无巡检工单";
-  if (!data.days.length || !data.devices.length)
-    return <Empty>采集电量需要本站已有的日报和设备，请补齐后刷新，或选择其他类别。</Empty>;
+  if (!data.days.length || !data.devices.length) return <Empty>电量采集需本站日报和设备记录。</Empty>;
   return (
     <>
       <div className="grid min-w-0 items-end gap-3 @min-[580px]:grid-cols-2 @min-[920px]:grid-cols-3">
@@ -162,7 +161,7 @@ function EnergyFields({ data, draft, change, disabled, locked }: Fields<EnergyDr
             disabled={disabled}
             autoComplete="off"
             inputMode="decimal"
-            placeholder="例如 72"
+            placeholder="0 至 10 亿的整数"
             value={draft.reading}
             onChange={(e) => update({ reading: e.target.value })}
           />
@@ -173,10 +172,6 @@ function EnergyFields({ data, draft, change, disabled, locked }: Fields<EnergyDr
           )}
         </div>
       </div>
-
-      <p className="text-muted-foreground text-[length:var(--work-label)]">
-        有效范围 0–1,000,000,000 kWh（整数），异常读数将触发拒收告警。
-      </p>
     </>
   );
 }
@@ -278,9 +273,6 @@ function Occurrence({
           延迟样例
         </Button>
       </div>
-      <p className="text-muted-foreground text-[length:var(--work-label)]">
-        样例基准 {data.serverTime.slice(0, 19).replace("T", " ")} · 延迟按实际接收时间计算
-      </p>
     </div>
   );
 }
@@ -330,7 +322,7 @@ export function ReceiveForm({
           </Button>
         )}
       </div>
-      {draft.correctsId && <p>原来源、类别和关联已锁定，纠正需新消息号。</p>}
+      {draft.correctsId && <p>来源、类别和关联已锁定，纠正需新消息号。</p>}
       <div className="grid min-w-0 items-end gap-3 @min-[580px]:grid-cols-2 @min-[920px]:grid-cols-3">
         <Picker
           label="推送类别"
@@ -378,11 +370,15 @@ export function ReceiveForm({
         />
       )}
       {data.serverTime && !("occurredAt" in draft) && <p>旧版电量纠正不补发生时间，不参与延迟监控。</p>}
-      <p className="text-muted-foreground text-[length:var(--work-label)]">仅限虚构编号，同一来源各类共用消息号。</p>
       <div className="flex flex-wrap items-center gap-3 border-t pt-3">
         <Button type="submit" disabled={disabled || "error" in result}>
           {draft.correctsId ? "提交纠正" : action}
         </Button>
+        {mismatch && "body" in result && !draft.correctsId && (
+          <span role="status" className="text-destructive">
+            异常消息会触发拒收告警
+          </span>
+        )}
         {"error" in result && draft.messageNo && (
           <span role="status" className="text-muted-foreground">
             {result.error}
@@ -412,9 +408,9 @@ export function ShareForm({
 }) {
   const { source, subscriber, messageId } = selection;
   const { options, subscription, pair, sent } = publicationFor(data, selection);
-  let hint = options.length ? "每条消息向同一订阅仅发布一次。" : "请先接收该来源的有效样例。";
+  let hint = options.length ? "" : "当前来源暂无已接收消息";
   if (!subscription) hint = "请先订阅当前来源。";
-  if (sent) hint = "已发布。重放只查询该次发布结果，不消耗重试次数。";
+  if (sent) hint = "已发布 · 重放仅查原结果，不消耗重试次数";
   const { disabled, send } = writer;
   const publish = (simulateFailure: boolean) =>
     pair && send({ kind: "publications", body: { ...pair, simulateFailure } });
@@ -468,7 +464,7 @@ export function ShareForm({
             </Button>
           </>
         )}
-        <span className="text-muted-foreground text-[length:var(--work-label)]">{hint}</span>
+        {hint && <span className="text-muted-foreground">{hint}</span>}
       </div>
     </div>
   );

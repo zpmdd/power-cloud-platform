@@ -20,7 +20,7 @@ export function Tasks() {
   const { station, role, month } = useStation();
   const [annual, setAnnual] = useState(false);
   const year = month.slice(0, 4);
-  const period = annual ? `${year} 年全年` : month;
+  const period = annual ? `${year} 年` : month;
   const query = `inspections/execution?year=${year}&startMonth=1&endMonth=12&taskType=all`;
   const { data, error } = useResource<Execution>(role, stationPath(station.id, query));
   const rows = data && taskGroups(data, station.id, month, annual);
@@ -29,6 +29,7 @@ export function Tasks() {
       <div className={styles.switcher}>
         <h3>
           <OverviewLink view="execution" label="任务概况" />
+          <small>本站 {period}</small>
         </h3>
         <div>
           <button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)}>
@@ -39,7 +40,6 @@ export function Tasks() {
           </button>
         </div>
       </div>
-      <p>{period} · 本站任务现态</p>
       {!rows && <p role="status">{error ?? (data ? "本站任务统计不完整，请刷新。" : "正在读取任务…")}</p>}
       {rows?.map(({ title, basis, total, parts, details, scope }) => {
         const first = total ? (parts[0].value / total) * 100 : 0;
@@ -51,7 +51,9 @@ export function Tasks() {
           <div key={title} className={styles.task}>
             <h4>
               {title}
-              <small>按{basis}</small>
+              <small>
+                {scope && "有效 · "}按{basis}
+              </small>
             </h4>
             <Popover key={period}>
               <PopoverTrigger
@@ -102,7 +104,6 @@ export function Tasks() {
           </div>
         );
       })}
-      <p>已完成按归档计 · 巡检仅计有效任务</p>
     </section>
   );
 }
@@ -116,20 +117,17 @@ export function Contribution({ month, row, error }: { month: string; row?: Energ
   return (
     <section className={styles.panel}>
       <h3>
-        社会贡献<small>虚构试算 · 未核定</small>
-      </h3>
-      <h4>
         <Leaf />
-        二氧化碳（万吨）
-      </h4>
-      <p>
-        本站 {month} · {row ? `仅计已报 ${row.dayCount}/${daysInMonth(month)} 天` : (error ?? "正在读取月发电量…")}
-      </p>
-      {kwh == null ? (
-        row && <p>当月尚未上报电量，暂不能试算。</p>
+        社会贡献<small>试算 · 未核定</small>
+      </h3>
+      {!row || kwh == null ? (
+        <p>{row ? `本站 ${month} 暂无实报` : (error ?? "正在读取月发电量…")}</p>
       ) : (
         <>
-          <label htmlFor={id}>试算系数（kg CO₂/kWh）</label>
+          <p>
+            本站 {month} · 已报 {row.dayCount}/{daysInMonth(month)} 天
+          </p>
+          <label htmlFor={id}>二氧化碳系数（kg CO₂/kWh）</label>
           <div className={styles.factor}>
             <Input
               id={id}
@@ -146,13 +144,12 @@ export function Contribution({ month, row, error }: { month: string; row?: Energ
             </button>
           </div>
           <div role="status" className={styles.trial}>
-            {invalid ? (
-              "请输入正数，整数和小数各最多 6 位。"
-            ) : (
+            {invalid && "请输入正数，整数和小数各最多 6 位。"}
+            {!factor && <span>已报发电量 {number(kwh)} kWh</span>}
+            {result && (
               <>
-                <b>{result?.tenThousandTonnes ?? "—"} 万吨</b>
-                <br />
-                {number(kwh)} kWh × {factor || "系数"} = {result?.kg ?? "—"} kg CO₂
+                <b className="block">{result.tenThousandTonnes} 万吨</b>
+                {number(kwh)} kWh × {factor} = {result.kg} kg CO₂
               </>
             )}
           </div>

@@ -38,19 +38,19 @@ function text({ content }: ReturnType<typeof overviewLinkContent>) {
     .replace(/\s+/g, " ");
 }
 
-test("虚构站任务概况链接说明统计页初始显示全年生产任务并可切换至巡检", () => {
+test("虚构站任务概况仅显示标题，可访问名保留全年生产和巡检入口", () => {
   const tasks = overviewLinkContent("execution", "任务执行情况统计", "任务概况");
-  assert.equal(text(tasks), "任务概况 默认全年生产 · 可切巡检");
+  assert.equal(text(tasks), "任务概况");
   assert.equal(tasks.name, "任务概况，查看任务执行情况统计。统计页初始显示全年生产任务，可切换至巡检");
 });
 
-test("虚构站发电卡标明上网月报和年报，多站只看本站时一并说明报表范围", () => {
+test("虚构站发电卡保留月年报可访问名，范围不同时显示电站范围", () => {
   const month = overviewLinkContent("generation-month", "生产电量月度统计", "月发电量");
-  assert.equal(text(month), "月发电量 查看上网月报");
+  assert.equal(text(month), "月发电量");
   assert.equal(month.name, "月发电量，查看上网月报，生产电量月度统计");
 
   const year = overviewLinkContent("generation-year", "生产电量年度统计", "年发电量", true);
-  assert.equal(text(year), "年发电量 查看上网年报 报表默认全部可见电站");
+  assert.equal(text(year), "年发电量 报表默认全部可见电站");
   assert.equal(year.name, "年发电量，查看上网年报，生产电量年度统计，报表默认全部可见电站");
 });
 

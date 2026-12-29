@@ -44,7 +44,7 @@ export function EnergyOverview({
     { label: "月发电计划", value: energy.hasPlan ? number(energy.planKwh) : null, icon: Target },
     { label: "计划完成率", value: comparable && rate !== null ? rate.toFixed(2) : null, icon: Gauge, unit: "%" },
     {
-      label: "较计划差额",
+      label: "较整月计划差额",
       value: comparable ? signed(delta) : null,
       icon: comparable && delta !== 0 ? Delta : ChartNoAxesCombined,
     },
@@ -122,10 +122,11 @@ export function EnergyOverview({
               ))}
             </dl>
             <div className="mt-auto space-y-2 pt-2">
-              <div className="text-muted-foreground flex flex-wrap justify-between gap-2 text-xs tabular-nums">
+              <div className="text-muted-foreground flex flex-wrap justify-between gap-2 tabular-nums">
                 <span>
                   已报 {energy.days.length} / {daysInMonth} 天
                 </span>
+                {!complete && <span>缺报 {daysInMonth - energy.days.length} 天</span>}
                 <span>已修订 {revised} 天</span>
               </div>
               <div className="flex h-3 gap-0.5" aria-hidden>
@@ -143,12 +144,6 @@ export function EnergyOverview({
                   );
                 })}
               </div>
-              {!complete && (
-                <p className="text-muted-foreground text-xs leading-relaxed">
-                  缺报 {daysInMonth - energy.days.length} 天，仅合计实报。
-                  {energy.hasPlan && "差额按整月计划计算。"}
-                </p>
-              )}
             </div>
           </section>
         </div>

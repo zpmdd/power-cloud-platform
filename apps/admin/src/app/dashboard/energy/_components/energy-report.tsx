@@ -70,15 +70,10 @@ function ReportMonth({ daily }: { daily: boolean }) {
 
   return (
     <div className="space-y-5">
-      <PageHeading
-        title={daily ? "生产日报" : "月度对账"}
-        detail={
-          <>
-            {station.name} · 装机 {number(station.capacityMW)} MW{role !== "operator" && " · 只读"}
-          </>
-        }
-        reload={refresh}
-      >
+      <PageHeading title={daily ? "生产日报" : "月度对账"} detail={null} reload={refresh}>
+        <span className="text-muted-foreground tabular-nums">
+          装机 {number(station.capacityMW)} MW{role !== "operator" && " · 只读"}
+        </span>
         <MonthSelect />
         <ExportButton disabled={!hasRecords || !snapshot} snapshot={snapshot} />
       </PageHeading>
@@ -98,7 +93,7 @@ function ReportMonth({ daily }: { daily: boolean }) {
       {energy && !hasRecords && (
         <div className="panel">
           <Empty>
-            本月暂无发电日报（0 / {reconcile(energy).daysInMonth} 天），完成率和偏差暂缺。
+            本月暂无发电日报 · 0 / {reconcile(energy).daysInMonth} 天
             <Button variant="outline" onClick={() => update({ month: "2026-11" })}>
               查看 2026 年 11 月虚构样例
             </Button>
