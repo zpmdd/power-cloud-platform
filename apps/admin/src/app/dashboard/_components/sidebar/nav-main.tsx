@@ -1,194 +1,202 @@
 "use client";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { ChevronDown } from "lucide-react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
+import {
+  CalendarDays,
+  ChartColumn,
+  ChevronRight,
+  ClipboardList,
+  Factory,
+  FolderTree,
+  Gauge,
+  Layers,
+  LayoutGrid,
+  type LucideIcon,
+  Settings,
+  ShieldCheck,
+  TriangleAlert,
+  UsersRound,
+  Wrench,
+} from "lucide-react";
+
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { useSidebar } from "@/components/ui/sidebar";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { useMenuWorkspace } from "../workspace/menu-application";
+import type { Page } from "../workspace/navigation";
 import { WorkspaceLink } from "../workspace/workspace";
 import { useSidebarSections } from "./section-navigation";
 import styles from "./sidebar.module.css";
-import { type Bounds, resizeOffset } from "./sidebar-scroll";
-import { foldedSiblingAfterOpen, sidebarRows } from "./sidebar-sections";
+import { resizeOffset } from "./sidebar-scroll";
+import { type Directory, expandPath } from "./sidebar-sections";
 
-function shift(row: Bounds | undefined, offset: number) {
-  return row && { top: row.top + offset, bottom: row.bottom + offset };
-}
+const icons: Record<string, LucideIcon> = {
+  "root-system": Settings,
+  "root-production": Layers,
+  "root-extra": LayoutGrid,
+  "work-system": UsersRound,
+  "work-production-models": Factory,
+  "work-production-power": Gauge,
+  "work-production-plans": ClipboardList,
+  "work-production-tasks": CalendarDays,
+  "work-production-defects": TriangleAlert,
+  "work-production-reports": ChartColumn,
+  "work-production-safety": ShieldCheck,
+  power: Gauge,
+  inspection: ClipboardList,
+  assets: Factory,
+  quality: Wrench,
+  safety: ShieldCheck,
+  system: UsersRound,
+};
 
 function revealHeading(scroller: HTMLElement, heading: HTMLButtonElement) {
   const { top, bottom } = scroller.getBoundingClientRect();
   const box = heading.getBoundingClientRect();
   // 展开时尽量也露出首项。空间不足先保住组头，避免滚动工作台正文。
-  const end = heading.nextElementSibling?.getBoundingClientRect().bottom ?? box.bottom;
+  const end = heading.nextElementSibling?.querySelector("a, button")?.getBoundingClientRect().bottom ?? box.bottom;
   const delta = Math.min(box.top - top, Math.max(0, end - bottom));
   if (delta) scroller.scrollTop += delta;
 }
 
-// 跟随实际容器宽度，浮动侧栏在展开状态下也可能只显示图标。
-function iconOnly(menu: HTMLElement | null) {
-  const width = menu?.parentElement?.getBoundingClientRect().width ?? 0;
-  return width > 0 && width < 115;
-}
-
 export function NavMain() {
-  const { folded, toggleGroup, groups: allGroups } = useMenuWorkspace();
-  const { current, groups, selected } = useSidebarSections();
-  const [expanded, setExpanded] = useState<string[]>([]);
-  const [foldedSibling, setFoldedSibling] = useState<string>();
-  const rows = useMemo(
-    () => sidebarRows(groups, current, folded, expanded, foldedSibling),
-    [groups, current, folded, expanded, foldedSibling],
-  );
-  const { setOpenMobile, isMobile } = useSidebar();
+  const { folded, toggleGroup } = useMenuWorkspace();
+  const { home, current, roots, parents } = useSidebarSections();
+  const { open, setOpenMobile, isMobile } = useSidebar();
+  const compact = !open && !isMobile;
   const menu = useRef<HTMLElement>(null);
-  const marker = useRef<HTMLDivElement>(null);
   const toggled = useRef<HTMLButtonElement | null>(null);
-  const previous = useRef<{ section?: string; url?: string; target: HTMLElement | null } | null>(null);
-  const [hint, setHint] = useState<string>();
+  const previous = useRef<{ location: string; compact: boolean } | null>(null);
+  const [popup, setPopup] = useState<string>();
+  const location = JSON.stringify([current?.url, ...parents.map(({ id }) => id)]);
+  const [tree, setTree] = useState(() => ({ location, compact, expanded: expandPath([], parents) }));
+  if (tree.location !== location || tree.compact !== compact) {
+    const expanded = tree.location === location ? tree.expanded : expandPath(tree.expanded, parents);
+    setTree({ location, compact, expanded });
+    setPopup(undefined);
+  }
 
-  // Keep one indicator mounted so a new destination can interrupt an in-flight transition.
   useLayoutEffect(() => {
     const nav = menu.current;
-    const mark = marker.current;
-    if (!nav || !mark) return;
+    const scroller = nav?.parentElement;
+    if (!nav || !scroller) return;
     const target = nav.querySelector<HTMLElement>('[data-selected="true"]');
-    const scroller = nav.parentElement;
-    if (scroller && previous.current?.section !== selected) scroller.scrollTop = 0;
     const heading = toggled.current;
     toggled.current = null;
-    const changed = previous.current?.url !== current?.url;
-    if (scroller && heading && !changed && nav.contains(heading)) {
+    const changed = previous.current?.location !== tree.location || previous.current.compact !== tree.compact;
+    previous.current = tree;
+    if (heading && nav.contains(heading)) {
       revealHeading(scroller, heading);
-    } else if (scroller && target && (changed || previous.current?.target !== target)) {
+    } else if (changed && target) {
       const { top, bottom } = scroller.getBoundingClientRect();
       const box = target.getBoundingClientRect();
       if (box.top < top || box.bottom > bottom) {
         scroller.scrollTop += box.top - top - Math.max(0, (scroller.clientHeight - box.height) / 2);
       }
     }
-    previous.current = { section: selected, url: current?.url, target };
-    let icons = iconOnly(nav);
-    let row: Bounds | undefined;
-    let focusRow: Bounds | undefined;
-    function rememberFocus() {
-      const focus = nav?.ownerDocument.activeElement;
-      focusRow =
-        focus && nav?.contains(focus)
-          ? shift(focus.getBoundingClientRect(), -nav.getBoundingClientRect().top)
-          : undefined;
-    }
-    nav.addEventListener("focusin", rememberFocus);
-    function place() {
-      if (!nav || !mark) return;
-      rememberFocus();
-      const a = nav.getBoundingClientRect();
-      // 组头按 id 挂载，移除时丢弃提示，同一节点重排时保留。
-      setHint((id) => (id && icons && rows.some((entry) => entry.id === id) ? id : undefined));
-      if (!target) return;
-      const b = target.getBoundingClientRect();
-      row = { top: b.top - a.top, bottom: b.bottom - a.top };
-      mark.style.height = `${b.height}px`;
-      mark.style.transform = `translate3d(0,${row.top}px,0)`;
-    }
-    // 首次先定位再显示，避免从导航顶部滑过其他菜单。
-    place();
-    mark.hidden = !target;
-    let height = scroller?.getBoundingClientRect().height ?? 0;
+    let height = scroller.clientHeight;
     const observer = new ResizeObserver(() => {
-      if (scroller) {
-        const view = scroller.getBoundingClientRect();
-        const nextIcons = iconOnly(nav);
-        if (view.height < height || nextIcons !== icons) {
-          const focus = nav.ownerDocument.activeElement;
-          const focused = focus && nav.contains(focus) ? focus.getBoundingClientRect() : undefined;
-          // 图标和文字模式的组头高度不同。用菜单当前位置抵消期间的手动滚动。
-          const top = nav.getBoundingClientRect().top;
-          const before = nextIcons !== icons ? { selected: shift(row, top), focused: shift(focusRow, top) } : undefined;
-          const delta = resizeOffset(height, view, focused, target?.getBoundingClientRect(), before);
-          if (delta) scroller.scrollTop += delta;
-        }
-        icons = nextIcons;
-        height = view.height;
-      }
-      place();
+      const focus = nav.ownerDocument.activeElement;
+      const focused = focus && nav.contains(focus) ? focus.getBoundingClientRect() : undefined;
+      const delta = resizeOffset(height, scroller.getBoundingClientRect(), focused, target?.getBoundingClientRect());
+      if (delta) scroller.scrollTop += delta;
+      height = scroller.clientHeight;
     });
-    if (scroller) observer.observe(scroller);
-    observer.observe(nav);
-    if (target) observer.observe(target);
-    return () => {
-      nav.removeEventListener("focusin", rememberFocus);
-      observer.disconnect();
-    };
-  }, [current, rows, selected]);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [tree]);
+
+  function entry(node: Directory | Page, root = false): ReactNode {
+    const { id } = node;
+    if ("url" in node) {
+      const selected = node.url === current?.url;
+      return (
+        <WorkspaceLink
+          key={id}
+          href={node.url}
+          className={styles.target}
+          aria-current={selected ? "page" : undefined}
+          data-selected={selected}
+          title={node.title}
+          onNavigate={() => {
+            setPopup(undefined);
+            setOpenMobile(false);
+          }}
+        >
+          {node.title}
+        </WorkspaceLink>
+      );
+    }
+    const Icon = icons[id] ?? FolderTree;
+    const active = parents.some((parent) => parent.id === id);
+    const expanded = tree.expanded.includes(id) || (id === "work-system" && !folded.includes(id));
+    const children = () => <div className={styles.children}>{node.children.map((child) => entry(child))}</div>;
+    if (compact && root) {
+      return (
+        <Popover key={id} open={popup === id} onOpenChange={(show) => setPopup(show ? id : undefined)}>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              aria-label={node.label}
+              title={node.label}
+              className={styles.compact}
+              data-selected={active}
+              aria-current={active ? "location" : undefined}
+            >
+              <Icon aria-hidden="true" />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent
+            side="right"
+            align="start"
+            collisionPadding={8}
+            sideOffset={12}
+            aria-label={node.label}
+            className={styles.flyout}
+          >
+            <PopoverTitle>{node.label}</PopoverTitle>
+            {children()}
+          </PopoverContent>
+        </Popover>
+      );
+    }
+    return (
+      <div key={id} className={styles.group}>
+        <button
+          type="button"
+          className={styles.heading}
+          data-selected={active && !expanded}
+          data-path={active}
+          aria-expanded={expanded}
+          aria-current={active && !expanded ? "location" : undefined}
+          onClick={(event) => {
+            toggled.current = event.currentTarget;
+            setTree({
+              ...tree,
+              expanded: expanded ? tree.expanded.filter((item) => item !== id) : [...tree.expanded, id],
+            });
+            if (expanded !== folded.includes(id)) toggleGroup(id);
+          }}
+        >
+          <Icon aria-hidden="true" />
+          <span>{node.label}</span>
+          <ChevronRight aria-hidden="true" className={styles.arrow} />
+        </button>
+        {expanded && children()}
+      </div>
+    );
+  }
 
   return (
     <nav ref={menu} className={styles.menu} aria-label="工作台导航">
-      <div ref={marker} aria-hidden="true" className={styles.marker} hidden />
-      {!groups.length && (
+      {!compact && home && entry(home)}
+      {roots.map((root) => entry(root, true))}
+      {!compact && !roots.length && (
         <span role="status" className="text-muted-foreground block p-2 text-xs [overflow-wrap:anywhere]">
-          {allGroups.length ? "当前导航仅有首页" : "正在核对本机导航…"}
+          {home ? "当前导航仅有首页" : "正在核对本机导航…"}
         </span>
       )}
-      {rows.map(({ id, label, short, items, active, direct, initial, open }) => (
-        <div key={id} className={styles.group}>
-          {!direct && (
-            <Tooltip
-              open={!isMobile && hint === id}
-              onOpenChange={(show) => setHint(show && !isMobile && iconOnly(menu.current) ? id : undefined)}
-            >
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  className={styles.heading}
-                  onClick={(event) => {
-                    toggled.current = event.currentTarget;
-                    if (!open) {
-                      if (initial) setExpanded([...expanded, id]);
-                      setFoldedSibling(foldedSiblingAfterOpen(rows, id, foldedSibling));
-                    }
-                    if (open || folded.includes(id)) toggleGroup(id);
-                  }}
-                  aria-label={label}
-                  aria-expanded={open}
-                  data-selected={!open && active}
-                >
-                  <span className={styles.long}>{label}</span>
-                  <span className={styles.short} title={isMobile ? undefined : label}>
-                    {short}
-                  </span>
-                  <span className={styles.arrow}>
-                    <ChevronDown className="size-3.5" />
-                  </span>
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="right" sideOffset={8}>
-                {label}
-              </TooltipContent>
-            </Tooltip>
-          )}
-          {open &&
-            items.map(({ id, url, title, short, icon: Icon }) => {
-              return (
-                <div key={id} className={styles.row} data-selected={url === current?.url}>
-                  <WorkspaceLink
-                    href={url}
-                    className={styles.target}
-                    aria-current={url === current?.url ? "page" : undefined}
-                    aria-label={title}
-                    title={title}
-                    onClick={() => setOpenMobile(false)}
-                  >
-                    <Icon />
-                    <span className={styles.long}>{title}</span>
-                    <span className={styles.short}>{short}</span>
-                  </WorkspaceLink>
-                </div>
-              );
-            })}
-        </div>
-      ))}
     </nav>
   );
 }

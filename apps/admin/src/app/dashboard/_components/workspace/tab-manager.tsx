@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
+import { useSidebarSections } from "../sidebar/section-navigation";
 import { homeHref } from "./business";
 import { useMenuWorkspace } from "./menu-application";
 import { pageFor, pageLabel, pathOf, tabGroups } from "./navigation";
@@ -19,6 +20,7 @@ function normalize(text: string) {
 
 export function TabManager({ onNavigate }: { onNavigate: (href: string) => void }) {
   const workspace = useMenuWorkspace();
+  const { contextFor } = useSidebarSections();
   const { tabs, pinned, path, closed, closeTabs, togglePin, searchOpen, available } = workspace;
   const [open, setOpen] = useState(false);
   const [history, setHistory] = useState(false);
@@ -42,7 +44,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
         items: items.flatMap((href) => {
           const page = pageFor(href, available);
           if (!page) return [];
-          const detail = page.group;
+          const detail = contextFor(page);
           const title = pageLabel(page, available);
           const text = [title, page.short, page.id, page.keywords, detail].join(" ");
           return !term || normalize(text).includes(term) ? [{ page, href, detail, title }] : [];
@@ -88,11 +90,10 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
         <Button
           variant="ghost"
           size="sm"
-          className="hover:bg-muted ml-1 h-8 gap-1 self-center px-2 text-xs text-(--axis-ink) tabular-nums max-md:h-10"
-          aria-label="管理标签页"
+          className="workbench-all-tabs hover:bg-muted tabular-nums"
           title={`管理标签页 · 已打开 ${tabs.length} 项`}
         >
-          <span aria-hidden>{tabs.length}</span>
+          全部页签 <span>{tabs.length}</span>
           <ChevronDown className="size-3.5 group-aria-expanded/button:rotate-180 motion-safe:transition-transform" />
         </Button>
       </PopoverTrigger>
@@ -183,7 +184,6 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
                   <CommandGroup key={label} heading={label}>
                     {items.map(({ page, href, detail, title }) => {
                       const active = pathOf(page.url) === path;
-                      const Icon = page.icon;
                       return (
                         <CommandItem
                           key={href}
@@ -195,7 +195,6 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
                             active && "font-medium text-(--series-primary) data-selected:text-(--series-primary)",
                           )}
                         >
-                          {Icon && <Icon />}
                           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span className="flex items-center gap-1.5">
                               {title}

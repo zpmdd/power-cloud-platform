@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { SidebarContent, SidebarFooter, SidebarHeader, useSidebar } from "@/components/ui/sidebar";
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
-import { RoleMenu } from "../header/role-menu";
 import { homeHref } from "../workspace/business";
 import { useMenuApplication } from "../workspace/menu-application";
 import { useWorkspace, WorkspaceLink } from "../workspace/workspace";
@@ -36,13 +35,12 @@ export function AppSidebar() {
             href={homeHref}
             aria-label="电力云平台"
             className={styles.brand}
-            onClick={() => setOpenMobile(false)}
+            onNavigate={() => setOpenMobile(false)}
           >
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-blue-600 text-white shadow-sm">
-              <Zap className="size-5 fill-current" />
+            <span className="flex size-[31px] shrink-0 items-center justify-center rounded-lg bg-(--series-primary) text-white">
+              <Zap className="size-[19px] fill-current" />
             </span>
             <span className={styles.long}>电力云平台</span>
-            <span className={styles.short}>电力云平台</span>
           </WorkspaceLink>
           {isMobile && (
             <Button
@@ -61,6 +59,8 @@ export function AppSidebar() {
           variant="outline"
           className={styles.find}
           aria-label="搜索功能与最近访问"
+          title="搜索功能与最近访问（⌘ K 或 Ctrl K）"
+          aria-keyshortcuts="Meta+k Control+k"
           onClick={() => {
             setOpenMobile(false);
             setSearchOpen(true);
@@ -68,15 +68,14 @@ export function AppSidebar() {
         >
           <Search />
           <span className={styles.long}>搜索功能</span>
-          <span className={styles.short}>搜索</span>
           <kbd className={`${styles.long} bg-muted ml-auto rounded border px-1.5 text-[0.6875rem]`}>⌘ K</kbd>
         </Button>
       </SidebarHeader>
       <SidebarContent className={`${styles.section} overflow-x-hidden! overflow-y-auto!`}>
         <NavMain />
       </SidebarContent>
-      <SidebarFooter className={`${styles.section} border-t p-0`}>
-        {menu?.status?.stored && (
+      {menu?.status?.stored && (
+        <SidebarFooter className={`${styles.section} border-t p-0 pb-2`}>
           <Button
             variant="ghost"
             className={`${styles.find} mt-2`}
@@ -91,11 +90,9 @@ export function AppSidebar() {
                 本机 V{menu.status.layout.version}
               </span>
             )}
-            <span className={styles.short}>恢复</span>
           </Button>
-        )}
-        <RoleMenu sidebar />
-      </SidebarFooter>
+        </SidebarFooter>
+      )}
       <ResizeHandle />
     </NavigationSidebar>
   );

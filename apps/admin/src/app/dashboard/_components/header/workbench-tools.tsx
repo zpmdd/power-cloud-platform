@@ -1,12 +1,13 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 
-import { CircleQuestionMark, Maximize, MessageSquareMore, Minimize, Search } from "lucide-react";
+import { CircleQuestionMark, Ellipsis, Maximize, MessageSquareMore, Minimize, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
+import { useSidebar } from "@/components/ui/sidebar";
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
 import { useScope } from "../scope";
@@ -51,7 +52,9 @@ export function WorkbenchFullscreen() {
   );
 }
 
-export function WorkbenchTools() {
+export function WorkbenchTools({ children }: { children: ReactNode }) {
+  const { isMobile, open } = useSidebar();
+  const offscreen = usePreferencesStore((state) => state.values.sidebar_collapsible === "offcanvas");
   const { setSearchOpen } = useWorkspace();
   const { changeNotice, error } = useScope();
   const menu = useMenuApplication();
@@ -59,18 +62,49 @@ export function WorkbenchTools() {
   const notices = [changeNotice, error, menu?.status?.error, failed && "偏好设置未保存，请在字体与布局设置中重试。"];
   const messages = [...new Set(notices.filter((text): text is string => Boolean(text)))];
 
+  const tools = (
+    <>
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button type="button" size="icon" variant="ghost" title="操作帮助" aria-label="操作帮助">
+            <CircleQuestionMark />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
+          collisionPadding={8}
+          aria-label="操作帮助"
+          className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] gap-2 overflow-y-auto p-4 leading-relaxed"
+        >
+          <PopoverTitle>操作帮助</PopoverTitle>
+          <p>
+            按 <kbd>⌘ K</kbd> 或 <kbd>Ctrl K</kbd> 搜索功能。用上下方向键选择，回车打开。
+          </p>
+          <p>点击左上角的电力云平台返回首页。在工作台标签上，用左右方向键移动焦点，按回车打开所选页面。</p>
+          <p>站点名称旁可切换电站。存在未处理的编辑时，请先按工作台提醒完成当前操作。</p>
+          <p>
+            从字体与布局设置调整字号和主题。进入全屏后按 <kbd>Esc</kbd> 退出。
+          </p>
+        </PopoverContent>
+      </Popover>
+      <WorkbenchFullscreen />
+      {children}
+    </>
+  );
   return (
     <>
-      <Button
-        type="button"
-        size="icon"
-        variant="ghost"
-        title="搜索功能与最近访问"
-        aria-label="搜索功能"
-        onClick={() => setSearchOpen(true)}
-      >
-        <Search />
-      </Button>
+      {!isMobile && !open && offscreen && (
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          title="搜索功能与最近访问"
+          aria-label="搜索功能"
+          onClick={() => setSearchOpen(true)}
+        >
+          <Search />
+        </Button>
+      )}
       <Popover>
         <PopoverTrigger asChild>
           <Button
@@ -106,30 +140,29 @@ export function WorkbenchTools() {
           <p className="text-muted-foreground border-t pt-2 text-xs">仅显示本页的编辑、站点、菜单与偏好设置提醒。</p>
         </PopoverContent>
       </Popover>
+      <div className="workbench-secondary">{tools}</div>
       <Popover>
         <PopoverTrigger asChild>
-          <Button type="button" size="icon" variant="ghost" title="操作帮助" aria-label="操作帮助">
-            <CircleQuestionMark />
+          <Button
+            type="button"
+            size="icon"
+            className="workbench-more"
+            variant="ghost"
+            title="更多工具"
+            aria-label="更多工具"
+          >
+            <Ellipsis />
           </Button>
         </PopoverTrigger>
         <PopoverContent
           align="end"
           collisionPadding={8}
-          aria-label="操作帮助"
-          className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] gap-2 overflow-y-auto p-4 leading-relaxed"
+          aria-label="工作台工具"
+          className="w-auto max-w-[calc(100vw-1rem)] flex-row flex-wrap gap-1 p-1.5"
         >
-          <PopoverTitle>操作帮助</PopoverTitle>
-          <p>
-            按 <kbd>⌘ K</kbd> 或 <kbd>Ctrl K</kbd> 搜索功能。用上下方向键选择，回车打开。
-          </p>
-          <p>点击左上角的电力云平台返回首页。在工作台标签上，用左右方向键移动焦点，按回车打开所选页面。</p>
-          <p>站点名称旁可切换电站。存在未处理的编辑时，请先按工作台提醒完成当前操作。</p>
-          <p>
-            从字体与布局设置调整字号和主题。进入全屏后按 <kbd>Esc</kbd> 退出。
-          </p>
+          {tools}
         </PopoverContent>
       </Popover>
-      <WorkbenchFullscreen />
     </>
   );
 }

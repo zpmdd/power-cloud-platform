@@ -2,19 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-  CommandShortcut,
-} from "@/components/ui/command";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { useSidebar } from "@/components/ui/sidebar";
 
 import { useScope } from "../scope";
+import { useSidebarSections } from "../sidebar/section-navigation";
 import { useMenuWorkspace } from "../workspace/menu-application";
 import { deviceSearch, namedTabSearch, productionSearch, recordSearch, reportSearch } from "../workspace/menu-apply";
 import { pageLabel, searchGroups } from "../workspace/navigation";
@@ -22,6 +15,7 @@ import { useWorkspace } from "../workspace/workspace";
 
 function SearchMenu() {
   const { setSearchOpen, recent, path, available, prepareSearch, openPage } = useMenuWorkspace();
+  const { contextFor } = useSidebarSections();
   const { mayLeave } = useScope();
   const [query, setQuery] = useState("");
   const groups = searchGroups(query, recent, available);
@@ -51,14 +45,13 @@ function SearchMenu() {
                   openPage(target?.href ?? page.url);
                 }}
               >
-                <page.icon />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span>{pageLabel(page, available)}</span>
+                  {contextFor(page) && <span className="text-muted-foreground text-xs">{contextFor(page)}</span>}
                   {topic !== page.title && topic !== page.group && (
                     <span className="text-muted-foreground text-xs">{topic}</span>
                   )}
                 </span>
-                <CommandShortcut className="shrink-0 tracking-normal">{page.group}</CommandShortcut>
               </CommandItem>
             ))}
           </CommandGroup>

@@ -4,6 +4,7 @@ import { type PointerEvent, useEffect, useRef, useState } from "react";
 
 import { GripVertical } from "lucide-react";
 
+import { minSidebarWidth } from "@/components/preference-sidebar";
 import { useSidebar } from "@/components/ui/sidebar";
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
@@ -22,7 +23,7 @@ export function ResizeHandle() {
   const { open, setOpen, isMobile, toggleSidebar } = useSidebar();
   const [preview, setPreview] = useState<number | null>(null);
   const drag = useRef<{ x: number; start: number; root: HTMLElement; pointer: number } | null>(null);
-  const width = preview ?? (open ? last : 60);
+  const width = preview ?? (open ? Math.max(last, minSidebarWidth) : 60);
 
   useEffect(
     () => () => {
@@ -32,7 +33,7 @@ export function ResizeHandle() {
   );
 
   function commit(next: number) {
-    const expand = next >= 116;
+    const expand = next >= minSidebarWidth;
     if (expand) setPreference("sidebar_width", next);
     if (expand !== open) setOpen(expand);
   }
@@ -73,7 +74,7 @@ export function ResizeHandle() {
           Home: 60,
           End: 320,
           ArrowLeft: width - 12,
-          ArrowRight: Math.max(116, width + 12),
+          ArrowRight: Math.max(minSidebarWidth, width + 12),
         };
         if (Object.hasOwn(sizes, e.key)) {
           e.preventDefault();
@@ -107,9 +108,7 @@ export function ResizeHandle() {
       </span>
       {preview !== null && (
         <span className="bg-foreground text-background absolute left-5 flex gap-1 rounded-md px-2 py-1 text-xs whitespace-nowrap tabular-nums">
-          {preview} px ·<span className={styles.long}>完整</span>
-          <span className={styles.short}>紧凑</span>
-          <span className={styles.iconOnly}>图标</span>
+          {preview} px · {preview >= minSidebarWidth ? "展开" : "收起"}
         </span>
       )}
     </button>

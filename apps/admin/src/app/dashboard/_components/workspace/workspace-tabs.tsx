@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { useScope } from "../scope";
-import { homeHref } from "./business";
 import { useMenuWorkspace } from "./menu-application";
 import { pageFor, pageLabel, pathOf } from "./navigation";
 import { TabManager } from "./tab-manager";
@@ -182,10 +181,7 @@ export function WorkspaceTabs() {
   }
 
   return (
-    <nav
-      aria-label="多标签工作台"
-      className="workspace-frame bg-muted/30 flex h-10 items-stretch border-t px-4 md:px-6"
-    >
+    <nav aria-label="多标签工作台" className="workspace-frame workbench-strip flex items-stretch border-t">
       <div
         className="workspace-tabs flex min-w-0 flex-1 [scrollbar-width:none] items-center gap-1 overflow-x-auto overscroll-x-contain [overflow-anchor:none]"
         ref={track}
@@ -203,13 +199,12 @@ export function WorkspaceTabs() {
           const route = pathOf(page.url);
           const active = route === path;
           const fixed = pinned.includes(route);
-          const Icon = fixed && route !== homeHref ? Pin : page.icon;
           const label = pageLabel(page, available);
           return (
             <Fragment key={page.url}>
               <div
                 data-active={active}
-                className="text-muted-foreground hover:bg-muted data-[active=true]:border-border data-[active=true]:bg-background flex h-8 max-w-full shrink-0 items-center rounded-lg border border-transparent text-[0.8125rem] data-[active=true]:font-medium data-[active=true]:text-(--series-primary) data-[active=true]:shadow-xs"
+                className="workbench-tab hover:bg-muted flex h-full max-w-full shrink-0 items-center text-[0.8125rem]"
               >
                 <WorkspaceLink
                   prefetch={false}
@@ -230,7 +225,7 @@ export function WorkspaceTabs() {
                   }}
                   className="focus-visible:ring-ring flex h-full min-w-0 items-center gap-1.5 rounded-md px-2 whitespace-nowrap focus-visible:ring-2 focus-visible:ring-inset"
                 >
-                  {Icon && <Icon className="size-3.5 shrink-0" />}
+                  {fixed && <Pin aria-label="已固定" className="size-3.5 shrink-0" />}
                   <span className="truncate">{label}</span>
                 </WorkspaceLink>
 
@@ -238,7 +233,7 @@ export function WorkspaceTabs() {
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    className="text-muted-foreground hover:bg-muted-foreground/15 size-7 shrink-0 max-md:h-10 max-md:w-9 pointer-coarse:size-10"
+                    className="text-muted-foreground hover:bg-muted-foreground/15 size-[26px] shrink-0 pointer-coarse:size-[36px]"
                     aria-label={`关闭标签 ${label}`}
                     tabIndex={active ? 0 : -1}
                     onClick={() => close(route, true)}

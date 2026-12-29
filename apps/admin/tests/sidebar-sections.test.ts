@@ -1,75 +1,120 @@
-import { sidebarRows, sidebarSections } from "../src/app/dashboard/_components/sidebar/sidebar-sections";
-import { type BusinessView, businessHref, findBusiness } from "../src/app/dashboard/_components/workspace/business";
-import { type PageGroup, pages } from "../src/app/dashboard/_components/workspace/navigation";
+import { type Directory, sidebarSections } from "../src/app/dashboard/_components/sidebar/sidebar-sections";
+import { businessHref } from "../src/app/dashboard/_components/workspace/business";
+import { accountGroups, visibleWorkspace } from "../src/app/dashboard/_components/workspace/menu-apply";
+import {
+  dashboardGroups,
+  defaultGroups,
+  homeGroup,
+  initialWorkspace,
+  type Page,
+  pageFor,
+  pageLabel,
+  searchGroups,
+  tabGroups,
+  workspaceDefaults,
+  workspacePages,
+} from "../src/app/dashboard/_components/workspace/navigation";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-// 模拟虚构站点已开放的一组工作台入口。
-function group(id: string, label: string, ...keys: BusinessView[]): PageGroup {
-  const items = keys.map((key) => {
-    const entry = findBusiness(key);
-    assert.ok(entry);
-    return { ...pages[0], id: key, title: entry.title, url: businessHref(key), group: label };
-  });
-  return { id, label, items };
+function leaves(node: Directory | Page): Page[] {
+  return "url" in node ? [node] : node.children.flatMap(leaves);
 }
 
-const home = group("work-home", "首页", "home");
-const system = group("work-system", "系统管理", "users", "roles");
-const direct = group("work-operations", "生产管理", "operations", "knowledge");
-const model = group("work-production-models", "电站模型管理", "models", "devices");
-const power = group("work-production-power", "电量管理", "daily");
-const extra = { id: "power", label: "电量管理", items: [pages[0]] };
-const groups = [home, system, direct, model, power, extra];
-
-test("首页默认展示系统目录，浏览生产管理时保留直接入口和目录顺序", () => {
-  const start = sidebarSections(groups, home.items[0]);
-  assert.deepEqual(start.labels, ["系统功能管理", "生产管理", "扩展功能"]);
-  assert.deepEqual(start.groups, [system]);
-  const preview = sidebarSections(groups, home.items[0], "生产管理");
-  assert.deepEqual(preview.groups, [direct, model, power]);
-  const rows = sidebarRows(preview.groups, home.items[0], [], []);
+test("首页独立，默认三根完整保留授权顺序、生产直达入口和无人机占位", () => {
+  const { home, roots, parents } = sidebarSections(workspaceDefaults, homeGroup.items[0]);
+  assert.deepEqual(parents, []);
   assert.deepEqual(
-    rows.map(({ direct, open }) => [direct, open]),
+    roots.map(({ label }) => label),
+    ["系统功能管理", "生产管理", "扩展功能"],
+  );
+  assert.deepEqual([home, ...roots.flatMap(leaves)], workspacePages);
+  assert.deepEqual(
+    roots.map((root) => leaves(root).length),
+    [4, 46, 24],
+  );
+  assert.deepEqual(
+    roots[1].children.map((child) => ("url" in child ? child.title : child.label)),
     [
-      [true, true],
-      [false, false],
-      [false, false],
+      "设备运维中心",
+      "缺陷知识中心",
+      "电站模型管理",
+      "电量管理",
+      "生产方案管理",
+      "生产计划管理",
+      "缺陷故障管理",
+      "统计报表",
+      "安全管理",
     ],
   );
+  assert.equal(roots[2].children.at(-1), pageFor("/dashboard/aerial"));
+});
+
+test("搜索回跳用完整入口区分同名业务，路径与扩展后缀一致", () => {
+  for (const name of ["设备运维中心", "设备台账", "PAD终端", "生产日报", "巡检标准", "巡检方案"]) {
+    const matches = searchGroups(name, [], workspacePages)[0].links.filter(({ page }) => page.title === name);
+    assert.equal(matches.length, 2);
+    for (const { page } of matches) {
+      const section = sidebarSections(workspaceDefaults, page);
+      const extra = !page.id.startsWith("work-");
+      assert.equal(section.current, page);
+      assert.equal(section.parents[0].label, extra ? "扩展功能" : "生产管理");
+      assert.equal(pageLabel(page, workspacePages), extra ? `${name}（扩展）` : name);
+      assert.equal(section.contextFor(page), section.parents.map(({ label }) => label).join(" › "));
+    }
+  }
+});
+
+test("打开设备详情时定位台账，返回恢复运维中心，隐藏入口不进入树或路径", () => {
+  const source = pageFor(businessHref("operations"));
+  const target = businessHref("devices");
+  const detail = sidebarSections(workspaceDefaults, source, target);
+  assert.equal(detail.current?.url, target);
   assert.deepEqual(
-    preview.groups[0].items.map((item) => item.title),
-    ["设备运维中心", "缺陷知识中心"],
+    detail.parents.map(({ label }) => label),
+    ["生产管理", "电站模型管理"],
   );
+  assert.equal(sidebarSections(workspaceDefaults, source).current, source);
+
+  const filtered = dashboardGroups(accountGroups(defaultGroups, ["devices"]));
+  const blocked = sidebarSections(filtered, source, target);
+  assert.equal(blocked.current, undefined);
+  assert.deepEqual(blocked.parents, []);
+  assert.ok(!blocked.roots.flatMap(leaves).some(({ url }) => url === target || url === "/dashboard/aerial"));
+  assert.deepEqual(sidebarSections([homeGroup], source).roots, []);
 });
 
-test("工作台按当前入口跟随分区，区分同名的电量管理目录", () => {
-  assert.equal(sidebarSections(groups, direct.items[0]).selected, "生产管理");
-  const production = sidebarSections(groups, power.items[0]);
-  assert.equal(production.selected, "生产管理");
-  const rows = sidebarRows(production.groups, power.items[0], [], [model.id]);
+test("定制导航按已应用分组和目标分栏定位，同名也不合并", () => {
+  const path = "/dashboard/organization";
+  const base = pageFor(path);
+  assert.ok(base);
+  const available = ["roles", "users"].map((id) => ({ ...base, id, title: "示例管理", url: `${path}?menu=${id}` }));
+  const groups = dashboardGroups(
+    available.map((item) => ({ id: item.id, label: item.id, items: [item] })),
+    true,
+  );
+  const view = visibleWorkspace({ ...initialWorkspace, path }, available, { [path]: available[1].url });
+  const section = sidebarSections(groups, view.current);
   assert.deepEqual(
-    rows.filter((row) => row.open).map((row) => row.id),
-    [direct.id, model.id, power.id],
+    section.roots.map(({ id }) => id),
+    ["roles", "users"],
   );
-  assert.equal(sidebarSections(groups, extra.items[0]).selected, "扩展功能");
-  assert.equal(sidebarSections(groups, system.items[1]).selected, "系统功能管理");
+  assert.equal(section.current, available[1]);
+  assert.equal(section.contextFor(available[1]), "users");
+  assert.equal(section.contextFor(available[0]), "roles");
 });
 
-test("原分组及含固定首页的定制菜单沿用已应用的目录", () => {
-  const custom = { ...extra, id: "custom", label: "虚构示例目录" };
-  assert.deepEqual(sidebarSections([extra]).groups, [extra]);
-  const applied = sidebarSections([home, custom], home.items[0]);
-  assert.deepEqual(applied.labels, []);
-  assert.deepEqual(applied.groups, [custom]);
-});
-
-test("运维中心打开设备详情时选中台账，回到列表恢复运维中心", () => {
-  const source = direct.items[0];
-  const target = model.items[1];
-  const detail = sidebarSections(groups, source, undefined, target.url);
-  assert.equal(detail.current, target);
-  assert.equal(detail.selected, "生产管理");
-  assert.ok(sidebarRows(detail.groups, detail.current, [], []).find((row) => row.id === model.id)?.open);
-  assert.equal(sidebarSections(groups, source).current, source);
+test("43 个已开页签保留首页、固定项、顺序及最近关闭的入口", () => {
+  const tabs = workspacePages.slice(0, 43).map(({ url }) => url);
+  const path = businessHref("stations");
+  const pinned = [tabs[0], tabs[1]];
+  const closed = [workspacePages[43].url];
+  const view = visibleWorkspace({ ...initialWorkspace, tabs, path, pinned, closed }, workspacePages, {});
+  const sections = tabGroups(view, path);
+  assert.equal(view.tabs.length, 43);
+  assert.deepEqual(view.tabs, tabs);
+  assert.deepEqual(view.closed, closed);
+  assert.deepEqual(sections[0].items, [path]);
+  assert.deepEqual(sections[1].items, pinned);
+  assert.equal(new Set(sections.flatMap(({ items }) => items)).size, 43);
 });
