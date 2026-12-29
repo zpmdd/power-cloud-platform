@@ -87,12 +87,18 @@ export function History({ data }: { data: Directory }) {
         history.some((entry) => entry.subjectId?.toLowerCase() === q)),
   );
   const rows = history.filter((entry) => matches(entry, kind, q, exactId));
+  const options = departments ? choices : legacyChoices;
   return (
     <section className="panel overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 p-4">
         <h2 className="panel-title mr-auto">调整历史 · {rows.length} 条</h2>
         <SearchBox label="搜索名称或编号" value={keyword} change={setKeyword} />
-        <Filter label="全部调整" options={departments ? choices : legacyChoices} value={kind} change={setKind} />
+        <Filter
+          label="全部调整"
+          options={data.roleCreation ? options : options.filter((option) => option.id !== "newRole")}
+          value={kind}
+          change={setKind}
+        />
         {(keyword || kind !== "all") && (
           <Button
             size="sm"
@@ -115,16 +121,18 @@ export function History({ data }: { data: Directory }) {
       <div className="divide-y border-t">
         {rows.map((entry) => {
           const details = describe(entry);
-          const created = (entry.kind === "user" || entry.kind === "department") && entry.created;
-          const firstTitle = entry.kind === "department" ? "此前无此部门" : "此前未建档";
-          const createdAt = entry.kind === "department" ? "创建时" : "建档时";
+          const created = entry.kind !== "draft" && entry.created;
+          let firstTitle = "此前未建档";
+          if (entry.kind === "role") firstTitle = "此前未创建此角色";
+          if (entry.kind === "department") firstTitle = "此前无此部门";
+          const createdAt = entry.kind === "user" ? "建档时" : "创建时";
           return (
             <details key={entry.version} className="px-4 py-3">
               <summary className="cursor-pointer text-sm">
                 <span className="ml-1 inline-flex w-[calc(100%-1.5rem)] flex-wrap items-center justify-between gap-2 align-middle">
                   <span className="flex min-w-0 flex-wrap items-center gap-2">
                     <span className="text-xs text-(--series-primary) tabular-nums">V{entry.version}</span>
-                    {(entry.kind === "user" || entry.kind === "department") && (
+                    {entry.kind !== "draft" && (
                       <span className="bg-muted rounded-md px-1.5 py-0.5 text-xs">{kinds[adjustmentType(entry)]}</span>
                     )}
                     <strong className="wrap-anywhere whitespace-pre-wrap">
@@ -133,6 +141,7 @@ export function History({ data }: { data: Directory }) {
                     {entry.subjectId && (
                       <span className="text-muted-foreground text-xs">
                         {entry.kind === "user" && "档案号 "}
+                        {entry.kind === "role" && "角色编号 "}
                         {entry.subjectId}
                       </span>
                     )}

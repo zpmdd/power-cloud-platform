@@ -12,6 +12,7 @@ export type Profile = Named & {
 export const scopes = { ALL: "全部", SUBTREE: "本级及以下", SELF: "本级", CUSTOM: "自定义" };
 export type ProfileRole = Named & {
   code: string;
+  catalogOnly?: boolean;
   displayOrder?: number | null;
   scope: keyof typeof scopes;
   departmentIds: string[];
@@ -52,6 +53,7 @@ export type Directory = {
   version: number;
   stationId: string;
   fictional?: boolean;
+  roleCreation?: boolean;
   departmentEditing?: boolean;
   departmentSorting?: boolean;
   departmentCreatedAt?: Record<string, string>;
@@ -74,6 +76,7 @@ export type Directory = {
   savedAt: string | null;
   preview: Preview;
 };
+export type DirectoryReceipt = Directory & { applied: boolean; createdRoleId?: string };
 export type EditorProps = { data: Directory; save: (data: Directory) => void; refresh: () => void; readOnly?: boolean };
 
 // 在完整目录内判重，避免筛选、停用或改选主部门后，剩下的同名选项突然失去编号。

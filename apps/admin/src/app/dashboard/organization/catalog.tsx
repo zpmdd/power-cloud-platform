@@ -29,9 +29,9 @@ import {
   type Menu,
   names,
   type ProfileRole,
-  scopes,
   toggle,
 } from "./organization";
+import { roleScope } from "./role-catalog";
 import { RoleEditor } from "./role-editor";
 
 type ListProps = { data: Directory; inspect: (id: string) => void; reloadList?: () => void };
@@ -348,9 +348,17 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
 const allowAssignment = { id: "enabled", name: "允许新分配" };
 const stopAssignment = { id: "disabled", name: "停止新分配" };
 
+function assignmentLabel(item: ProfileRole) {
+  return (item.assignable ? allowAssignment : stopAssignment).name;
+}
+
 export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: ListProps & EditorProps) {
-  const { role } = useStation();
-  const [editing, setEditing] = useState<ProfileRole | undefined>(undefined);
+  const { role, station } = useStation();
+  const [editing, setEditing] = useState<{ item?: ProfileRole; focusAssignment?: boolean }>();
+  const [createdId, setCreatedId] = useState("");
+  const created = data.roles.find((item) => item.id === createdId);
+  const canCreate =
+    role === "operator" && data.stationId === station.id && data.fictional === true && data.roleCreation === true;
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -358,6 +366,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const q = keyword.trim().toLowerCase();
+  const exact = q && data.roles.find((item) => item.id.toLowerCase() === q);
   const rows = data.roles.filter((item) => {
     const date = item.createdAt.slice(0, 10);
     return (
@@ -365,7 +374,9 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
       (!start || start <= date) &&
       (!end || date <= end) &&
       item.name.toLowerCase().includes(name.trim().toLowerCase()) &&
-      [item.name, ...item.permissions, actionNames(data, item.permissions)].join(" ").toLowerCase().includes(q) &&
+      (exact
+        ? item === exact
+        : [item.name, ...item.permissions, actionNames(data, item.permissions)].join(" ").toLowerCase().includes(q)) &&
       item.code.toLowerCase().includes(code.trim().toLowerCase())
     );
   });
@@ -383,8 +394,23 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
     "创建时间",
     "数据范围",
   ]);
-  const selection = useDirectorySelection(table.visible, setEditing, !!readOnly);
-  const sheet = data.fictional === true ? localDirectoryCsv(table.visible, shown("分配状态")) : undefined;
+  const selection = useDirectorySelection(table.visible, (item) => setEditing({ item }), !!readOnly);
+  const sheet =
+    data.fictional === true
+      ? localDirectoryCsv(
+          table.visible.filter((item) => !item.catalogOnly),
+          shown("分配状态"),
+        )
+      : undefined;
+  function reset() {
+    setCode("");
+    setStart("");
+    setEnd("");
+    setState("all");
+    setKeyword("");
+    setName("");
+    table.first();
+  }
   return (
     <section className="panel overflow-hidden">
       <ListTools
@@ -392,6 +418,11 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
         columns={picker}
         actions={
           <>
+            {canCreate && (
+              <Button size="sm" disabled={readOnly} onClick={() => setEditing({})}>
+                <Plus /> 新增虚构目录角色
+              </Button>
+            )}
             {role === "operator" && selection.modify}
             {sheet &&
               (sheet.count ? (
@@ -414,15 +445,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
         refresh={reloadList}
         filtering={Boolean(start || end || code || keyword || name || state !== "all")}
         onSearch={table.first}
-        reset={() => {
-          setCode("");
-          setStart("");
-          setEnd("");
-          setState("all");
-          setKeyword("");
-          setName("");
-          table.first();
-        }}
+        reset={reset}
       >
         <SearchBox value={name} change={setName} label="角色名称" />
         <Input
@@ -453,8 +476,29 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
             onChange={(e) => setEnd(e.target.value)}
           />
         </div>
-        <SearchBox value={keyword} change={setKeyword} label="搜索动作或标识" />
+        <SearchBox value={keyword} change={setKeyword} label="搜索动作、标识或完整角色编号" />
       </ListTools>
+      {created && (
+        <p role="status" className="flex flex-wrap items-center gap-2 px-4 pb-2 text-sm wrap-anywhere">
+          新增目录记录 · {created.name}（{created.id}）
+          {exact === created && table.visible.includes(created) ? (
+            <Button variant="link" size="xs" onClick={reset}>
+              显示全部角色
+            </Button>
+          ) : (
+            <Button
+              variant="link"
+              size="xs"
+              onClick={() => {
+                reset();
+                setKeyword(created.id);
+              }}
+            >
+              清除其他筛选并定位
+            </Button>
+          )}
+        </p>
+      )}
       <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
         显示顺序取自档案，横线表示未记录。
         {sheet && `本地 CSV 仅含本页内置虚构名称${shown("分配状态") ? "和分配状态" : ""}，不按勾选范围导出。`}
@@ -478,20 +522,37 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
             {table.visible.map((item) => (
               <tr key={item.id} className="has-checked:bg-(--series-primary)/8">
                 {selection.cell(item)}
-                <td className="font-medium">{item.name}</td>
+                <td className="font-medium">
+                  {item.name}
+                  {item.catalogOnly && (
+                    <span className="text-muted-foreground block text-xs">本站目录 · {item.id}</span>
+                  )}
+                </td>
                 {shown("权限字符") && <td className="font-mono text-xs">{item.code}</td>}
                 {shown("显示顺序") && <td className="tabular-nums">{item.displayOrder ?? "—"}</td>}
                 {shown("分配状态") && (
                   <td>
-                    <span className={item.assignable ? "text-(--series-secondary)" : "text-muted-foreground"}>
-                      {(item.assignable ? allowAssignment : stopAssignment).name}
-                    </span>
+                    {role === "operator" && !readOnly ? (
+                      <Button
+                        size="sm"
+                        variant="link"
+                        className="px-0"
+                        aria-label={`修改${item.name}的分配状态，当前${assignmentLabel(item)}`}
+                        onClick={() => setEditing({ item, focusAssignment: true })}
+                      >
+                        <Pencil /> {assignmentLabel(item)}
+                      </Button>
+                    ) : (
+                      <span className={item.assignable ? "text-(--series-secondary)" : "text-muted-foreground"}>
+                        {assignmentLabel(item)}
+                      </span>
+                    )}
                   </td>
                 )}
                 {shown("创建时间") && <td>{item.createdAt.slice(0, 19).replace("T", " ")}</td>}
                 {shown("数据范围") && (
                   <td>
-                    {scopes[item.scope]}
+                    {roleScope(item)}
                     {item.departmentIds.length > 0 && ` · ${names(data.departments, item.departmentIds)}`}
                   </td>
                 )}
@@ -502,7 +563,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
                       variant="ghost"
                       disabled={readOnly}
                       aria-label={`修改${item.name}`}
-                      onClick={() => setEditing(item)}
+                      onClick={() => setEditing({ item })}
                     >
                       <Pencil /> 修改
                     </Button>
@@ -529,7 +590,15 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
         虚构岗位仅用于草案预览。停止新分配后，已有分配保留至手动撤销。
       </p>
       {editing && (
-        <RoleEditor data={data} item={editing} save={save} refresh={refresh} close={() => setEditing(undefined)} />
+        <RoleEditor
+          {...editing}
+          data={data}
+          readOnly={readOnly}
+          save={save}
+          created={setCreatedId}
+          refresh={refresh}
+          close={() => setEditing(undefined)}
+        />
       )}
     </section>
   );
@@ -541,7 +610,7 @@ function RoleDetails({ data, item }: { data: Directory; item: ProfileRole }) {
   return (
     <>
       <RowInfo label={`查看数据范围 · ${label}`} icon={<CircleCheck />}>
-        <p>档案数据范围 · {scopes[item.scope]}</p>
+        <p>档案数据范围 · {roleScope(item)}</p>
         {item.departmentIds.length > 0 && <p>指定部门 · {names(data.departments, item.departmentIds)}</p>}
         <p className="text-muted-foreground text-xs">仅展示虚构角色的范围设置，实际登录权限不变。</p>
       </RowInfo>

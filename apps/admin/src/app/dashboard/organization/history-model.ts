@@ -1,4 +1,5 @@
 import type { Access, Department, DepartmentPreview, Impact, Plan, Profile, ProfileRole } from "./organization";
+import { initialRole, roleScope } from "./role-catalog";
 
 type Forecast = { userId: string; name: string; permissions: string[]; reason: string };
 export type UserChange = {
@@ -6,6 +7,10 @@ export type UserChange = {
   after: Profile;
   impact: Impact & { stationId: string; applied: boolean; version: number };
 } & ({ created: true; before: (Profile & { exists: false }) | null } | { created?: false; before: Profile });
+type RoleChange = { kind: "role"; after: ProfileRole } & (
+  | { created: true; before: { id: string; exists: false; name: "未创建"; code?: ""; assignable?: false } | null }
+  | { created?: false; before: ProfileRole }
+);
 export type Adjustment = {
   stationId: string;
   applied: boolean;
@@ -16,7 +21,7 @@ export type Adjustment = {
 } & (
   | UserChange
   | { kind: "department"; created: boolean; before: Department | null; after: Department; impact: DepartmentPreview }
-  | { kind: "role"; before: ProfileRole; after: ProfileRole }
+  | RoleChange
   | { kind: "draft"; before: Plan | null; after: Plan; forecast?: Forecast[] }
 );
 export const kinds = {
@@ -27,6 +32,8 @@ export const kinds = {
   newDepartment: "新增部门",
   revisedDepartment: "修订部门",
   role: "角色信息",
+  newRole: "新增目录角色",
+  revisedRole: "修订角色",
   draft: "授权草案",
 };
 export const choices = Object.entries(kinds).map(([id, name]) => ({ id, name }));
@@ -36,6 +43,7 @@ export const legacyChoices = choices.filter(
 
 export function adjustmentType(entry: Adjustment) {
   if (entry.kind === "department") return entry.created ? "newDepartment" : "revisedDepartment";
+  if (entry.kind === "role") return entry.created ? "newRole" : "revisedRole";
   if (entry.kind !== "user") return entry.kind;
   return entry.created ? "created" : "revised";
 }
@@ -55,11 +63,11 @@ export function matches(entry: Adjustment, kind: string, q: string, exactId: boo
   const values = [kinds[entry.kind], kinds[type], ...ids, ...Object.values(entry.labels)];
   if (entry.kind !== "draft") {
     values.push(entry.after.name);
-    // 新建记录的兼容占位值不是历史姓名。
-    if (entry.kind === "department") {
+    // 创建前的兼容占位不参与名称、字符检索。
+    if (entry.kind === "department" || entry.kind === "role") {
       values.push(entry.after.code);
-      if (entry.before) values.push(entry.before.name, entry.before.code);
-    } else if (entry.kind === "role" || !entry.created) values.push(entry.before.name);
+      if (!entry.created && entry.before) values.push(entry.before.name, entry.before.code);
+    } else if (!entry.created) values.push(entry.before.name);
   }
   return values.some((value) => value.toLowerCase().includes(q));
 }
@@ -109,7 +117,22 @@ export function validEntry(entry: Adjustment, stationId: string) {
     return false;
   if (entry.kind === "draft") return entry.subjectId === null;
   if (!entry.subjectId || entry.after.id !== entry.subjectId) return false;
-  if (entry.kind === "role") return entry.before?.id === entry.subjectId;
+  if (entry.kind === "role") {
+    if (entry.created === true) {
+      const { before, after } = entry;
+      return (
+        initialRole(after, stationId, entry.version) &&
+        after.createdAt === entry.at &&
+        (before === null ||
+          (!!before && before.id === entry.subjectId && before.exists === false && before.name === "未创建"))
+      );
+    }
+    return (
+      (entry.created === undefined || entry.created === false) &&
+      entry.before?.id === entry.subjectId &&
+      !("exists" in entry.before && entry.before.exists === false)
+    );
+  }
   if (entry.kind === "department") {
     const { impact, subjectId, before, after, created } = entry;
     return (
@@ -192,10 +215,16 @@ export function describe(entry: Adjustment) {
     add("上级部门", before ? parent(before) : "", parent(after));
     add("状态", before ? state(before.enabled) : "", state(after.enabled));
   } else if (entry.kind === "role") {
-    const { before, after } = entry;
-    add("角色名称", before.name, after.name);
-    add("权限字符", before.code, after.code);
-    add("新分配", state(before.assignable), state(after.assignable));
+    const before = entry.created ? null : entry.before;
+    const { after } = entry;
+    add("角色名称", before?.name ?? "", after.name);
+    add("权限字符", before?.code ?? "", after.code);
+    if (before) add("新分配", state(before.assignable), state(after.assignable));
+    else {
+      add("分配状态", "", after.assignable ? "允许新分配" : "停止新分配");
+      add("数据范围", "", roleScope(after));
+      add("菜单动作", "", references(after.permissions));
+    }
   } else {
     const { before, after } = entry;
     add("直接授权部门", before ? references(before.departmentIds) : "未保存", references(after.departmentIds));
