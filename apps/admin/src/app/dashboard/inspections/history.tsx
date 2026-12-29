@@ -44,7 +44,7 @@ const types = { text: "文本", number: "数字", choice: "单选", multiChoice:
 function ItemHistory({ items, answers, open }: { items: InspectionItem[]; answers?: Answer[]; open: boolean }) {
   const values = new Map(answers?.map(({ itemId, value }) => [itemId, value]));
   return (
-    <details open={open} className="mt-2 rounded-lg border text-[0.8125rem]">
+    <details open={open} className="mt-2 rounded-lg border text-(length:--work-body)">
       <summary className="cursor-pointer px-3 py-2 font-medium text-(--series-primary)">
         {answers ? "本次填报" : "派单项目"} · {items.length} 项
       </summary>
@@ -58,11 +58,13 @@ function ItemHistory({ items, answers, open }: { items: InspectionItem[]; answer
               </p>
               {answers && (
                 <p className="bg-muted/60 rounded-md px-2 py-1.5 whitespace-pre-wrap">
-                  <span className="text-muted-foreground mr-2 text-xs">{types[item.inputType]}结果</span>
+                  <span className="text-muted-foreground mr-2 text-(length:--work-note)">
+                    {types[item.inputType]}结果
+                  </span>
                   {Array.isArray(value) ? value.join("、") : (value ?? "未记录")}
                 </p>
               )}
-              <div className="text-muted-foreground space-y-1 text-xs leading-relaxed">
+              <div className="text-muted-foreground space-y-1 leading-relaxed text-(length:--work-note)">
                 <p>
                   {item.standardName} · V{item.standardVersion}
                 </p>
@@ -91,7 +93,7 @@ function SubmissionPhotos({
   const [open, setOpen] = useState(latest);
   if (!photos?.length) {
     return (
-      <p className="text-muted-foreground mt-2 text-xs">
+      <p className="text-muted-foreground mt-2 text-(length:--work-note)">
         第 {round} 次提交 · {photos ? "未附照片" : "无照片记录"}
       </p>
     );
@@ -100,17 +102,13 @@ function SubmissionPhotos({
     <details
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
-      className="mt-2 rounded-lg border text-[0.8125rem]"
+      className="mt-2 rounded-lg border text-(length:--work-body)"
     >
       <summary className="cursor-pointer px-3 py-2 font-medium text-(--series-primary)">
-        第 {round} 次提交 · 巡检照片 {photos.length} 张
-        <span className="text-muted-foreground ml-2 text-xs font-normal">{open ? "收起" : "展开"}</span>
+        第 {round} 次提交 · 巡检照片 {photos.length} 张 · 虚构样例
       </summary>
       {open && (
-        <div className="space-y-2 border-t p-3">
-          <p className="text-muted-foreground text-xs leading-relaxed">
-            虚构样例 · 选择缩略图可放大，关闭大图后返回本次记录。
-          </p>
+        <div className="border-t p-3">
           <PhotoGallery taskId={taskId} photos={photos} origin={`第 ${round} 次提交`} />
         </div>
       )}
@@ -136,8 +134,8 @@ export function InspectionTimeline({ task }: { task: InspectionReading & Partial
   const lastSubmission = task.history.findLastIndex((entry) => entry.action === "submit");
   let round = 0;
   return (
-    <div className="space-y-5">
-      <div className="bg-muted/60 space-y-2 rounded-lg p-3 text-[0.8125rem]">
+    <div className="space-y-4 wrap-anywhere text-(length:--work-body)">
+      <div className="bg-muted/60 space-y-2 rounded-lg p-3 text-(length:--work-body)">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
           <span className="inline-flex items-center gap-1.5 font-medium">
             {!retained && <span aria-hidden className={`size-2 rounded-full ${statusColor[task.status]}`} />}
@@ -169,14 +167,14 @@ export function InspectionTimeline({ task }: { task: InspectionReading & Partial
           <p className="border-t pt-2">保留原派单及调整记录，不计入有效任务、执行或审核。</p>
         ) : (
           <div className="space-y-1 border-t pt-2">
-            <h3 className="text-muted-foreground text-xs">最近一次填报结果</h3>
+            <h3 className="text-muted-foreground text-(length:--work-note)">最近一次填报结果</h3>
             <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{task.result || "尚未提交"}</p>
           </div>
         )}
       </div>
       <h3 className="flex items-center justify-between gap-2 font-medium">
         操作记录
-        <span className="text-muted-foreground text-xs font-normal">派单至今 · 东八区</span>
+        <span className="text-muted-foreground font-normal text-(length:--work-note)">派单至今 · 东八区</span>
       </h3>
       <ol>
         {task.history.map((entry, index) => {
@@ -189,7 +187,7 @@ export function InspectionTimeline({ task }: { task: InspectionReading & Partial
               key={sequence}
               className="relative flex gap-3 pb-5 not-last:before:absolute not-last:before:inset-y-0 not-last:before:left-3.5 not-last:before:border-l last:pb-0"
             >
-              <span className="bg-card text-muted-foreground relative grid size-7 shrink-0 place-items-center rounded-full border text-xs tabular-nums">
+              <span className="bg-card text-muted-foreground relative grid size-7 shrink-0 place-items-center rounded-full border text-(length:--work-note) tabular-nums">
                 {sequence}
               </span>
               <div className="min-w-0 flex-1 pt-1">
@@ -197,9 +195,9 @@ export function InspectionTimeline({ task }: { task: InspectionReading & Partial
                   <strong className={returned ? "font-medium text-red-700 dark:text-red-300" : "font-medium"}>
                     {resubmitted ? "重新提交" : actions[entry.action]}
                   </strong>
-                  <span className="text-muted-foreground text-xs">{roles[entry.role].name}</span>
+                  <span className="text-muted-foreground text-(length:--work-note)">{roles[entry.role].name}</span>
                   {retained && <span>V{sequence}</span>}
-                  <time className="text-muted-foreground text-xs tabular-nums" dateTime={entry.at}>
+                  <time className="text-muted-foreground text-(length:--work-note) tabular-nums" dateTime={entry.at}>
                     {inspectionTime(entry.at) || entry.at}
                   </time>
                 </div>
@@ -208,7 +206,7 @@ export function InspectionTimeline({ task }: { task: InspectionReading & Partial
                     首次计划 {task.originalSchedule.plannedDate} 至 {task.originalSchedule.plannedEndDate}
                   </p>
                 )}
-                <p className="mt-1 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-(--axis-ink)">
+                <p className="mt-1 leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap text-(--axis-ink) text-(length:--work-body)">
                   {taskEventNote(entry) || "未填写审核意见"}
                 </p>
                 {items.length > 0 && entry.action === "assign" && (
@@ -230,8 +228,8 @@ export function InspectionTimeline({ task }: { task: InspectionReading & Partial
           );
         })}
       </ol>
-      <p className="text-muted-foreground border-t pt-3 text-xs leading-relaxed">
-        仅展示虚构任务的派单、调期、撤派、提交和审核记录。照片按每次提交分别保留，未接入真实现场照片、巡检轨迹或实际作业起止时间。
+      <p className="text-muted-foreground border-t pt-3 leading-relaxed text-(length:--work-note)">
+        虚构记录 · 未接入现场照片、巡检轨迹和实际作业时间。
       </p>
     </div>
   );
@@ -257,7 +255,7 @@ function HistoryDetail({ item, refresh }: Props) {
   return (
     <>
       {item.version !== history.data.version && (
-        <div role="status" className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+        <div role="status" className="mb-3 flex flex-wrap items-center gap-2 text-(length:--work-note)">
           任务已更新，以下为最新记录。
           <Button size="sm" variant="outline" onClick={refresh}>
             <RefreshCw />
@@ -287,7 +285,7 @@ export function HistorySheet({ item, refresh, open, onOpenChange }: SheetProps) 
       >
         <SheetHeader className="gap-1 border-b pr-12">
           <SheetTitle>历史回溯 · {item.title}</SheetTitle>
-          <SheetDescription className="text-xs leading-relaxed [overflow-wrap:anywhere]">
+          <SheetDescription className="leading-relaxed [overflow-wrap:anywhere] text-(length:--work-note)">
             {station.name} · 方案 {item.planId}
             <br />
             任务编号 {item.id}

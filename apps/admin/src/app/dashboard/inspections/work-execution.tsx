@@ -10,7 +10,7 @@ import type { Role, Station } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { useStationBatch } from "../reports/owner-report";
-import { ExecutionFields, ExecutionGrid, MonthlyTable } from "./execution";
+import { ExecutionFields, ExecutionGrid, executionRange, MonthlyTable } from "./execution";
 import {
   type Criteria,
   executionCsv,
@@ -22,7 +22,7 @@ import {
   type WorkReport,
   type WorkSite,
 } from "./execution-data";
-import { Choice } from "./filters";
+import { Choice, QueryGrid } from "./filters";
 
 const all = { department: "*", project: "*", owner: "*", station: "*" };
 type Scope = typeof all;
@@ -50,7 +50,17 @@ function ScopeFields({ sites, scope, change }: { sites: WorkSite[]; scope: Scope
   const projectSites = inScope(departmentSites, { ...all, project: scope.project });
   const available = inScope(projectSites, { ...all, owner: scope.owner });
   return (
-    <div className="col-span-full grid grid-cols-subgrid items-end gap-3 border-t pt-3">
+    <div className="col-span-full grid min-w-0 grid-cols-subgrid items-end gap-x-3 gap-y-2">
+      <Choice
+        id="execution-department"
+        label="生产部"
+        value={scope.department}
+        options={options(
+          "生产部",
+          sites.map((s) => s.productionDepartment),
+        )}
+        change={(department) => change({ ...all, department })}
+      />
       <Choice
         id="execution-project"
         label="项目部"
@@ -81,7 +91,13 @@ function ScopeFields({ sites, scope, change }: { sites: WorkSite[]; scope: Scope
             change={(station) => change({ ...scope, station })}
           />
           {scope.station !== station.id && (
-            <Button type="button" size="sm" variant="ghost" onClick={() => change({ ...all, station: station.id })}>
+            <Button
+              type="button"
+              size="sm"
+              className="justify-self-end text-(--series-primary)"
+              variant="ghost"
+              onClick={() => change({ ...all, station: station.id })}
+            >
               恢复工作台电站
             </Button>
           )}
@@ -154,52 +170,41 @@ function WorkResults({
   const changed = JSON.stringify(draft) !== JSON.stringify(selection);
   const invalid = Number(draft.criteria.startMonth) > Number(draft.criteria.endMonth);
   return (
-    <div className="min-w-0 space-y-4">
-      <div className="panel space-y-3 p-4">
+    <div className="min-w-0 space-y-3">
+      <div className="panel space-y-2 p-3">
         <form
           aria-label="任务执行情况统计查询"
-          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] items-end gap-3"
           onSubmit={(event) => {
             event.preventDefault();
             if (!invalid) apply(draft);
           }}
         >
-          <ExecutionFields draft={draft.criteria} setDraft={(criteria) => setDraft({ ...draft, criteria })}>
-            <Choice
-              id="execution-department"
-              label="生产部"
-              value={draft.scope.department}
-              options={options(
-                "生产部",
-                sites.map((s) => s.productionDepartment),
-              )}
-              change={(department) => setDraft({ ...draft, scope: { ...all, department } })}
-            />
-          </ExecutionFields>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" disabled={invalid}>
-              统计
-            </Button>
-            {reports && rows?.length && !changed ? (
-              <ExportGrid sites={selected} criteria={criteria} rows={rows} reports={reports} />
-            ) : (
-              <Button type="button" variant="outline" disabled>
-                <Download />
-                导出
+          <QueryGrid layout="execution">
+            <ExecutionFields draft={draft.criteria} setDraft={(criteria) => setDraft({ ...draft, criteria })} />
+            <div className="flex min-w-0 flex-wrap items-center gap-2 @min-[820px]/query:justify-end">
+              <Button type="submit" disabled={invalid}>
+                统计
               </Button>
-            )}
-          </div>
-          <ScopeFields sites={sites} scope={draft.scope} change={(scope) => setDraft({ ...draft, scope })} />
+              {reports && rows?.length && !changed ? (
+                <ExportGrid sites={selected} criteria={criteria} rows={rows} reports={reports} />
+              ) : (
+                <Button type="button" variant="outline" disabled>
+                  <Download />
+                  导出
+                </Button>
+              )}
+            </div>
+            <ScopeFields sites={sites} scope={draft.scope} change={(scope) => setDraft({ ...draft, scope })} />
+          </QueryGrid>
         </form>
         {invalid && (
-          <p role="alert" className="text-destructive text-xs">
+          <p role="alert" className="text-destructive text-(length:--work-body)">
             起始月不能晚于截止月。
           </p>
         )}
-        <p className="text-muted-foreground text-xs leading-relaxed" role="status">
-          {changed && <span className="text-(--series-primary)">条件已修改，点击统计后更新。 </span>}
-          {criteria.year} 年 {criteria.startMonth} 至 {criteria.endMonth} 月 · {taskTypes[criteria.taskType]} ·
-          {selected.length === 1 ? selected[0].name : ` 所选 ${selected.length} 座授权电站`}
+        <p className="text-muted-foreground wrap-anywhere text-(length:--work-label) tabular-nums" role="status">
+          {changed && <span className="text-(--series-primary)">条件已改，仍显示上次统计。 </span>}
+          {executionRange(criteria)} · {selected.length === 1 ? selected[0].name : `所选 ${selected.length} 座电站`}
         </p>
       </div>
       {!selected.length && <Empty>当前范围内没有可统计的授权电站。</Empty>}
@@ -208,17 +213,17 @@ function WorkResults({
         <>
           {excluded ? (
             <p className="text-muted-foreground text-sm" role="status">
-              有 {excluded} 项生产任务缺少派发项目部或与当前站档不符，未纳入组织统计。可在原站点统计中查看。
+              组织统计排除 {excluded} 项生产任务（派发项目部缺失或与站档不符）。
             </p>
           ) : null}
           <ExecutionGrid rows={rows} showType={criteria.taskType === "all"} />
           <details className="space-y-3">
             <summary className="cursor-pointer text-sm text-(--series-primary)">
-              查看各站区间合计与逐月统计（执行率、当前退回数、累计退回次数）
+              各站月度明细 · 执行率与退回统计
             </summary>
             {reports.map((r, i) => (
               <div key={r.stationId} className="space-y-3">
-                <h3 className="text-sm font-medium">
+                <h3 className="font-medium wrap-anywhere text-(length:--work-body)">
                   {selected[i].name} · {r.organization.project}
                 </h3>
                 {r.groups.map((group) => (

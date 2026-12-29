@@ -1,84 +1,90 @@
-import { Archive, ClipboardCheck, ClipboardList, CornerUpLeft } from "lucide-react";
-
 import { monthLabel, number, statusNames } from "@/lib/power";
 
 import { Empty } from "../_components/state";
-import { inspectionScope, type Report, type Summary, statusColor, statuses } from "./inspection";
+import { StatisticsChart } from "../_components/statistics-chart";
+import { type Report, type Summary, statuses } from "./inspection";
 
 function percent(rate: number | null) {
   return rate === null ? "—" : `${rate.toFixed(2)}%`;
 }
 
-export function Overview({ summary }: { summary: Summary }) {
+export function Overview({ summary, showDistribution }: { summary: Summary; showDistribution: boolean }) {
   const { total, byStatus, executedCount, executionRate, archiveRate, returnedTaskCount, returnCount } = summary;
   const metrics = [
-    { label: "巡检任务", icon: ClipboardList, count: total, detail: "项有效任务" },
-    { label: "已执行", icon: ClipboardCheck, count: executedCount, detail: `执行率 ${percent(executionRate)}` },
-    { label: "已归档", icon: Archive, count: byStatus.archived, detail: `归档率 ${percent(archiveRate)}` },
     {
-      label: "累计退回",
-      icon: CornerUpLeft,
-      count: returnCount,
-      detail: `次 · 曾退回 ${number(returnedTaskCount)} 项`,
+      label: "有效任务",
+      count: total,
+      detail:
+        summary.issuedCount === undefined || summary.withdrawnCount === undefined
+          ? "累计与撤派未分列"
+          : `累计派发 ${number(summary.issuedCount)} · 已核撤派 ${number(summary.withdrawnCount)}`,
     },
+    { label: "已执行", count: executedCount, detail: `执行率 ${percent(executionRate)}` },
+    { label: "已归档", count: byStatus.archived, detail: `归档率 ${percent(archiveRate)}` },
+    { label: "累计退回", unit: "次", count: returnCount, detail: `曾退回 ${number(returnedTaskCount)} 单` },
   ];
+  const distribution = statuses.map((status) => ({ label: statusNames[status], values: [byStatus[status]] }));
   return (
-    <section className="panel overflow-hidden tabular-nums" aria-label="巡检任务统计">
-      <dl className="grid grid-cols-2 @4xl:grid-cols-4">
-        {metrics.map(({ label, icon: Icon, count, detail }) => (
-          <div
-            key={label}
-            className="min-w-0 space-y-2 p-4 not-last:border-r @max-4xl:nth-[-n+2]:border-b @max-4xl:nth-[2]:border-r-0 @xl:px-5"
-          >
-            <dt className="text-muted-foreground flex flex-wrap items-center gap-2 text-sm font-medium">
-              <Icon className="size-4" />
-              {label}
-            </dt>
-            <dd className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <span className="text-[clamp(1.25rem,2.1cqi,1.75rem)] leading-tight font-semibold tracking-tight">
-                {number(count)}
-              </span>
-              <span className="text-muted-foreground text-xs">{detail}</span>
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <div className="space-y-3 border-t px-4 py-3.5 @xl:px-5">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-          <h2 className="font-medium">当前状态</h2>
-          <span>{inspectionScope(summary)}</span>
-          {statuses.map((status) => (
-            <span key={status} className="inline-flex items-center gap-1.5">
-              <span className={`size-2 rounded-full ${statusColor[status]}`} aria-hidden />
-              <span className="text-muted-foreground">{statusNames[status]}</span>
-              <strong className="font-medium">{number(byStatus[status])}</strong>
-            </span>
+    <>
+      <section className="panel tabular-nums" aria-label="巡检任务统计">
+        <dl className="grid grid-cols-2 @min-[770px]:grid-cols-[1.4fr_repeat(3,1fr)]">
+          {metrics.map(({ label, count, detail, unit = "单" }) => (
+            <div
+              key={label}
+              className="min-w-0 border-r px-3 py-2 wrap-anywhere last:border-r-0 @max-[770px]:nth-[-n+2]:border-b @max-[770px]:nth-[2]:border-r-0"
+            >
+              <dt className="inline font-medium text-(length:--work-body)">{label}</dt>
+              <dd className="inline">
+                <strong className="ml-2 text-[1.1rem] font-semibold">{number(count)}</strong>
+                <span className="ml-1 text-(length:--work-label)">{unit}</span>
+                <span className="text-muted-foreground block text-(length:--work-note)">{detail}</span>
+              </dd>
+            </div>
           ))}
-        </div>
-        <div
-          className="bg-muted flex h-2.5 origin-left overflow-hidden rounded-sm motion-safe:transition-transform motion-safe:duration-300 motion-safe:starting:scale-x-0"
-          aria-hidden
-        >
-          {total > 0 &&
-            statuses.map((status) => (
-              <span
-                key={status}
-                className={`motion-safe:transition-[width] motion-safe:duration-300 ${statusColor[status]}`}
-                style={{ width: `${(byStatus[status] / total) * 100}%` }}
-              />
-            ))}
-        </div>
-      </div>
-    </section>
+        </dl>
+        {!showDistribution && total > 0 && (
+          <div className="flex flex-wrap gap-x-4 gap-y-1 border-t px-3 py-2 text-(length:--work-label)">
+            {statuses
+              .filter((status) => status !== "archived")
+              .map((status) => (
+                <span key={status}>
+                  {statusNames[status]} {number(byStatus[status])} 单
+                </span>
+              ))}
+          </div>
+        )}
+      </section>
+      {showDistribution && total > 0 && (
+        <StatisticsChart
+          title="巡检任务当前状态"
+          kind="horizontal"
+          unit="单"
+          series={["有效任务"]}
+          data={distribution}
+        />
+      )}
+    </>
   );
 }
 
-export function RateCell({ count, rate, color }: { count: number; rate: number | null; color: string }) {
+export function RateCell({
+  count,
+  rate,
+  color,
+  unit = "项",
+}: {
+  count: number;
+  rate: number | null;
+  color: string;
+  unit?: "项" | "单";
+}) {
   return (
     <td>
-      <div className="min-w-28 space-y-1.5 tabular-nums">
+      <div className="ml-auto w-fit min-w-[8em] space-y-1 tabular-nums">
         <div className="flex justify-between gap-2">
-          <span>{number(count)} 项</span>
+          <span>
+            {number(count)} {unit}
+          </span>
           <span className="font-medium">{percent(rate)}</span>
         </div>
         <div aria-hidden className="bg-muted h-1.5 overflow-hidden rounded-sm">
@@ -98,13 +104,8 @@ function Breakdown({ monthly, rows }: { monthly: boolean; rows: Report["byPlan"]
   const split = rows.some((row) => row.issuedCount !== undefined);
   const title = monthly ? "按派单月份统计" : "按巡检方案统计";
   return (
-    <section className="panel overflow-hidden">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3.5 @xl:px-5">
-        <h2 className="panel-title">{title}</h2>
-        <span className="text-muted-foreground text-xs">
-          {monthly ? "仅列出有匹配任务的月份" : "无匹配任务的方案仍列出，执行率和归档率显示为「—」"}
-        </span>
-      </div>
+    <section className="panel min-w-0">
+      <h2 className="panel-title px-4 py-2.5">{title}</h2>
       {rows.length === 0 ? (
         <Empty>{monthly ? "查询范围内没有派单记录" : "暂无巡检方案"}</Empty>
       ) : (
@@ -142,8 +143,18 @@ function Breakdown({ monthly, rows }: { monthly: boolean; rows: Report["byPlan"]
                       <td>{number(row.withdrawnCount ?? 0)}</td>
                     </>
                   )}
-                  <RateCell count={row.executedCount} rate={row.executionRate} color="bg-(--series-primary)" />
-                  <RateCell count={row.byStatus.archived} rate={row.archiveRate} color="bg-(--series-secondary)" />
+                  <RateCell
+                    unit="单"
+                    count={row.executedCount}
+                    rate={row.executionRate}
+                    color="bg-(--series-primary)"
+                  />
+                  <RateCell
+                    unit="单"
+                    count={row.byStatus.archived}
+                    rate={row.archiveRate}
+                    color="bg-(--series-secondary)"
+                  />
                   <td>{number(row.byStatus.assigned)}</td>
                   <td>{number(row.byStatus.submitted)}</td>
                   <td>{number(row.byStatus.returned)}</td>
@@ -159,17 +170,56 @@ function Breakdown({ monthly, rows }: { monthly: boolean; rows: Report["byPlan"]
   );
 }
 
+// 只画服务已列出的派单月份。单月改看方案，不把缺月补成零。
+function ReportChart({ report }: { report: Report }) {
+  if (!report.summary.total) return <p role="status">本次查询没有有效巡检任务。</p>;
+  if (report.byMonth.length > 1) {
+    return (
+      <StatisticsChart
+        title="按派单月比较执行情况"
+        kind="bar"
+        unit="单"
+        series={["有效任务", "已执行", "已归档"]}
+        data={report.byMonth.map((row) => ({
+          label: row.month,
+          values: [row.total, row.executedCount, row.byStatus.archived],
+        }))}
+      />
+    );
+  }
+  return (
+    <StatisticsChart
+      title="各方案归档情况"
+      kind="horizontal"
+      unit="单"
+      series={["有效任务", "已归档"]}
+      data={[...report.byPlan]
+        .sort((a, b) => b.total - a.total)
+        .map((row) => ({
+          label: row.planName,
+          values: [row.total, row.byStatus.archived],
+        }))}
+    />
+  );
+}
+
 export function ExecutionReport({ report }: { report: Report }) {
+  const names = new Set(report.byPlan.map((row) => row.planName));
+  const byPlan =
+    names.size === report.byPlan.length
+      ? report.byPlan
+      : report.byPlan.map((row) => ({ ...row, planName: `${row.planName} · ${row.planId}` }));
   const grouped = report.byPlan.reduce((sum, row) => sum + row.total, 0);
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-3">
       {grouped !== report.summary.total && (
         <p role="alert" className="text-destructive text-sm">
           巡检任务共 {number(report.summary.total)} 项，按方案合计 {number(grouped)}{" "}
           项。请核对服务版本和方案目录后再使用分组数据。
         </p>
       )}
-      <Breakdown monthly={false} rows={report.byPlan} />
+      {grouped === report.summary.total && <ReportChart report={{ ...report, byPlan }} />}
+      <Breakdown monthly={false} rows={byPlan} />
       <Breakdown monthly rows={report.byMonth} />
     </div>
   );

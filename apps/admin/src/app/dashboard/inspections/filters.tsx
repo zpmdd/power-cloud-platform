@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
+
+import { cn } from "cn";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,8 +9,29 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { type Plan, statusNames } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
-import { FilterGrid } from "../plans/filter-grid";
 import { defaultFilters, type Filters, inspectionQuery, statuses } from "./inspection";
+
+// 表单内下拉还会渲染原生选项。间距只放在参与布局的标签和控件之间。
+export const field = "flex min-w-0 flex-col gap-1";
+
+export function QueryGrid({ children, layout }: { children: ReactNode; layout: "execution" | "all" | "period" }) {
+  return (
+    <div className="@container/query min-w-0">
+      <div
+        className={cn(
+          "grid min-w-0 grid-cols-1 items-end gap-x-3 gap-y-2 @min-[364px]/query:grid-cols-2 @min-[740px]/query:grid-cols-4",
+          "[&_label]:text-muted-foreground leading-snug font-medium text-(length:--work-label) [&_label]:leading-snug [&_label]:text-(length:--work-label)",
+          "[&_input]:text-foreground [&_input]:h-[36px] [&_input]:px-2 [&_input]:py-0 [&_input]:font-medium [&_input]:text-(length:--work-body)",
+          "[&_button]:h-[36px] [&_button]:py-0 [&_button]:leading-snug [&_button]:text-(length:--work-body)",
+          layout === "execution" && "@min-[820px]/query:grid-cols-[repeat(4,minmax(0,1fr))_minmax(196px,1.25fr)]",
+          layout === "period" && "@min-[900px]/query:grid-cols-5",
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export function Choice<T extends string>({
   id,
@@ -24,10 +47,8 @@ export function Choice<T extends string>({
   change: (value: T) => void;
 }) {
   return (
-    <div className="min-w-0 space-y-2">
-      <Label className="text-muted-foreground text-xs" htmlFor={id}>
-        {label}
-      </Label>
+    <div className={field}>
+      <Label htmlFor={id}>{label}</Label>
       <Select
         value={value}
         onValueChange={(next) => {
@@ -35,7 +56,11 @@ export function Choice<T extends string>({
           if (selected) change(selected[0]);
         }}
       >
-        <SelectTrigger id={id} className="w-full whitespace-pre" title={options.find(([key]) => key === value)?.[1]}>
+        <SelectTrigger
+          id={id}
+          className="bg-card text-foreground w-full min-w-0 whitespace-pre data-[size=default]:h-[36px] [&_[data-slot=select-value]]:min-w-0"
+          title={options.find(([key]) => key === value)?.[1]}
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper" className="max-w-[min(28rem,90vw)]">
@@ -69,8 +94,8 @@ function DateRange({
 }) {
   const keys = planned ? (["plannedStartDate", "plannedEndDate"] as const) : (["startDate", "endDate"] as const);
   return keys.map((key, index) => (
-    <div className="min-w-0 space-y-2" key={key}>
-      <Label className="text-muted-foreground text-xs" htmlFor={`inspection-${key}`}>
+    <div className={field} key={key}>
+      <Label htmlFor={`inspection-${key}`}>
         {planned ? "计划" : "派单"}
         {index === 0 ? "起始日" : "结束日"}
       </Label>
@@ -108,6 +133,7 @@ export function InspectionFilters({
   const invalidRange = period === "range" && Boolean(endDate) && startDate > endDate;
   const invalidPlan = Boolean(plannedEndDate) && plannedStartDate > plannedEndDate;
   const invalid = invalidRange || invalidPlan;
+  const filteredByPlanDate = Boolean(applied.plannedYear || applied.plannedStartDate || applied.plannedEndDate);
   const historical = historicalPlanIds.filter((id) => !plans.some((plan) => plan.id === id));
 
   function reset() {
@@ -118,43 +144,37 @@ export function InspectionFilters({
 
   return (
     <form
-      className="panel space-y-3 p-4"
+      className="panel space-y-2 p-3"
       aria-label="巡检查询"
       onSubmit={(event) => {
         event.preventDefault();
         if (!invalid) apply({ ...draft, workPlan: draft.workPlan.trim() });
       }}
     >
-      <FilterGrid>
-        <div className="min-w-0">
-          <Choice
-            id="inspection-plan"
-            label="巡检方案"
-            value={draft.planId}
-            options={[
-              ["all", "全部方案"],
-              ...plans.map((plan): [string, string, string] => [plan.id, `「${plan.name}」`, plan.name]),
-              ...historical.map((id): [string, string] => [id, `历史编号 ${id}（目录缺失）`]),
-            ]}
-            change={(planId) => setDraft({ ...draft, planId })}
-          />
-        </div>
-        <div className="min-w-0">
-          <Choice<Filters["status"]>
-            id="inspection-status"
-            label="当前状态"
-            value={draft.status}
-            options={[
-              ["all", "全部状态"],
-              ...statuses.map((status): [Filters["status"], string] => [status, statusNames[status]]),
-            ]}
-            change={(status) => setDraft({ ...draft, status })}
-          />
-        </div>
-        <div className="min-w-0 space-y-2">
-          <Label className="text-muted-foreground text-xs" htmlFor="inspection-planned-year">
-            计划年度（开始年）
-          </Label>
+      <QueryGrid layout={period === "all" ? "all" : "period"}>
+        <Choice
+          id="inspection-plan"
+          label="巡检方案"
+          value={draft.planId}
+          options={[
+            ["all", "全部方案"],
+            ...plans.map((plan): [string, string, string] => [plan.id, `「${plan.name}」`, plan.name]),
+            ...historical.map((id): [string, string] => [id, `历史编号 ${id}（目录缺失）`]),
+          ]}
+          change={(planId) => setDraft({ ...draft, planId })}
+        />
+        <Choice<Filters["status"]>
+          id="inspection-status"
+          label="当前状态"
+          value={draft.status}
+          options={[
+            ["all", "全部状态"],
+            ...statuses.map((status): [Filters["status"], string] => [status, statusNames[status]]),
+          ]}
+          change={(status) => setDraft({ ...draft, status })}
+        />
+        <div className={field}>
+          <Label htmlFor="inspection-planned-year">计划年度（开始年）</Label>
           <Input
             id="inspection-planned-year"
             inputMode="numeric"
@@ -167,16 +187,14 @@ export function InspectionFilters({
             onChange={(event) => setDraft({ ...draft, plannedYear: event.target.value })}
           />
         </div>
-        <div className="min-w-0 space-y-2">
-          <Label className="text-muted-foreground text-xs" htmlFor="inspection-work-plan">
-            工作计划（精确匹配）
-          </Label>
+        <div className={cn(field, (period === "year" || period === "month") && "@min-[900px]/query:col-span-2")}>
+          <Label htmlFor="inspection-work-plan">工作计划</Label>
           <Input
             id="inspection-work-plan"
             list="inspection-work-plans"
             autoComplete="off"
             maxLength={80}
-            placeholder="选择或输入完整名称"
+            placeholder="完整名称"
             value={draft.workPlan}
             onChange={(event) => setDraft({ ...draft, workPlan: event.target.value })}
           />
@@ -187,22 +205,20 @@ export function InspectionFilters({
           </datalist>
         </div>
 
-        <div className="min-w-0">
-          <Choice<Filters["period"]>
-            id="inspection-period"
-            label="派单日期"
-            value={period}
-            options={[
-              ["all", "全部日期"],
-              ["year", "按年度"],
-              ["month", "按月份"],
-              ["range", "日期范围"],
-            ]}
-            change={(value) => setDraft({ ...draft, period: value })}
-          />
-        </div>
+        <Choice<Filters["period"]>
+          id="inspection-period"
+          label="派单日期"
+          value={period}
+          options={[
+            ["all", "全部日期"],
+            ["year", "按年度"],
+            ["month", "按月份"],
+            ["range", "日期范围"],
+          ]}
+          change={(value) => setDraft({ ...draft, period: value })}
+        />
         {period === "year" && (
-          <label htmlFor="inspection-dispatch-year" className="text-muted-foreground grid min-w-0 gap-2 text-xs">
+          <label htmlFor="inspection-dispatch-year" className={field}>
             派单年度
             <Input
               id="inspection-dispatch-year"
@@ -220,7 +236,7 @@ export function InspectionFilters({
           </label>
         )}
         {period === "month" && (
-          <label htmlFor="inspection-dispatch-month" className="text-muted-foreground grid min-w-0 gap-2 text-xs">
+          <label htmlFor="inspection-dispatch-month" className={field}>
             派单月份
             <Input
               id="inspection-dispatch-month"
@@ -239,7 +255,7 @@ export function InspectionFilters({
         )}
         {period === "range" && <DateRange draft={draft} invalid={invalidRange} change={setDraft} />}
         <DateRange planned draft={draft} invalid={invalidPlan} change={setDraft} />
-        <div className="flex gap-2">
+        <div className="text-foreground flex flex-wrap gap-2 @min-[364px]/query:col-start-[-2] @min-[364px]/query:justify-end">
           <Button type="submit" disabled={invalid}>
             查询
           </Button>
@@ -247,25 +263,19 @@ export function InspectionFilters({
             重置
           </Button>
         </div>
-      </FilterGrid>
-      {invalid ? (
-        <div role="alert" className="text-destructive text-xs">
+      </QueryGrid>
+      {invalid && (
+        <div role="alert" className="text-destructive text-(length:--work-body)">
           {invalidRange && <p>派单起始日不能晚于结束日。</p>}
           {invalidPlan && <p>计划起始日不能晚于结束日。</p>}
         </div>
-      ) : (
-        <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs leading-relaxed" role="status">
-          <span>日期范围含首尾，可只填一端。计划期与查询日期有重叠即匹配，每单计一次。派单与计划条件取交集。</span>
-          {(draft.plannedYear || plannedStartDate || plannedEndDate) && (
-            <span>未记录计划日期的任务不计入本次筛选。</span>
-          )}
-          {changed && <span className="text-(--series-primary)">筛选条件已修改，点击查询后更新下方结果。</span>}
-        </div>
       )}
-      {historical.length > 0 && (
-        <p className="text-muted-foreground text-xs leading-relaxed">
-          本站有 {historical.length} 个历史方案编号缺少目录记录，已单独列出，仅供查询。
-        </p>
+      {!invalid && (changed || filteredByPlanDate || historical.length > 0) && (
+        <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-(length:--work-label)" role="status">
+          {changed && <span className="text-(--series-primary)">条件已改，结果仍为上次查询。</span>}
+          {filteredByPlanDate && <span>已排除未记录计划日期的任务。</span>}
+          {historical.length > 0 && <span>{historical.length} 个历史方案缺少目录记录，仅供查询。</span>}
+        </div>
       )}
     </form>
   );

@@ -49,12 +49,14 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
   }
 
   return (
-    <section className="panel overflow-hidden">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 @xl:px-5">
+    <section className="panel min-w-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
         <h2 className="panel-title">{title}</h2>
-        <span className="text-muted-foreground text-xs tabular-nums">共 {number(tasks.length)} 项 · 最近派单在前</span>
+        <span className="text-muted-foreground text-(length:--work-label) tabular-nums">
+          共 {number(tasks.length)} 单
+        </span>
         <form
-          className="ml-auto flex min-w-0 flex-[1_1_24rem] items-center gap-2 @3xl:max-w-[32rem]"
+          className="ml-auto flex min-w-0 flex-[1_1_20rem] items-center gap-2 @3xl:max-w-[28rem] [&_button]:h-[36px] [&_input]:h-[36px] [&_input]:text-(length:--work-body)"
           aria-label="在本次查询结果中定位任务"
           onSubmit={(event) => {
             event.preventDefault();
@@ -96,8 +98,8 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
           )}
         </form>
         {location === "missing" && (
-          <p id="inspection-locate-error" role="alert" className="text-destructive w-full text-xs">
-            本次查询结果中没有该任务，请核对完整单号或调整筛选条件后重新查询。
+          <p id="inspection-locate-error" role="alert" className="text-destructive w-full text-(length:--work-label)">
+            当前结果未找到此单，请核对单号或筛选条件。
           </p>
         )}
       </div>
@@ -124,24 +126,29 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
                 aria-current={item.id === locatedId}
                 className={item.id === locatedId ? "bg-(--series-primary)/10" : undefined}
               >
-                <td>
+                <td className="min-w-[min(12rem,58vw)]">
                   <div className="max-w-72 font-medium [overflow-wrap:anywhere] whitespace-normal">{item.title}</div>
-                  <div className="text-muted-foreground mt-0.5 max-w-80 text-xs [overflow-wrap:anywhere] whitespace-normal">
+                  <div className="text-muted-foreground mt-0.5 max-w-80 [overflow-wrap:anywhere] whitespace-normal text-(length:--work-label)">
                     单号 <span className="font-mono select-all">{item.id}</span> · 任务 V{item.version}
                   </div>
-                  <div className="text-muted-foreground mt-0.5 max-w-72 text-xs whitespace-normal">
+                  <div className="text-muted-foreground mt-0.5 max-w-72 whitespace-normal text-(length:--work-label)">
                     <PlanPeriod task={item} /> · {item.planVersion ? `方案 V${item.planVersion}` : "方案版本未记录"}
                   </div>
-                  <div className="text-muted-foreground mt-0.5 max-w-56 text-xs [overflow-wrap:anywhere] whitespace-normal @4xl:hidden">
+                  <div className="text-muted-foreground mt-0.5 max-w-56 [overflow-wrap:anywhere] whitespace-normal text-(length:--work-label) @4xl:hidden">
                     工作计划 {item.workPlan ?? "未记录"} · 周期 {item.cycle ?? "未记录"}
                   </div>
-                  <time className="text-muted-foreground text-xs @2xl:hidden" dateTime={item.assignedAt}>
+                  <time
+                    className="text-muted-foreground text-(length:--work-label) @2xl:hidden"
+                    dateTime={item.assignedAt}
+                  >
                     派单 {inspectionTime(item.assignedAt).slice(0, 16)}
                   </time>
                 </td>
-                <td className="hidden max-w-60 [overflow-wrap:anywhere] whitespace-normal @4xl:table-cell">
+                <td className="hidden max-w-[13em] [overflow-wrap:anywhere] whitespace-normal @4xl:table-cell">
                   {item.workPlan ?? "未记录"}
-                  <div className="text-muted-foreground mt-0.5 text-xs">{item.cycle ?? "未记录"}</div>
+                  <div className="text-muted-foreground mt-0.5 text-(length:--work-label)">
+                    {item.cycle ?? "未记录"}
+                  </div>
                 </td>
                 <td>
                   <span className="inline-flex items-center gap-1.5">

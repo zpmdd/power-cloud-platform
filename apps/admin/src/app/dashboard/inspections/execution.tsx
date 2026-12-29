@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,7 @@ import { monthLabel, number, type Station } from "@/lib/power";
 import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { StatisticsChart } from "../_components/statistics-chart";
 import {
   type Criteria,
   type Execution,
@@ -22,11 +23,16 @@ import {
   type Totals,
   taskTypes,
 } from "./execution-data";
-import { Choice } from "./filters";
+import { Choice, field, QueryGrid } from "./filters";
 import { inspectionScope } from "./inspection";
 import { RateCell } from "./statistics";
 
 const months = Array.from({ length: 12 }, (_, i): [string, string] => [String(i + 1), `${i + 1} 月`]);
+
+export function executionRange({ year, startMonth, endMonth, taskType }: Criteria) {
+  const period = startMonth === endMonth ? startMonth : `${startMonth}–${endMonth}`;
+  return `${year} 年 ${period} 月 · ${taskTypes[taskType]}`;
+}
 
 function Counts({ row, split }: { row: Totals; split: boolean }) {
   return (
@@ -56,11 +62,11 @@ export function MonthlyTable({ group }: { group: Group }) {
   const split = inspection && group.summary.issuedCount !== undefined;
   const basis = group.dateField === "startDate" ? "计划开始月" : "派单月";
   return (
-    <section className="panel min-w-0 overflow-hidden">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3.5 @xl:px-5">
+    <section className="panel min-w-0">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2.5">
         <h2 className="panel-title">{title}</h2>
-        <span className="text-muted-foreground text-xs">
-          按{basis}统计 · {inspection ? inspectionScope(group.summary) : `共 ${number(group.summary.total)} 项`}
+        <span className="text-muted-foreground text-(length:--work-label)">
+          按{basis} · {inspection ? inspectionScope(group.summary) : `共 ${number(group.summary.total)} 项`}
         </span>
       </div>
       {group.summary.total || split ? (
@@ -111,6 +117,65 @@ export function MonthlyTable({ group }: { group: Group }) {
   );
 }
 
+// 单站按原分组展示，跨站直接使用已按组织范围核对的横表行。
+function stationRows(groups: Group[], project = ""): OrganizationRow[] {
+  return groups.map((group) => ({
+    key: group.taskType,
+    productionDepartment: null,
+    project,
+    taskType: group.taskType,
+    months: group.byMonth.map(({ month, total, byStatus, inProgressCount, withdrawnCount }) => ({
+      withdrawnCount:
+        group.taskType === "inspection" && group.summary.issuedCount !== undefined ? (withdrawnCount ?? 0) : undefined,
+      month,
+      total,
+      archived: byStatus.archived,
+      submitted: byStatus.submitted,
+      inProgressCount,
+    })),
+  }));
+}
+
+function ExecutionChart({ rows }: { rows: OrganizationRow[] }) {
+  const production = rows.filter((row) => row.taskType === "production");
+  const inspection = rows.filter((row) => row.taskType === "inspection");
+  const both = production.length > 0 && inspection.length > 0;
+  const data = rows[0].months.map(({ month }, i) => {
+    function sum(group: OrganizationRow[], field: "total" | "archived") {
+      let count = 0;
+      for (const row of group) {
+        const value = row.months[i]?.[field];
+        if (row.months[i]?.month !== month || !Number.isFinite(value)) return null;
+        count += value;
+      }
+      return count;
+    }
+    return {
+      label: `${Number(month.slice(-2))}月`,
+      values: both ? [sum(production, "total"), sum(inspection, "total")] : [sum(rows, "total"), sum(rows, "archived")],
+    };
+  });
+  const title = both ? "月度任务量" : `${names[rows[0].taskType]}完成情况`;
+  if (data.length && data.every((point) => point.values.every((value) => value === 0))) {
+    return (
+      <p className="panel px-4 py-3 text-(length:--work-body)" role="status">
+        {production.length > 0 && "生产任务 0 项"}
+        {both && " · "}
+        {inspection.length > 0 && "巡检有效任务 0 项"}
+      </p>
+    );
+  }
+  return (
+    <StatisticsChart
+      title={title}
+      kind="bar"
+      unit="项"
+      series={both ? ["生产任务", "巡检有效任务"] : [inspection.length ? "有效任务" : "总任务", "已完成"]}
+      data={data}
+    />
+  );
+}
+
 export function ExecutionGrid(
   props:
     | { rows: OrganizationRow[]; showType: boolean }
@@ -121,113 +186,80 @@ export function ExecutionGrid(
       },
 ) {
   const showType = "showType" in props ? props.showType : true;
-  const rows =
-    "rows" in props
-      ? props.rows
-      : props.groups.map((group) => ({
-          key: group.taskType,
-          productionDepartment: null,
-          project: props.project,
-          taskType: group.taskType,
-          months: group.byMonth.map(({ month, total, byStatus, inProgressCount, withdrawnCount }) => ({
-            withdrawnCount:
-              group.taskType === "inspection" && group.summary.issuedCount !== undefined
-                ? (withdrawnCount ?? 0)
-                : undefined,
-            month,
-            total,
-            archived: byStatus.archived,
-            submitted: byStatus.submitted,
-            inProgressCount,
-          })),
-        }));
+  const rows = "rows" in props ? props.rows : stationRows(props.groups, props.project);
+  if (!rows.length) return <Empty>暂无项目部统计数据</Empty>;
   const months = rows[0].months;
   const headings = gridHeadings(rows);
   return (
-    <section className="panel min-w-0 overflow-hidden">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-3">
-        <h2 className="panel-title">各项目部逐月执行情况</h2>
-        {months.length > 1 && (
-          <span className="text-muted-foreground text-xs">可横向滚动对照各月，项目部名称保持可见</span>
-        )}
-      </div>
-      <div className="overflow-x-auto">
-        <table
-          className="data-table text-center tabular-nums [&_td]:px-3 [&_th]:px-3 [&_th]:text-center"
-          aria-label="任务执行情况统计"
-        >
-          <thead>
-            <tr>
-              <th rowSpan={2} scope="col">
-                生产部
-              </th>
-              <th rowSpan={2} scope="col" className="bg-muted sticky left-0">
-                项目部
-              </th>
-              {showType && (
+    <>
+      <ExecutionChart rows={rows} />
+      <section className="panel min-w-0">
+        <h2 className="panel-title px-4 py-2.5">各项目部逐月执行情况</h2>
+        <div className="overflow-x-auto">
+          <table className="data-table text-center tabular-nums [&_th]:text-center" aria-label="任务执行情况统计">
+            <thead>
+              <tr>
                 <th rowSpan={2} scope="col">
-                  任务类型
+                  生产部
                 </th>
-              )}
-              {months.map((row) => (
-                <th key={row.month} colSpan={headings.length} scope="colgroup" className="border-l">
-                  {monthLabel(row.month)}
+                <th rowSpan={2} scope="col" className="bg-muted sticky left-0 z-10 whitespace-normal">
+                  项目部{showType && " / 任务类型"}
                 </th>
-              ))}
-            </tr>
-            <tr>
-              {months.map((row) => (
-                <Fragment key={row.month}>
-                  {headings.map((title, i) => (
-                    <th key={title} scope="col" className={i === 0 ? "border-l" : undefined}>
-                      {title}
-                    </th>
-                  ))}
-                </Fragment>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.key}>
-                <td className="min-w-32 wrap-anywhere whitespace-normal">{row.productionDepartment ?? "未登记"}</td>
-                <td
-                  className="bg-card sticky left-0 max-w-40 min-w-28 wrap-anywhere whitespace-normal"
-                  title={"stationName" in props ? props.stationName : undefined}
-                >
-                  {row.project}
-                </td>
-                {showType && <td>{names[row.taskType]}</td>}
-                {row.months.map((month) => (
-                  <Fragment key={month.month}>
-                    {monthCells(month, headings).map((value, j) => (
-                      <td key={headings[j]} className={j === 0 ? "border-l" : undefined}>
-                        {value === null ? null : number(value)}
-                      </td>
+                {months.map((row) => (
+                  <th key={row.month} colSpan={headings.length} scope="colgroup" className="border-l">
+                    {monthLabel(row.month)}
+                  </th>
+                ))}
+              </tr>
+              <tr>
+                {months.map((row) => (
+                  <Fragment key={row.month}>
+                    {headings.map((title, i) => (
+                      <th key={title} scope="col" className={i === 0 ? "border-l" : undefined}>
+                        {title}
+                      </th>
                     ))}
                   </Fragment>
                 ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <p className="text-muted-foreground border-t p-3 text-xs leading-relaxed">
-        虚构演示数据。生产部与项目部取当前站档。已完成按审核归档计，未审核指已提交待审，执行中含待填报和已退回。巡检总任务按有效单计，无有效任务时前四格留空。巡检分列只在有明确依据时提供。
-      </p>
-    </section>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.key}>
+                  <td className="max-w-[12em] min-w-[7em] wrap-anywhere whitespace-normal">
+                    {row.productionDepartment ?? "未登记"}
+                  </td>
+                  <td
+                    className="bg-card sticky left-0 z-10 max-w-[min(13rem,40vw)] min-w-[min(8rem,36vw)] wrap-anywhere whitespace-normal"
+                    title={"stationName" in props ? props.stationName : undefined}
+                  >
+                    {row.project}
+                    {showType && (
+                      <span className="text-muted-foreground block text-(length:--work-label)">
+                        {names[row.taskType]}
+                      </span>
+                    )}
+                  </td>
+                  {row.months.map((month) => (
+                    <Fragment key={month.month}>
+                      {monthCells(month, headings).map((value, j) => (
+                        <td key={headings[j]} className={j === 0 ? "border-l" : undefined}>
+                          {value === null ? null : number(value)}
+                        </td>
+                      ))}
+                    </Fragment>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
   );
 }
 
-export function ExecutionFields({
-  draft,
-  setDraft,
-  children,
-}: {
-  draft: Criteria;
-  setDraft: (value: Criteria) => void;
-  children?: ReactNode;
-}) {
+export function ExecutionFields({ draft, setDraft }: { draft: Criteria; setDraft: (value: Criteria) => void }) {
   return (
     <>
       <Choice<keyof typeof taskTypes>
@@ -241,11 +273,8 @@ export function ExecutionFields({
         ]}
         change={(taskType) => setDraft({ ...draft, taskType })}
       />
-      {children}
-      <div className="space-y-2">
-        <Label className="text-muted-foreground text-xs" htmlFor="execution-year">
-          统计年度
-        </Label>
+      <div className={field}>
+        <Label htmlFor="execution-year">统计年度</Label>
         <Input
           id="execution-year"
           inputMode="numeric"
@@ -296,13 +325,13 @@ export function MonthlyExecution({ station }: { station: Station }) {
 
   const tables = data?.groups.map((group) => <MonthlyTable key={group.taskType} group={group} />);
   return (
-    <div className="min-w-0 space-y-4">
-      <div className="panel space-y-3 p-4">
-        <div className="flex flex-wrap items-end gap-3">
+    <div className="min-w-0 space-y-3">
+      <div className="panel space-y-2 p-3">
+        <QueryGrid layout="execution">
           <form
             id="execution-filters"
             aria-label="任务执行统计查询"
-            className="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] items-end gap-3 @4xl:flex-1"
+            className="col-span-full grid min-w-0 grid-cols-subgrid items-end gap-x-3 gap-y-2 @min-[820px]/query:col-span-4"
             onSubmit={(event) => {
               event.preventDefault();
               if (invalid) return;
@@ -313,7 +342,7 @@ export function MonthlyExecution({ station }: { station: Station }) {
           >
             <ExecutionFields draft={draft} setDraft={setDraft} />
           </form>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2 @min-[820px]/query:justify-end">
             <Button type="submit" form="execution-filters" variant="outline" disabled={invalid}>
               查询
             </Button>
@@ -326,21 +355,19 @@ export function MonthlyExecution({ station }: { station: Station }) {
               />
             )}
           </div>
-        </div>
+        </QueryGrid>
         {invalid && (
-          <p role="alert" className="text-destructive text-xs">
+          <p role="alert" className="text-destructive text-(length:--work-body)">
             起始月不能晚于截止月。
           </p>
         )}
-        <p className="text-muted-foreground text-xs leading-relaxed" role="status">
-          {changed && <span className="text-(--series-primary)">条件已修改，查询后可导出。 </span>}
-          <span>
-            {selection.year} 年 {selection.startMonth} 至 {selection.endMonth} 月 · {taskTypes[selection.taskType]}。
-          </span>
-          待填报和已退回计入执行中，已提交待审计入未审核，审核归档后计为完成。
+        <p className="text-muted-foreground text-(length:--work-label) tabular-nums" role="status">
+          {changed && <span className="text-(--series-primary)">条件已改，仍显示上次查询。 </span>}
+          {executionRange(selection)}
         </p>
       </div>
       {!data && <Pending {...result} />}
+      {data && <ExecutionChart rows={stationRows(data.groups)} />}
       {tables}
     </div>
   );

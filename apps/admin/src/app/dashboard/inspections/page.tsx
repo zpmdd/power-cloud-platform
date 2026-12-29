@@ -4,6 +4,8 @@ import { useState } from "react";
 
 import Link from "next/link";
 
+import { Info } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
@@ -15,6 +17,7 @@ import { ReportStation } from "../_components/report-station";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { BusinessContext, useBusinessView } from "../_components/workspace/business-view";
+import { RowInfo } from "../organization/list-tools";
 import { MonthlyExecution } from "./execution";
 import { InspectionFilters } from "./filters";
 import {
@@ -63,12 +66,30 @@ export default function InspectionsPage() {
   }
 
   return (
-    <Tabs value={view} onValueChange={setView} className="min-w-0 gap-4">
+    <Tabs value={view} onValueChange={setView} className="min-w-0 gap-3">
       {/* 共用统计模块保留原入口和页签，标题与当前菜单一致。 */}
       <BusinessContext.Provider value={undefined}>
         <PageHeading
           title={entry === "execution" ? "任务执行统计" : "巡检统计与追溯"}
-          detail={monthly ? "生产按计划开始月统计，巡检按派单月统计" : `${station.name} · 只读 · 按东八区派单月份汇总`}
+          detail={
+            <div className="flex items-center gap-1">
+              <span>{monthly ? "生产按计划开始月 · 巡检按派单月" : `${station.name} · 只读`} · 虚构演示</span>
+              <RowInfo label="统计口径" icon={<Info />}>
+                <p>巡检按东八区首次派单日期统计，已撤派单单独留存。</p>
+                {monthly ? (
+                  <>
+                    <p>已完成指审核归档，未审核指提交待审，执行中含待填报和已退回。</p>
+                    {entry === "execution" && (
+                      <p>组织按当前站档分组。无有效任务时月表前四格留空，撤派分列以原记录为准。</p>
+                    )}
+                  </>
+                ) : (
+                  <p>日期含首尾，可只填一端。计划期有重叠即匹配，须同时满足派单条件。工作计划按全名匹配。</p>
+                )}
+                <p>已执行按提交过的任务计，重提不重复计数。状态和退回次数以本次查询为准。</p>
+              </RowInfo>
+            </div>
+          }
           reload={monthly ? undefined : refresh}
         >
           <TabsList
@@ -81,7 +102,10 @@ export default function InspectionsPage() {
           </TabsList>
         </PageHeading>
       </BusinessContext.Provider>
-      <TabsContent value="execution" className="min-w-0 space-y-4">
+      <TabsContent
+        value="execution"
+        className="min-w-0 space-y-3 [&>fieldset_button]:h-[36px] [&>fieldset_button]:py-0 [&>fieldset_button]:text-(length:--work-body)"
+      >
         {entry === "execution" ? (
           <WorkExecution />
         ) : (
@@ -105,9 +129,9 @@ export default function InspectionsPage() {
       {wrongStation && <Pending error="查询结果与当前站点、明细或汇总不符，请重新查询。" reload={refresh} />}
       {plans.data && data && !wrongStation && (
         <>
-          <Overview summary={data.summary} />
+          <Overview summary={data.summary} showDistribution={view === "tasks" && !(withdrawals && retained)} />
           {filters.status === "assigned" && data.summary.withdrawnCount !== undefined && (
-            <p className="text-muted-foreground text-xs">按原派单阶段筛选。已核撤派单单独留存，不计入待填报。</p>
+            <p className="text-muted-foreground text-(length:--work-label)">按原派单阶段筛选，已撤派单不计入待填报。</p>
           )}
           <TabsContent value="tasks" className="min-w-0 space-y-3">
             {withdrawals && (
@@ -144,11 +168,6 @@ export default function InspectionsPage() {
             {"byPlan" in data && <ExecutionReport report={data} />}
           </TabsContent>
         </>
-      )}
-      {(!monthly || entry !== "execution") && (
-        <p className="text-muted-foreground text-xs leading-relaxed">
-          虚构演示数据。任务提交过一次即计为已执行，退回后重提不重复计数。状态和退回次数统计至本次查询时。
-        </p>
       )}
     </Tabs>
   );
