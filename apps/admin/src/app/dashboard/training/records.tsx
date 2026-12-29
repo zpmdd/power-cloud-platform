@@ -469,8 +469,9 @@ export function Records() {
             </div>
           ))}
           <div data-field="">
-            综合关键词
+            <Label htmlFor="training-filter-keyword">综合关键词</Label>
             <Input
+              id="training-filter-keyword"
               type="search"
               aria-label="综合关键词，搜索培训项目、内容或负责人"
               placeholder="项目、内容或负责人"

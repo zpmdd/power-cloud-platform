@@ -26,7 +26,7 @@ export default function Page() {
       {...tabs.interactions}
       value={view}
       onValueChange={tabs.onValueChange}
-      className={`${styles.page} gap-4`}
+      className={`${styles.page} gap-4 [&_form[id]>div>[data-field]]:grid-rows-[1fr_auto] [&_form[id]>div>[data-field]]:self-stretch`}
     >
       {tabs.destination}
       <TrainingSections>
