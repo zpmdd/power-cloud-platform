@@ -2,6 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { reportSearchMonth } from "../src/app/dashboard/safety/_components/project-report";
 import {
   type ProjectData,
   type ProjectRow,
@@ -9,6 +10,7 @@ import {
   ReportBasis,
   validProjectRows,
 } from "../src/app/dashboard/safety/_components/project-table";
+import { weeksInYear } from "../src/app/dashboard/safety/_components/safety";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -50,6 +52,16 @@ function table(data: ProjectData) {
   assert.ok(validProjectRows(data));
   return renderToStaticMarkup(createElement(ProjectTable, { data, rows: data.rows }));
 }
+
+test("安全报表搜索按所选月同步工作台，跨月周保留相交月，后续整周同步到周一所在月", () => {
+  const weeks = weeksInYear("2026");
+  const shared = weeks.find((item) => item.value === week.period);
+  const next = weeks.find((item) => item.value === "2026-W50");
+  assert.equal(reportSearchMonth("2026-11", "2026-12"), "2026-12");
+  assert.equal(reportSearchMonth("2026-11", shared), "2026-11");
+  assert.equal(reportSearchMonth("2026-12", shared), "2026-12");
+  assert.equal(reportSearchMonth("2026-11", next), "2026-12");
+});
 
 test("旧周报保留三组工作票，月报沿用原清单与统计口径", () => {
   const html = table(week);

@@ -23,6 +23,12 @@ type Props = {
   apply: (month: string, week: string, project: string, department: string) => void;
 };
 
+export function reportSearchMonth(month: string, period: string | ReturnType<typeof weeksInMonth>[number] | undefined) {
+  if (typeof period === "string") return /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(period) ? period : undefined;
+  if (!period) return;
+  return weeksInMonth(month).some((item) => item.value === period.value) ? month : period.start.slice(0, 7);
+}
+
 export function ProjectReport({ week, department, project, projects, initialMonth, weekly, apply }: Props) {
   const { station, role, month } = useStation();
   const [division, setDivision] = useState(department);
@@ -34,6 +40,9 @@ export function ProjectReport({ week, department, project, projects, initialMont
   const weeks = weeksInYear(year);
   const selected = weeks.find((item) => item.value === choice) ?? weeks[0];
   const isWeek = type === "week";
+  const target = reportSearchMonth(month, isWeek ? selected : period);
+  let searchHint = "请先选定统计周期";
+  if (target) searchHint = target === month ? "搜索保留当前月" : `搜索将同步至 ${target}`;
   const dirty =
     division !== department ||
     name !== project ||
@@ -84,11 +93,7 @@ export function ProjectReport({ week, department, project, projects, initialMont
         className="flex flex-wrap items-center gap-3 border-b p-4 text-sm"
         onSubmit={(event) => {
           event.preventDefault();
-          if ((isWeek && !selected) || (division && division !== org?.productionDepartment)) return;
-          let target = isWeek ? month : period;
-          if (isWeek && !weeksInMonth(month).some((item) => item.value === selected.value)) {
-            target = selected.start.slice(0, 7);
-          }
+          if (!target || (division && division !== org?.productionDepartment)) return;
           apply(target, isWeek ? selected.value : "", division && org ? org.project : name, division);
         }}
       >
@@ -200,6 +205,9 @@ export function ProjectReport({ week, department, project, projects, initialMont
         {!dirty && report && week && rows.length > 0 && (
           <ReportDownload data={report} row={project ? rows[0] : undefined} />
         )}
+        <p className="text-muted-foreground w-full text-xs leading-relaxed" aria-live="polite">
+          工作台当前月份 {month} · {searchHint} · 重置回本次进入时的 {initialMonth}
+        </p>
       </form>
       {dirty && <Empty>条件已修改，请搜索后查看或导出。</Empty>}
       {!dirty && !report && <Pending error={error} reload={result.reload} />}
