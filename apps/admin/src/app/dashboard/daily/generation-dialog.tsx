@@ -230,7 +230,7 @@ export function GenerationEditor({
             </div>
           )}
           <div className="space-y-2">
-            <Label htmlFor="generation-kwh">{fill ? "日发电量" : "月计划发电量"} (kWh)</Label>
+            <Label htmlFor="generation-kwh">{fill ? "日发电量" : "月计划发电量"}（kWh）</Label>
             <Input
               id="generation-kwh"
               className="tabular-nums"
@@ -240,10 +240,10 @@ export function GenerationEditor({
               aria-invalid={Boolean(value) && !valid}
               disabled={busy || failure?.conflict}
               onChange={(event) => setValue(event.target.value)}
-              placeholder="输入整数，允许为 0"
+              placeholder="0 至 1,000,000,000 的整数"
             />
-            {value && !valid && <p className="text-destructive text-xs">请输入 0 至 1,000,000,000 的整数。</p>}
-            {unchanged && <p className="text-muted-foreground text-xs">请输入与当前计划不同的电量。</p>}
+            {value && !valid && <p className="text-destructive text-sm">请输入 0 至 1,000,000,000 的整数。</p>}
+            {unchanged && <p className="text-muted-foreground text-sm">电量与当前计划相同。</p>}
           </div>
           <div className="space-y-2">
             <Label htmlFor="generation-reason">{fill ? "补录原因" : "计划依据或调整原因"}</Label>

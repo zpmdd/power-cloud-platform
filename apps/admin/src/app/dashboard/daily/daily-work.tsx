@@ -33,7 +33,7 @@ import {
   rangeError,
   useDailyTimes,
 } from "../metering/daily-range";
-import { dailyTimeNote, TimeCells, TimeHeaders } from "../metering/daily-times";
+import { DailyBasis, TimeCells, TimeHeaders } from "../metering/daily-times";
 import type { DailyListCheck } from "../metering/daily-trace";
 import { amount, availableDays, type Reading, type Target, type Unit } from "../metering/metering";
 import { ReadingDialog } from "../metering/reading-dialog";
@@ -207,6 +207,9 @@ function ProductionList() {
   const { visible, pager, first } = useTableRows(days, {});
   const selectedRow = selected.length === 1 ? selected[0] : undefined;
   const single = selectedRow && visible.includes(selectedRow) ? selectedRow : undefined;
+  const summary = selected.length
+    ? `已选 ${selected.length} 条${selectedRow ? ` · ${selectedRow.date}` : ""}`
+    : "合并日报";
   const list: DailyListCheck = {
     limit: filters.limit,
     async read(signal) {
@@ -239,14 +242,7 @@ function ProductionList() {
   }
   return (
     <div className="min-w-0 space-y-4">
-      <PageHeading
-        title="生产日报"
-        detail={
-          <>
-            {stationName} · 虚构样例{!writable && " · 只读"}
-          </>
-        }
-      >
+      <PageHeading title="生产日报" detail={!writable && "只读"}>
         <MonthSelect />
         <Choice
           label="电量单位"
@@ -259,9 +255,13 @@ function ProductionList() {
         <ListTools
           label="生产日报"
           summary={
-            selected.length
-              ? `已选 ${selected.length} 条${selectedRow ? ` · ${selectedRow.date}` : ""}`
-              : "生产日报列表"
+            error ? (
+              <span id="daily-list-error" role="alert" className="text-destructive text-sm">
+                {error}
+              </span>
+            ) : (
+              summary
+            )
           }
           filtering={stationChosen || !automatic || input.limit !== "all"}
           onSearch={() => {
@@ -313,6 +313,10 @@ function ProductionList() {
                   empty={!days.length}
                   refresh={reload}
                 />
+                <DailyBasis>
+                  <p>默认查到所选月末，含首尾最多 366 天。区间导出包含筛选结果的所有页。</p>
+                  {writable && <p>修改限单选。撤回限本页单选且人工履历完整的整份独立日报。</p>}
+                </DailyBasis>
               </>
             )
           }
@@ -350,6 +354,8 @@ function ProductionList() {
                 type="date"
                 id="daily-start"
                 aria-label="填报开始日期"
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? "daily-list-error" : undefined}
                 className="w-auto max-w-full"
                 value={input.startDate}
                 onChange={(event) => change({ startDate: event.target.value })}
@@ -361,6 +367,8 @@ function ProductionList() {
                 type="date"
                 id="daily-end"
                 aria-label="填报结束日期"
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? "daily-list-error" : undefined}
                 className="w-auto max-w-full"
                 value={input.endDate}
                 onChange={(event) => change({ endDate: event.target.value })}
@@ -381,18 +389,19 @@ function ProductionList() {
           </Button>
         </ListTools>
         {!error && (
-          <p className="px-4 pb-2 text-sm wrap-anywhere" aria-live="polite">
-            {automatic ? "默认查询（截至所选月末）" : "查询范围"} · {stationChosen ? "" : "当前站 "}
-            {stationName} · {filters.startDate} 至 {filters.endDate} · {limitOptions[filters.limit]}
-          </p>
-        )}
-        <p className="text-muted-foreground px-4 pb-3 text-xs">
-          {dailyTimeNote}最多查询 366 天。导出包含筛选结果的所有页。缺报显示为 —，零值照实展示。
-          {writable && " 仅本页单选且人工履历完整时可撤回整份独立误录。单项用修订，补录时按日核对初填或重录。"}
-        </p>
-        {error && (
-          <p role="alert" className="text-destructive p-4">
-            {error}
+          <p
+            className="flex flex-wrap items-baseline gap-x-4 gap-y-1 px-4 pb-3 text-sm wrap-anywhere tabular-nums"
+            aria-live="polite"
+          >
+            <span>
+              {stationChosen ? "" : "当前站 "}
+              {stationName}
+            </span>
+            <span>
+              {automatic && "默认区间 "}
+              {filters.startDate} 至 {filters.endDate}
+            </span>
+            <span>{limitOptions[filters.limit]}</span>
           </p>
         )}
         {!error && !data && (
@@ -475,7 +484,6 @@ function ProductionList() {
                           {writable && (
                             <Button
                               aria-label={`${row.version === null ? "补录" : "修订"} ${row.date} 独立日报`}
-                              title={row.version === null ? "补录" : "修订"}
                               size="sm"
                               variant="ghost"
                               onClick={() => modify(row)}

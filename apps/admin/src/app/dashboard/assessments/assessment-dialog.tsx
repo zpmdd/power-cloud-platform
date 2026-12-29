@@ -80,7 +80,7 @@ export function RecordDetails({
       <p className="text-sm wrap-anywhere">
         记录号　{record.id} · V{record.version}
       </p>
-      <dl className="bg-muted/60 grid grid-cols-2 gap-3 rounded-lg p-3 text-[0.8125rem] tabular-nums">
+      <dl className="bg-muted/60 grid grid-cols-2 gap-3 rounded-lg p-3 text-sm wrap-anywhere tabular-nums">
         {[
           [original?.itemName ? "台账考核项" : "考核项", record.itemName],
           ["考核值", `${number(record.value)} ${record.unit}`],
@@ -88,7 +88,7 @@ export function RecordDetails({
           [withdrawn ? "撤回前阶段" : "逐笔状态", statuses[record.status]],
         ].map(([title, value]) => (
           <div key={title}>
-            <dt className="text-muted-foreground text-xs">{title}</dt>
+            <dt className="text-muted-foreground">{title}</dt>
             <dd className="mt-1 font-medium">{value}</dd>
           </div>
         ))}
@@ -217,7 +217,6 @@ export function AssessmentDialog({
     !failure?.conflict;
   const submitLabel = attach ? "补登原单" : "保存登记";
   const actionLabel = confirm ? "确认处理" : submitLabel;
-  const notePlaceholder = confirm ? "填写核对结果，确认后无法重复处理" : "填写登记依据";
   const writing = register || confirm || attach;
   const item = register ? selection.items.find((option) => option.id === itemId) : undefined;
   function refreshList() {
@@ -233,13 +232,14 @@ export function AssessmentDialog({
       }}
     >
       <DialogContent
-        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md"
+        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-2xl"
         showCloseButton={!busy}
       >
         <DialogHeader>
           <DialogTitle>{register ? "登记奖惩" : "考核明细"}</DialogTitle>
           <DialogDescription>
-            {station.name} · {monthLabel(month)} · 本机虚构台账
+            {station.name} · {monthLabel(month)}
+            {register && " · 虚构登记，不参与结算"}
           </DialogDescription>
         </DialogHeader>
         {path && !detail.data && <Pending {...detail} />}
@@ -327,14 +327,14 @@ export function AssessmentDialog({
           >
             {register && (
               <>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-2">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="min-w-0 space-y-2">
                     <Label htmlFor="assessment-item">考核项</Label>
                     <Select required disabled={busy} value={itemId} onValueChange={setItemId}>
-                      <SelectTrigger id="assessment-item" className="w-full">
+                      <SelectTrigger id="assessment-item" className="w-full" title={item?.name}>
                         <SelectValue placeholder="选择考核项" />
                       </SelectTrigger>
-                      <SelectContent position="popper">
+                      <SelectContent position="popper" className="max-w-[calc(100vw-1rem)] wrap-anywhere">
                         {selection.items.map((option) => (
                           <SelectItem key={option.id} value={option.id}>
                             {option.name}
@@ -358,44 +358,46 @@ export function AssessmentDialog({
                       </SelectContent>
                     </Select>
                   </div>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="assessment-value">台账考核值{item && `（${item.unit}）`}</Label>
-                  <Input
-                    id="assessment-value"
-                    required
-                    disabled={busy}
-                    inputMode="numeric"
-                    value={value}
-                    placeholder="输入正整数"
-                    aria-invalid={Boolean(value) && !validValue}
-                    onChange={(event) => setValue(event.target.value)}
-                  />
-                  {value && !validValue && <p className="text-destructive text-xs">请输入 1 至 999,999,999 的整数。</p>}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="assessment-amount">台账金额（元）</Label>
-                  <Input
-                    id="assessment-amount"
-                    required
-                    disabled={busy}
-                    inputMode="decimal"
-                    value={amount}
-                    placeholder="0.00"
-                    aria-invalid={Boolean(amount) && amountFen === null}
-                    aria-describedby="assessment-amount-hint"
-                    onChange={(event) => setAmount(event.target.value)}
-                  />
-                  <p
-                    id="assessment-amount-hint"
-                    className={
-                      amount && amountFen === null ? "text-destructive text-xs" : "text-muted-foreground text-xs"
-                    }
-                  >
-                    {amountFen === null
-                      ? "请输入 0.01 至 9,999,999.99 元，最多两位小数。"
-                      : `对应 ${number(amountFen)} 分，按登记金额保存。`}
-                  </p>
+                  <div className="space-y-2">
+                    <Label htmlFor="assessment-value">台账考核值{item && `（${item.unit}）`}</Label>
+                    <Input
+                      id="assessment-value"
+                      required
+                      disabled={busy}
+                      inputMode="numeric"
+                      value={value}
+                      placeholder="输入正整数"
+                      aria-invalid={Boolean(value) && !validValue}
+                      onChange={(event) => setValue(event.target.value)}
+                    />
+                    {value && !validValue && (
+                      <p className="text-destructive text-sm">请输入 1 至 999,999,999 的整数。</p>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="assessment-amount">台账金额（元）</Label>
+                    <Input
+                      id="assessment-amount"
+                      required
+                      disabled={busy}
+                      inputMode="decimal"
+                      value={amount}
+                      placeholder="0.01 至 9,999,999.99"
+                      aria-invalid={Boolean(amount) && amountFen === null}
+                      aria-describedby={amount ? "assessment-amount-hint" : undefined}
+                      onChange={(event) => setAmount(event.target.value)}
+                    />
+                    {amount && (
+                      <p
+                        id="assessment-amount-hint"
+                        className={amountFen === null ? "text-destructive text-sm" : "text-muted-foreground text-sm"}
+                      >
+                        {amountFen === null
+                          ? "请输入 0.01 至 9,999,999.99 元，最多两位小数。"
+                          : `${number(amountFen)} 分`}
+                      </p>
+                    )}
+                  </div>
                 </div>
                 {selection.supportsSupplement && selection.supportsOriginal && (
                   <Label>
@@ -409,7 +411,7 @@ export function AssessmentDialog({
                         if (!e.target.checked) setDraft(originalForService(draft, false));
                       }}
                     />
-                    同时登记原单（与整数台账分开保存）
+                    同时登记原单（单独保存）
                   </Label>
                 )}
                 {selection.supportsSupplement && (
@@ -439,9 +441,8 @@ export function AssessmentDialog({
               />
             )}
             {initialOption && !canInitialize && (
-              <p role="status" className="text-muted-foreground text-xs">
-                {fullMonth ? "该原单组已有成员，保留原进度，未登记则留空。" : "尚未核清原月组依据，仅保留原进度。"}{" "}
-                如需调整，请在原单行核对整组。
+              <p role="status" className="text-muted-foreground text-sm">
+                {fullMonth ? "已有原单组，沿用原进度。" : "尚未核清原月组依据，仅保留原进度。"}
               </p>
             )}
             {canInitialize && (
@@ -460,9 +461,7 @@ export function AssessmentDialog({
                     ))}
                   </SelectContent>
                 </Select>
-                <p className="text-muted-foreground text-xs">
-                  仅新组可随本笔初登，原因取登记说明。加入已有组沿用原进度，不改变逐笔状态。
-                </p>
+                {setInitial && <p className="text-muted-foreground text-sm">进度原因取自登记说明，不改变逐笔状态。</p>}
               </div>
             )}
             <div className="space-y-2">
@@ -473,10 +472,10 @@ export function AssessmentDialog({
                 maxLength={1000}
                 disabled={busy}
                 value={note}
-                placeholder={notePlaceholder}
                 onChange={(event) => setNote(event.target.value)}
               />
             </div>
+            {confirm && <p className="text-sm font-medium">确认后该笔不可重复处理或补登原单。</p>}
             <Failure failure={failure} onRefresh={refreshList} />
           </form>
         )}

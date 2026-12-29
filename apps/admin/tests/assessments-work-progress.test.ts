@@ -1,3 +1,8 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { AnnualTable } from "../src/app/dashboard/assessments/annual-table";
 import type { Assessment } from "../src/app/dashboard/assessments/assessments";
 import {
   assessmentCells,
@@ -7,6 +12,42 @@ import {
 } from "../src/app/dashboard/assessments/group-rows";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("虚构奖惩汇总图复用分月和单位笔数，区分无记录与单项零笔并保留金额明细", () => {
+  const empty = {
+    count: 0,
+    rewardCount: 0,
+    rewardFen: 0,
+    penaltyCount: 0,
+    penaltyFen: 0,
+    pendingCount: 0,
+    confirmedCount: 0,
+  };
+  const total = { ...empty, count: 2, rewardCount: 2, rewardFen: 125, confirmedCount: 2 };
+  const report = {
+    stationId: "example",
+    year: "2033",
+    periodType: "range" as const,
+    startMonth: 1,
+    endMonth: 2,
+    notice: "虚构台账",
+    months: [
+      { ...total, month: "2033-01" },
+      { ...empty, month: "2033-02" },
+    ],
+    units: [{ ...total, unit: "次" }],
+    total,
+  };
+  const view = (group: "month" | "unit") =>
+    renderToStaticMarkup(
+      createElement(AnnualTable, { report, periodLabel: "2033 年 1 月至 2 月", group, drill: () => undefined }),
+    );
+  const monthly = view("month");
+  assert.ok(monthly.includes("1 月，奖励 2 笔，惩罚 0 笔"));
+  assert.ok(monthly.includes("2 月，奖励 无数据，惩罚 无数据"));
+  assert.ok(monthly.includes("查看1 月 · 奖励 2 笔明细，1.25 元"));
+  assert.ok(view("unit").includes("次，奖励 2 笔，惩罚 0 笔"));
+});
 
 test("虚构原单独立筛选整组进度与逐笔混合状态，旧单保留未登记", () => {
   const site = { id: "example", name: "虚构电站", capacityMW: 1 };

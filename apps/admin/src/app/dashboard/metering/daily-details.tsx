@@ -90,9 +90,6 @@ export function DetailFields({
   return (
     <fieldset disabled={disabled} className="grid min-w-0 gap-3 border-t pt-4 sm:grid-cols-2">
       <legend className="pr-3 text-sm font-medium">当日生产情况</legend>
-      <p className="text-muted-foreground text-xs sm:col-span-2">
-        各项损失电量分别填报，不自动改写限电量或故障损失电量。
-      </p>
       {detailKeys.map((key) => {
         const long = key === "brief" || key === "note" || key === "onDuty";
         const kwh = isLoss(key) ? parseReading(trimFormText(inputs[key]), unit) : null;
@@ -116,7 +113,7 @@ export function DetailFields({
             ) : (
               <Input {...props} inputMode={key in textSizes ? "text" : "decimal"} placeholder="选填" />
             )}
-            {errors[key] && <p className="text-destructive text-xs">{errors[key]}</p>}
+            {errors[key] && <p className="text-destructive text-sm">{errors[key]}</p>}
             {kwh != null && (
               <p className="text-muted-foreground text-xs tabular-nums">
                 {amount(kwh, previewUnit)} {previewUnit}
@@ -171,7 +168,7 @@ export function DailyValues({
       {[...rows, ...wide].map(([label, value], index) => (
         <div
           key={label}
-          className={`bg-background grid min-w-0 grid-cols-[minmax(0,9rem)_1fr] gap-3 px-3 py-2 ${index >= rows.length ? "sm:col-span-2" : ""}`}
+          className={`bg-background grid min-w-0 grid-cols-[min(45%,10rem)_minmax(0,1fr)] gap-3 px-3 py-2 ${index >= rows.length ? "sm:col-span-2" : ""}`}
         >
           <dt className="text-muted-foreground">{label}</dt>
           <dd className="min-w-0 [overflow-wrap:anywhere] whitespace-pre-wrap tabular-nums">{value}</dd>

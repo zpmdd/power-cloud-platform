@@ -52,7 +52,7 @@ export function DailyWithdrawal({ row, ...props }: Props & { row?: Reading }) {
         撤回误录
       </Button>
       {row && !ready && (
-        <span role="status" className="text-muted-foreground text-xs">
+        <span role="status" className="text-muted-foreground text-sm">
           {hint}
         </span>
       )}

@@ -17,7 +17,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { DailyValues, detailText, lossKeys, lossLabels } from "./daily-details";
 import { DailyHistoryButton } from "./daily-history";
-import { type DailyTimes, dailyTimeNote } from "./daily-times";
+import type { DailyTimes } from "./daily-times";
 import { amount, dailyFields, flag, labels, type Reading, type Unit } from "./metering";
 import { type Change, ChangeList } from "./reading-dialog";
 
@@ -132,10 +132,8 @@ export function DailyDetail({
     >
       <DialogContent className="max-h-[90dvh] min-w-0 grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-4xl">
         <DialogHeader>
-          <DialogTitle>查看生产日报</DialogTitle>
-          <DialogDescription>
-            {dailyTimeNote}缺报显示为 —，实报零值保留。调度限负荷与设备故障损失单独填报，不与原读数自动相加。
-          </DialogDescription>
+          <DialogTitle>生产日报详情</DialogTitle>
+          <DialogDescription>调度限负荷与设备故障损失单列，不与原读数相加。</DialogDescription>
         </DialogHeader>
         {changed && (
           <p role="status" className="bg-muted rounded-lg p-3 text-sm">

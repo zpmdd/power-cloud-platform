@@ -167,16 +167,14 @@ export function Overview({ summary, kind, unit }: { summary: Summary; kind: Kind
           </div>
         ))}
       </dl>
-      <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-4 py-2.5 text-xs tabular-nums @xl:px-5">
-        {planned && (
+      {planned && (
+        <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-4 py-2.5 text-sm tabular-nums @xl:px-5">
           <span className="text-foreground font-medium">
             {types[kind]}已报 {metric.dayCount} / {summary.calendarDays} 天
           </span>
-        )}
-        <span>按已报天数合计，缺数显示为 —</span>
-        {!planned && <span>该口径无计划</span>}
-        {metric.planKwh === 0 && <span>计划为零，不计算完成率</span>}
-      </div>
+          {metric.planKwh === 0 && <span>计划为零，不计算完成率</span>}
+        </div>
+      )}
     </section>
   );
 }

@@ -52,13 +52,7 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
   const selected = periods.find((item) => item.month === period) ?? (withdraw || history ? undefined : periods[0]);
   const guard = usePlanDialog(close, reload);
   const { locked, edited, cancel } = guard;
-  const titles = { add: "新增发电计划", edit: "修改发电计划", withdraw: "撤回误录的月计划", history: "原月计划历史" };
-  const descriptions = {
-    history: "只读，含已撤回的月份。",
-    withdraw: "请明确选择一个已填月份，不能整年撤回。",
-    add: "仅列空缺月份，每次保存一个月。",
-    edit: "仅列已有计划的月份。",
-  };
+  const titles = { add: "新增月计划", edit: "修改月计划", withdraw: "撤回误录的月计划", history: "原月计划历史" };
   return (
     <Dialog
       open
@@ -76,7 +70,8 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
         <DialogHeader>
           <DialogTitle>{titles[mode]}</DialogTitle>
           <DialogDescription>
-            {line.year} 年 · {label(line.site)}（{id}） · {planTypes[line.kind]}。{descriptions[mode]}
+            {line.year} 年 · 电站编号 {id}
+            {history && " · 含已撤回月份"}
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 text-sm [&_button]:w-full">
@@ -102,7 +97,7 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
               if (history) setPeriod("*");
             }}
           />
-          月份
+          {create ? "空缺月份" : "计划月份"}
           <Choice
             disabled={locked || edited}
             label="计划月份"
@@ -115,9 +110,10 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
           />
         </div>
         {(history || withdraw || create) && line.annualNote && (
-          <p className="text-sm wrap-anywhere whitespace-pre-wrap">
-            年度备注 · V{line.annualNote.version}　{line.annualNote.note ?? "未填写"}
-          </p>
+          <details className="text-sm wrap-anywhere" key={`${id}-${line.kind}`}>
+            <summary className="cursor-pointer">年度备注 · V{line.annualNote.version}</summary>
+            <p className="pt-2 whitespace-pre-wrap">{line.annualNote.note ?? "未填写"}</p>
+          </details>
         )}
         {selected && (
           <MonthForm
@@ -213,7 +209,6 @@ function OrdinaryForm({
   const { lock, onEdit, cancel, refresh, reload } = guard;
   const generation = kind === "generation";
   const initial = decimal(kwh, "万 kWh");
-  const unfilled = initialEntry ? "从未填报，本次为初填" : "未建立";
   const [value, change] = useState(initial);
   const [reason, explain] = useState("");
   const { busy, failure, execute } = useOperation();
@@ -267,9 +262,12 @@ function OrdinaryForm({
       }}
     >
       <div className="space-y-2">
-        <Label htmlFor="plan-value">{planTypes[kind]}（万kWh）</Label>
+        <Label htmlFor="plan-value">
+          {planTypes[kind]}（万 kWh）{initialEntry && " · 初填"}
+        </Label>
         <Input
           id="plan-value"
+          placeholder="0 至 100000，最多四位小数"
           value={value}
           inputMode="decimal"
           required
@@ -280,11 +278,14 @@ function OrdinaryForm({
           }}
           aria-invalid={next === undefined}
         />
-        <p className="text-muted-foreground text-xs">
-          {kwh === null ? unfilled : `原计划 ${initial} 万kWh · V${version}`} · 0 至 100000，最多四位小数
-        </p>
+        {next === undefined && <p className="text-destructive text-sm">请输入 0 至 100000 的电量，最多四位小数。</p>}
+        {kwh !== null && (
+          <p className="text-muted-foreground text-sm">
+            原计划 {initial} 万 kWh · V{version}
+          </p>
+        )}
       </div>
-      <Label htmlFor="plan-reason">新增依据或修改原因</Label>
+      <Label htmlFor="plan-reason">{kwh === null ? "新增依据" : "修改原因"}</Label>
       <Textarea
         id="plan-reason"
         value={reason}

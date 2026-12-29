@@ -81,7 +81,6 @@ export function TraceHistory({ trace, unit }: { trace: DailyTrace; unit: Unit })
         {trace.firstVersion !== null && ` · 本段首版 V${trace.firstVersion}`}
       </p>
       {!trace.manualHistoryVerified && <p>人工首录或历版依据不完整，仅供查阅。</p>}
-      <p className="text-muted-foreground text-xs">按原版倒序展示，时间为东八区。“—”表示未填，零值照实显示。</p>
       {trace.versions
         .slice()
         .reverse()
@@ -143,7 +142,7 @@ export function DailyHistoryButton({
         <DialogHeader>
           <DialogTitle>独立日报原日留痕</DialogTitle>
           <DialogDescription>
-            {station.name}（{station.id}） · {startDate} 至 {endDate} · 不受限电条件影响
+            {station.name}（{station.id}） · {startDate} 至 {endDate}（东八区） · 不受限电条件影响
           </DialogDescription>
         </DialogHeader>
         <Label htmlFor="independent-history-day">日报原日期</Label>

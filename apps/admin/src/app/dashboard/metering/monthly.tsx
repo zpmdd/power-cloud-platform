@@ -5,6 +5,7 @@ import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 import { Empty } from "../_components/state";
+import { EnergyChart, ReportBasis } from "../reports/energy-chart";
 import { Choice, CsvButton, PlanActions } from "./controls";
 import {
   amount,
@@ -17,6 +18,30 @@ import {
   types,
   type Unit,
 } from "./metering";
+
+export function DailyTrend({
+  data,
+  unit,
+  kind,
+}: {
+  data: Pick<Monthly, "days" | "month" | "calendarDays">;
+  unit: Unit;
+  kind: Kind;
+}) {
+  const readings = new Map(data.days.map((day) => [day.date, day[`${kind}Kwh`]]));
+  return (
+    <EnergyChart
+      title={`${types[kind]}日趋势`}
+      kind="line"
+      unit={unit}
+      series={["实绩"]}
+      data={Array.from({ length: data.calendarDays }, (_, i) => {
+        const label = `${data.month}-${String(i + 1).padStart(2, "0")}`;
+        return { label, values: [readings.get(label) ?? null] };
+      })}
+    />
+  );
+}
 
 export function MonthReport({
   data,
@@ -55,11 +80,16 @@ export function MonthReport({
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
           <div className="flex flex-wrap items-baseline gap-2">
             <h2 className="panel-title">月度计划与实绩</h2>
-            <span className="text-muted-foreground text-xs">
+            <span className="text-muted-foreground text-sm">
               {data.month} · {unit}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <ReportBasis label="计量口径">
+              <p>虚构电量按已报日合计，缺报为 —。发电计划取自月度对账，下网和厂用电无计划。</p>
+              <p>限电与损失按独立日报分别计数，未限电和实报零均算已报。限电率口径待确认。</p>
+              {breakdown.some(([, , days]) => days == null) && <p>未提供的已报天数显示 —，导出留空。</p>}
+            </ReportBasis>
             <Choice
               label="进度偏差"
               value={progress}
@@ -142,11 +172,12 @@ export function MonthReport({
           </Empty>
         )}
         <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3 @xl:px-5">
-          <span className="text-muted-foreground mr-auto text-xs">
-            {hasPlan ? `上网计划 V${data.exportPlanVersion}` : "尚未下达上网计划"} · 发电计划沿用月度对账数据
+          <span className="text-muted-foreground mr-auto text-sm">
+            {hasPlan ? `上网计划 V${data.exportPlanVersion}` : "尚未下达上网计划"}
           </span>
           <PlanActions row={data} open={open} />
         </div>
+        {rows.includes(kind) && data.metrics[kind].dayCount > 0 && <DailyTrend data={data} unit={unit} kind={kind} />}
       </section>
       <section className="panel px-4 py-4 @xl:px-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -156,21 +187,17 @@ export function MonthReport({
             <ArrowRight />
           </Button>
         </div>
-        <dl className="grid gap-4 py-4 @2xl:grid-cols-3 @2xl:divide-x">
+        <dl className="grid gap-4 pt-4 @2xl:grid-cols-3">
           {breakdown.map(([name, value, days]) => (
             <div key={name} className="min-w-0 space-y-1">
-              <dt className="text-muted-foreground text-xs">{name}</dt>
+              <dt className="text-muted-foreground text-sm">{name}</dt>
               <dd className="flex flex-wrap items-baseline gap-2 tabular-nums">
                 <strong className="text-lg font-semibold [overflow-wrap:anywhere]">{value}</strong>
-                <span className="text-muted-foreground text-xs">{days == null ? "已报天数 —" : `已报 ${days} 天`}</span>
+                <span className="text-muted-foreground text-sm">{days == null ? "已报天数 —" : `已报 ${days} 天`}</span>
               </dd>
             </div>
           ))}
         </dl>
-        <p className="text-muted-foreground border-t pt-3 text-xs">
-          三项分别按独立日报统计。标记未限电和电量填 0 均计入各自的已报天数。限电率的计算口径待确认。
-          {breakdown.some(([, , days]) => days == null) && "未提供的已报天数显示“—”，CSV 留空。"}
-        </p>
       </section>
     </>
   );

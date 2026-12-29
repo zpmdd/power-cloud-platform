@@ -2,6 +2,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
+import { ReportBasis } from "../reports/energy-chart";
 import type { Original } from "./assessments";
 import { decimalPattern, originalNumbers, originalUnits, validOriginalItemName } from "./original";
 
@@ -18,11 +19,15 @@ export function OriginalFields({
 }) {
   const invalidName = !validOriginalItemName(data.itemName);
   return (
-    <fieldset className="space-y-3 rounded-lg border p-3" disabled={disabled}>
-      <legend className="px-1 text-sm">原单数值</legend>
-      <p className="text-muted-foreground text-xs">
-        按原文填写，至少提供一项数值。保留正负号和尾零，整数最多十二位，小数最多四位。总额独立登记，不计算净额。
-      </p>
+    <fieldset className="grid min-w-0 gap-3 rounded-lg border p-3 sm:grid-cols-2" disabled={disabled}>
+      <legend className="max-w-full px-1 text-sm">
+        原单数值（至少一项）
+        <ReportBasis label="登记口径">
+          <p>同站、同月、同单位按原单标识合并，标识留空则逐笔列出。</p>
+          <p>原文保留正负号和尾零，整数最多 12 位，小数最多 4 位。总额单独登记，不推算净额。</p>
+          {allowItemName && <p>项目名称留空时显示本笔台账考核项。</p>}
+        </ReportBasis>
+      </legend>
       <div className="space-y-1">
         <Label htmlFor="original-unit">原单考核单位</Label>
         <Select value={data.unit} required disabled={disabled} onValueChange={(unit) => change({ ...data, unit })}>
@@ -49,9 +54,8 @@ export function OriginalFields({
           onChange={(e) => change({ ...data, reference: e.target.value || undefined })}
         />
         {data.reference !== data.reference?.trim() && (
-          <p className="text-destructive text-xs">请去掉标识前后的空格。</p>
+          <p className="text-destructive text-sm">请去掉标识前后的空格。</p>
         )}
-        <p className="text-muted-foreground text-xs">同站、同月、同单位的同一原单请填相同标识，留空则逐笔列出。</p>
       </div>
       {allowItemName && (
         <div className="space-y-1">
@@ -60,17 +64,15 @@ export function OriginalFields({
             id="original-item-name"
             value={data.itemName ?? ""}
             aria-invalid={invalidName}
-            aria-describedby="original-item-name-hint"
+            placeholder="本笔原文，最多 80 字"
+            aria-describedby={invalidName ? "original-item-name-hint" : undefined}
             onChange={(event) => change({ ...data, itemName: event.target.value || undefined })}
           />
-          <p
-            id="original-item-name-hint"
-            className={invalidName ? "text-destructive text-xs" : "text-muted-foreground text-xs"}
-          >
-            {invalidName
-              ? "请输入 1 至 80 字的单行可打印文字，首尾不能有空白。"
-              : "仅填本笔原文，最多 80 字。留空时显示本笔台账考核项。"}
-          </p>
+          {invalidName && (
+            <p id="original-item-name-hint" className="text-destructive text-sm">
+              请输入 1 至 80 字的单行可打印文字，首尾不能有空白。
+            </p>
+          )}
         </div>
       )}
       {(Object.keys(originalNumbers) as (keyof typeof originalNumbers)[]).map((key) => {
@@ -84,7 +86,7 @@ export function OriginalFields({
               aria-invalid={invalid}
               onChange={(e) => change({ ...data, [key]: e.target.value || undefined })}
             />
-            {invalid && <p className="text-destructive text-xs">请填写普通十进制数，最多四位小数。</p>}
+            {invalid && <p className="text-destructive text-sm">请输入十进制数，整数最多 12 位，小数最多 4 位。</p>}
           </div>
         );
       })}
@@ -110,7 +112,6 @@ export function OriginalDetails({ data }: { data: Original }) {
           {originalNumbers[key]}　{key === "value" ? (data.value ?? "未提供") : <AssessmentAmount amount={data[key]} />}
         </p>
       ))}
-      <p className="text-muted-foreground text-xs">按原文登记，独立于整数台账。结算规则待确认。</p>
     </div>
   );
 }

@@ -5,7 +5,6 @@ import { useState } from "react";
 import { ArrowDownRight, ArrowUpRight, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { isSnapshot, stationPath } from "@/lib/api";
@@ -16,6 +15,8 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import styles from "../energy/energy.module.css";
+import { Choice } from "../metering/controls";
+import { ReportBasis } from "../reports/energy-chart";
 import { AnnualTable, YearPicker } from "./annual-table";
 import { AssessmentDialog, type Selection } from "./assessment-dialog";
 import { type AnnualReport, type Filters, kinds, matchesReport, type Report, statuses, yuan } from "./assessments";
@@ -25,35 +26,9 @@ const views = { details: "奖惩明细", month: "年度分月", unit: "按考核
 const periods = { year: "全年", range: "月份范围" };
 const months = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, `${i + 1} 月`]));
 
-function Choice({
-  label,
-  value,
-  options,
-  change,
-}: {
-  label: string;
-  value: string;
-  options: Record<string, string>;
-  change: (value: string) => void;
-}) {
-  return (
-    <Select value={value} onValueChange={change}>
-      <SelectTrigger size="sm" aria-label={label}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent position="popper">
-        {Object.entries(options).map(([key, name]) => (
-          <SelectItem key={key} value={key}>
-            {name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
 export default function Page() {
   const entry = useBusinessView();
+  const { role } = useStation();
   if (entry !== "assessments")
     return (
       <div className={styles.page}>
@@ -67,7 +42,7 @@ export default function Page() {
         <TabsTrigger value="records">本站明细与汇总</TabsTrigger>
       </TabsList>
       <TabsContent value="grouped" className="min-w-0 space-y-4">
-        <PageHeading title="两个细则管理" detail="授权电站 · 虚构考核台账，金额仅供核对，不参与结算" />
+        <PageHeading title="两个细则管理" detail={role === "manager" && "只读"} />
         <GroupList />
       </TabsContent>
       <TabsContent value="records" className="min-w-0">
@@ -132,15 +107,10 @@ function Records() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-4">
       <PageHeading
         title="两个细则考核"
-        detail={
-          <>
-            {station.name} · {current?.notice ?? "本机虚构台账，金额仅供核对，不参与结算"}
-            {role === "manager" && " · 只读"}
-          </>
-        }
+        detail={role === "manager" && "只读"}
         reload={invalid ? undefined : report.reload}
       >
         <Choice
@@ -151,10 +121,15 @@ function Records() {
         />
         {period === "month" ? <MonthSelect /> : <YearPicker />}
         {ranged && (
-          <div className="flex items-center gap-2 text-sm">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             <Choice label="起始月份" value={startMonth} options={months} change={setStartMonth} />
             至
             <Choice label="截止月份" value={endMonth} options={months} change={setEndMonth} />
+            {invalid && (
+              <span role="alert" className="text-destructive">
+                起始月份不能晚于截止月份。
+              </span>
+            )}
           </div>
         )}
         <FileButton
@@ -190,24 +165,31 @@ function Records() {
             : "奖惩报表快照格式异常，暂不能导出 CSV，请刷新后重试。"}
         </p>
       )}
-      <fieldset className="bg-muted flex w-fit max-w-full flex-wrap gap-1 rounded-lg p-1">
-        <legend className="sr-only">考核视图</legend>
-        {(["details", "month", "unit"] as const).map((name) => (
-          <Button
-            key={name}
-            size="sm"
-            variant="ghost"
-            aria-pressed={view === name}
-            className="aria-pressed:bg-background aria-pressed:shadow-sm"
-            onClick={() => setView(name)}
-          >
-            {name === "month" && summaryPeriod === "range" ? "分月汇总" : views[name]}
-          </Button>
-        ))}
-      </fieldset>
-      {invalid && (
-        <p role="alert" className="text-destructive text-sm">
-          起始月份不能晚于截止月份，请调整月份范围。
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <fieldset className="bg-muted flex w-fit max-w-full flex-wrap gap-1 rounded-lg p-1">
+          <legend className="sr-only">考核视图</legend>
+          {(["details", "month", "unit"] as const).map((name) => (
+            <Button
+              key={name}
+              size="sm"
+              variant="ghost"
+              aria-pressed={view === name}
+              className="aria-pressed:bg-background aria-pressed:shadow-sm"
+              onClick={() => setView(name)}
+            >
+              {name === "month" && summaryPeriod === "range" ? "分月汇总" : views[name]}
+            </Button>
+          ))}
+        </fieldset>
+        <ReportBasis label="考核口径">
+          <p>{current?.notice ?? "虚构考核台账，金额仅供核对，不参与结算。"}</p>
+          <p>筛选和合计按整数台账计算。原单数值在单笔明细及明细导出中单列，原单总额不能累加。</p>
+          {role === "operator" && <p>限按月查看时登记奖惩。</p>}
+        </ReportBasis>
+      </div>
+      {period === "month" && role === "operator" && data && !data.items.length && (
+        <p role="status" className="text-muted-foreground text-sm">
+          本站当月暂无可登记的考核项。
         </p>
       )}
       {!invalid &&
@@ -223,35 +205,45 @@ function Records() {
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <h2 className="panel-title">奖惩记录</h2>
               {data && (
-                <span className="text-muted-foreground text-xs tabular-nums">
+                <span className="text-muted-foreground text-sm tabular-nums">
                   {periodLabel} · 共 {data.records.length} 笔
                 </span>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+
+            {filtered && (
+              <Button size="sm" variant="outline" onClick={() => setFilters({})}>
+                清空筛选
+              </Button>
+            )}
+          </div>
+          <div data-energy-fields="assessments" className="px-4 pb-4 @xl:px-5">
+            <div data-energy-field="">
+              <span>考核单位</span>
               <Choice
                 label="筛选考核单位"
                 value={filters.unit ?? "all"}
                 options={{ all: "全部单位", ...Object.fromEntries(units.map((unit) => [unit, unit])) }}
                 change={(value) => changeFilter("unit", value)}
               />
+            </div>
+            <div data-energy-field="">
+              <span>奖惩类型</span>
               <Choice
                 label="筛选奖惩类型"
                 value={filters.kind ?? "all"}
                 options={{ all: "全部奖惩", ...kinds }}
                 change={(value) => changeFilter("kind", value)}
               />
+            </div>
+            <div data-energy-field="">
+              <span>处理状态</span>
               <Choice
                 label="筛选处理状态"
                 value={filters.status ?? "all"}
                 options={{ all: "全部状态", ...statuses }}
                 change={(value) => changeFilter("status", value)}
               />
-              {filtered && (
-                <Button size="sm" variant="ghost" onClick={() => setFilters({})}>
-                  清空筛选
-                </Button>
-              )}
             </div>
           </div>
           {!data && <Pending error={error} reload={report.reload} />}
@@ -260,11 +252,6 @@ function Records() {
           )}
           {data && data.records.length > 0 && (
             <>
-              {data.records.some((row) => row.original) && (
-                <p className="text-muted-foreground px-4 pb-2 text-xs">
-                  筛选及合计沿用整数台账。原单数值在单笔明细与本页明细导出中独立列示，总额请勿累加。
-                </p>
-              )}
               <dl className="grid grid-cols-2 divide-x border-y">
                 {(["reward", "penalty"] as const).map((kind) => {
                   const reward = kind === "reward";
@@ -302,7 +289,7 @@ function Records() {
                       const review = role === "reviewer" && row.status === "pending";
                       return (
                         <tr key={row.id}>
-                          <td className="font-medium">
+                          <td className="max-w-64 min-w-28 font-medium wrap-anywhere whitespace-normal">
                             {row.itemName}
                             {row.original && (
                               <div className="text-muted-foreground text-xs">已登记原单 · {row.original.unit}</div>
@@ -352,7 +339,7 @@ function Records() {
                                 })
                               }
                             >
-                              {review ? "查看并处理" : "明细"}
+                              {review ? "处理" : "查看"}
                             </Button>
                           </td>
                         </tr>

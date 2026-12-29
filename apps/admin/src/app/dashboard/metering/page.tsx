@@ -93,11 +93,7 @@ export default function Page() {
     <div className={`${styles.page} space-y-4`}>
       <PageHeading
         title="发电计划与计量"
-        detail={
-          <>
-            {plans ? "授权电站 · 分类型查看全年计划" : station.name} · 虚构样例{role !== "operator" && " · 只读"}
-          </>
-        }
+        detail={role !== "operator" && "只读"}
         reload={plans ? undefined : () => (reloadRange.current ?? refresh)()}
       >
         {!plans && (

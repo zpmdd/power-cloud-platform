@@ -12,7 +12,7 @@ import { detailLabel, lossKeys } from "./daily-details";
 import { DailyHistoryButton } from "./daily-history";
 import { DailyExport, DailyRange, limitOptions, useDailyTimes } from "./daily-range";
 import { DailyTable } from "./daily-range-table";
-import { dailyTimeNote, timeLabels, timeValues } from "./daily-times";
+import { DailyBasis, timeLabels, timeValues } from "./daily-times";
 import { availableDays, decimal, flag, type Monthly, type Target, type Unit } from "./metering";
 
 type Props = {
@@ -38,7 +38,6 @@ function DailyContent({ filters, reloadRange, ...props }: Props & RangeRefresh &
   const [range, setRange] = useState(false);
   const heading = (
     <div className="flex flex-wrap items-center gap-3">
-      <h2 className="panel-title">生产日报</h2>
       <fieldset className="bg-muted flex gap-1 rounded-lg p-1" aria-label="日报查询方式">
         <Button
           size="sm"
@@ -96,9 +95,12 @@ function MonthDaily({
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
         <div className="flex flex-wrap items-center gap-2">
           {heading}
-          <span className="text-muted-foreground text-xs">
+          <span className="text-muted-foreground text-sm tabular-nums">
             {rows.length} / {data.days.length} 条 · {unit}
           </span>
+          <DailyBasis>
+            <p>整月导出包含本站当月全部日报，不受日期和限电筛选影响。</p>
+          </DailyBasis>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Choice
@@ -158,10 +160,9 @@ function MonthDaily({
           />
         </div>
       </div>
-      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs @xl:px-5">
-        <span>
-          {dailyTimeNote}独立日报已报 {data.calendarDays - available.length} / {data.calendarDays} 天。缺报显示为
-          —，实报零值保留。
+      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-sm @xl:px-5">
+        <span className="tabular-nums">
+          独立日报已报 {data.calendarDays - available.length} / {data.calendarDays} 天
         </span>
         <Button size="sm" variant="ghost" asChild className="text-(--series-primary)">
           <WorkspaceLink href="/dashboard/daily">

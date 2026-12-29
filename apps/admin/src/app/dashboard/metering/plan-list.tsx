@@ -10,6 +10,7 @@ import type { Role, Station } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { ListTools, useTableRows } from "../organization/list-tools";
+import { ReportBasis } from "../reports/energy-chart";
 import { useStationBatch } from "../reports/owner-report";
 import { AnnualPlanDetails } from "./annual-plan-details";
 import { Choice, EnergyColumn } from "./controls";
@@ -183,7 +184,15 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
       <ListTools
         label="发电计划"
         {...scope.tools}
-        summary={dirty ? "条件已更改，请搜索" : summary}
+        summary={
+          dirty ? (
+            "条件已更改"
+          ) : (
+            <>
+              {summary} <span className="text-muted-foreground text-sm font-normal">万 kWh</span>
+            </>
+          )
+        }
         actions={
           !dirty &&
           reports && (
@@ -231,9 +240,14 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                 read={readPlans}
                 disabled={!rows.length}
               />
-              {role === "operator" && !filters.year && (
-                <span className="text-muted-foreground text-xs">新增前请先填写年度并搜索。</span>
-              )}
+              <ReportBasis label="计划口径">
+                <p>虚构计划按电站、年度和类型合计有效月份。未填为 —，零计划保留。</p>
+                {role === "operator" && (
+                  <p>新增限指定年度的空缺月份。修改限单选可编辑计划，撤回限本页单选且原月依据完整。</p>
+                )}
+                {role === "operator" && filters.year && !addable.length && <p>当前条件下没有可新增的月份。</p>}
+                {(supports.generation || supports.export) && <p>原月历史按指定年度查询，包含已撤回月份。</p>}
+              </ReportBasis>
             </>
           )
         }
@@ -251,12 +265,12 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
           </div>
         </div>
       </ListTools>
-      {dirty && <Empty>请搜索或重置后查看计划。</Empty>}
+      {dirty && <Empty>待查询</Empty>}
       {!dirty && !reports && <Pending error={error} reload={reload} />}
       {!dirty && reports && (
         <>
           <div className="overflow-x-auto">
-            <table className="data-table tabular-nums" data-ledger="plans" aria-label="发电计划">
+            <table className="data-table tabular-nums" data-ledger="plans" aria-label="发电计划（万 kWh）">
               <thead>
                 <tr>
                   <th>
@@ -276,9 +290,9 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                       }
                     />
                   </th>
-                  {planHeaders.map((h) => (
-                    <th key={h} scope="col">
-                      <EnergyColumn title={h} />
+                  {planHeaders.map((h, i) => (
+                    <th key={h} scope="col" aria-label={h} className={i >= 3 ? "text-right" : undefined}>
+                      {i > 3 ? h.split("（")[0] : <EnergyColumn title={h} />}
                     </th>
                   ))}
                   <th data-row-actions="">操作</th>
@@ -303,7 +317,9 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                         />
                       </td>
                       {planCells(line, label(line.site)).map((value, i) => (
-                        <td key={planHeaders[i]}>{value === "" ? "—" : value}</td>
+                        <td key={planHeaders[i]} className={i === 3 ? "font-semibold" : undefined}>
+                          {value === "" ? "—" : value}
+                        </td>
                       ))}
                       <td data-row-actions="">
                         <MeteringViewButton
@@ -326,14 +342,10 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
               </tbody>
             </table>
           </div>
-          {!rows.length && <Empty>当前条件下暂无有效计划。{!filters.year && "可指定年度后搜索，核对原月记录。"}</Empty>}
-          <p className="text-muted-foreground px-4 py-2 text-xs">
-            每行只合计该站该年度本类型的有效月份，— 表示未填。
-            {role === "operator" && "新增和修改按月保存。"}
-            {(supports.generation || supports.export) && "指定年度后可查看原月历史，含已撤回的月份。"}
-            {rows.some((row) => !row.annualNote) && "旧版服务未提供年度备注，对应导出列留空。"}
-            {rows.some((row) => row.annualNote && canEdit(row)) && "可在“查看”中单独填写或修改年度备注。"}
-          </p>
+          {!rows.length && <Empty>当前条件下暂无有效计划</Empty>}
+          {rows.some((row) => !row.annualNote) && (
+            <p className="text-muted-foreground px-4 py-2 text-sm">旧版未提供年度备注，导出列留空。</p>
+          )}
           {pager}
         </>
       )}

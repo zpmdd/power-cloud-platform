@@ -159,13 +159,16 @@ export function ProgressDialog({
       >
         <DialogHeader>
           <DialogTitle>整组考核进度</DialogTitle>
-          <DialogDescription>本机虚构登记。整组进度独立于逐笔奖惩确认，不改原件，不表示结算。</DialogDescription>
+          <DialogDescription>整组进度不改动原单或逐笔确认状态，不参与结算。</DialogDescription>
         </DialogHeader>
         <div className="space-y-1 text-sm wrap-anywhere">
           <p>
             {name} · {group.month} · {group.unit} · {group.reference ?? "无原单标识，按单笔独立"}
           </p>
-          <p className="text-muted-foreground text-xs">组标识　{listed.groupId}</p>
+          <details className="text-muted-foreground">
+            <summary className="cursor-pointer">组标识</summary>
+            {listed.groupId}
+          </details>
           <p>
             列表进度　{progressText(listed.groupProgress)} · 本行 {group.items.length} 笔
           </p>

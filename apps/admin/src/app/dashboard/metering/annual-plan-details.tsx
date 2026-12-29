@@ -18,7 +18,8 @@ import { trimFormText } from "@/lib/service-text";
 
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
-import { type PlanLine, type PlanNote, planCells, planHeaders, planTypes } from "./plan-rows";
+import { decimal } from "./metering";
+import { type PlanLine, type PlanNote, planTypes } from "./plan-rows";
 
 type Props = {
   line: PlanLine;
@@ -31,9 +32,6 @@ type Props = {
 export function AnnualPlanDetails({ line, label, editable, close, reload }: Props) {
   const { role } = useStation();
   const { site, year, kind, annualNote } = line;
-  const headers = [...planHeaders.slice(0, 3), ...planHeaders.slice(4), planHeaders[3]];
-  const cells = planCells(line, label);
-  const values = [...cells.slice(0, 3), ...cells.slice(4), cells[3]];
   const displayedNote = annualNote ? (annualNote.note ?? "未提供") : "当前服务未提供年度备注";
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(annualNote?.note ?? "");
@@ -87,32 +85,38 @@ export function AnnualPlanDetails({ line, label, editable, close, reload }: Prop
         }}
       >
         <DialogHeader>
-          <DialogTitle>{editing ? "编辑年度备注" : "查看发电计划"}</DialogTitle>
-          <DialogDescription>合计只含已建计划，未建月份显示为 —。</DialogDescription>
+          <DialogTitle>{editing ? "编辑年度备注" : "年度计划详情"}</DialogTitle>
+          <DialogDescription className="wrap-anywhere">
+            {label} · {year} 年 · {planTypes[kind]}（万 kWh）
+          </DialogDescription>
         </DialogHeader>
-        <dl className="grid gap-4 py-2 text-sm tabular-nums sm:grid-cols-2">
-          {headers.map((name, index) => (
-            <div key={name} className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2">
-              <dt className="text-muted-foreground text-right">{name}</dt>
-              <dd className="wrap-anywhere">{values[index] || "—"}</dd>
+        <dl className="grid gap-x-5 text-sm tabular-nums min-[420px]:grid-cols-2 sm:grid-cols-3">
+          {line.months.map(({ month, kwh }) => (
+            <div key={month} className="flex min-w-0 items-baseline justify-between gap-2 border-b py-2">
+              <dt className="text-muted-foreground shrink-0">{Number(month.slice(5))} 月</dt>
+              <dd className="text-right wrap-anywhere">{decimal(kwh, "万 kWh") || "—"}</dd>
             </div>
           ))}
-          <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-2 sm:col-span-2">
-            <dt className="text-muted-foreground text-right">备注</dt>
+          <div className="col-span-full flex justify-between gap-2 py-3 font-semibold">
+            <dt>已建计划合计</dt>
+            <dd>{decimal(line.total, "万 kWh") || "—"}</dd>
+          </div>
+          <div className="col-span-full grid min-w-0 gap-2 border-t pt-3">
+            <dt className="text-muted-foreground">年度备注</dt>
             <dd className="wrap-anywhere whitespace-pre-wrap">
               {editing ? (
                 <>
                   <Textarea
                     aria-label="年度备注"
-                    placeholder="选填，仅适用于本电站、本年度和本计划类型"
+                    placeholder="选填，最多 1000 字"
                     maxLength={1000}
                     value={value}
                     disabled={busy}
                     onChange={(event) => setValue(event.target.value)}
                   />
-                  <p className="text-muted-foreground mt-2 text-xs">
-                    最多 1000 字，留空保存后显示未提供。仅更新年度备注，保留历史版本。
-                  </p>
+                  {dirty && !note && (
+                    <p className="text-destructive mt-2 text-sm">保存将清空本项年度备注，历史版本保留。</p>
+                  )}
                 </>
               ) : (
                 displayedNote

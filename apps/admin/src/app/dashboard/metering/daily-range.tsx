@@ -14,7 +14,7 @@ import { Empty, Failure, Pending } from "../_components/state";
 import { Choice } from "./controls";
 import { DailyHistoryButton } from "./daily-history";
 import { DailyTable } from "./daily-range-table";
-import { dailyTimeNote, type TimesByDate } from "./daily-times";
+import { DailyBasis, type TimesByDate } from "./daily-times";
 import type { Reading, Target, Unit } from "./metering";
 
 export const limitOptions = { all: "全部限电状态", true: "限电", false: "未限电", null: "未填状态" };
@@ -34,7 +34,7 @@ export function rangeError({ startDate, endDate }: Filters): string | null {
   const end = calendarDay(endDate);
   if (start === null || end === null) return "请填写有效日期，年份限 1000 至 9999。";
   if (start > end) return "起始日期不能晚于结束日期。";
-  if ((end - start) / 86400000 + 1 > 366) return "本机单次查询最多 366 个自然日，含起止两天。";
+  if ((end - start) / 86400000 + 1 > 366) return "单次查询最多 366 个自然日，含起止两天。";
   return null;
 }
 
@@ -119,12 +119,12 @@ export function DailyExport(props: DailyExportProps) {
         {busy ? "正在导出…" : label}
       </Button>
       {!ready && (
-        <p role="status" className="text-muted-foreground text-xs">
+        <p role="status" className="text-muted-foreground text-sm">
           当前服务无法核对查询结果的版本，暂不能导出{wholeMonth ? "整月" : "区间"}日报。
         </p>
       )}
       {timing.loading && (
-        <span role="status" className="text-xs">
+        <span role="status" className="text-sm">
           正在读取填报时刻…
         </span>
       )}
@@ -136,7 +136,7 @@ export function DailyExport(props: DailyExportProps) {
         ready &&
         !timing.loading &&
         !timing.times && (
-          <span role="status" className="text-muted-foreground text-xs">
+          <span role="status" className="text-muted-foreground text-sm">
             暂未取得填报时刻，导出仅含原有列。
           </span>
         )
@@ -184,9 +184,10 @@ export function DailyRange({ heading, month, calendarDays, unit, open, reloadRan
     <section className="panel overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 @xl:px-5">
         {heading}
-        <span className="text-muted-foreground text-xs">
-          按北京时间的日报日期查询，可跨月、跨年，含首尾最多 366 天。
-        </span>
+        <DailyBasis>
+          <p>可跨月、跨年，含首尾最多 366 天。</p>
+          {role === "operator" && <p>补录和修订按行内日期保存，保存后返回 {month} 的日报列表。</p>}
+        </DailyBasis>
       </div>
       <form
         className="flex flex-wrap items-end justify-end gap-2 border-t p-4"
@@ -242,7 +243,7 @@ export function DailyRange({ heading, month, calendarDays, unit, open, reloadRan
           {error}
         </p>
       )}
-      {!error && !submitted && <Empty>条件已修改，请点击查询查看区间日报。</Empty>}
+      {!error && !submitted && <Empty>条件已修改，待查询</Empty>}
       {query && !days && (
         <Pending
           error={
@@ -255,17 +256,10 @@ export function DailyRange({ heading, month, calendarDays, unit, open, reloadRan
       )}
       {days && (
         <>
-          <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs @xl:px-5">
-            <div className="space-y-1">
-              <p className="text-foreground font-medium tabular-nums">
-                {filters.startDate} 至 {filters.endDate} · {limitOptions[filters.limit]} · {days.length} 条 · {unit}
-              </p>
-              <p>{dailyTimeNote}</p>
-              <p>缺报显示为“—”，实报零值保留。两种日报都未报的日期不列出，限电状态按填报值筛选。</p>
-              {role === "operator" && days.length > 0 && (
-                <p>补录和修订以行内日期为准，保存后返回 {month} 的日报列表。</p>
-              )}
-            </div>
+          <div className="flex flex-wrap items-center gap-2 border-t px-4 py-2 text-sm @xl:px-5">
+            <p className="mr-auto font-medium tabular-nums">
+              {filters.startDate} 至 {filters.endDate} · {limitOptions[filters.limit]} · {days.length} 条 · {unit}
+            </p>
             <DailyHistoryButton startDate={filters.startDate} endDate={filters.endDate} unit={unit} />
             <DailyExport
               key={query + unit}

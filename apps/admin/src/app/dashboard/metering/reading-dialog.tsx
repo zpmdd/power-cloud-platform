@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { ArrowRight, History } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,7 @@ import { stationOptions } from "@/lib/station-options";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
+import { ReportBasis } from "../reports/energy-chart";
 import { Choice } from "./controls";
 import { DetailFields, detailInputs, detailKeys, detailLabel, detailPatch, detailText } from "./daily-details";
 import { GenerationKept, TraceHistory } from "./daily-history";
@@ -95,7 +96,7 @@ export function ChangeList({
         .reverse()
         .map((entry) => (
           <li key={entry.version} className="space-y-2 py-3 first:pt-0">
-            <div className="text-muted-foreground flex flex-wrap items-baseline gap-2 text-xs">
+            <div className="text-muted-foreground flex flex-wrap items-baseline gap-2 text-sm">
               <strong className="text-sm text-(--series-primary)">
                 V{entry.version} · {changeLabel(entry, independent)}
               </strong>
@@ -107,7 +108,7 @@ export function ChangeList({
                 (key): key is ReadingKey => key !== "details" && (entry.before?.[key] ?? null) !== entry.after[key],
               )
               .map((key) => (
-                <div key={key} className="flex flex-wrap items-center gap-x-2 text-[0.8125rem] tabular-nums">
+                <div key={key} className="flex flex-wrap items-center gap-x-2 text-sm tabular-nums">
                   <span className="text-muted-foreground mr-auto">
                     {key === "generationKwh" ? "发电量" : labels[key]}
                   </span>
@@ -229,11 +230,10 @@ function ReadingForm({
     !invalid &&
     changed &&
     hasValue;
-  const name = isPlan ? "上网计划" : "生产日报";
+  const name = isPlan ? "上网计划" : "独立电量日报";
   const ordinary = target.version === null ? "新增" : "修订";
   const action = reentry ? "重录" : ordinary;
   const range = unit === "万 kWh" ? "0 至 100000" : "0 至 1000000000";
-  const hint = precisionHint(readingDigits(unit));
   const previewUnit = unit === "万 kWh" ? "kWh" : "万 kWh";
   return (
     <Dialog
@@ -250,7 +250,10 @@ function ReadingForm({
           <DialogTitle>{history ? `${name}记录` : action + name}</DialogTitle>
           <DialogDescription>
             {stationOptions(stations).label(station)}
-            {reentry && `（${station.id}）`} · {period} · {unit} {target.version && ` · V${target.version}`}
+            {reentry && `（${station.id}）`} · {period}
+            {history && ` · ${unit}`}
+            {target.version && ` · V${target.version}`}
+            {mode === "initial" && " · 初填"}
           </DialogDescription>
         </DialogHeader>
         {history ? (
@@ -321,26 +324,34 @@ function ReadingForm({
               );
             }}
           >
-            {availableDates && (
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                填报日期
-                <Choice
-                  label="填报日期"
-                  value={period}
-                  options={Object.fromEntries(availableDates.map((date) => [date, date]))}
-                  change={(date) => {
-                    if (date !== period) confirmDiscard(() => setPeriod(date));
-                  }}
-                  disabled={busy}
-                />
-                <span className="text-muted-foreground text-xs">
-                  仅列暂无有效独立日报的日期。切换日期后从空白起填。
-                </span>
+            {!isPlan && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {availableDates && (
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    缺报日期
+                    <Choice
+                      label="填报日期"
+                      value={period}
+                      options={Object.fromEntries(availableDates.map((date) => [date, date]))}
+                      change={(date) => {
+                        if (date !== period) confirmDiscard(() => setPeriod(date));
+                      }}
+                      disabled={busy}
+                    />
+                  </div>
+                )}
+                <ReportBasis label="填报范围">
+                  <p>仅保存独立日报，日发电量在发电日报中维护。各项损失单列，不改写其他读数。</p>
+                  <p>
+                    留空为缺报，0 为实报。电量范围 {range} {unit}，上网和下网
+                    {precisionHint(readingDigits(unit, "exportKwh"))}，其他电量{precisionHint(readingDigits(unit))}。
+                  </p>
+                  {availableDates && <p>仅列暂无有效独立日报的日期。切换日期后从空白起填。</p>}
+                </ReportBasis>
               </div>
             )}
             {filling && lookup.legacy && <p className="text-sm">当前服务不提供原日留痕，沿用原补录方式。</p>}
             {filling && !lookup.legacy && !trace && <Pending {...lookup} />}
-            {mode === "initial" && <p className="text-sm">该日独立日报从未填报，本次为初填。</p>}
             {mode === "unavailable" && trace && (
               <>
                 <p role="alert">已有历史，当前无法按初填或重录办理，请核对原日留痕并刷新列表。</p>
@@ -367,12 +378,6 @@ function ReadingForm({
                 </details>
               </div>
             )}
-            <p className="text-muted-foreground text-xs">
-              电量范围为 {range} {unit}。
-              {isPlan
-                ? `计划电量${hint}。`
-                : `上网和下网电量${precisionHint(readingDigits(unit, "exportKwh"))}，其他电量${hint}。留空表示缺报，填 0 表示实报为零。仅保存独立日报，日发电量请在发电日报中填报或修订。`}
-            </p>
             <div className={`grid gap-3 ${isPlan ? "" : "sm:grid-cols-2"}`}>
               {fields.map((field) => {
                 const value = values[field];
@@ -389,12 +394,12 @@ function ReadingForm({
                       value={inputs[field]}
                       aria-invalid={error}
                       disabled={blocked}
-                      placeholder={isPlan ? "输入计划电量" : "未填"}
+                      placeholder={isPlan ? `${range}，${precisionHint(digits)}` : "未填"}
                       required={isPlan}
                       onChange={(event) => setInputs({ ...inputs, [field]: event.target.value })}
                     />
                     {error && (
-                      <p className="text-destructive text-xs">
+                      <p className="text-destructive text-sm">
                         请输入 {range}，{precisionHint(digits)}。
                       </p>
                     )}
@@ -423,7 +428,7 @@ function ReadingForm({
               <DetailFields inputs={draft} change={setDraft} errors={errors} unit={unit} disabled={blocked} />
             )}
             {!isPlan && !hasValue && (
-              <p className="text-muted-foreground text-xs">请至少填写一项读数、限电状态或日报明细。</p>
+              <p className="text-muted-foreground text-sm">读数、限电状态或日报明细至少填一项。</p>
             )}
             <div className="space-y-2">
               <Label htmlFor="metering-reason">{action}依据</Label>
@@ -433,7 +438,6 @@ function ReadingForm({
                 maxLength={1000}
                 required
                 disabled={blocked}
-                placeholder="填写核对依据和说明"
                 onChange={(event) => setReason(event.target.value)}
               />
             </div>
@@ -454,7 +458,6 @@ function ReadingForm({
         <DialogFooter>
           {!history && target.version !== null && (
             <Button disabled={busy} variant="ghost" className="sm:mr-auto" onClick={() => setHistory(true)}>
-              <History />
               修订记录
             </Button>
           )}

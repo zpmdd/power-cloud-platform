@@ -59,7 +59,7 @@ export function useYearQuery<T extends Record<string, string>>(extras: T, { opti
           pattern="[1-9][0-9]{3}"
           maxLength={4}
           required={!optionalYear}
-          placeholder={optionalYear ? "请选择年" : undefined}
+          placeholder={optionalYear ? "全部年度" : "四位年度"}
           title={optionalYear ? "输入四位年度，留空查看全部年度" : "请输入四位年度"}
           value={draft.year}
           onChange={(event) => setDraft({ ...draft, year: event.target.value })}

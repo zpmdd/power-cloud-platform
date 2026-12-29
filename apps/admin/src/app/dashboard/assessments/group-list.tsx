@@ -22,6 +22,7 @@ import { Choice } from "../metering/controls";
 import { RowMore } from "../metering/view-button";
 import { useYearQuery, YearExport } from "../metering/year-tools";
 import { ListTools, useTableRows } from "../organization/list-tools";
+import { ReportBasis } from "../reports/energy-chart";
 import { useStationBatch } from "../reports/owner-report";
 import { AssessmentDialog } from "./assessment-dialog";
 import { matchesReport, type Report } from "./assessments";
@@ -102,7 +103,7 @@ function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Sco
       <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere">
         <DialogHeader>
           <DialogTitle>新增考核</DialogTitle>
-          <DialogDescription>请选择登记电站及 {filters.year} 年考核月份。新增记录为待处理。</DialogDescription>
+          <DialogDescription>{filters.year} 年 · 新增记录为待处理</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 text-sm [&_button]:w-full">
           电站名称
@@ -121,7 +122,7 @@ function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Sco
             取消
           </Button>
           <Button disabled={!target?.items.length} onClick={() => setNext(true)}>
-            登记奖惩
+            下一步
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -193,7 +194,7 @@ function List({ scope }: { scope: Scope }) {
       <ListTools
         label="两个细则"
         {...scope.tools}
-        summary={dirty ? "条件已更改，请搜索" : "月度奖惩"}
+        summary={dirty ? "条件已更改" : `${filters.year} 年 ${filters.start} 月至 ${filters.end} 月`}
         actions={
           !dirty &&
           reports && (
@@ -224,6 +225,12 @@ function List({ scope }: { scope: Scope }) {
                 read={read}
                 disabled={!canExport}
               />
+              <ReportBasis label="汇总口径">
+                <p>虚构台账不参与结算。原单优先时，未登记原单的按整数台账单独汇总。</p>
+                <p>原单按电站、月份、单位和标识合并，无标识时逐笔列出。金额保留原精度，负数标红，缺值不补零。</p>
+                <p>整组进度由运行员按原单登记，与逐笔状态分开。台账不适用整组进度。</p>
+                {role === "operator" && <p>误录核对限有依据的独立人工初登，只能逐笔撤回。</p>}
+              </ReportBasis>
             </>
           )
         }
@@ -277,7 +284,7 @@ function List({ scope }: { scope: Scope }) {
           </div>
         </div>
       </ListTools>
-      {dirty && <Empty>请搜索或重置后查看考核。</Empty>}
+      {dirty && <Empty>待查询</Empty>}
       {!dirty && !reports && <Pending error={error} reload={reload} />}
       {!dirty && reports && (
         <>
@@ -338,7 +345,11 @@ function List({ scope }: { scope: Scope }) {
                       ))}
                       <td>
                         {group.original ? "原单" : "台账"}
-                        {group.reference && <div className="text-muted-foreground text-xs">{group.reference}</div>}
+                        {group.reference && (
+                          <div className="text-muted-foreground max-w-36 text-sm wrap-anywhere whitespace-normal">
+                            {group.reference}
+                          </div>
+                        )}
                       </td>
                       <td>{groupStatuses[group.groupStatus]}</td>
                       <td data-row-actions="">
@@ -368,13 +379,11 @@ function List({ scope }: { scope: Scope }) {
             </table>
           </div>
           {!groups.length && <Empty>当前范围暂无符合条件的考核记录。</Empty>}
-          <p className="text-muted-foreground px-4 py-2 text-xs">
-            原单优先按笔取原单，未登记原单的记录取整数台账。两种来源分别汇总。整组考核状态由运行员按原单登记，未登记保留空态，整数台账不适用。逐笔状态单独筛选。
-            同站、同月、同单位且标识相同的原单才合并，缺标识逐笔列出。未提供的金额留空，分项缺值不补零。原单金额保留符号和精度，红色标示非零负金额。结算规则待确认。
-            {role === "operator" &&
-              "修改可逐笔核对补登条件，整组进度须从原单行单独核对。行末“更多”中可按笔核对误录，仅限有依据的独立人工初登，不撤回整组。"}
-            {!canExport && "当前服务未提供可核对的版本，暂不能导出。"}
-          </p>
+          {!canExport && (
+            <p role="status" className="text-muted-foreground px-4 py-2 text-sm">
+              当前服务未提供可核对的版本，暂不能导出。
+            </p>
+          )}
           {pager}
         </>
       )}

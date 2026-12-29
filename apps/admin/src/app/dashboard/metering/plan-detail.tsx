@@ -240,7 +240,7 @@ export function PlanDetail({ row, unit, refresh }: Props & { refresh: () => void
       <DialogContent className="max-h-[90dvh] min-w-0 grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{monthLabel(row.month)}计划详情</DialogTitle>
-          <DialogDescription>{station.name} · 只读 · 两项计划独立编号，按版本从新到旧排列。</DialogDescription>
+          <DialogDescription>{station.name} · 两项计划独立编号</DialogDescription>
         </DialogHeader>
         <div className="grid items-start gap-3 sm:grid-cols-2">
           <section className="min-w-0 space-y-3 rounded-lg border p-3">

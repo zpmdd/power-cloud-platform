@@ -113,12 +113,12 @@ export function TraceDialog(props: Props) {
           <DialogDescription>
             {row
               ? `${site?.name} · ${row.month} · 仅核对所选记录，不处理整组。`
-              : "按原电站和记录号只读查阅，含已撤回记录，不受列表月份和状态限制。"}
+              : "含已撤回记录，不受列表月份和状态限制。"}
           </DialogDescription>
         </DialogHeader>
         {"sites" in props && (
           <form
-            className="space-y-2"
+            className="grid min-w-0 gap-2 text-sm [&_[data-slot=select-trigger]]:w-full"
             onSubmit={(event) => {
               event.preventDefault();
               if (!site || !input.trim()) return;
@@ -126,6 +126,7 @@ export function TraceDialog(props: Props) {
               else setLookup(input.trim());
             }}
           >
+            <span className="font-medium">原电站</span>
             <Choice
               label="原电站"
               value={siteId}
@@ -167,7 +168,7 @@ export function TraceDialog(props: Props) {
         )}
         {eligible && trace && (
           <div className="space-y-3 text-sm wrap-anywhere">
-            <p>
+            <p className="bg-destructive/5 border-destructive/40 rounded-md border p-3">
               撤回后，该站 {trace.month} 的{kinds[trace.record.kind]}有效记录减少一笔，{kinds[trace.record.kind]}
               合计减少 {yuan(trace.record.amountFen)} 元。明细、年度汇总和导出均不再计入。保留原号，不自动重录。
             </p>

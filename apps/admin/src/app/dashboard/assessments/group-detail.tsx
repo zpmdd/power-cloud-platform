@@ -144,14 +144,14 @@ export function GroupDetail({
 }) {
   const [selected, select] = useState<Assessment>();
   const [progressOpen, setProgressOpen] = useState(false);
-  const title = editing ? "修改两个细则" : "查看两个细则详情";
+  const title = editing ? "修改月度奖惩" : "月度奖惩详情";
   const basis =
     report?.supportsGroupBasis === true && report.supportsVerifiedGroupProgress === true
       ? listedGroup(group, report.groupBases)
       : undefined;
   const itemHint = group.items.some((row) => row.status === "pending" && !row.original)
-    ? "请按编号选择下方考核项。重读该笔后，仅待处理且缺少整份原单的记录可补登一次。"
-    : "本行各笔已有原单或已确认，单笔资料只读。可选择考核项查看原件和记录。";
+    ? "仅待处理且没有原单的记录可补登一次。"
+    : "各笔已有原单或已确认，单笔资料只读。";
   return (
     <Dialog
       open
@@ -165,13 +165,11 @@ export function GroupDetail({
       >
         <DialogHeader>
           <DialogTitle>{tracing ? "选择一笔核对误录" : title}</DialogTitle>
-          <DialogDescription>
-            选择考核项可查整数台账和处理记录。单价、原单金额和总额各自登记，不推算结算金额。
+          <DialogDescription className="wrap-anywhere">
+            {name} · {group.month} · {group.unit}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-wrap justify-between gap-2 text-sm">
-          <span>电站名称　{name}</span>
-          <span>考核月份　{group.month}</span>
+        <div className="grid gap-x-4 gap-y-2 text-sm wrap-anywhere tabular-nums sm:grid-cols-2">
           <span>
             数值来源　{group.original ? "原单" : "整数台账"} {group.reference}
           </span>
@@ -185,11 +183,7 @@ export function GroupDetail({
             <AssessmentAmount amount={group.total} conflicting={group.conflicting} />
           </span>
         </div>
-        {tracing && (
-          <p className="text-sm">
-            请按记录号点击下方一笔考核项，查阅其初登来源和可办条件。一次只核对一笔，选择后不会自动撤回。
-          </p>
-        )}
+        {tracing && <p className="text-sm">仅核对所选一笔，不自动撤回。</p>}
         {!tracing &&
           group.original &&
           (basis ? (
@@ -201,12 +195,12 @@ export function GroupDetail({
           ))}
         {editing && (
           <div className="space-y-1 text-sm">
-            {!group.original && <p>台账行不代表原单组。请在原单行单独核对整组进度。</p>}
-            <p>{report?.supportsOriginal ? itemHint : "当前服务不支持补登，可逐笔查看。"}</p>
+            {!group.original && <p>整数台账不适用整组进度。</p>}
+            <p>{report?.supportsOriginal ? itemHint : "当前服务不支持补登，仅可查阅。"}</p>
           </div>
         )}
-        <h3 className="panel-title">考核明细</h3>
-        <div className="flex flex-wrap gap-4 text-sm tabular-nums">
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2 border-t pt-3 text-sm wrap-anywhere tabular-nums">
+          <h3 className="panel-title mr-auto">考核明细</h3>
           <span>
             奖励金额（元）　
             <AssessmentAmount amount={group.reward?.amount} />

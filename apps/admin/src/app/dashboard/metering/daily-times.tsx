@@ -1,5 +1,16 @@
-export const dailyTimeNote =
-  "填报日期为日报所属日，查询和导出均按所属日。发电与独立电量分别列示首次填报和最近修订，日期和时刻均为东八区，未留时刻或尚未修订时留空。";
+import type { ReactNode } from "react";
+
+import { ReportBasis } from "../reports/energy-chart";
+
+export function DailyBasis({ children }: { children?: ReactNode }) {
+  return (
+    <ReportBasis label="日报口径">
+      <p>虚构日报按东八区所属日查询和导出。发电与独立电量分别记录填报、修订时刻，未记录的时刻留空。</p>
+      <p>缺报为 —，实报零值保留。两份日报都未报的日期不列出，限电状态以填报值为准。</p>
+      {children}
+    </ReportBasis>
+  );
+}
 
 export const timeLabels = {
   generationFirstAt: "发电日报首次填报（东八区）",
@@ -26,7 +37,7 @@ export function TimeHeaders() {
 
 function TimeCell({ generation, independent }: { generation?: string | null; independent?: string | null }) {
   return (
-    <td className="text-xs whitespace-nowrap tabular-nums">
+    <td className="min-w-[12em] whitespace-normal tabular-nums">
       {generation && <div>发电　{generation}</div>}
       {independent && <div>独立电量　{independent}</div>}
     </td>

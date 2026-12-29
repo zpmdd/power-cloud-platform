@@ -11,6 +11,7 @@ import {
   type Reading,
   readingDigits,
 } from "../src/app/dashboard/metering/metering";
+import { DailyTrend } from "../src/app/dashboard/metering/monthly";
 import { type Change, ChangeList } from "../src/app/dashboard/metering/reading-dialog";
 import { productionRows, type StatisticsSite, statisticsCsv } from "../src/app/dashboard/reports/production-statistics";
 import assert from "node:assert/strict";
@@ -61,6 +62,16 @@ test("虚构日报修订前后的缺报、零值与十分位同时可见", () =>
   const history = renderToStaticMarkup(createElement(ChangeList, { changes: [change], unit: "kWh" }));
   const text = history.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   assert.match(text, /V2 · 修订.*上网电量 — 123,456\.7 下网电量 0 201\.4/);
+  const trend = renderToStaticMarkup(
+    createElement(DailyTrend, {
+      data: { month: "2028-04", calendarDays: 30, days: [day, { ...day, date: "2028-04-04", exportKwh: 0 }] },
+      kind: "export",
+      unit: "万 kWh",
+    }),
+  );
+  assert.ok(trend.includes("2028-04-02，实绩 12.34567 万 kWh"));
+  assert.ok(trend.includes("2028-04-03，实绩 无数据"));
+  assert.ok(trend.includes("2028-04-04，实绩 0 万 kWh"));
 });
 
 test("虚构年报月行及导出保留上下网实际第五位", () => {

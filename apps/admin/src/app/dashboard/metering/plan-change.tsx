@@ -69,6 +69,7 @@ export function PlanChangeForm({
   const { source, stationId, period, latestVersion: version } = trace;
   const withdraw = planMode(trace) === "withdraw";
   const title = withdraw ? "撤回误录" : "重录";
+  const range = unit === "kWh" ? "0 至 1000000000，限整数" : "0 至 100000，最多四位小数";
   const next = parseReading(value, unit);
   const ready =
     scope.role === "operator" && !busy && !failure && confirmed && !!trimFormText(reason) && (withdraw || next != null);
@@ -131,6 +132,7 @@ export function PlanChangeForm({
           </Label>
           <Input
             id="reentry-value"
+            placeholder={range}
             inputMode={unit === "kWh" ? "numeric" : "decimal"}
             required
             value={value}
@@ -142,9 +144,8 @@ export function PlanChangeForm({
             }}
             aria-invalid={next === undefined}
           />
-          <p className="text-muted-foreground text-xs">
-            {unit === "kWh" ? "0 至 1000000000，限整数" : "0 至 100000，最多四位小数"}，填 0 表示实报零。
-          </p>
+          {next === undefined && <p className="text-destructive text-sm">{range}</p>}
+          {next === 0 && <p className="text-muted-foreground text-sm">将登记为零计划。</p>}
         </div>
       )}
       <Label htmlFor="plan-change-reason">{title}原因</Label>

@@ -88,60 +88,66 @@ export function SupplementFields({
     reader.readAsDataURL(file);
   }
   return (
-    <fieldset disabled={disabled} className="space-y-2 rounded-lg border p-3">
+    <fieldset disabled={disabled} className="grid min-w-0 gap-3 rounded-lg border p-3 sm:grid-cols-2">
       <legend className="px-1 text-sm">明细补充（选填）</legend>
-      <Label htmlFor="assessment-price">单价（元）</Label>
-      <Input
-        id="assessment-price"
-        inputMode="decimal"
-        value={value.unitPrice ?? ""}
-        pattern="(0|[1-9][0-9]{0,8})([.][0-9]{1,4})?"
-        title="非负单价，整数部分最多九位，小数部分最多四位"
-        placeholder="独立登记，不参与金额计算"
-        onChange={(e) => change({ ...value, unitPrice: e.target.value || undefined })}
-      />
-      <Label htmlFor="assessment-remark">备注</Label>
-      <Textarea
-        id="assessment-remark"
-        maxLength={1000}
-        value={value.remark ?? ""}
-        onChange={(e) => change({ ...value, remark: e.target.value || undefined })}
-      />
-      <Label htmlFor="assessment-image">附件 · 仅限虚构图片（PNG / JPEG，最多 32 KiB）</Label>
-      {value.attachment ? (
-        <div className="flex items-center gap-2">
-          <Attachment image={value.attachment} item="登记附图" />
-          <Button type="button" variant="outline" size="sm" onClick={() => select()}>
-            取消选择
-          </Button>
-        </div>
-      ) : (
+      <div className="space-y-2">
+        <Label htmlFor="assessment-price">单价（元）</Label>
         <Input
-          ref={input}
-          id="assessment-image"
-          type="file"
-          accept="image/png,image/jpeg"
-          onChange={(e) => select(e.target.files?.[0])}
+          id="assessment-price"
+          inputMode="decimal"
+          value={value.unitPrice ?? ""}
+          pattern="(0|[1-9][0-9]{0,8})([.][0-9]{1,4})?"
+          title="非负单价，整数部分最多九位，小数部分最多四位"
+          placeholder="独立登记，不参与金额计算"
+          onChange={(e) => change({ ...value, unitPrice: e.target.value || undefined })}
         />
-      )}
-      {issue && (
-        <div>
-          <p role="alert" className="text-destructive text-xs">
-            {issue}
-          </p>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              if (input.current) input.current.value = "";
-              select();
-            }}
-          >
-            不附图
-          </Button>
-        </div>
-      )}
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="assessment-remark">备注</Label>
+        <Textarea
+          id="assessment-remark"
+          maxLength={1000}
+          value={value.remark ?? ""}
+          onChange={(e) => change({ ...value, remark: e.target.value || undefined })}
+        />
+      </div>
+      <div className="min-w-0 space-y-2 sm:col-span-2">
+        <Label htmlFor="assessment-image">附件 · 仅限虚构图片（PNG / JPEG，最多 32 KiB）</Label>
+        {value.attachment ? (
+          <div className="flex items-center gap-2">
+            <Attachment image={value.attachment} item="登记附图" />
+            <Button type="button" variant="outline" size="sm" onClick={() => select()}>
+              取消选择
+            </Button>
+          </div>
+        ) : (
+          <Input
+            ref={input}
+            id="assessment-image"
+            type="file"
+            accept="image/png,image/jpeg"
+            onChange={(e) => select(e.target.files?.[0])}
+          />
+        )}
+        {issue && (
+          <div>
+            <p role="alert" className="text-destructive text-sm">
+              {issue}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                if (input.current) input.current.value = "";
+                select();
+              }}
+            >
+              不附图
+            </Button>
+          </div>
+        )}
+      </div>
     </fieldset>
   );
 }
