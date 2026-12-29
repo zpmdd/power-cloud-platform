@@ -14,7 +14,7 @@ const months = Array.from({ length: 12 }, (_, index) => String(index + 1).padSta
 
 function ScopeChoice({ label, field }: { label: string; field: OwnerScope["owner"] }) {
   const { value, change, options, disabled } = field;
-  const selected = value === "*" ? "请选择" : options[value];
+  const selected = options[value];
   return (
     <div data-energy-field="">
       <span className="shrink-0">{label}</span>
@@ -191,7 +191,7 @@ export function StatisticsConditions({
             onChange={(e) => setLagOnly(e.target.checked)}
             className="accent-primary size-4 shrink-0"
           />
-          仅看当年完成率落后时间进度 10 个百分点及以上（负偏差）
+          仅看上网负偏差（当年完成率落后进度 ≥ 10 个百分点）
         </label>
       )}
       <div data-energy-actions="" className="flex flex-wrap items-center gap-2">

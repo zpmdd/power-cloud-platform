@@ -280,15 +280,7 @@ function Reports({ entry }: { entry?: string }) {
       )}
       <PageHeading
         title="电量报表"
-        detail={
-          owners ? (
-            "全部授权电站可选 · 同月发电量与上网电量对照"
-          ) : (
-            <>
-              {multiStation ? "授权电站" : station.name} · {generation ? "发电量统计（kWh）" : "上网与下网电量统计"}
-            </>
-          )
-        }
+        detail={<>{owners || multiStation ? "授权电站" : station.name} · 虚构演示</>}
         reload={refresh}
       >
         {gridYear ? <GridYear /> : <MonthSelect />}
@@ -332,12 +324,7 @@ function Reports({ entry }: { entry?: string }) {
         </div>
       )}
       {(multiStation || (owners && legacy)) && (
-        <p className="text-muted-foreground text-sm">切换报表类型会清除此表的分站筛选，工作台电站保持不变。</p>
-      )}
-      {view === "grid-month" && !gridMismatch && !!grid.data?.months.length && (
-        <p role="status" className="text-muted-foreground text-sm">
-          可在下方“月度分析与逐日核对”查看本站当月的每日差额。
-        </p>
+        <p className="text-muted-foreground text-sm">切换报表后清除分站筛选，工作台电站不变。</p>
       )}
       <TabsContent value="generation" className="min-w-0 space-y-5">
         {mismatch ? (
@@ -349,9 +336,6 @@ function Reports({ entry }: { entry?: string }) {
             <AnnualTable key={year} report={yearReport} error={annual.error} reload={refresh} />
           </>
         )}
-        <p className="text-muted-foreground text-xs leading-5">
-          发电量按虚构样例的生产日报汇总，修订后可刷新核对。上网月报和年报使用独立的上网计划与读数。
-        </p>
       </TabsContent>
       {ownersOnly && <OwnerReport revision={revision} reload={refresh} />}
       {legacy && owners && (

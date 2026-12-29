@@ -87,7 +87,7 @@ function ReportMonth({ daily }: { daily: boolean }) {
       )}
       {energy && !snapshot && (
         <p role="status" className="text-muted-foreground text-sm">
-          无法核对本月数据版本，暂不能导出 CSV。请刷新数据或更新服务后重试。
+          本月版本未核，暂不能导出 CSV。
         </p>
       )}
       {energy && fallback.error && <Pending error={`计划与补录信息暂不可用，${fallback.error}`} reload={refresh} />}
@@ -98,9 +98,9 @@ function ReportMonth({ daily }: { daily: boolean }) {
       {energy && !hasRecords && (
         <div className="panel">
           <Empty>
-            该站本月暂无发电日报，已报 0 / {reconcile(energy).daysInMonth} 天，暂不计算完成率和偏差。
+            本月暂无发电日报（0 / {reconcile(energy).daysInMonth} 天），完成率和偏差暂缺。
             <Button variant="outline" onClick={() => update({ month: "2026-11" })}>
-              查看 2026 年 11 月样例
+              查看 2026 年 11 月虚构样例
             </Button>
           </Empty>
         </div>

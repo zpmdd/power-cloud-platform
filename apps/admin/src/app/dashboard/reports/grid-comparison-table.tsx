@@ -4,6 +4,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { amount, rate, type Unit } from "../metering/metering";
 import { type CheckedReport, ComparisonDownload, ComparisonReport } from "./comparison-report";
+import { GridChart, gridPoint, ReportBasis } from "./energy-chart";
 import {
   type GridComparisonRow,
   gridComparisonCsv,
@@ -91,7 +92,7 @@ function ComparisonTable({
   label: string;
 }) {
   const { status, unit } = filters;
-  const { rows, total } = gridComparisonRows(stations, status);
+  const { rows, monthly, total } = gridComparisonRows(stations, status);
   if (!rows.length) {
     return (
       <div className="panel">
@@ -118,19 +119,34 @@ function ComparisonTable({
             {rate(supplied.completionRate)}
           </p>
         </div>
-        <ComparisonDownload
-          key={JSON.stringify([status, unit])}
-          source={source}
-          filename={`电力云平台-上网多站对照-${label}-${statuses[status]}-虚构.csv`}
-          csv={() => gridComparisonCsv(label, status, rows)}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <ReportBasis>
+            <p>
+              一站一个月为一个站月。完成率按有正计划和实报的站月汇总，实报零计入。缺计划或缺实报的单边记录会使汇总偏差留空。
+            </p>
+            <p>上网和下网分别按自然日统计，合计按站日累加。{source && "CSV 导出当前筛选结果，实绩精确到 0.1 kWh。"}</p>
+          </ReportBasis>
+          <ComparisonDownload
+            key={JSON.stringify([status, unit])}
+            source={source}
+            filename={`电力云平台-上网多站对照-${label}-${statuses[status]}-虚构.csv`}
+            csv={() => gridComparisonCsv(label, status, rows)}
+          />
+        </div>
       </div>
+      {!empty && (
+        <GridChart
+          key={status}
+          unit={unit}
+          data={monthly.map(({ month, supplied, received }) => gridPoint(month, supplied, received))}
+        />
+      )}
       {empty && (
         <p role="status" className="bg-muted/40 text-muted-foreground px-4 py-3 text-sm">
           匹配的站月均无上网计划和上下网读数，仅列出月份和报送情况。
         </p>
       )}
-      <div className="max-h-[65dvh] overflow-auto">
+      <div className="max-h-[65dvh] overflow-auto border-t">
         <table
           data-ledger="grid"
           className="data-table @max-4xl:[&_:is(td,th)]:px-2.5 [&_:is(td,th):nth-child(n+3)]:text-right"
@@ -161,20 +177,11 @@ function ComparisonTable({
           </tbody>
         </table>
       </div>
-      <div className="text-muted-foreground space-y-1 border-t px-4 py-3 text-xs leading-5">
-        <p>
-          一座电站的一个月计为一个站月。完成率仅汇总同站同月上网计划大于 0
-          且有实报的记录，用上网实报合计除以对应计划合计。实报 0
-          计入，缺计划、零计划或缺报均不可比。任一站月只有计划或只有实报时，汇总偏差留空。
+      {(supplied.dayCount === null || received.dayCount === null) && (
+        <p className="text-muted-foreground border-t px-4 py-3 text-(length:--work-note)">
+          部分已报天数未知，显示为“—”。{source && "CSV 对应项留空。"}
         </p>
-        <p>
-          虚构样例 · 电量单位 {unit}，CSV 以 kWh 导出当前筛选结果，上下网实绩保留到 0.1
-          kWh。上网、下网分别统计已报天数，应报按自然月计算，小计和合计按站日累加。
-        </p>
-        {(supplied.dayCount === null || received.dayCount === null) && (
-          <p>部分报表未提供已报天数，相关明细和合计的已报天数显示“—”，CSV 留空。</p>
-        )}
-      </div>
+      )}
     </section>
   );
 }

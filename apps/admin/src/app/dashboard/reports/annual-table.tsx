@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { EnergyChart, ReportBasis } from "./energy-chart";
 import {
   type AnnualReport,
   aggregate,
@@ -72,12 +73,26 @@ function ReportRows({
   const SortIcon = ascending ? ArrowUp : ArrowDown;
   const rows = report.months.map((item) => ({ period: item.month, row: cumulative ? item.cumulative : item }));
   const visible = rows.filter(({ row }) => filter === "全部偏差" || deviationGroup(row) === filter);
+  const chart = visible.map(({ period, row }) => {
+    const { actualKwh, planKwh } = generationValues(row);
+    return { label: `${Number(period.slice(5))} 月`, values: [actualKwh, planKwh] };
+  });
   if (!ascending) visible.reverse();
   const scale = Math.max(110, report.total.completionRate ?? 0, ...rows.map(({ row }) => row.completionRate ?? 0));
 
   return (
     <>
-      <div className="overflow-x-auto">
+      {visible.length > 0 && (
+        <EnergyChart
+          key={filter}
+          title={cumulative ? "累计发电量" : "逐月发电量"}
+          unit="kWh"
+          kind={filter === "全部偏差" ? "line" : "bar"}
+          series={["实际发电", "发电计划"]}
+          data={chart}
+        />
+      )}
+      <div className="overflow-x-auto border-t">
         <table className="data-table @max-4xl:[&_:is(td,th)]:px-2.5">
           <caption className="sr-only">
             {report.year} 年{cumulative ? "截至各月累计" : "逐月"}电量，单位 kWh
@@ -155,9 +170,14 @@ function ReportRows({
           </Button>
         </Empty>
       )}
-      <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-t px-4 py-3 text-xs leading-5 text-(--axis-ink)">
+      <div
+        className={cn(
+          "flex-wrap justify-between gap-x-4 gap-y-1 border-t px-4 py-2 leading-5 text-(--axis-ink) text-(length:--work-note)",
+          cumulative || filter !== "全部偏差" ? "flex" : "hidden @4xl:flex",
+        )}
+      >
         <span>
-          {cumulative ? "从 1 月累计至各月，空月沿用上月累计。" : "选择月份可查看对应月报。"}
+          {cumulative && "从 1 月累计，空月沿用上月累计。"}
           {filter !== "全部偏差" && `已筛出 ${visible.length} 个月，全年合计不受筛选影响。`}
         </span>
         <span className="hidden items-center gap-1.5 @4xl:inline-flex">
@@ -201,7 +221,11 @@ export function AnnualTable({ report, error, reload }: { report?: AnnualReport; 
               计划覆盖 {count} 个月 · 可比 {comparable} 个月 · 日报 {report.total.dayCount} 天 · kWh
             </span>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <ReportBasis>
+              <p>发电实绩取生产日报。累计和全年完成率按有正计划和实报的月份汇总，实报零计入。</p>
+              <p>计划与实报各自合计。偏差为实际减计划，有月份只报一项时不计算区间偏差。</p>
+            </ReportBasis>
             <TabsList aria-label="统计方式">
               <TabsTrigger value="monthly">逐月</TabsTrigger>
               <TabsTrigger value="cumulative">累计</TabsTrigger>
@@ -231,10 +255,6 @@ export function AnnualTable({ report, error, reload }: { report?: AnnualReport; 
           </TabsContent>
         ))}
       </Tabs>
-      <p className="text-muted-foreground border-t px-4 py-3 text-xs leading-5">
-        累计和全年完成率只取发电计划大于 0 且有实报的月份，按实报合计除以对应计划合计。实报 0 计入，无可比月显示“—”。
-        计划和实报分别合计，偏差为实际减计划。区间内任一月只有计划或只有实报时，区间偏差显示“—”。
-      </p>
     </section>
   );
 }

@@ -37,7 +37,7 @@ function RevisionHistory({ entries }: { entries: Revision[] }) {
               {number(entry.kwh)} kWh
             </div>
             <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{entry.reason}</p>
-            <div className="text-muted-foreground text-xs">
+            <div className="text-muted-foreground text-(length:--work-note)">
               {roles[entry.role].name} · {timestamp(entry.at)}
             </div>
           </li>
@@ -137,7 +137,9 @@ export function RevisionDialog({
                 onChange={(event) => setValue(event.target.value)}
                 className="tabular-nums"
               />
-              {!valid && <p className="text-destructive text-xs">请输入 0 至 1,000,000,000 的整数。</p>}
+              {!valid && (
+                <p className="text-destructive text-(length:--work-body)">请输入 0 至 1,000,000,000 的整数。</p>
+              )}
             </div>
             <dl className="bg-muted/60 space-y-1.5 rounded-lg p-3 text-[0.8125rem] tabular-nums">
               <div className="flex justify-between">
@@ -162,7 +164,6 @@ export function RevisionDialog({
                 required
                 maxLength={1000}
                 onChange={(event) => setReason(event.target.value)}
-                placeholder="填写核对依据和调整原因"
               />
             </div>
             {!conflict && <Failure failure={failure} />}

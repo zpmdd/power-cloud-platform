@@ -13,6 +13,7 @@ import { useMenuApplication } from "../_components/workspace/menu-application";
 import { pageFor } from "../_components/workspace/navigation";
 import { Choice } from "../metering/controls";
 import { type Annual, amount, type Metric, rate, type Summary, type Unit } from "../metering/metering";
+import { GridChart, gridPoint, ReportBasis } from "./energy-chart";
 
 export type GridReport = Annual & { stationId: string; snapshot?: string };
 
@@ -133,7 +134,7 @@ export function GridFilters({
         </div>
       )}
       <div data-energy-field="">
-        <span>上网计划</span>
+        <span>完成情况</span>
         <Choice
           label="上网计划完成情况"
           value={value.status}
@@ -197,9 +198,14 @@ function GridSummary({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 @xl:px-5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="panel-title">
-            {label} · {annual ? "筛选合计" : "本站小计"}
+            {label} · {annual ? `筛选合计（${rows.length} 个月）` : "本站小计"}
           </h2>
-          <span className="text-muted-foreground text-xs">{unit}</span>
+          <span className="text-muted-foreground text-(length:--work-note)">{unit}</span>
+          <ReportBasis>
+            <p>上网完成情况按原值比较。无计划、零计划或缺报时不可比，实报零计入。</p>
+            {annual && <p>合计完成率只取筛选后可比月份的上网电量合计除以对应计划合计。</p>}
+            <p>电量只汇总已报值。CSV 按 kWh 导出，上下网实绩保留至 0.1 kWh。</p>
+          </ReportBasis>
         </div>
         {!annual && metering && (
           <Button asChild size="sm" variant="ghost" className="text-(--series-primary)">
@@ -254,14 +260,14 @@ function GridCells({ row, unit }: { row: Summary; unit: Unit }) {
 
 function GridTable({ report, unit, visit }: { report: GridReport; unit: Unit; visit: (month: string) => void }) {
   return (
-    <section className="panel overflow-hidden">
-      <div className="flex flex-wrap items-baseline gap-2 px-4 py-3 @xl:px-5">
-        <h2 className="panel-title">各月小计</h2>
-        <span className="text-muted-foreground text-xs">
-          {report.months.length} 个月 · {unit}
-        </span>
-      </div>
-      <div className="overflow-x-auto">
+    <section className="panel overflow-hidden" aria-label="各月小计">
+      {hasGridData(report.total) && (
+        <GridChart
+          unit={unit}
+          data={report.months.map(({ month, metrics }) => gridPoint(month, metrics.export, metrics.import))}
+        />
+      )}
+      <div className="overflow-x-auto border-t">
         <table
           data-ledger="grid"
           className="data-table @max-4xl:[&_:is(td,th)]:px-2.5 [&_:is(td,th):not(:first-child)]:text-right"
@@ -355,11 +361,6 @@ export function GridResults({
         </div>
       )}
       {annual && matched > 0 && <GridTable report={report} unit={filters.unit} visit={visit} />}
-      <p className="text-muted-foreground text-xs leading-5">
-        虚构样例仅汇总已报电量，缺失显示为“—”。完成情况按上网实绩与计划的原始值判断，计划为零或缺少任一项时不可比。
-        {annual && "合计完成率为筛选范围内可比月份的上网总量除以对应计划总量。"}CSV 以 kWh 导出，上下网实绩保留到 0.1
-        kWh。
-      </p>
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { Empty, Pending } from "../_components/state";
 import { Choice } from "../metering/controls";
 import { amount, rate } from "../metering/metering";
 import { type CheckedReport, ComparisonDownload, ComparisonReport } from "./comparison-report";
+import { EnergyChart, ReportBasis } from "./energy-chart";
 import { gridPeriod, initialFilters, useReportFilter } from "./grid-report";
 import {
   comparisonCsv,
@@ -106,23 +107,43 @@ function OwnerTable({ sites, month, source }: { sites: SiteReading[]; month: str
     <section className="panel min-w-0 overflow-hidden" aria-label="业主及电站月度对照">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 @xl:px-5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="panel-title">{monthLabel(month)} · 业主对照</h2>
+          <h2 className="panel-title">{monthLabel(month)}</h2>
           <span className="text-muted-foreground text-xs tabular-nums">
-            {owners} 家业主 · {total.count} 座电站 · 电量单位 kWh
+            {owners} 家业主 · {total.count} 座电站 · kWh
           </span>
         </div>
-        <ComparisonDownload
-          source={source}
-          filename={`电力云平台-${month}-业主电量对照-虚构.csv`}
-          csv={() => comparisonCsv(month, rows)}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <ReportBasis>
+            <p>按档案业主分组，每站装机只计一次。发电、上网和厂用按各自已报站日合计，含实报零，缺项留空。</p>
+            <p>发电和上网完成率分别按有正计划和实报的电站计算。已报合计除以对应计划合计，未报齐也计入。</p>
+          </ReportBasis>
+          <ComparisonDownload
+            source={source}
+            filename={`电力云平台-${month}-业主电量对照-虚构.csv`}
+            csv={() => comparisonCsv(month, rows)}
+          />
+        </div>
       </div>
+      {!empty && (
+        <EnergyChart
+          title="各业主已报电量"
+          unit="kWh"
+          kind="horizontal"
+          series={["实际发电", "上网电量", "综合厂用"]}
+          data={rows
+            .filter((row) => row.kind === "业主小计")
+            .map((row) => ({
+              label: row.owner,
+              values: [row.generation.actualKwh, row.grid.actualKwh, row.auxiliary],
+            }))}
+        />
+      )}
       {empty && (
         <p role="status" className="bg-muted/40 text-muted-foreground px-4 py-3 text-sm">
           所选电站本月暂无发电和上网计划，也没有发电、上网或厂用电读数。
         </p>
       )}
-      <div className="@container overflow-x-auto">
+      <div className="@container overflow-x-auto border-t">
         <table
           data-ledger="owners"
           className="data-table @max-4xl:[&_:is(td,th)]:px-2.5 [&_:is(td,th):not(:first-child)]:text-right"
@@ -168,14 +189,11 @@ function OwnerTable({ sites, month, source }: { sites: SiteReading[]; month: str
           </tbody>
         </table>
       </div>
-      <div className="text-muted-foreground space-y-1 border-t px-4 py-3 text-xs leading-5">
-        <p>发电、上网和厂用分别统计已报天数，实报 0 也计入。每站应报天数为当月自然天数，小计和合计按站日累加。</p>
-        {unknownDays && <p>部分报表未提供已报天数，相关电站和汇总的已报天数显示“—”，CSV 留空。</p>}
-        <p>
-          虚构样例按站点档案的业主分组，每站装机只计一次。各项只合计已报值，缺失显示“—”，CSV 留空。
-          发电、上网各取正计划且有实报的电站，未报齐也计入。完成率为实报合计除以对应计划合计，无可比站时显示“—”。
+      {unknownDays && (
+        <p className="text-muted-foreground border-t px-4 py-3 text-(length:--work-note)">
+          部分已报天数未知，显示为“—”。{source && "CSV 对应项留空。"}
         </p>
-      </div>
+      )}
     </section>
   );
 }

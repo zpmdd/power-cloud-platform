@@ -278,10 +278,10 @@ test("按日追查未填工单，实报零可比，只有本站有入口时提�
   assert.equal(html.match(/href="\/dashboard\/defects"/g)?.length, 3);
   assert.ok(html.includes(`定位本站工单 ${longId}`));
   assert.ok(html.includes(`>${longId}</a> · V2 · 未报`));
-  assert.match(html, /点击单号定位本站工单/);
+  assert.match(html, /本表保留核对时的版本，工单页显示最新记录/);
   assert.match(html, /DEMO-03[\s\S]*?未报/);
   for (const inaccessible of [render(), render("S2")]) {
-    assert.doesNotMatch(inaccessible, /\/dashboard\/defects|点击单号定位本站工单/);
+    assert.doesNotMatch(inaccessible, /\/dashboard\/defects|工单页显示最新记录/);
     assert.ok(inaccessible.includes(`>${longId} · V2 · 未报`));
   }
 });

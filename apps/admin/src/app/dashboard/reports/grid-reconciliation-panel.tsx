@@ -14,6 +14,7 @@ import { Pending } from "../_components/state";
 import { useMenuApplication } from "../_components/workspace/menu-application";
 import { pageFor } from "../_components/workspace/navigation";
 import { amount, flag, labels, rate, types, type Unit } from "../metering/metering";
+import { EnergyChart, ReportBasis } from "./energy-chart";
 import { type Reconciliation, type ReconciliationDay, readGridReconciliation } from "./grid-reconciliation";
 import { canExportDays, type DailyExport, exportGridDays } from "./grid-reconciliation-export";
 import { planBasis } from "./grid-reconciliation-plans";
@@ -53,7 +54,7 @@ function PlanChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
               {available && ` · ${planBasis(plan)}`}
               {reason && ` · ${reason}`}
             </dd>
-            <dd className="text-muted-foreground text-xs leading-5 tabular-nums">
+            <dd className="text-muted-foreground leading-5 text-(length:--work-note) tabular-nums">
               已报 {plan.count}/{data.days.length} 天 · 实绩减计划 {amount(plan.deviationKwh, unit)}
               {plan.available && plan.mismatch && (
                 <span className="text-destructive">
@@ -72,7 +73,7 @@ function PlanChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
 function MonthChecks({ data, unit }: { data: Reconciliation; unit: Unit }) {
   return (
     <div className="overflow-x-auto">
-      <table className="data-table text-right tabular-nums" aria-label="日报合计与月报核对">
+      <table className="data-table tabular-nums [&_td:not(:first-child)]:text-right" aria-label="日报合计与月报核对">
         <thead>
           <tr>
             <th className="text-left">指标</th>
@@ -131,7 +132,7 @@ function TicketLoss({
         .filter((ticket) => !expanded || ticket.lostKwh == null)
         .map((ticket) => (
           <p
-            className="mt-1 ml-auto w-max max-w-[min(24rem,75cqi)] text-xs [overflow-wrap:anywhere] whitespace-normal"
+            className="mt-1 ml-auto w-max max-w-[min(24rem,75cqi)] [overflow-wrap:anywhere] whitespace-normal text-(length:--work-note)"
             key={ticket.id}
           >
             {trace && trace.stationId === ticket.stationId ? (
@@ -176,13 +177,13 @@ function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; 
             (ticket) => ticket.stationId === trace.stationId && (!onlyMissing || ticket.lostKwh == null),
           ),
         ) && (
-          <p className="text-muted-foreground px-4 pb-3 text-xs @xl:px-5">
-            在当前标签页点击单号定位本站工单。这里保留核对时的版本，工单页显示最新记录。
+          <p className="text-muted-foreground px-4 pb-2 text-(length:--work-note) @xl:px-5">
+            本表保留核对时的版本，工单页显示最新记录。
           </p>
         )}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-y px-4 py-3 @xl:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 @xl:px-5">
         <h3 className="text-sm font-medium">逐日来源 · {rows.length} 天</h3>
-        <div className="flex flex-wrap gap-2">
+        <div className="*:aria-pressed:border-primary *:aria-pressed:text-primary flex min-w-0 flex-wrap gap-2 *:h-auto *:min-h-[36px] *:max-w-full *:whitespace-normal *:aria-pressed:bg-(--row-selected)">
           {data.differences.length > 0 && (
             <Button
               size="sm"
@@ -214,12 +215,29 @@ function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; 
         </div>
       </div>
       {onlyMissing && (
-        <p role="status" className="text-muted-foreground px-4 py-2 text-xs leading-5 @xl:px-5">
-          明细只列未填损失量的工单。合计和已填笔数按当天全部工单统计，导出仍包含整月。
+        <p role="status" className="text-muted-foreground px-4 py-2 leading-5 text-(length:--work-note) @xl:px-5">
+          仅列未填工单。合计和已填笔数含当天全部工单，导出范围仍为整月。
         </p>
       )}
-      <div className="@container max-h-96 scroll-px-2 scroll-pt-12 overflow-auto">
-        <table className="data-table text-right tabular-nums" aria-label="逐日发电、独立日报和缺陷工单">
+      {rows.length > 0 && (
+        <EnergyChart
+          key={view}
+          title={onlyDifferences ? "逐日损失差额" : "逐日上网与发电"}
+          unit={unit}
+          kind={rows.length === data.days.length && !onlyDifferences ? "line" : "bar"}
+          series={onlyDifferences ? ["日报减工单"] : ["上网电量", "发电量"]}
+          data={rows.map((day) => ({
+            label: day.date,
+            values: onlyDifferences ? [day.delta] : [day.supplied, day.generation],
+          }))}
+        />
+      )}
+      <div className="@container max-h-96 scroll-px-2 scroll-pt-12 overflow-auto border-y">
+        <table
+          data-ledger="reconciliation"
+          className="data-table text-right tabular-nums [&_td:not(:first-child,:last-child)]:text-right"
+          aria-label="逐日发电、独立日报和缺陷工单"
+        >
           <thead className="bg-card sticky top-0 z-10">
             <tr>
               <th className="bg-card text-left @xl:sticky @xl:left-0">日期</th>
@@ -250,7 +268,7 @@ function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; 
                   <TicketLoss day={day} unit={unit} trace={trace} expanded={onlyMissing} />
                 </td>
                 <td>{amount(day.delta, unit)}</td>
-                <td className="text-left text-xs">
+                <td className="text-left text-(length:--work-note)">
                   {day.missing && <p>有缺项</p>}
                   {day.notes.map((note) => (
                     <p key={note} className="text-(--series-primary)">
@@ -362,7 +380,7 @@ function LastReading({ previous, data, unit }: { previous: Comparison; data: Rec
   return (
     <section className="bg-muted/50 mx-4 mt-3 space-y-2 rounded-md p-3 text-sm leading-6 tabular-nums @xl:mx-5">
       <h3 className="font-medium">上次核对 → 本次核对（{unit}）</h3>
-      <p className="text-muted-foreground text-xs leading-5">
+      <p className="text-muted-foreground leading-5 text-(length:--work-note)">
         上次截至 {previous.asOf.slice(0, 19).replace("T", " ")}（东八区）。只对照两次查询，未锁定结月版本。
       </p>
       {changes.length > 0 && (
@@ -487,13 +505,20 @@ function DailyDownload({ source }: { source: DailyExport }) {
 
   if (!canExportDays(source)) return null;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2 text-xs @xl:px-5">
-      <Button size="sm" type="button" variant="outline" disabled={download.busy || expired} onClick={save}>
+    <div className="flex min-w-0 flex-wrap items-center gap-2 text-(length:--work-note)">
+      <Button
+        size="sm"
+        type="button"
+        variant="outline"
+        className="h-auto min-h-[36px] max-w-full whitespace-normal"
+        disabled={download.busy || expired}
+        onClick={save}
+      >
         <Download />
         {download.busy ? "正在核对版本…" : "导出整月逐日核对表"}
         {expired && "（请先重新核对）"}
       </Button>
-      <span className="text-muted-foreground">CSV · 整月所有日期，以 kWh 计。未报留空，实报零保留 0。</span>
+      <span className="text-muted-foreground">CSV · kWh</span>
       {download.failure && (
         <p role="alert" className="text-destructive w-full">
           未导出。{download.failure.message}
@@ -569,9 +594,29 @@ export function GridReconciliation({
   return (
     <section className="panel min-w-0 overflow-hidden" aria-label="月度电量分析与逐日核对">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 @xl:px-5">
-        <h2 className="panel-title">{monthLabel(month)} · 月度分析与逐日核对</h2>
-        <div className="flex items-center gap-3">
-          <span className="text-muted-foreground text-xs">虚构样例 · {unit}</span>
+        <h2 className="panel-title">
+          {monthLabel(month)} · 逐日核对（{unit}）
+        </h2>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <ReportBasis label="核对口径">
+            <p>发电和上网按各自已报实绩与当月正计划核对。整月核对表按 kWh 导出，缺报留空，实报零保留。</p>
+            <p>工单按东八区报缺日统计。初报有值即计入，未填时只计已归档确认的最后一次补报。</p>
+            <p>当天有工单且日报、工单损失均填全才计算差额。限电标记为是或限电量为正，且任一来源有正损失时计为同日。</p>
+          </ReportBasis>
+          {data && (
+            <DailyDownload
+              source={{
+                role,
+                actorId,
+                stationId: station.id,
+                month,
+                query,
+                grid: report,
+                reading: { data, asOf: current.asOf, snapshot: current.snapshot },
+              }}
+            />
+          )}
+
           <Button size="sm" variant="outline" disabled={!current} onClick={refresh}>
             <RefreshCw />
             重新核对
@@ -579,19 +624,6 @@ export function GridReconciliation({
         </div>
       </div>
       {!data && <Pending error={current?.error} reload={refresh} />}
-      {data && (
-        <DailyDownload
-          source={{
-            role,
-            actorId,
-            stationId: station.id,
-            month,
-            query,
-            grid: report,
-            reading: { data, asOf: current.asOf, snapshot: current.snapshot },
-          }}
-        />
-      )}
       {data && (
         <ReconciliationDetails
           data={data}
@@ -630,7 +662,7 @@ export function ReconciliationDetails({
 }) {
   return (
     <>
-      <div className="text-muted-foreground space-y-1 px-4 pt-3 text-xs leading-5 @xl:px-5">
+      <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 px-4 py-2 leading-relaxed text-(length:--work-note) @xl:px-5">
         <p role="status">
           {asOf ? (
             <>
@@ -639,11 +671,11 @@ export function ReconciliationDetails({
           ) : (
             "分次核对 · 当前服务分别读取各来源，读取时间可能不同。"
           )}
-          如有新记录或修订，请点击「重新核对」。
+          修订后需重新核对。
         </p>
         {changed && (
           <p role="status" className="text-(--series-primary)">
-            同月来源版本已变化，以下为重新读取的结果，请核对明细。
+            同月来源版本已变化，已更新明细。
           </p>
         )}
         {data.issues.length > 0 && (
@@ -651,14 +683,12 @@ export function ReconciliationDetails({
             {data.issues.join(" ")}
           </p>
         )}
-        <p>
-          按各自已报实绩除以当月正计划计算，未报不补零。
-          {data.missing > 0 && `有 ${data.missing} 天缺项或未核，合计只含已填值。`}
-        </p>
+        {data.missing > 0 && <p>{data.missing} 天缺项或未核，仅合计已填值。</p>}
       </div>
       {previous && changed && asOf && snapshot && !data.issues.length && (
         <LastReading previous={previous} data={data} unit={unit} />
       )}
+      <DailyChecks data={data} unit={unit} trace={trace} />
       <PlanChecks data={data} unit={unit} />
       <MonthChecks data={data} unit={unit} />
       <div className="space-y-1.5 px-4 py-3 text-sm leading-6 tabular-nums @xl:px-5">
@@ -681,16 +711,11 @@ export function ReconciliationDetails({
             {data.lossDelta === 0 && "。正负差额相抵，请逐日核对。"}
           </p>
         )}
-        <p className="text-muted-foreground text-xs leading-5">
-          工单按东八区报缺日列示，可展开核对单号和版本。初报有值（含
-          0）即计入已填，无需等到归档。初报留空时，只计归档确认的最后一次补报，待审或退回仍算未填。
-        </p>
-        <p className="text-muted-foreground text-xs leading-5">
-          当天有工单，且日报和每张工单都已填损失量时，才计算差额。限电标记为是或限电量为正，且当天任一来源报损大于零时提示同日。同日不代表同一事件。未核定去重、跨月归属、限电率分母和外因，不合并损失或加回实绩。
+        <p className="text-muted-foreground text-(length:--work-note)">
+          同日报损未必属于同一事件，不合并损失或加回实绩。
         </p>
       </div>
       <ReconciliationTrial key={snapshot} data={data} unit={unit} snapshot={asOf ? snapshot : undefined} />
-      <DailyChecks data={data} unit={unit} trace={trace} />
     </>
   );
 }

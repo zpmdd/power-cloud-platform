@@ -14,8 +14,8 @@ type Line = {
   span?: number;
 };
 
-function groupBy(rows: StatisticsSite[], key: (site: StatisticsSite) => string) {
-  const map = new Map<string, StatisticsSite[]>();
+function groupBy<T>(rows: T[], key: (row: T) => string) {
+  const map = new Map<string, T[]>();
   for (const row of rows) {
     const id = key(row);
     const items = map.get(id) ?? [];
@@ -174,11 +174,25 @@ export function productionRows(
     lines.push({ key: "total", cells: [...label, ...grand.cells], summary: true });
   }
   const months = visible.flatMap(selected);
+  // 发电曲线与上网完成率共用筛后的电站范围，按各自的电量字段取数。
+  const chart = annual
+    ? Array.from(
+        groupBy(months, (row) => row.month),
+        ([period, rows]) => {
+          const { actualKwh, planKwh } = aggregate(rows.map((row) => row.metrics.generation));
+          return { label: `${Number(period.slice(5))} 月`, values: [actualKwh, planKwh] };
+        },
+      )
+    : visible.map((site) => {
+        const { actualKwh, planKwh } = selected(site)[0].metrics.generation;
+        return { label: site.name, values: [actualKwh, planKwh] };
+      });
   const count = (kind: "generation" | "export") => months.reduce((sum, row) => sum + row.metrics[kind].dayCount, 0);
   const expected = months.reduce((sum, row) => sum + row.calendarDays, 0);
   return {
     headers,
     lines,
+    chart,
     coverage: `上网量已报 ${count("export")}/${expected} 站日，发电量已报 ${count("generation")}/${expected} 站日`,
   };
 }
@@ -200,6 +214,7 @@ export function analysisRows(sites: StatisticsSite[], month: string) {
     "应报站日",
   ];
   const lines: Line[] = [];
+  const chart = [];
   for (const [key, group] of groupBy(sites, (s) => s.statistics.projectId)) {
     const rows = group.flatMap((s) => s.grid.months.filter((r) => r.month === month));
     if (rows.length !== group.length) continue;
@@ -209,6 +224,7 @@ export function analysisRows(sites: StatisticsSite[], month: string) {
     const fault = reportedSum(rows.map((r) => r.analysis.faultLossKwh));
     const external = group.map((s) => s.statistics.external[month]);
     const loss = reportedSum(external.map((e) => e.kwh));
+    chart.push({ label: group[0].statistics.project, values: [limit, fault, loss] });
     const days = rows.reduce((n, r) => n + r.calendarDays, 0);
     const reported = rows.reduce((n, r) => n + r.metrics.export.dayCount, 0);
     function add(value: number | null, counts: (number | null | undefined)[]) {
@@ -253,7 +269,7 @@ export function analysisRows(sites: StatisticsSite[], month: string) {
       ],
     });
   }
-  return { headers, lines, coverage: `${lines.length} 个项目部 · ${sites.length} 座电站` };
+  return { headers, lines, chart, coverage: `${lines.length} 个项目部 · ${sites.length} 座电站` };
 }
 
 export function statisticsCsv(period: string, table: { headers: string[]; lines: Line[] }, note: string) {

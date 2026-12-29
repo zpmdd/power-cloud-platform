@@ -73,6 +73,7 @@ test("年度按站逐月累计电量与小时数，容量只计一次，导出�
 test("同一项目两站的限电、故障、外因损失独立加回", () => {
   const table = analysisRows([sample("甲"), sample("乙")], "2026-05");
   assert.equal(table.lines.length, 1);
+  assert.deepEqual(table.chart, [{ label: "虚构项目部", values: [30000, 4000, 2000] }]);
   assert.deepEqual(table.lines[0].cells.slice(-3), [62, 62, 62]);
   assert.deepEqual(table.lines[0].cells.slice(4, 11), [
     "20.00",
@@ -83,4 +84,21 @@ test("同一项目两站的限电、故障、外因损失独立加回", () => {
     "62.00",
     "61.00",
   ]);
+});
+
+test("虚构站发电图沿用上网负偏差筛选，逐月合计不重复计入小计", () => {
+  const first = sample("甲");
+  const second = sample("乙");
+  const june = first.grid.months[5];
+  june.metrics.generation = { planKwh: null, actualKwh: 0, dayCount: 1, completionRate: null, deviationKwh: null };
+  for (const row of second.grid.months) {
+    row.metrics.export = { ...row.metrics.export, actualKwh: 100000, completionRate: 100, deviationKwh: 0 };
+  }
+  const sites = [first, second];
+  const monthly = productionRows(sites, "2026-06", false, 0.49, true);
+  assert.deepEqual(monthly.chart, [{ label: first.name, values: [0, null] }]);
+  const annual = productionRows(sites, "2026-06", true, 0.49, false);
+  assert.equal(annual.chart.length, 12);
+  assert.deepEqual(annual.chart[5], { label: "6 月", values: [60000, 100000] });
+  assert.deepEqual(annual.chart[6], { label: "7 月", values: [120000, 200000] });
 });

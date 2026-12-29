@@ -42,7 +42,7 @@ function RateComparison({ trial, unit }: { trial: Trial; unit: Unit }) {
                 {label}口径 · 分母为{label}量＋限电量
               </dt>
               <dd className="text-lg font-semibold">{row.rate === null ? "—" : `${row.rate}%`}</dd>
-              <dd className="text-muted-foreground text-xs">{denominator(label, row)}</dd>
+              <dd className="text-muted-foreground text-(length:--work-note)">{denominator(label, row)}</dd>
             </div>
           );
         })}
@@ -89,8 +89,8 @@ function LossAssumption({ range, unit }: { range: NonNullable<Trial["range"]>; u
             aria-invalid={invalid}
             aria-describedby={`${id}-range`}
           />
-          <p id={`${id}-range`} className="text-muted-foreground text-xs">
-            请输入 0 至 {amount(range.upper, "kWh")} 的整数，输入单位固定为 kWh。
+          <p id={`${id}-range`} className="text-muted-foreground text-(length:--work-note)">
+            0 至 {amount(range.upper, "kWh")} kWh，取整数。
           </p>
         </div>
         <div aria-live="polite" className="min-w-0">
@@ -103,7 +103,6 @@ function LossAssumption({ range, unit }: { range: NonNullable<Trial["range"]>; u
               比完全不重合时减少 {amount(result.overlap, unit)} {unit}
             </p>
           )}
-          {!result && <p className="text-muted-foreground">尚未选择重合量。输入假设值可查看月合计变化。</p>}
         </div>
       </div>
     </div>
@@ -123,8 +122,8 @@ function DailyOverlap({ trial, unit }: { trial: Trial; unit: Unit }) {
         按日输入 · 查看逐日上限（{unit}）
       </summary>
       {range.sharedDays > 0 ? (
-        <p className="text-muted-foreground text-xs">
-          按日与按月独立试算，结果不相加。上限大于零的日期需逐一填写整数 kWh。假设不重合请填 0，留空不计算月合计。
+        <p className="text-muted-foreground text-(length:--work-note)">
+          与按月试算独立。上限为正的日期须填整数 kWh，无重合填 0，缺项不合计。
         </p>
       ) : (
         <p>各日上限均为 0，无需按日输入。</p>
@@ -167,7 +166,7 @@ function DailyOverlap({ trial, unit }: { trial: Trial; unit: Unit }) {
                     />
                   </Label>
                   {row.invalid && (
-                    <p id={`${id}-${row.date}`} className="text-destructive text-xs">
+                    <p id={`${id}-${row.date}`} className="text-destructive text-(length:--work-note)">
                       请输入 0 至 {row.upper} 的整数 kWh。
                     </p>
                   )}
@@ -206,12 +205,12 @@ function LossRange({ trial, unit }: { trial: Trial; unit: Unit }) {
   return (
     <section className="space-y-2 border-t pt-3">
       <h4 className="font-medium">日报损失重合范围</h4>
-      <p>假设两项损失的计量边界一致，只考虑同日重合。同日不等于同一事件，工单损失不参与试算。</p>
+      <p>仅估算同一计量范围内的同日重合。同日不等于同一事件，工单损失不参与试算。</p>
       {range ? (
         <>
           <p>
             月合计 ＝ 限电量 {amount(curtailed.value, unit)} ＋ 故障损失 {amount(fault.value, unit)} − 假设重合量（
-            {unit}）。 两项均大于零的有 {range.sharedDays} 天，逐日取两项较小值再求和，得到重合上界。
+            {unit}）。同日报损 {range.sharedDays} 天，上限为每日两项较小值之和。
           </p>
           <LossAssumption range={range} unit={unit} />
           <DailyOverlap trial={trial} unit={unit} />
@@ -245,9 +244,8 @@ export function ReconciliationTrial({
           <p className="text-muted-foreground mt-2">{trial.error}</p>
         ) : (
           <div className="mt-3 min-w-0 space-y-3 [overflow-wrap:anywhere] tabular-nums">
-            <p className="text-muted-foreground text-xs leading-5">
-              本站 {monthLabel(trial.month)} ·
-              仅用本次核对中报齐全月的电量。以下假设不作正式口径，不计入实绩，不保存、不导出。
+            <p className="text-muted-foreground leading-5 text-(length:--work-note)">
+              本站 {monthLabel(trial.month)} · 仅计全月报齐项。试算不作正式口径，不计入实绩，不保存、不导出。
             </p>
             <RateComparison trial={trial} unit={unit} />
             <LossRange trial={trial} unit={unit} />

@@ -36,7 +36,7 @@ function Completion({ row, days, unit }: { row: Plan; days: number; unit: Unit }
       <h4 className="font-medium">
         {row.name} · 已报 {row.count}/{days} 天
       </h4>
-      <p className="text-muted-foreground text-xs">
+      <p className="text-muted-foreground text-(length:--work-note)">
         已报合计 {row.actualKwh === null ? "未报" : `${amount(row.actualKwh, unit)} ${unit}`}
       </p>
       <dl className="space-y-2">
@@ -79,7 +79,7 @@ function Curtailment({ trial, plan, unit }: { trial: Trial; plan: number | null;
   return (
     <section className="space-y-2 border-t pt-3">
       <h4 className="font-medium">限电对上网完成率的影响</h4>
-      <p>以当前上网计划为准，结果保留五位小数。只有在计量范围一致时，才可假设限电量中的一部分可以调整。</p>
+      <p>按当前上网计划试算，限电与上网须同一计量范围。</p>
       <Label htmlFor={id}>假设可认定的限电量（kWh）</Label>
       <div className="flex flex-wrap items-center gap-2">
         <Input
@@ -99,8 +99,8 @@ function Curtailment({ trial, plan, unit }: { trial: Trial; plan: number | null;
           清空假设
         </Button>
       </div>
-      <p className="text-muted-foreground text-xs" id={`${id}-help`}>
-        可输入 0 至 {amount(limit, "kWh")} 的整数，输入单位固定为 kWh。
+      <p className="text-muted-foreground text-(length:--work-note)" id={`${id}-help`}>
+        0 至 {amount(limit, "kWh")} kWh，取整数。
       </p>
       <div aria-live="polite">
         {result?.error && <p className="text-destructive">{result.error}</p>}
@@ -116,7 +116,7 @@ function Curtailment({ trial, plan, unit }: { trial: Trial; plan: number | null;
               <div key={title} className="bg-muted/50 min-w-0 rounded-md p-3">
                 <dt>{title}</dt>
                 <dd className="font-semibold">{value === null ? "分母非正，暂不计算" : `${value}%`}</dd>
-                <dd className="text-muted-foreground text-xs">
+                <dd className="text-muted-foreground text-(length:--work-note)">
                   {amount(numerator, unit)} ÷ {amount(denominator, unit)}（{unit}）
                 </dd>
               </div>
@@ -134,9 +134,8 @@ export function PlanTrial({ trial, plans, unit }: { trial: Trial; plans: Plan[];
     <details className="border-t px-4 py-3 text-sm leading-6 @xl:px-5">
       <summary className="cursor-pointer font-medium text-(--series-primary)">计划试算 · 首版对照与限电调整</summary>
       <div className="mt-3 min-w-0 space-y-3 [overflow-wrap:anywhere] tabular-nums">
-        <p className="text-muted-foreground text-xs leading-5">
-          使用同一次核对的已报合计，缺报不补零。计划进度保留三位小数，是否达到计划按实绩与计划的原值比较。
-          上网实绩精确到 0.1 kWh。试算不改变月报或考核结果，不保存、不导出。
+        <p className="text-muted-foreground leading-5 text-(length:--work-note)">
+          按实报原值判断达标。试算不改变月报或考核，不保存、不导出。
         </p>
         <div className="grid gap-3 @xl:grid-cols-2">
           {plans.map((row) => (

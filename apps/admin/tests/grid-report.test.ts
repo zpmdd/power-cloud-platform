@@ -3,6 +3,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { Summary } from "../src/app/dashboard/metering/metering";
+import { GridChart, gridPoint } from "../src/app/dashboard/reports/energy-chart";
+import { gridComparisonRows, type StationMonth } from "../src/app/dashboard/reports/grid-comparison";
 import {
   type Filters,
   type GridReport,
@@ -102,4 +104,26 @@ test("筛选无命中不展示年表和天数", () => {
   const text = render([], summary(0, 0, 0), "reached");
   assert.ok(text.includes("没有符合“已完成”条件的月份"));
   assert.doesNotMatch(text, /各月小计|自然天数|已报 0/);
+});
+
+test("虚构上网年报图只取筛后各月小计，负偏差和实报零按所选单位读数", () => {
+  function reading(id: string, actualKwh: number): StationMonth {
+    return {
+      site: { id, name: `虚构站${id}`, owner: "虚构业主", capacityMW: 2 },
+      days: 30,
+      month: "2026-11",
+      supplied: { planKwh: 1, actualKwh, dayCount: 1 },
+      received: { planKwh: null, actualKwh: 0, dayCount: 1 },
+    };
+  }
+  const stations = [[reading("甲", 0.3)], [reading("乙", 0.6)], [reading("丙", 1)]];
+  const { monthly } = gridComparisonRows(stations, "behind");
+  const data = monthly.map(({ month, supplied, received }) => gridPoint(month, supplied, received));
+  assert.deepEqual(data, [{ label: "11 月", values: [0.9, 2, 0, -1.1] }]);
+  const html = renderToStaticMarkup(createElement(GridChart, { unit: "万 kWh", data }));
+  assert.match(
+    html,
+    /aria-label="11 月，上网电量 0\.00009 万 kWh，上网计划 0\.0002 万 kWh，下网电量 0 万 kWh，上网偏差 -0\.00011 万 kWh"/,
+  );
+  assert.deepEqual(gridComparisonRows([stations[0]], "all").monthly[0].supplied.actualKwh, 0.3);
 });

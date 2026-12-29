@@ -90,14 +90,17 @@ export function gridComparisonRows(stations: StationMonth[][], status: Filters["
     groups.set(part.month, group);
   }
   const rows: GridComparisonRow[] = [];
+  const monthly: GridComparisonRow[] = [];
   for (const [month, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
     for (const part of group) rows.push({ month, site: part.site, ...summarize([part]) });
-    if (stations.length > 1) rows.push({ month, ...summarize(group) });
+    const subtotal = { month, ...summarize(group) };
+    monthly.push(subtotal);
+    if (stations.length > 1) rows.push(subtotal);
   }
   // 从筛选后的站月重算，避免把月小计再次计入或跨站错配。
   const total: GridComparisonRow = { month: "", ...summarize(matched) };
   if (matched.length) rows.push(total);
-  return { rows, total };
+  return { rows, monthly, total };
 }
 
 export function gridStatus({ supplied }: GridComparisonRow) {

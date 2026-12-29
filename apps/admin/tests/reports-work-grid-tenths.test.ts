@@ -117,6 +117,9 @@ test("虚构上下网读数修订后分别展示两次月合计和准确的日�
   const html = renderToStaticMarkup(
     createElement(ReconciliationDetails, { ...current, unit: "kWh", previous, changed: true }),
   );
+  assert.ok(html.includes('aria-label="2027-02-01，上网电量 7.2 kWh，发电量 10 kWh"'));
+  assert.ok(html.includes('aria-label="2027-02-03，上网电量 0 kWh，发电量 0 kWh"'));
+  assert.ok(html.includes('aria-label="2027-02-04，上网电量 无数据，发电量 无数据"'));
   assert.match(html, /上网电量 · 当月已报合计 8\.3 kWh → 8\.4 kWh.*7\.1 → 7\.2.*\+0\.1 kWh/);
   assert.match(html, /下网电量 · 当月已报合计 0\.3 kWh → 0\.4 kWh.*0\.1 → 0\.2.*\+0\.1 kWh/);
 });

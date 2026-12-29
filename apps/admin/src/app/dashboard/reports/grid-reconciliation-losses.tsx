@@ -28,9 +28,7 @@ function Transfer({ data, unit }: Props) {
   return (
     <section className="min-w-0 space-y-2 border-t pt-3">
       <h4 className="font-medium">将一笔工单损失分摊至{label}</h4>
-      <p className="text-muted-foreground">
-        登记按东八区报缺日归月。仅在有跨月依据时，试算从当月移至次月的部分。未填电量不补零。
-      </p>
+      <p className="text-muted-foreground">按东八区报缺日归月，仅对有跨月依据的已填量试算。</p>
       <Select
         value={id}
         onValueChange={(value) => {
@@ -41,7 +39,7 @@ function Transfer({ data, unit }: Props) {
         <SelectTrigger aria-label="选择分摊工单" className="w-full max-w-lg">
           <SelectValue placeholder="选择已填损失量的工单" />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent className="max-w-[calc(100vw-1.5rem)] wrap-anywhere">
           {choices.map((ticket) => (
             <SelectItem value={ticket.id} key={ticket.id}>
               {ticket.date} · {ticket.id} · V{ticket.version} · {amount(ticket.lostKwh, unit)} {unit}
@@ -67,8 +65,8 @@ function Transfer({ data, unit }: Props) {
               清空分摊
             </Button>
           </div>
-          <p className="text-muted-foreground text-xs" id={`${inputId}-range`}>
-            可输入 0 至 {amount(selected.lostKwh, "kWh")} 的整数，输入单位固定为 kWh。
+          <p className="text-muted-foreground text-(length:--work-note)" id={`${inputId}-range`}>
+            0 至 {amount(selected.lostKwh, "kWh")} kWh，取整数。
           </p>
           <div aria-live="polite">
             {preview?.error && <p className="text-destructive">{preview.error}</p>}
@@ -113,8 +111,8 @@ export function LossTrial({ data, unit }: Props) {
     <details className="border-t px-4 py-3 text-sm leading-6 @xl:px-5">
       <summary className="cursor-pointer font-medium text-(--series-primary)">工单试算 · 同日报损与跨月分摊</summary>
       <div className="mt-3 min-w-0 space-y-3 [overflow-wrap:anywhere] tabular-nums">
-        <p className="text-muted-foreground text-xs leading-5">
-          两项分别试算。未确认同一事件前两边分列，不叠加、不改登记，也不进入月报或导出。
+        <p className="text-muted-foreground leading-5 text-(length:--work-note)">
+          两项独立试算，不改登记，不计入月报或导出。
         </p>
         {pair && data.lossDelta !== null ? (
           <div className="space-y-2">

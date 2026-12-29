@@ -54,7 +54,7 @@ test("年报不自动选站，默认全年显示两位月号与四位年度", ()
       scope,
     }),
   );
-  assert.equal(conditionsText(html), "业主 虚构业主甲 电站名称 请选择 年度 2031 月度 01 – 12 统计");
+  assert.equal(conditionsText(html), "业主 虚构业主甲 电站名称 全部电站 年度 2031 月度 01 – 12 统计");
   const period = gridPeriod(controls.month, true, controls.filters);
   assert.deepEqual([period.year, period.start, period.end], ["2031", 1, 12]);
 });

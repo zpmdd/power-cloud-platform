@@ -1,10 +1,8 @@
 import { useState } from "react";
 
-import { Info } from "lucide-react";
 import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
@@ -15,6 +13,7 @@ import { pageFor } from "../_components/workspace/navigation";
 import { WorkspaceLink } from "../_components/workspace/workspace";
 import { EnergyColumn } from "../metering/controls";
 import { type CheckedReport, ComparisonDownload, ComparisonReport } from "./comparison-report";
+import { EnergyChart, ReportBasis } from "./energy-chart";
 import { gridPeriod, initialFilters, useReportFilter } from "./grid-report";
 import { OwnerReport, type OwnerScope } from "./owner-report";
 import { ProductionBody } from "./production-body";
@@ -38,25 +37,11 @@ const explanations = {
     "按项目部归集。发电量完成率试用上网量除以计划上网量。限电率试用限电量除以上网量与限电量之和。三项加回分别计算，不互相叠加，不改变实绩。",
 };
 
-function Explanation({ label, text }: { label: string; text: string }) {
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="icon-xs" title={label} aria-label={label}>
-          <Info />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        collisionPadding={10}
-        className="max-w-[calc(100vw-1.5rem)] p-4 leading-relaxed"
-        aria-label={label}
-      >
-        <h3 className="font-semibold">{label}</h3>
-        <p>{text}</p>
-      </PopoverContent>
-    </Popover>
-  );
-}
+const chartTitles = {
+  "generation-month": "各站发电量",
+  "generation-year": "逐月发电量",
+  "monthly-analysis": "项目部损失电量",
+};
 
 function Results({
   source,
@@ -99,16 +84,23 @@ function Results({
           csv={() => statisticsCsv(period, table, note)}
         />
       )}
-      <Explanation label="统计与导出说明" text={`${note}导出前会再次核对当前数据版本，缺项留空。`} />
+      <ReportBasis>
+        <p>{explanations[kind]}</p>
+        {timeNote && <p>{timeNote}</p>}
+        <p>
+          {analysis
+            ? "各项损失仅合计日报已填值，实报零计入。缺任一站日的上网量或对应损失时，不试算该项加回比例。"
+            : "图中发电量与表中上网量分别汇总已报值。未发电天数只计实报为零的日期。核定、并网容量分列，未维护时留空。"}
+        </p>
+        <p>导出前核对报表版本。CSV 保留表格明细，缺项留空。</p>
+      </ReportBasis>
     </>
   );
   return (
     <section className="panel overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
-        <h2 className="panel-title">
-          {period} · {name}
-        </h2>
-        <span className="text-muted-foreground mr-auto text-xs tabular-nums">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+        <h2 className="panel-title">{period}</h2>
+        <span className="text-muted-foreground mr-auto text-(length:--work-note) tabular-nums">
           {total && <>覆盖 {total.cells[2]} · </>}
           {table.coverage}
         </span>
@@ -117,37 +109,34 @@ function Results({
       {table.lines.length === 0 ? (
         <Empty>{lagOnly ? "没有达到负偏差条件的可比电站。" : "当前条件下没有可显示的记录。"}</Empty>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="data-table tabular-nums" data-production={kind}>
-            <caption className="sr-only">
-              {period} · {name} · 虚构演示
-            </caption>
-            <thead>
-              <tr>
-                {table.headers.map((h, index) => (
-                  <th key={h} scope="col" data-name={index < (analysis ? 1 : 3) || undefined}>
-                    <EnergyColumn title={h} />
-                    {h === "当年完成率（%）" && <Explanation label="当年完成率与时间进度" text={note} />}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <ProductionBody table={table} annual={annual} total={total} />
-          </table>
-        </div>
+        <>
+          <EnergyChart
+            key={String(lagOnly)}
+            title={chartTitles[kind]}
+            unit="万 kWh"
+            data={table.chart}
+            kind={annual ? "line" : "horizontal"}
+            series={analysis ? ["限电", "故障损失", "外部或检修损失"] : ["实际发电", "发电计划"]}
+          />
+          <div className="overflow-x-auto border-t">
+            <table className="data-table tabular-nums" data-production={kind}>
+              <caption className="sr-only">
+                {period} · {name} · 虚构演示
+              </caption>
+              <thead>
+                <tr>
+                  {table.headers.map((h, index) => (
+                    <th key={h} scope="col" data-name={index < (analysis ? 1 : 3) || undefined}>
+                      <EnergyColumn title={h} />
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <ProductionBody table={table} annual={annual} total={total} />
+            </table>
+          </div>
+        </>
       )}
-      <div className="text-muted-foreground space-y-1 border-t px-4 py-3 text-xs leading-5">
-        <p>{note}</p>
-        {analysis ? (
-          <p>
-            各项损失按生产日报已填电量汇总。外部或检修损失填零计为已报，空白不计。缺少任一站日的上网量或对应损失时，不试算该项加回比例。
-          </p>
-        ) : (
-          <p>
-            电量和天数按已报数合计。未发电天数仅计实报发电量为零的日期，缺报不计。核定、并网容量使用独立虚构样例，未维护时留空。
-          </p>
-        )}
-      </div>
     </section>
   );
 }
@@ -201,7 +190,7 @@ export function ProductionTables({ kind }: { kind: StatisticsView }) {
   );
   return (
     <div className="space-y-4">
-      <PageHeading title="电量统计" detail="虚构演示数据 · 业主和电站留空时统计全部授权电站">
+      <PageHeading title="电量统计" detail="虚构演示 · 授权电站">
         {!analysis && <GenerationPeriods kind={kind} />}
       </PageHeading>
       <OwnerReport revision={revision} reload={reload} conditions={conditions}>

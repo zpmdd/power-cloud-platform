@@ -86,46 +86,36 @@ export function DailyTable({
         </div>
       </div>
       <div className="overflow-x-auto">
-        <table className="data-table daily-table">
+        <table data-ledger="energy" className="data-table daily-table">
           <thead>
             <tr>
               <th aria-sort={ascending ? "ascending" : "descending"}>
                 <button
                   type="button"
-                  title={`日期${arrow}，点击切换`}
+                  aria-label={`日期${arrow}，切换排序`}
                   onClick={() => setAscending(!ascending)}
                   className="inline-flex items-center gap-1"
                 >
                   日期 <SortIcon className="size-3.5" />
                 </button>
               </th>
-              <th className="text-right">
-                发电量 <span className="hidden @md:inline">(kWh)</span>
-              </th>
-              {energy.hasPlan && <th className="hidden text-right @3xl:table-cell">较日均计划 (kWh)</th>}
-              <th className="hidden text-right @2xl:table-cell">已报累计 (kWh)</th>
-              <th className="hidden text-center @md:table-cell">版本</th>
+              <th className="text-right">发电量 (kWh)</th>
+              {energy.hasPlan && <th className="text-right">较日均计划 (kWh)</th>}
+              <th className="text-right">已报累计 (kWh)</th>
+              <th className="text-center">版本</th>
               <th data-row-actions="">操作</th>
             </tr>
           </thead>
           <tbody>
             {shown.map(({ day, cumulative }) => (
               <tr key={day.date}>
-                <td className="font-medium">
-                  <span className="hidden @lg:inline">{day.date}</span>
-                  <span className="@lg:hidden">{day.date.slice(5).replace("-", "/")}</span>
-                  {day.version > 1 && (
-                    <span className="ml-1 text-xs text-(--series-primary) @md:hidden">V{day.version}</span>
-                  )}
-                </td>
+                <td className="font-medium">{day.date}</td>
                 <td className="text-right font-medium">{number(day.kwh)}</td>
                 {energy.hasPlan && (
-                  <td className="text-muted-foreground hidden text-right @3xl:table-cell">
-                    {signed(day.kwh - dailyTarget)}
-                  </td>
+                  <td className="text-muted-foreground text-right">{signed(day.kwh - dailyTarget)}</td>
                 )}
-                <td className="hidden text-right @2xl:table-cell">{number(cumulative)}</td>
-                <td className="hidden text-center @md:table-cell">
+                <td className="text-right">{number(cumulative)}</td>
+                <td className="text-center">
                   <span className={day.version > 1 ? "font-medium text-(--series-primary)" : "text-muted-foreground"}>
                     V{day.version}
                   </span>

@@ -145,8 +145,8 @@ export function EnergyOverview({
               </div>
               {!complete && (
                 <p className="text-muted-foreground text-xs leading-relaxed">
-                  尚缺 {daysInMonth - energy.days.length} 天，实绩仅含已报日期。
-                  {energy.hasPlan && "较计划差额按整月发电计划计算。"}
+                  缺报 {daysInMonth - energy.days.length} 天，仅合计实报。
+                  {energy.hasPlan && "差额按整月计划计算。"}
                 </p>
               )}
             </div>
