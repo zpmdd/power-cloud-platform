@@ -15,6 +15,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
@@ -106,10 +107,22 @@ export function ProfileOverview({ data, user }: OverviewProps) {
   );
 }
 
-function ProfileInfo({ children, ...props }: OverviewProps & { children: ReactElement }) {
+function ProfileHint({ text, children }: { text: string; children: ReactElement }) {
+  return (
+    <Tooltip disableHoverableContent>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="top" sideOffset={4} className="pointer-events-none data-closed:hidden">
+        {text}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function ProfileInfo({ children, hint, ...props }: OverviewProps & { children: ReactElement; hint?: string }) {
+  const trigger = <PopoverTrigger asChild>{children}</PopoverTrigger>;
   return (
     <Popover>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      {hint ? <ProfileHint text={hint}>{trigger}</ProfileHint> : trigger}
       <PopoverContent
         align="end"
         aria-label="档案与角色总览"
@@ -118,6 +131,54 @@ function ProfileInfo({ children, ...props }: OverviewProps & { children: ReactEl
         <ProfileOverview {...props} />
       </PopoverContent>
     </Popover>
+  );
+}
+
+export function ProfileActions({
+  data,
+  user,
+  editable,
+  open,
+}: Required<OverviewProps> & { editable: boolean; open: (target: ProfileTarget) => void }) {
+  return (
+    <>
+      <ProfileHint text={editable ? "修改虚构人员档案" : "查看虚构人员档案"}>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="text-(--series-primary)"
+          aria-label={`${user.name}${editable ? "的档案与角色" : "的档案"} · ${user.id}`}
+          onClick={(event) => open({ user, trigger: event.currentTarget })}
+        >
+          {editable && <Pencil />}
+          {editable ? "档案与角色" : "查看档案"}
+        </Button>
+      </ProfileHint>
+      {editable && (
+        <ProfileHint text="分配角色（档案角色仅供试算）">
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            aria-label={`为${user.name}（${user.id}）分配角色，仅供试算`}
+            aria-haspopup="dialog"
+            onClick={(event) => open({ user, focus: "roles", trigger: event.currentTarget })}
+          >
+            分配角色
+          </Button>
+        </ProfileHint>
+      )}
+      <ProfileInfo data={data} user={user} hint="档案使用说明与用户角色菜单总览">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label={`${user.name}（${user.id}）的档案说明与用户角色菜单总览`}
+        >
+          <LayoutGrid /> 档案说明
+        </Button>
+      </ProfileInfo>
+    </>
   );
 }
 
@@ -394,41 +455,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
                     </td>
                   )}
                   <td className="text-right">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="text-(--series-primary)"
-                      title={editable ? "修改虚构人员档案" : "查看虚构人员档案"}
-                      aria-label={`${item.name}${editable ? "的档案与角色" : "的档案"} · ${item.id}`}
-                      onClick={(event) => setCurrent({ user: item, trigger: event.currentTarget })}
-                    >
-                      {editable && <Pencil />}
-                      {editable ? "档案与角色" : "查看档案"}
-                    </Button>
-                    {editable && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        title="分配角色（档案角色仅供试算）"
-                        aria-label={`为${item.name}（${item.id}）分配角色，仅供试算`}
-                        aria-haspopup="dialog"
-                        onClick={(event) => setCurrent({ user: item, focus: "roles", trigger: event.currentTarget })}
-                      >
-                        分配角色
-                      </Button>
-                    )}
-                    <ProfileInfo data={data} user={item}>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        title="档案使用说明与用户角色菜单总览"
-                        aria-label={`${item.name}（${item.id}）的档案说明与用户角色菜单总览`}
-                      >
-                        <LayoutGrid /> 档案说明
-                      </Button>
-                    </ProfileInfo>
+                    <ProfileActions data={data} user={item} editable={editable} open={setCurrent} />
                   </td>
                 </tr>
               ))}
