@@ -56,13 +56,17 @@ export function EnergyOverview({
   });
   return (
     <>
-      <section aria-label="月度发电指标" className="panel grid grid-cols-2 overflow-hidden @4xl:grid-cols-4">
+      <section
+        data-energy-metrics=""
+        aria-label="月度发电指标"
+        className="panel grid grid-cols-2 overflow-hidden @4xl:grid-cols-4"
+      >
         {summary.map(({ label, value, icon: Icon, tone = "", unit = "kWh" }) => (
           <div
             key={label}
             className="flex min-w-0 flex-col gap-2 p-4 not-last:border-r @max-4xl:nth-[-n+2]:border-b @max-4xl:nth-[2]:border-r-0 @xl:px-5"
           >
-            <div className="text-muted-foreground flex items-center gap-2 text-[0.8125rem]">
+            <div className="text-muted-foreground flex items-center gap-2 text-[0.8125rem] font-medium">
               <Icon className={cn("size-4", tone)} />
               {label}
             </div>
@@ -81,7 +85,7 @@ export function EnergyOverview({
         ))}
       </section>
       {selected && (
-        <div className="grid items-stretch gap-4 @4xl:grid-cols-[minmax(0,1fr)_minmax(16rem,27%)]">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-stretch gap-4 @[880px]:grid-cols-[minmax(0,1fr)_minmax(16rem,27%)]">
           <GenerationChart
             days={energy.days}
             selected={selected}

@@ -1,0 +1,240 @@
+/* 五个电量入口共用。按正文可用宽度换列，侧栏宽度和字号互不影响。 */
+.page {
+  --field-size: max(14px, 0.8rem);
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.page [data-slot="tabs-list"] {
+  height: auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.page [data-slot="tabs-trigger"] {
+  min-height: 34px;
+  font-size: var(--field-size);
+  padding-inline: 12px;
+}
+
+.page [data-slot="tabs-trigger"][data-state="active"] {
+  color: var(--series-primary);
+  font-weight: 600;
+}
+
+.page [data-report-fields] {
+  padding: 14px 16px;
+}
+
+.page [data-energy-metrics] > div {
+  padding: 14px clamp(12px, 1.5cqi, 24px);
+}
+
+.page :is(form, form > div):has(> [data-energy-fields]) {
+  align-items: flex-end;
+  justify-content: flex-end;
+}
+
+.page [data-energy-fields] {
+  display: grid;
+  flex: 1 1 760px;
+  max-width: 1600px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px clamp(12px, 1.3cqi, 32px);
+  min-width: 0;
+}
+
+.page [data-energy-fields="daily"],
+.page [data-energy-fields="generation-year"] {
+  flex-basis: 1020px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.page [data-energy-fields="owner"],
+.page [data-energy-fields="grid"] {
+  flex: 1 1 510px;
+  max-width: 1080px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+}
+
+.page [data-energy-fields="generation-month"] {
+  flex-basis: 100%;
+  max-width: 1360px;
+}
+
+.page [data-energy-fields="monthly-analysis"] {
+  flex-basis: 790px;
+  max-width: 1360px;
+}
+
+.page [data-energy-fields="grid"]:has(> :only-child) {
+  flex: 0 1 310px;
+  grid-template-columns: 1fr;
+}
+
+.page [data-energy-field] {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: max(68px, 4em) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  font-size: var(--field-size);
+}
+
+.page [data-energy-field] > :first-child {
+  justify-content: flex-end;
+  color: var(--muted-foreground);
+  text-align: right;
+  font-size: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.page [data-energy-range] {
+  display: grid;
+  align-items: center;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.page [data-energy-field] :is(button, input, select) {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding-inline: 8px;
+  gap: 4px;
+  font-weight: 550;
+  font-size: inherit;
+}
+
+.page [data-energy-range] button {
+  padding-inline: 5px;
+}
+
+.page [data-energy-field] [data-slot="select-value"] {
+  display: block;
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  text-align: left;
+}
+
+.page [data-energy-lag] {
+  font-size: var(--field-size);
+}
+
+.page [data-energy-actions] {
+  margin-inline-start: auto;
+}
+
+.page [data-report-fields] [data-slot="button"]:where(:not([data-size^="icon"])),
+.page form:has([data-energy-fields]) [data-slot="button"] {
+  height: 36px;
+  font-size: var(--field-size);
+}
+
+.page form [data-energy-fields] {
+  margin-inline-end: auto;
+}
+
+@container (width < 1060px) {
+  .page [data-energy-fields="daily"],
+  .page [data-energy-fields="generation-year"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (width < 822px) {
+  .page [data-energy-fields] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (width < 570px) {
+  .page [data-energy-fields] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 表头允许按词换行，数据和日期保持可比，宽表仅在表内滚动。 */
+.page :is([data-ledger], [data-production]) :is(td, th) {
+  padding-inline: clamp(7px, 0.74cqi, 14px);
+  vertical-align: middle;
+}
+
+.page :is([data-production], [data-ledger]) th {
+  white-space: normal;
+  text-wrap: balance;
+  overflow-wrap: normal;
+  min-width: 5em;
+}
+
+.page [data-production] :is(th, td),
+.page [data-ledger="plans"] :is(th, td):nth-child(n + 5):not([data-row-actions]) {
+  text-align: right;
+}
+
+.page [data-production] th {
+  min-width: 5.5em;
+  padding-block: 8px;
+}
+
+.page [data-production="monthly-analysis"] th {
+  min-width: 7em;
+}
+
+.page [data-production] [data-name],
+.page [data-ledger="plans"] :is(th, td):nth-child(2),
+.page [data-ledger="assessments"] :where(tr:first-child) > th:nth-child(2),
+.page [data-ledger="assessments"] td:nth-child(2),
+.page [data-ledger="daily"] :is(th, td):nth-child(2) {
+  min-width: 7em;
+  max-width: 14em;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.page [data-ledger] th:has(input[type="checkbox"]) {
+  min-width: 38px;
+  width: 38px;
+  text-align: center;
+}
+
+.page [data-ledger] td:has(input[type="checkbox"]) {
+  text-align: center;
+}
+
+.page [data-ledger] tr[data-state="selected"] {
+  background: var(--row-selected);
+}
+
+.page table :is(th, td)[data-row-actions] {
+  width: 1%;
+  white-space: nowrap;
+  text-align: center;
+  padding-inline: 6px;
+  border-inline-start: 1px solid var(--border);
+}
+
+.page table [data-row-actions] [data-slot="button"] {
+  height: 32px;
+  padding-inline: 7px;
+  color: var(--series-primary);
+  font-size: var(--field-size);
+}
+
+@container (width >= 680px) {
+  .page [data-ledger] [data-row-actions] {
+    position: sticky;
+    right: 0;
+    background: var(--card);
+  }
+  .page [data-ledger] th[data-row-actions] {
+    background: var(--table-header);
+  }
+  .page [data-state="selected"] [data-row-actions] {
+    background: var(--row-selected);
+  }
+}

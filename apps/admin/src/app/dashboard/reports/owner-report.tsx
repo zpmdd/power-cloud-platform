@@ -123,7 +123,10 @@ function OwnerTable({ sites, month, source }: { sites: SiteReading[]; month: str
         </p>
       )}
       <div className="@container overflow-x-auto">
-        <table className="data-table @max-4xl:[&_:is(td,th)]:px-2.5 [&_:is(td,th):not(:first-child)]:text-right">
+        <table
+          data-ledger="owners"
+          className="data-table @max-4xl:[&_:is(td,th)]:px-2.5 [&_:is(td,th):not(:first-child)]:text-right"
+        >
           <caption className="sr-only">{month} 同月业主与电站对照，装机容量单位 MW，电量单位 kWh</caption>
           <thead>
             <tr>
@@ -140,7 +143,7 @@ function OwnerTable({ sites, month, source }: { sites: SiteReading[]; month: str
                 key={JSON.stringify([row.kind, row.owner, row.id])}
                 className={row.kind === "电站" ? undefined : "bg-muted/35 border-t font-semibold"}
               >
-                <td className="bg-card max-w-48 min-w-36 wrap-anywhere whitespace-normal @[22rem]:sticky @[22rem]:left-0">
+                <td className="bg-card max-w-48 min-w-[148px] wrap-anywhere whitespace-normal @[22rem]:sticky @[22rem]:left-0">
                   {row.kind === "电站" ? (
                     <>
                       <div>{row.name}</div>
@@ -226,17 +229,23 @@ function ComparisonFilters({
     disabled: !rows,
   };
   const fields = (
-    <div className="flex flex-wrap items-center gap-2">
+    <div data-report-fields="" className="panel flex flex-wrap items-center gap-3">
       {conditions ? (
         conditions({ owner, station })
       ) : (
-        <>
-          <Choice label="按业主筛选" {...owner} />
-          <Choice label="按电站筛选" {...station} />
-        </>
+        <div data-energy-fields="owner">
+          <div data-energy-field="">
+            <span>业主</span>
+            <Choice label="按业主筛选" {...owner} />
+          </div>
+          <div data-energy-field="">
+            <span>电站名称</span>
+            <Choice label="按电站筛选" {...station} />
+          </div>
+        </div>
       )}
       {(filter.owner !== all.owner || filter.station !== all.station) && (
-        <Button size="sm" variant="ghost" onClick={() => change(all)}>
+        <Button size="sm" variant="outline" onClick={() => change(all)}>
           清除筛选
         </Button>
       )}

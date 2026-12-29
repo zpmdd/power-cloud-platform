@@ -1,6 +1,6 @@
 import { type Ref, useState } from "react";
 
-import { CalendarDays, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -16,7 +16,7 @@ function ScopeChoice({ label, field }: { label: string; field: OwnerScope["owner
   const { value, change, options, disabled } = field;
   const selected = value === "*" ? "请选择" : options[value];
   return (
-    <div className="flex max-w-full min-w-0 items-center gap-2 text-sm">
+    <div data-energy-field="">
       <span className="shrink-0">{label}</span>
       <Select value={value} onValueChange={change} disabled={disabled}>
         <SelectTrigger aria-label={label} title={selected} className="w-40 min-w-0">
@@ -146,53 +146,56 @@ export function StatisticsConditions({
 }) {
   return (
     <>
-      {scope && (
-        <>
-          <ScopeChoice label="业主" field={scope.owner} />
-          <ScopeChoice label="电站名称" field={scope.station} />
-        </>
-      )}
-      {kind === "generation-year" ? (
-        <>
-          <div className="flex items-center gap-2 text-sm">
-            年度
-            <PeriodPicker label="年度" value={month.slice(0, 4)} choose={(year) => setMonth(year + month.slice(4))} />
+      <div data-energy-fields={kind}>
+        {scope && (
+          <>
+            <ScopeChoice label="业主" field={scope.owner} />
+            <ScopeChoice label="电站名称" field={scope.station} />
+          </>
+        )}
+        {kind === "generation-year" ? (
+          <>
+            <div data-energy-field="">
+              <span>年度</span>
+              <PeriodPicker label="年度" value={month.slice(0, 4)} choose={(year) => setMonth(year + month.slice(4))} />
+            </div>
+            <div data-energy-field="">
+              <span>月度</span>
+              <div data-energy-range="">
+                <PeriodPicker
+                  label="起始月"
+                  value={months[filters.start - 1]}
+                  choose={(value) => change({ ...filters, start: Number(value) })}
+                />
+                <span aria-hidden>–</span>
+                <PeriodPicker
+                  label="结束月"
+                  value={months[filters.end - 1]}
+                  choose={(value) => change({ ...filters, end: Number(value) })}
+                />
+              </div>
+            </div>
+          </>
+        ) : (
+          <div data-energy-field="">
+            <span>月份</span>
+            <PeriodPicker label="月份" value={month} choose={setMonth} />
           </div>
-          <div className="flex items-center gap-2 text-sm">
-            月度
-            <PeriodPicker
-              label="起始月"
-              value={months[filters.start - 1]}
-              choose={(value) => change({ ...filters, start: Number(value) })}
-            />
-            <span aria-hidden>–</span>
-            <PeriodPicker
-              label="结束月"
-              value={months[filters.end - 1]}
-              choose={(value) => change({ ...filters, end: Number(value) })}
-            />
-          </div>
-        </>
-      ) : (
-        <div className="flex items-center gap-2 text-sm">
-          月份
-          <PeriodPicker label="月份" value={month} choose={setMonth} />
-        </div>
-      )}
+        )}
+      </div>
       {kind === "generation-month" && (
-        <label className="flex cursor-pointer items-center gap-2 text-sm">
+        <label data-energy-lag="" className="flex cursor-pointer items-center gap-2 text-sm">
           <input
             type="checkbox"
             checked={lagOnly}
             onChange={(e) => setLagOnly(e.target.checked)}
             className="accent-primary size-4 shrink-0"
           />
-          【当年完成率】与当前时间进度比负偏差在10%以上
+          仅看当年完成率落后时间进度 10 个百分点及以上（负偏差）
         </label>
       )}
-      <div className="flex items-center gap-2">
+      <div data-energy-actions="" className="flex flex-wrap items-center gap-2">
         <Button type="button" onClick={reload}>
-          <Search />
           统计
         </Button>
         <div data-statistics-export className="contents" ref={exportRef} />

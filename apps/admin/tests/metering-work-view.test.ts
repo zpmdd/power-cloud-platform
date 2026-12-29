@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { DailyStationCell } from "../src/app/dashboard/daily/daily-work";
 import { PlanEditButton } from "../src/app/dashboard/metering/plan-list";
-import { MeteringViewButton } from "../src/app/dashboard/metering/view-button";
+import { MeteringViewButton, RowMore } from "../src/app/dashboard/metering/view-button";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -29,7 +29,8 @@ test("虚构日报和计划行各保留一个带独立名称的查看按钮", ()
     assert.ok(trigger.includes(`aria-label="查看 ${labels[index]}"`));
     assert.doesNotMatch(trigger, /\stitle=/);
   }
-  assert.equal(html.match(/lucide-eye/g)?.length, labels.length);
+  assert.equal(html.match(/>查看<\/button>/g)?.length, labels.length);
+  assert.doesNotMatch(html, /<svg/);
 });
 
 test("虚构发电计划次行修改浮签独立于首行查看的提示范围", () => {
@@ -41,11 +42,22 @@ test("虚构发电计划次行修改浮签独立于首行查看的提示范围",
   const pencil = renderToStaticMarkup(createElement(PlanEditButton, { label: second, onClick }));
   assert.ok(eye.includes(`aria-label="查看 ${first}"`));
   assert.ok(pencil.includes(`aria-label="修改 ${second}"`));
-  assert.match(eye, /lucide-eye/);
-  assert.match(pencil, /lucide-pencil-line/);
+  assert.match(eye, />查看<\/button>/);
+  assert.match(pencil, />修改<\/button>/);
   for (const button of [eye, pencil]) {
     assert.equal(button.match(/<button\b/g)?.length, 1);
     assert.match(button, /data-slot="tooltip-trigger"/);
     assert.doesNotMatch(button, /\stitle=/);
+  }
+});
+
+test("虚构计划和考核的附加操作提供带行名的菜单入口", () => {
+  for (const action of ["撤回误录", "按笔核对误录"]) {
+    const label = "虚构示例站 2032 年";
+    const html = renderToStaticMarkup(createElement(RowMore, { label, action, open: () => undefined }));
+    assert.ok(html.includes(`aria-label="更多操作 · ${label}"`));
+    assert.match(html, /aria-haspopup="menu"/);
+    assert.match(html, />更多<\/button>/);
+    assert.doesNotMatch(html, /<svg/);
   }
 });

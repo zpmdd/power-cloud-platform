@@ -73,7 +73,7 @@ export function GroupItem({ row, view, original, allowItemName, material }: Item
   const itemName = data?.itemName ?? row.itemName;
   return (
     <tr>
-      <td>
+      <td className="max-w-56 min-w-[140px] whitespace-normal">
         <Button
           variant="link"
           className="h-auto p-0 text-left wrap-anywhere whitespace-pre-wrap"
@@ -89,12 +89,12 @@ export function GroupItem({ row, view, original, allowItemName, material }: Item
         </div>
       </td>
       <td>{kinds[row.kind]}</td>
-      <td>{data ? (data.value ?? "未提供") : row.value}</td>
+      <td className="text-right">{data ? (data.value ?? "未提供") : row.value}</td>
       <td>{data?.unit ?? row.unit}</td>
-      <td>{material?.unitPrice ?? "未提供"}</td>
-      <td>{original ? <AssessmentAmount amount={data?.amountYuan} /> : yuan(row.amountFen)}</td>
+      <td className="text-right">{material?.unitPrice ?? "未提供"}</td>
+      <td className="text-right">{original ? <AssessmentAmount amount={data?.amountYuan} /> : yuan(row.amountFen)}</td>
       {original && (
-        <td>
+        <td className="text-right">
           <AssessmentAmount amount={data?.totalYuan} />
         </td>
       )}
@@ -230,8 +230,16 @@ export function GroupDetail({
                   ...(group.original ? ["原单总额（元，勿累加）"] : []),
                   "附件",
                   "备注",
-                ].map((h) => (
-                  <th key={h} scope="col">
+                ].map((h, column) => (
+                  <th
+                    key={h}
+                    scope="col"
+                    className={
+                      column === 2 || column === 4 || column === 5 || (group.original && column === 6)
+                        ? "text-right"
+                        : undefined
+                    }
+                  >
                     {h}
                   </th>
                 ))}

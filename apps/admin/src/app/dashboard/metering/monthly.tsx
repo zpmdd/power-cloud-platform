@@ -26,7 +26,7 @@ export function MonthReport({
   open,
   daily,
 }: {
-  data: Monthly;
+  data?: Monthly | null;
   unit: Unit;
   kind: Kind;
   choose: (value: Kind) => void;
@@ -34,6 +34,7 @@ export function MonthReport({
   daily: () => void;
 }) {
   const [progress, setProgress] = useState("all");
+  if (!data) return null;
   const rows = kinds.filter((key) => {
     const { deviationKwh, completionRate } = data.metrics[key];
     if (progress === "all") return true;

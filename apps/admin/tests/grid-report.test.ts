@@ -3,11 +3,23 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import type { Summary } from "../src/app/dashboard/metering/metering";
-import { type Filters, type GridReport, GridResults, initialFilters } from "../src/app/dashboard/reports/grid-report";
+import {
+  type Filters,
+  type GridReport,
+  GridResults,
+  initialFilters,
+  initialReport,
+} from "../src/app/dashboard/reports/grid-report";
 import { validMetric } from "../src/app/dashboard/reports/owner-data";
 import { aggregate, daysInMonth, gridKwhSum, validComparison } from "../src/app/dashboard/reports/report";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("上网与业主菜单直达各自报表，旧报表地址仍从发电汇总开始", () => {
+  assert.equal(initialReport("grid-statistics"), "grid-month");
+  assert.equal(initialReport("owner-comparison"), "owners");
+  assert.equal(initialReport(), "generation");
+});
 
 test("虚构电站上下网实绩保留十分之一度，按原量合计后计算偏差和完成率", () => {
   const rows = [

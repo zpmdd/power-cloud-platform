@@ -15,7 +15,7 @@ export function ProductionBody({ table, annual, total }: { table: Table; annual:
   const singleStation = annual && spans.size === 1 && !!total;
   const mergedColumns = annual ? 4 : 1;
   return (
-    <tbody className={total ? "[&_td]:text-center [&_td]:align-middle" : "[&_td]:text-right"}>
+    <tbody>
       {table.lines.map((line, index) => {
         const grand = line === total;
         const span = spans.get(index);
@@ -45,7 +45,7 @@ export function ProductionBody({ table, annual, total }: { table: Table; annual:
               if (grand && column >= 2) tone = "bg-foreground/20";
               else if (line.summary && column >= (annual ? 4 : 2)) tone = "bg-foreground/10";
               return (
-                <td key={header} rowSpan={rowSpan} className={tone}>
+                <td key={header} data-name={column < (total ? 3 : 1) || undefined} rowSpan={rowSpan} className={tone}>
                   {cells[column] ?? "—"}
                   {lag && <span className="ml-1 text-xs">落后</span>}
                 </td>

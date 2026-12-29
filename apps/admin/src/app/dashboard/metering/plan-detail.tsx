@@ -1,4 +1,4 @@
-import { ArrowRight, FileText, RefreshCw } from "lucide-react";
+import { ArrowRight, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -234,7 +234,6 @@ export function PlanDetail({ row, unit, refresh }: Props & { refresh: () => void
     <Dialog>
       <DialogTrigger asChild>
         <Button variant="ghost" size="xs" aria-label={`查看 ${row.month} 发电和上网计划详情`}>
-          <FileText />
           计划详情
         </Button>
       </DialogTrigger>

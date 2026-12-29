@@ -15,6 +15,7 @@ import { FileButton, MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
+import styles from "../energy/energy.module.css";
 import { AnnualTable, YearPicker } from "./annual-table";
 import { AssessmentDialog, type Selection } from "./assessment-dialog";
 import { type AnnualReport, type Filters, kinds, matchesReport, type Report, statuses, yuan } from "./assessments";
@@ -53,12 +54,17 @@ function Choice({
 
 export default function Page() {
   const entry = useBusinessView();
-  if (entry !== "assessments") return <Records />;
+  if (entry !== "assessments")
+    return (
+      <div className={styles.page}>
+        <Records />
+      </div>
+    );
   return (
-    <Tabs defaultValue="grouped" className="min-w-0 gap-4">
-      <TabsList aria-label="考核视图">
-        <TabsTrigger value="grouped">两个细则管理</TabsTrigger>
-        <TabsTrigger value="records">本站明细与年度汇总</TabsTrigger>
+    <Tabs defaultValue="grouped" className={`${styles.page} min-w-0 gap-4`}>
+      <TabsList aria-label="考核视图" className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto">
+        <TabsTrigger value="grouped">月度奖惩</TabsTrigger>
+        <TabsTrigger value="records">本站明细与汇总</TabsTrigger>
       </TabsList>
       <TabsContent value="grouped" className="min-w-0 space-y-4">
         <PageHeading title="两个细则管理" detail="授权电站 · 虚构考核台账，金额仅供核对，不参与结算" />
@@ -288,7 +294,7 @@ function Records() {
                       <th className="text-right">金额（元）</th>
                       <th className="hidden @lg:table-cell">处理状态</th>
                       <th className="hidden @5xl:table-cell">登记时间</th>
-                      <th className="text-right">操作</th>
+                      <th data-row-actions="">操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -327,7 +333,7 @@ function Records() {
                           <td className="text-muted-foreground hidden @5xl:table-cell">
                             {timestamp(row.registeredAt)}
                           </td>
-                          <td className="text-right">
+                          <td data-row-actions="">
                             <Button
                               variant="ghost"
                               size="sm"

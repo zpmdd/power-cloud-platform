@@ -71,7 +71,7 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
           if (edited) event.preventDefault();
         }}
         showCloseButton={!locked}
-        className="max-h-[90dvh] overflow-y-auto"
+        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere"
       >
         <DialogHeader>
           <DialogTitle>{titles[mode]}</DialogTitle>
@@ -79,7 +79,7 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
             {line.year} 年 · {label(line.site)}（{id}） · {planTypes[line.kind]}。{descriptions[mode]}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 text-sm [&_button]:w-full">
           电站名称
           <Choice
             disabled={locked || edited || fixed}

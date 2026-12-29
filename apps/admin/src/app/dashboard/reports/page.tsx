@@ -17,6 +17,7 @@ import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { MenuDestination, useMenuApplication } from "../_components/workspace/menu-application";
+import styles from "../energy/energy.module.css";
 import { AnnualTable } from "./annual-table";
 import { GridComparison } from "./grid-comparison-table";
 import { GridReconciliation, gridExportExpired } from "./grid-reconciliation-panel";
@@ -28,6 +29,7 @@ import {
   gridPeriod,
   hasGridData,
   initialFilters,
+  initialReport,
   progress,
   useReportFilter,
 } from "./grid-report";
@@ -122,7 +124,7 @@ function MonthSummary({ report, cumulative }: { report: MonthlyReport; cumulativ
           </Link>
         </Button>
       </div>
-      <dl className="grid grid-cols-2 @4xl:grid-cols-4">
+      <dl data-energy-metrics="" className="grid grid-cols-2 @4xl:grid-cols-4">
         {metrics.map(({ key, title, icon: Icon }) => (
           <div
             key={key}
@@ -154,20 +156,28 @@ function MonthSummary({ report, cumulative }: { report: MonthlyReport; cumulativ
 }
 
 export default function ReportsPage() {
-  const kind = useBusinessView();
-  if (kind === "generation-month" || kind === "generation-year" || kind === "monthly-analysis") {
-    return <ProductionTables kind={kind} key={kind} />;
-  }
-  return <Reports />;
+  const kind: string | undefined = useBusinessView();
+  return (
+    <div className={styles.page}>
+      {kind === "generation-month" || kind === "generation-year" || kind === "monthly-analysis" ? (
+        <ProductionTables kind={kind} key={kind} />
+      ) : (
+        <Reports key={kind} entry={kind} />
+      )}
+    </div>
+  );
 }
 
-function Reports() {
+function Reports({ entry }: { entry?: string }) {
   const { station, role, month, update } = useStation();
   const menu = useMenuApplication();
   const previousMonth = useRef(month);
   const tabList = useRef<HTMLDivElement>(null);
   const searchTab = useRef<string | undefined>(undefined);
-  const [view, setView] = useState("generation");
+  const initial = initialReport(entry);
+  const ownersOnly = initial === "owners";
+  const legacy = initial === "generation";
+  const [view, setView] = useState<string>(initial);
   const [filters, setFilters] = useReportFilter(initialFilters);
   const [revision, setRevision] = useState(0);
   const [compare, setCompare] = useState(false);
@@ -256,21 +266,23 @@ function Reports() {
 
   return (
     <Tabs value={view} onValueChange={switchView} className="min-w-0 gap-4">
-      <Suspense fallback={null}>
-        <MenuDestination
-          section="reports"
-          onSelect={(next) => {
-            if (next === view) return;
-            searchTab.current = next;
-            switchView(next);
-          }}
-        />
-      </Suspense>
+      {legacy && (
+        <Suspense fallback={null}>
+          <MenuDestination
+            section="reports"
+            onSelect={(next) => {
+              if (next === view) return;
+              searchTab.current = next;
+              switchView(next);
+            }}
+          />
+        </Suspense>
+      )}
       <PageHeading
         title="电量报表"
         detail={
           owners ? (
-            "授权电站 · 同月发电量与上网电量对照"
+            "全部授权电站可选 · 同月发电量与上网电量对照"
           ) : (
             <>
               {multiStation ? "授权电站" : station.name} · {generation ? "发电量统计（kWh）" : "上网与下网电量统计"}
@@ -304,20 +316,22 @@ function Reports() {
             </Button>
           ))}
       </PageHeading>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <TabsList
-          ref={tabList}
-          aria-label="电量报表类型"
-          className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto"
-        >
-          <TabsTrigger value="generation">发电量报表</TabsTrigger>
-          <TabsTrigger value="grid-month">上网月报</TabsTrigger>
-          <TabsTrigger value="grid-year">上网年报</TabsTrigger>
-          <TabsTrigger value="owners">业主对照</TabsTrigger>
-        </TabsList>
-        {showGrid && <GridFilters annual={gridYear} value={filters} change={setFilters} />}
-      </div>
-      {(multiStation || owners) && (
+      {!ownersOnly && (
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+          <TabsList
+            ref={tabList}
+            aria-label="电量报表类型"
+            className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto"
+          >
+            {legacy && <TabsTrigger value="generation">发电量报表</TabsTrigger>}
+            <TabsTrigger value="grid-month">上网月报</TabsTrigger>
+            <TabsTrigger value="grid-year">上网年报</TabsTrigger>
+            {legacy && <TabsTrigger value="owners">业主对照</TabsTrigger>}
+          </TabsList>
+          {showGrid && <GridFilters annual={gridYear} value={filters} change={setFilters} />}
+        </div>
+      )}
+      {(multiStation || (owners && legacy)) && (
         <p className="text-muted-foreground text-sm">切换报表类型会清除此表的分站筛选，工作台电站保持不变。</p>
       )}
       {view === "grid-month" && !gridMismatch && !!grid.data?.months.length && (
@@ -339,7 +353,8 @@ function Reports() {
           发电量按虚构样例的生产日报汇总，修订后可刷新核对。上网月报和年报使用独立的上网计划与读数。
         </p>
       </TabsContent>
-      {owners && (
+      {ownersOnly && <OwnerReport revision={revision} reload={refresh} />}
+      {legacy && owners && (
         <TabsContent value="owners" className="min-w-0 space-y-4">
           <OwnerReport revision={revision} reload={refresh} />
         </TabsContent>

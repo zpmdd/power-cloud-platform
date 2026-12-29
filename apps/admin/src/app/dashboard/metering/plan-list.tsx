@@ -12,7 +12,7 @@ import { Empty, Pending } from "../_components/state";
 import { ListTools, useTableRows } from "../organization/list-tools";
 import { useStationBatch } from "../reports/owner-report";
 import { AnnualPlanDetails } from "./annual-plan-details";
-import { Choice } from "./controls";
+import { Choice, EnergyColumn } from "./controls";
 import { PlanEditor } from "./plan-editor";
 import {
   type AnnualPlans,
@@ -28,7 +28,7 @@ import {
   planTypes,
 } from "./plan-rows";
 import { type PlanCheck, type PlanTrace, usePlanTrace } from "./plan-trace";
-import { MeteringViewButton } from "./view-button";
+import { MeteringViewButton, RowMore } from "./view-button";
 import { useYearQuery, YearExport } from "./year-tools";
 
 async function readPlans(site: Station, role: Role, signal: AbortSignal, year: string) {
@@ -67,8 +67,8 @@ export function PlanEditButton({ label, onClick }: { label: string; onClick: () 
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button size="icon-sm" variant="ghost" aria-label={`修改 ${label}`} onClick={onClick}>
-            <PencilLine />
+          <Button size="sm" variant="ghost" aria-label={`修改 ${label}`} onClick={onClick}>
+            修改
           </Button>
         </TooltipTrigger>
         <TooltipContent side="top" sideOffset={4}>
@@ -238,23 +238,25 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
           )
         }
       >
-        {scope.fields} 类型
-        <Choice
-          label="类型"
-          value={draft.kind}
-          options={{ all: "全部类型", ...planTypes }}
-          change={(kind) => setDraft({ ...draft, kind })}
-        />
+        <div data-energy-fields="plan">
+          {scope.fields}
+          <div data-energy-field="">
+            <span>类型</span>
+            <Choice
+              label="类型"
+              value={draft.kind}
+              options={{ all: "全部类型", ...planTypes }}
+              change={(kind) => setDraft({ ...draft, kind })}
+            />
+          </div>
+        </div>
       </ListTools>
       {dirty && <Empty>请搜索或重置后查看计划。</Empty>}
       {!dirty && !reports && <Pending error={error} reload={reload} />}
       {!dirty && reports && (
         <>
           <div className="overflow-x-auto">
-            <table
-              className="data-table whitespace-nowrap tabular-nums [&_td]:text-right [&_th]:text-right"
-              aria-label="发电计划"
-            >
+            <table className="data-table tabular-nums" data-ledger="plans" aria-label="发电计划">
               <thead>
                 <tr>
                   <th>
@@ -276,10 +278,10 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                   </th>
                   {planHeaders.map((h) => (
                     <th key={h} scope="col">
-                      {h}
+                      <EnergyColumn title={h} />
                     </th>
                   ))}
-                  <th className="bg-muted sticky right-0 border-l">操作</th>
+                  <th data-row-actions="">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -288,7 +290,7 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                   return (
                     <tr
                       key={JSON.stringify([line.site.id, line.year, line.kind])}
-                      className={selected.includes(line) ? "bg-muted/50" : undefined}
+                      data-state={selected.includes(line) ? "selected" : undefined}
                     >
                       <td>
                         <input
@@ -301,9 +303,9 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                         />
                       </td>
                       {planCells(line, label(line.site)).map((value, i) => (
-                        <td key={planHeaders[i]}>{value || "—"}</td>
+                        <td key={planHeaders[i]}>{value === "" ? "—" : value}</td>
                       ))}
-                      <td className="bg-card sticky right-0 border-l">
+                      <td data-row-actions="">
                         <MeteringViewButton
                           label={title}
                           viewing={dialog?.view === "detail" && dialog.line === line}
@@ -313,15 +315,7 @@ function List({ scope }: { scope: ReturnType<typeof useYearQuery<{ kind: string 
                           <>
                             <PlanEditButton label={title} onClick={() => open({ view: "edit", line })} />
                             {supports[line.kind] && (
-                              <Button
-                                size="icon-sm"
-                                variant="ghost"
-                                title="撤回误录"
-                                aria-label={`${title} · 撤回误录`}
-                                onClick={() => open({ view: "withdraw", line })}
-                              >
-                                <Undo2 />
-                              </Button>
+                              <RowMore label={title} action="撤回误录" open={() => open({ view: "withdraw", line })} />
                             )}
                           </>
                         )}

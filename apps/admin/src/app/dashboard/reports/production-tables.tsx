@@ -9,7 +9,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
-import { findBusiness } from "../_components/workspace/business";
+import { businessHref, findBusiness } from "../_components/workspace/business";
+import { useMenuApplication } from "../_components/workspace/menu-application";
+import { pageFor } from "../_components/workspace/navigation";
+import { WorkspaceLink } from "../_components/workspace/workspace";
+import { EnergyColumn } from "../metering/controls";
 import { type CheckedReport, ComparisonDownload, ComparisonReport } from "./comparison-report";
 import { gridPeriod, initialFilters, useReportFilter } from "./grid-report";
 import { OwnerReport, type OwnerScope } from "./owner-report";
@@ -114,15 +118,15 @@ function Results({
         <Empty>{lagOnly ? "没有达到负偏差条件的可比电站。" : "当前条件下没有可显示的记录。"}</Empty>
       ) : (
         <div className="overflow-x-auto">
-          <table className="data-table tabular-nums [&_th]:text-right">
+          <table className="data-table tabular-nums" data-production={kind}>
             <caption className="sr-only">
               {period} · {name} · 虚构演示
             </caption>
             <thead>
               <tr>
-                {table.headers.map((h) => (
-                  <th key={h} scope="col" className="align-middle whitespace-nowrap">
-                    {h}
+                {table.headers.map((h, index) => (
+                  <th key={h} scope="col" data-name={index < (analysis ? 1 : 3) || undefined}>
+                    <EnergyColumn title={h} />
                     {h === "当年完成率（%）" && <Explanation label="当年完成率与时间进度" text={note} />}
                   </th>
                 ))}
@@ -145,6 +149,25 @@ function Results({
         )}
       </div>
     </section>
+  );
+}
+
+function GenerationPeriods({ kind }: { kind: StatisticsView }) {
+  const menu = useMenuApplication();
+  return (
+    <nav aria-label="发电量统计周期" className="bg-muted inline-flex gap-1 rounded-md p-1">
+      {(["generation-month", "generation-year"] as const).map((key) => {
+        const href = businessHref(key);
+        if (key !== kind && (!menu || !pageFor(href, menu.available))) return null;
+        return (
+          <Button key={key} size="sm" variant={key === kind ? "default" : "ghost"} asChild>
+            <WorkspaceLink href={href} aria-current={kind === key ? "page" : undefined}>
+              {key === "generation-month" ? "月度统计" : "年度统计"}
+            </WorkspaceLink>
+          </Button>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -179,9 +202,9 @@ export function ProductionTables({ kind }: { kind: StatisticsView }) {
   return (
     <div className="space-y-4">
       <PageHeading title="电量统计" detail="虚构演示数据 · 业主和电站留空时统计全部授权电站">
-        {analysis && conditions()}
+        {!analysis && <GenerationPeriods kind={kind} />}
       </PageHeading>
-      <OwnerReport revision={revision} reload={reload} conditions={analysis ? undefined : conditions}>
+      <OwnerReport revision={revision} reload={reload} conditions={conditions}>
         {(sites) =>
           period.valid ? (
             <ComparisonReport

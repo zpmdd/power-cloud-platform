@@ -36,31 +36,35 @@ export function useYearQuery<T extends Record<string, string>>(extras: T, { opti
   }
   const fields = (
     <>
-      电站名称
-      <Choice
-        label="电站名称"
-        value={draft.station || "*"}
-        options={{
-          "*": "全部授权电站",
-          ...Object.fromEntries(
-            options.sites.filter((s) => options.selectable(s.id)).map((s) => [s.id, options.label(s)]),
-          ),
-        }}
-        change={(station) => setDraft({ ...draft, station: station === "*" ? "" : station })}
-      />
-      年度
-      <Input
-        aria-label="年度"
-        className="h-8 w-24"
-        inputMode="numeric"
-        pattern="[1-9][0-9]{3}"
-        maxLength={4}
-        required={!optionalYear}
-        placeholder={optionalYear ? "请选择年" : undefined}
-        title={optionalYear ? "输入四位年度，留空查看全部年度" : "请输入四位年度"}
-        value={draft.year}
-        onChange={(event) => setDraft({ ...draft, year: event.target.value })}
-      />
+      <div data-energy-field="">
+        <span>电站名称</span>
+        <Choice
+          label="电站名称"
+          value={draft.station || "*"}
+          options={{
+            "*": "全部授权电站",
+            ...Object.fromEntries(
+              options.sites.filter((s) => options.selectable(s.id)).map((s) => [s.id, options.label(s)]),
+            ),
+          }}
+          change={(station) => setDraft({ ...draft, station: station === "*" ? "" : station })}
+        />
+      </div>
+      <div data-energy-field="">
+        <span>年度</span>
+        <Input
+          aria-label="年度"
+          className="h-8 w-24"
+          inputMode="numeric"
+          pattern="[1-9][0-9]{3}"
+          maxLength={4}
+          required={!optionalYear}
+          placeholder={optionalYear ? "请选择年" : undefined}
+          title={optionalYear ? "输入四位年度，留空查看全部年度" : "请输入四位年度"}
+          value={draft.year}
+          onChange={(event) => setDraft({ ...draft, year: event.target.value })}
+        />
+      </div>
     </>
   );
   return {

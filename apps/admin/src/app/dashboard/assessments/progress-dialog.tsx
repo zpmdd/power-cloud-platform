@@ -148,7 +148,7 @@ export function ProgressDialog({
       }}
     >
       <DialogContent
-        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-xl"
         showCloseButton={!busy}
         onInteractOutside={(event) => {
           if (changed) event.preventDefault();

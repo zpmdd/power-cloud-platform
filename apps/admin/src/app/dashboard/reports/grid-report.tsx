@@ -16,6 +16,12 @@ import { type Annual, amount, type Metric, rate, type Summary, type Unit } from 
 
 export type GridReport = Annual & { stationId: string; snapshot?: string };
 
+export function initialReport(entry?: string) {
+  if (entry === "grid-statistics") return "grid-month";
+  if (entry === "owner-comparison") return "owners";
+  return "generation";
+}
+
 export const statuses = { all: "全部情况", behind: "未完成", reached: "已完成", unknown: "不可比" };
 const months = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [index + 1, `${index + 1} 月`]));
 const units = { "万 kWh": "万 kWh", kWh: "kWh" } as const;
@@ -105,26 +111,29 @@ export function GridFilters({
   change: (next: Filters) => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div data-energy-fields="grid">
       {annual && (
-        <div className="flex items-center gap-2">
-          <Choice
-            label="起始月"
-            value={String(value.start)}
-            options={months}
-            change={(start) => change({ ...value, start: Number(start) })}
-          />
-          <span className="text-muted-foreground text-xs">至</span>
-          <Choice
-            label="结束月"
-            value={String(value.end)}
-            options={months}
-            change={(end) => change({ ...value, end: Number(end) })}
-          />
+        <div data-energy-field="">
+          <span>月份范围</span>
+          <div data-energy-range="">
+            <Choice
+              label="起始月"
+              value={String(value.start)}
+              options={months}
+              change={(start) => change({ ...value, start: Number(start) })}
+            />
+            <span className="text-muted-foreground text-xs">至</span>
+            <Choice
+              label="结束月"
+              value={String(value.end)}
+              options={months}
+              change={(end) => change({ ...value, end: Number(end) })}
+            />
+          </div>
         </div>
       )}
-      <div className="flex items-center gap-2">
-        <span className="text-muted-foreground text-xs">上网计划</span>
+      <div data-energy-field="">
+        <span>上网计划</span>
         <Choice
           label="上网计划完成情况"
           value={value.status}
@@ -132,12 +141,15 @@ export function GridFilters({
           change={(status) => change({ ...value, status: status as Filters["status"] })}
         />
       </div>
-      <Choice
-        label="电量单位"
-        value={value.unit}
-        options={units}
-        change={(unit) => change({ ...value, unit: unit as Unit })}
-      />
+      <div data-energy-field="">
+        <span>电量单位</span>
+        <Choice
+          label="电量单位"
+          value={value.unit}
+          options={units}
+          change={(unit) => change({ ...value, unit: unit as Unit })}
+        />
+      </div>
     </div>
   );
 }
@@ -198,7 +210,7 @@ function GridSummary({
           </Button>
         )}
       </div>
-      <dl className="grid grid-cols-2 @4xl:grid-cols-4">
+      <dl data-energy-metrics="" className="grid grid-cols-2 @4xl:grid-cols-4">
         {items.map(({ name, icon: Icon, value, note }) => (
           <div
             key={name}
@@ -250,7 +262,10 @@ function GridTable({ report, unit, visit }: { report: GridReport; unit: Unit; vi
         </span>
       </div>
       <div className="overflow-x-auto">
-        <table className="data-table @max-4xl:[&_:is(td,th)]:px-2.5 [&_:is(td,th):not(:first-child)]:text-right">
+        <table
+          data-ledger="grid"
+          className="data-table @max-4xl:[&_:is(td,th)]:px-2.5 [&_:is(td,th):not(:first-child)]:text-right"
+        >
           <caption className="sr-only">
             {report.year} 年上网和下网电量对比，单位 {unit}
           </caption>

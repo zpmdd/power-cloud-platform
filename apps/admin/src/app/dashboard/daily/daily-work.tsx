@@ -19,7 +19,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { EnergyReport } from "../energy/_components/energy-report";
-import { Choice } from "../metering/controls";
+import { Choice, EnergyColumn } from "../metering/controls";
 import { DailyDetail } from "../metering/daily-detail";
 import { detailText, limitedLabel } from "../metering/daily-details";
 import { DailyHistoryButton } from "../metering/daily-history";
@@ -164,7 +164,7 @@ function AddReport({
 
 function limitedColor(value: boolean | null) {
   if (value === null) return "text-muted-foreground";
-  return value ? "bg-blue-500/10 text-blue-700 dark:text-blue-300" : "bg-destructive/10 text-destructive";
+  return value ? "bg-primary/10 text-(--series-primary)" : "bg-muted text-foreground";
 }
 
 export function DailyStationCell({ name }: { name: string }) {
@@ -317,59 +317,68 @@ function ProductionList() {
             )
           }
         >
-          <Label htmlFor="daily-station">电站名称</Label>
-          <select
-            id="daily-station"
-            className="bg-background h-9 max-w-full rounded-md border px-2 text-sm"
-            value={stationChosen ? station.id : ""}
-            onChange={(event) => {
-              const stationId = event.target.value;
-              if (stationId && !options.selectable(stationId)) return;
-              if (stationId && stationId !== station.id) {
-                update({ stationId });
-                return;
-              }
-              setStationChosen(!!stationId);
-              setSelected([]);
-              first();
-            }}
-          >
-            <option value="">请选择</option>
-            {options.sites.map((site) => (
-              <option key={site.id} value={site.id} disabled={!options.selectable(site.id)}>
-                {options.label(site)}
-              </option>
-            ))}
-          </select>
-          <fieldset aria-label="填报日期" className="flex min-w-0 flex-wrap items-center gap-2">
-            <Label htmlFor="daily-start">填报日期</Label>
-            <Input
-              type="date"
-              id="daily-start"
-              aria-label="填报开始日期"
-              className="w-auto max-w-full"
-              value={input.startDate}
-              onChange={(event) => change({ startDate: event.target.value })}
-            />
-            <span>至</span>
-            <Input
-              type="date"
-              aria-label="填报结束日期"
-              className="w-auto max-w-full"
-              value={input.endDate}
-              onChange={(event) => change({ endDate: event.target.value })}
-            />
-            <Button type="button" variant="outline" size="sm" onClick={() => change(monthDates)}>
-              仅看所选月
-            </Button>
-          </fieldset>
-          <span className="text-sm font-medium">是否限电</span>
-          <Choice
-            label="是否限电"
-            options={{ ...limitOptions, true: "是", false: "否" }}
-            value={filters.limit}
-            change={(value) => change({ limit: value as Filters["limit"] })}
-          />
+          <div data-energy-fields="daily">
+            <div data-energy-field="">
+              <Label htmlFor="daily-station">电站名称</Label>
+              <select
+                id="daily-station"
+                className="bg-background h-9 max-w-full rounded-md border px-2 text-sm"
+                value={stationChosen ? station.id : ""}
+                onChange={(event) => {
+                  const stationId = event.target.value;
+                  if (stationId && !options.selectable(stationId)) return;
+                  if (stationId && stationId !== station.id) {
+                    update({ stationId });
+                    return;
+                  }
+                  setStationChosen(!!stationId);
+                  setSelected([]);
+                  first();
+                }}
+              >
+                <option value="">请选择</option>
+                {options.sites.map((site) => (
+                  <option key={site.id} value={site.id} disabled={!options.selectable(site.id)}>
+                    {options.label(site)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div data-energy-field="">
+              <Label htmlFor="daily-start">起始日期</Label>
+              <Input
+                type="date"
+                id="daily-start"
+                aria-label="填报开始日期"
+                className="w-auto max-w-full"
+                value={input.startDate}
+                onChange={(event) => change({ startDate: event.target.value })}
+              />
+            </div>
+            <div data-energy-field="">
+              <Label htmlFor="daily-end">结束日期</Label>
+              <Input
+                type="date"
+                id="daily-end"
+                aria-label="填报结束日期"
+                className="w-auto max-w-full"
+                value={input.endDate}
+                onChange={(event) => change({ endDate: event.target.value })}
+              />
+            </div>
+            <div data-energy-field="">
+              <span>是否限电</span>
+              <Choice
+                label="是否限电"
+                options={{ ...limitOptions, true: "是", false: "否" }}
+                value={filters.limit}
+                change={(value) => change({ limit: value as Filters["limit"] })}
+              />
+            </div>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => change(monthDates)}>
+            仅看所选月
+          </Button>
         </ListTools>
         {!error && (
           <p className="px-4 pb-2 text-sm wrap-anywhere" aria-live="polite">
@@ -393,7 +402,7 @@ function ProductionList() {
           <>
             {days.length ? (
               <div className="overflow-x-auto border-t">
-                <table className="data-table" aria-label="生产日报区间列表">
+                <table className="data-table" data-ledger="daily" aria-label="生产日报区间列表">
                   <thead>
                     <tr>
                       <th>
@@ -411,12 +420,20 @@ function ProductionList() {
                       <th>填报日期（所属日）</th>
                       <TimeHeaders />
                       <th>总辐射量计量方式</th>
-                      <th className="text-right">日发电量（{unit}）</th>
-                      <th className="text-right">日上网电量（{unit}）</th>
-                      <th className="text-right">日下网电量（{unit}）</th>
-                      <th className="text-right">综合厂用电量（{unit}）</th>
+                      <th className="text-right">
+                        <EnergyColumn title={`日发电量（${unit}）`} />
+                      </th>
+                      <th className="text-right">
+                        <EnergyColumn title={`日上网电量（${unit}）`} />
+                      </th>
+                      <th className="text-right">
+                        <EnergyColumn title={`日下网电量（${unit}）`} />
+                      </th>
+                      <th className="text-right">
+                        <EnergyColumn title={`综合厂用电量（${unit}）`} />
+                      </th>
                       <th>是否限电</th>
-                      <th>操作</th>
+                      <th data-row-actions="">操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -449,7 +466,7 @@ function ProductionList() {
                             {limitedLabel(row.limited)}
                           </span>
                         </td>
-                        <td>
+                        <td data-row-actions="">
                           <MeteringViewButton
                             label={`${row.date} 生产日报`}
                             viewing={detail === row}
@@ -459,11 +476,11 @@ function ProductionList() {
                             <Button
                               aria-label={`${row.version === null ? "补录" : "修订"} ${row.date} 独立日报`}
                               title={row.version === null ? "补录" : "修订"}
-                              size="icon-sm"
+                              size="sm"
                               variant="ghost"
                               onClick={() => modify(row)}
                             >
-                              <PencilLine />
+                              {row.version === null ? "补录" : "修订"}
                             </Button>
                           )}
                         </td>

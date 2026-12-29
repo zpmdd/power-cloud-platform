@@ -46,7 +46,7 @@ function ComparisonRow({ row, unit }: { row: GridComparisonRow; unit: Unit }) {
       <td className="bg-card w-20 min-w-20 @2xl:sticky @2xl:left-0">
         {month ? `${Number(month.slice(5))} 月` : "合计"}
       </td>
-      <td className="bg-card max-w-48 min-w-36 whitespace-normal @2xl:sticky @2xl:left-20">
+      <td className="bg-card max-w-48 min-w-[148px] wrap-anywhere whitespace-normal @2xl:sticky @2xl:left-20">
         {site ? (
           <>
             <div className="font-medium">{site.name}</div>
@@ -131,7 +131,10 @@ function ComparisonTable({
         </p>
       )}
       <div className="max-h-[65dvh] overflow-auto">
-        <table className="data-table @max-4xl:[&_:is(td,th)]:px-2.5 [&_:is(td,th):nth-child(n+3)]:text-right">
+        <table
+          data-ledger="grid"
+          className="data-table @max-4xl:[&_:is(td,th)]:px-2.5 [&_:is(td,th):nth-child(n+3)]:text-right"
+        >
           <caption className="sr-only">
             {label} · 按电站逐月对照，电量单位 {unit}
           </caption>

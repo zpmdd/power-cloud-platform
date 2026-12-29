@@ -48,7 +48,7 @@ export function GenerationChart({
         </h2>
         <div className="text-muted-foreground flex flex-wrap items-center gap-3 text-xs">
           <span className="flex items-center gap-1.5">
-            <span className="size-2.5 rounded-sm bg-blue-500" />
+            <span className="size-2.5 rounded-sm bg-(--series-primary)" />
             实际发电
           </span>
           {days.length < calendar.length && (
@@ -65,7 +65,7 @@ export function GenerationChart({
           )}
         </div>
       </div>
-      <div className="text-muted-foreground grid min-h-44 grow grid-cols-[auto_minmax(0,1fr)] gap-2 pt-2 pb-5 text-[0.6875rem] tabular-nums">
+      <div className="text-muted-foreground grid min-h-44 grow grid-cols-[auto_minmax(0,1fr)] gap-2 pt-2 pb-5 text-xs tabular-nums">
         <div className="relative flex flex-col justify-between text-right leading-none">
           {[4, 3, 2, 1, 0].map((tick) => (
             <span key={tick} className="h-0">
@@ -89,9 +89,7 @@ export function GenerationChart({
           )}
           {calendar.map(({ date, day }, i) => {
             const showLabel = i === 0 || i === calendar.length - 1 || ((i + 1) % 5 === 0 && i < calendar.length - 3);
-            const label = showLabel && (
-              <span className="absolute top-full mt-1.5 text-[0.6875rem]">{date.slice(-2)}</span>
-            );
+            const label = showLabel && <span className="absolute top-full mt-1.5 text-xs">{date.slice(-2)}</span>;
             if (!day)
               return (
                 <span
@@ -124,11 +122,11 @@ export function GenerationChart({
                 <span
                   style={day.kwh === 0 ? undefined : { height: asPercent(day.kwh) }}
                   className={cn(
-                    "bg-blue-500/80 transition-colors dark:bg-blue-400/75",
+                    "bg-(--series-primary)/65 transition-colors",
                     day.kwh === 0
                       ? "z-20 size-1.5 translate-y-1/2 rounded-full"
                       : "min-h-px w-[66%] max-w-7 rounded-t-[3px]",
-                    day.date === selected.date && "bg-blue-700 dark:bg-blue-300",
+                    day.date === selected.date && "bg-(--series-primary)",
                   )}
                 />
                 {label}

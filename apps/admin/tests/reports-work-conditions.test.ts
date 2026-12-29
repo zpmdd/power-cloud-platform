@@ -70,3 +70,14 @@ test("月度分析按工作台年月显示月份与统计，查询起止为同�
   const period = gridPeriod(controls.month, false, controls.filters);
   assert.deepEqual([period.year, period.start, period.end], ["2031", 2, 2]);
 });
+
+test("月度分析可在同一行条件中核对虚构业主、授权电站与工作台月份", () => {
+  const html = renderToStaticMarkup(
+    createElement(StatisticsConditions, {
+      ...controls,
+      kind: "monthly-analysis",
+      scope: { ...scope, station: { ...scope.station, value: "demo" } },
+    }),
+  );
+  assert.equal(conditionsText(html), "业主 虚构业主甲 电站名称 虚构电站乙 月份 2031-02 统计");
+});

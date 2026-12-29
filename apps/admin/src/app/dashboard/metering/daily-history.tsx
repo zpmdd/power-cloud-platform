@@ -139,7 +139,7 @@ export function DailyHistoryButton({
           按日查留痕
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>独立日报原日留痕</DialogTitle>
           <DialogDescription>

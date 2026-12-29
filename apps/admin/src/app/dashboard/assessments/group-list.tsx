@@ -1,6 +1,6 @@
 import { type MouseEventHandler, useCallback, useState } from "react";
 
-import { Eye, PencilLine, Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -19,6 +19,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { ViewHint } from "../_components/view-hint";
 import { Choice } from "../metering/controls";
+import { RowMore } from "../metering/view-button";
 import { useYearQuery, YearExport } from "../metering/year-tools";
 import { ListTools, useTableRows } from "../organization/list-tools";
 import { useStationBatch } from "../reports/owner-report";
@@ -98,12 +99,12 @@ function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Sco
         if (!open) close();
       }}
     >
-      <DialogContent>
+      <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere">
         <DialogHeader>
           <DialogTitle>新增考核</DialogTitle>
           <DialogDescription>请选择登记电站及 {filters.year} 年考核月份。新增记录为待处理。</DialogDescription>
         </DialogHeader>
-        <div className="flex flex-wrap items-center gap-2 text-sm">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 text-sm [&_button]:w-full">
           电站名称
           <Choice
             label="登记电站"
@@ -131,8 +132,8 @@ function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Sco
 export function GroupViewButton({ label, onClick }: { label: string; onClick: MouseEventHandler<HTMLButtonElement> }) {
   return (
     <ViewHint>
-      <Button size="icon-sm" variant="ghost" aria-label={`查看 ${label}`} onClick={onClick}>
-        <Eye />
+      <Button size="sm" variant="ghost" aria-label={`查看 ${label}`} onClick={onClick}>
+        查看
       </Button>
     </ViewHint>
   );
@@ -142,8 +143,8 @@ export function GroupEditButton({ label, onClick }: { label: string; onClick: Mo
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={`修改 ${label}`} onClick={onClick}>
-          <PencilLine />
+        <Button variant="ghost" size="sm" aria-label={`修改 ${label}`} onClick={onClick}>
+          修改
         </Button>
       </TooltipTrigger>
       <TooltipContent>修改</TooltipContent>
@@ -227,49 +228,61 @@ function List({ scope }: { scope: Scope }) {
           )
         }
       >
-        {scope.fields}
-        月度
-        <Choice
-          label="月度起始"
-          value={draft.start}
-          options={options(months.slice(0, Number(draft.end)))}
-          change={(start) => setDraft({ ...draft, start })}
-        />
-        至
-        <Choice
-          label="月度结束"
-          value={draft.end}
-          options={options(months.slice(Number(draft.start) - 1))}
-          change={(end) => setDraft({ ...draft, end })}
-        />
-        数值来源
-        <Choice
-          label="数值来源"
-          value={draft.source}
-          options={sources}
-          change={(source) => setDraft({ ...draft, source })}
-        />
-        考核状态
-        <Choice
-          label="整组考核状态"
-          value={draft.groupStatus}
-          options={{ all: "全部整组状态", ...groupStatuses }}
-          change={(groupStatus) => setDraft({ ...draft, groupStatus })}
-        />
-        逐笔状态
-        <Choice
-          label="逐笔状态"
-          value={draft.status}
-          options={{ all: "全部逐笔状态", ...itemStatuses }}
-          change={(status) => setDraft({ ...draft, status })}
-        />
+        <div data-energy-fields="assessments">
+          {scope.fields}
+          <div data-energy-field="">
+            <span>月度</span>
+            <div data-energy-range="">
+              <Choice
+                label="月度起始"
+                value={draft.start}
+                options={options(months.slice(0, Number(draft.end)))}
+                change={(start) => setDraft({ ...draft, start })}
+              />
+              <span>至</span>
+              <Choice
+                label="月度结束"
+                value={draft.end}
+                options={options(months.slice(Number(draft.start) - 1))}
+                change={(end) => setDraft({ ...draft, end })}
+              />
+            </div>
+          </div>
+          <div data-energy-field="">
+            <span>数值来源</span>
+            <Choice
+              label="数值来源"
+              value={draft.source}
+              options={sources}
+              change={(source) => setDraft({ ...draft, source })}
+            />
+          </div>
+          <div data-energy-field="">
+            <span>考核状态</span>
+            <Choice
+              label="整组考核状态"
+              value={draft.groupStatus}
+              options={{ all: "全部整组状态", ...groupStatuses }}
+              change={(groupStatus) => setDraft({ ...draft, groupStatus })}
+            />
+          </div>
+          <div data-energy-field="">
+            <span>逐笔状态</span>
+            <Choice
+              label="逐笔状态"
+              value={draft.status}
+              options={{ all: "全部逐笔状态", ...itemStatuses }}
+              change={(status) => setDraft({ ...draft, status })}
+            />
+          </div>
+        </div>
       </ListTools>
       {dirty && <Empty>请搜索或重置后查看考核。</Empty>}
       {!dirty && !reports && <Pending error={error} reload={reload} />}
       {!dirty && reports && (
         <>
           <div className="overflow-x-auto">
-            <table className="data-table whitespace-nowrap tabular-nums" aria-label="按站月与考核单位汇总奖惩">
+            <table data-ledger="assessments" className="data-table tabular-nums" aria-label="按站月与考核单位汇总奖惩">
               <thead>
                 <tr>
                   {assessmentHeaders.slice(0, 3).map((h) => (
@@ -283,8 +296,8 @@ function List({ scope }: { scope: Scope }) {
                   <th className="text-center" colSpan={2} scope="colgroup">
                     惩罚
                   </th>
-                  {assessmentHeaders.slice(7).map((h) => (
-                    <th key={h} rowSpan={2} scope="col">
+                  {assessmentHeaders.slice(7).map((h, i) => (
+                    <th key={h} rowSpan={2} scope="col" className={i === 0 ? "text-right" : undefined}>
                       {h}
                     </th>
                   ))}
@@ -294,7 +307,7 @@ function List({ scope }: { scope: Scope }) {
                   <th rowSpan={2} scope="col">
                     考核状态（整组）
                   </th>
-                  <th rowSpan={2} className="bg-muted sticky right-0 border-l">
+                  <th rowSpan={2} data-row-actions="">
                     操作
                   </th>
                 </tr>
@@ -311,7 +324,7 @@ function List({ scope }: { scope: Scope }) {
                   const title = `${label(group.site)} ${group.month} ${group.unit} ${group.reference ?? (group.original ? group.items.map((row) => row.id).join("、") : "整数台账")}`;
                   const report = reports.find((r) => r.site.id === group.site.id);
                   const canTrace = report?.supportsRecordTrace === true;
-                  const hint = canTrace ? "按笔核对误录" : "当前服务不支持原号查询，请用查看核对明细";
+                  const disabledReason = canTrace ? undefined : "当前服务不支持原号查询，请用查看核对明细";
                   return (
                     <tr key={group.key}>
                       {assessmentCells(group, label(group.site)).map((cell, i) => (
@@ -328,7 +341,7 @@ function List({ scope }: { scope: Scope }) {
                         {group.reference && <div className="text-muted-foreground text-xs">{group.reference}</div>}
                       </td>
                       <td>{groupStatuses[group.groupStatus]}</td>
-                      <td className="bg-card sticky right-0 border-l">
+                      <td data-row-actions="">
                         <GroupViewButton
                           label={title}
                           onClick={(event) => open(groupView(group, event.currentTarget))}
@@ -339,24 +352,12 @@ function List({ scope }: { scope: Scope }) {
                               label={title}
                               onClick={(event) => open({ ...groupView(group, event.currentTarget), editing: true })}
                             />
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <span className="inline-flex">
-                                  <Button
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    aria-label={`${hint} ${title}`}
-                                    disabled={!canTrace}
-                                    onClick={(event) =>
-                                      open({ ...groupView(group, event.currentTarget), tracing: true })
-                                    }
-                                  >
-                                    <Trash2 />
-                                  </Button>
-                                </span>
-                              </TooltipTrigger>
-                              <TooltipContent>{hint}</TooltipContent>
-                            </Tooltip>
+                            <RowMore
+                              label={title}
+                              action="按笔核对误录"
+                              disabledReason={disabledReason}
+                              open={(trigger) => open({ ...groupView(group, trigger), tracing: true })}
+                            />
                           </>
                         )}
                       </td>
@@ -371,7 +372,7 @@ function List({ scope }: { scope: Scope }) {
             原单优先按笔取原单，未登记原单的记录取整数台账。两种来源分别汇总。整组考核状态由运行员按原单登记，未登记保留空态，整数台账不适用。逐笔状态单独筛选。
             同站、同月、同单位且标识相同的原单才合并，缺标识逐笔列出。未提供的金额留空，分项缺值不补零。原单金额保留符号和精度，红色标示非零负金额。结算规则待确认。
             {role === "operator" &&
-              "修改可逐笔核对补登条件，整组进度须从原单行单独核对。行末按笔核对误录，仅限有依据的独立人工初登，不撤回整组。"}
+              "修改可逐笔核对补登条件，整组进度须从原单行单独核对。行末“更多”中可按笔核对误录，仅限有依据的独立人工初登，不撤回整组。"}
             {!canExport && "当前服务未提供可核对的版本，暂不能导出。"}
           </p>
           {pager}

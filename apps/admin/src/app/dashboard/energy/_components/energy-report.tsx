@@ -105,9 +105,9 @@ function ReportMonth({ daily }: { daily: boolean }) {
           </Empty>
         </div>
       )}
+      <DailyTable energy={energy} daily={daily} open={open} />
       {energy && hasRecords && (
         <>
-          <DailyTable energy={energy} daily={daily} open={open} />
           {dialog && dialog.view === "history" && state && (
             <GenerationHistory
               data={state}

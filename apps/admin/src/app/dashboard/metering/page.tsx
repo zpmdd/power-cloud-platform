@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
@@ -10,6 +10,7 @@ import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
+import styles from "../energy/energy.module.css";
 import { GridYear } from "../reports/grid-report";
 import { YearReport } from "./annual";
 import { Choice, Overview } from "./controls";
@@ -32,6 +33,7 @@ export default function Page() {
   const [start, setStart] = useState("1");
   const [end, setEnd] = useState("12");
   const [target, setTarget] = useState<Target>();
+  const reloadRange = useRef<(() => void) | null>(null);
   const year = month.slice(0, 4);
   const plans = view === "plans";
   const isAnnual = view === "annual";
@@ -88,15 +90,15 @@ export default function Page() {
     annual.reload();
   }
   return (
-    <div className="space-y-5">
+    <div className={`${styles.page} space-y-4`}>
       <PageHeading
-        title="发电计划与电量分析"
+        title="发电计划与计量"
         detail={
           <>
             {plans ? "授权电站 · 分类型查看全年计划" : station.name} · 虚构样例{role !== "operator" && " · 只读"}
           </>
         }
-        reload={plans ? undefined : refresh}
+        reload={plans ? undefined : () => (reloadRange.current ?? refresh)()}
       >
         {!plans && (
           <>
@@ -107,33 +109,38 @@ export default function Page() {
       </PageHeading>
       <Tabs className="min-w-0 gap-4" value={view} onValueChange={setView}>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList aria-label="电量报表">
+          <TabsList aria-label="电量报表" className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto">
             {entry === "generation-plan" && <TabsTrigger value="plans">发电计划</TabsTrigger>}
             <TabsTrigger value="month">月度分析</TabsTrigger>
             <TabsTrigger value="daily">生产日报</TabsTrigger>
             <TabsTrigger value="annual">年度计划与实绩</TabsTrigger>
           </TabsList>
           {!plans && view !== "daily" && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div data-energy-fields="grid">
               {isAnnual && (
-                <>
-                  <span className="text-muted-foreground text-xs">月份范围</span>
-                  <Choice
-                    label="起始月"
-                    value={start}
-                    change={setStart}
-                    options={Object.fromEntries(months.filter((n) => n <= Number(end)).map((n) => [n, `${n} 月`]))}
-                  />
-                  <span className="text-muted-foreground text-xs">至</span>
-                  <Choice
-                    label="结束月"
-                    value={end}
-                    change={setEnd}
-                    options={Object.fromEntries(months.filter((n) => n >= Number(start)).map((n) => [n, `${n} 月`]))}
-                  />
-                </>
+                <div data-energy-field="">
+                  <span>月份范围</span>
+                  <div data-energy-range="">
+                    <Choice
+                      label="起始月"
+                      value={start}
+                      change={setStart}
+                      options={Object.fromEntries(months.filter((n) => n <= Number(end)).map((n) => [n, `${n} 月`]))}
+                    />
+                    <span className="text-muted-foreground text-xs">至</span>
+                    <Choice
+                      label="结束月"
+                      value={end}
+                      change={setEnd}
+                      options={Object.fromEntries(months.filter((n) => n >= Number(start)).map((n) => [n, `${n} 月`]))}
+                    />
+                  </div>
+                </div>
               )}
-              <Choice label="电量口径" value={kind} options={types} change={(value) => setKind(value as Kind)} />
+              <div data-energy-field="">
+                <span>电量口径</span>
+                <Choice label="电量口径" value={kind} options={types} change={(value) => setKind(value as Kind)} />
+              </div>
             </div>
           )}
         </div>
@@ -144,7 +151,7 @@ export default function Page() {
         )}
         {!plans && (!summary || error) && <Pending error={error} reload={refresh} />}
         {!error && summary && view !== "daily" && <Overview summary={summary} kind={kind} unit={unit} />}
-        {!error && data && (
+        {!error && !plans && !isAnnual && (
           <>
             <TabsContent value="month" className="space-y-4">
               <MonthReport
@@ -158,7 +165,7 @@ export default function Page() {
               />
             </TabsContent>
             <TabsContent value="daily">
-              <Daily key={month} data={data} unit={unit} open={setTarget} refresh={refresh} />
+              <Daily key={month} reloadRange={reloadRange} data={data} unit={unit} open={setTarget} refresh={refresh} />
             </TabsContent>
           </>
         )}

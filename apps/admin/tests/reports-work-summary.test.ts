@@ -50,7 +50,8 @@ function render(table: ReturnType<typeof productionRows>, annual: boolean) {
   const total = table.lines.find((line) => line.summary && line.key === "total");
   assert.ok(total);
   const html = renderToStaticMarkup(createElement(ProductionBody, { table, annual, total }));
-  return Array.from(html.matchAll(/<tr[^>]*>(.*?)<\/tr>/g), (match) => match[1]);
+  assert.ok(html.includes('data-name="true"'));
+  return Array.from(html.matchAll(/<tr[^>]*>(.*?)<\/tr>/g), (match) => match[1].replaceAll(' data-name="true"', ""));
 }
 
 test("月报按筛选后各业主的可见站行合并至小计，保留进度提示与覆盖站数", () => {

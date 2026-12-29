@@ -85,7 +85,10 @@ export function RevisionDialog({
         if (!open && !busy) dismiss();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md"
+        showCloseButton={!busy}
+      >
         <DialogHeader>
           <DialogTitle>{history ? "日报修订记录" : "修订生产日报"}</DialogTitle>
           <DialogDescription>

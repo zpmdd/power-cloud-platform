@@ -232,7 +232,10 @@ export function AssessmentDialog({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md"
+        showCloseButton={!busy}
+      >
         <DialogHeader>
           <DialogTitle>{register ? "登记奖惩" : "考核明细"}</DialogTitle>
           <DialogDescription>

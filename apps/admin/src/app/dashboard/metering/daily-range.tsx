@@ -1,6 +1,6 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, type Ref, useImperativeHandle, useState } from "react";
 
-import { Download, Search } from "lucide-react";
+import { Download } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -148,13 +148,14 @@ export function DailyExport(props: DailyExportProps) {
 
 type Props = {
   heading: ReactNode;
+  reloadRange: Ref<() => void>;
   month: string;
   calendarDays: number;
   unit: Unit;
   open: (target: Target) => void;
 };
 
-export function DailyRange({ heading, month, calendarDays, unit, open }: Props) {
+export function DailyRange({ heading, month, calendarDays, unit, open, reloadRange }: Props) {
   const { station, role } = useStation();
   const initial: Filters = { startDate: `${month}-01`, endDate: `${month}-${calendarDays}`, limit: "all" };
   const [filters, setFilters] = useState(initial);
@@ -165,6 +166,8 @@ export function DailyRange({ heading, month, calendarDays, unit, open }: Props) 
     role,
     query ? stationPath(station.id, `metering/daily?${query}`) : null,
   );
+  // 页头刷新只重读已提交的区间，保留日期和限电条件。保存后仍走原来的月报回读。
+  useImperativeHandle(reloadRange, () => result.reload);
   const mismatch = result.data !== undefined && !matches(result.data, station.id, filters);
   const days = mismatch ? undefined : result.data?.days;
   const timing = useDailyTimes(query, mismatch ? undefined : result.data?.snapshot);
@@ -186,44 +189,45 @@ export function DailyRange({ heading, month, calendarDays, unit, open }: Props) 
         </span>
       </div>
       <form
-        className="flex flex-wrap items-end gap-3 border-t px-4 py-3 @xl:px-5"
+        className="flex flex-wrap items-end justify-end gap-2 border-t p-4"
         onSubmit={(event) => {
           event.preventDefault();
           search();
         }}
       >
-        {(["startDate", "endDate"] as const).map((key) => (
-          <div key={key} className="min-w-0 space-y-1.5">
-            <Label htmlFor={`daily-${key}`}>{key === "startDate" ? "起始日期" : "结束日期"}</Label>
-            <Input
-              id={`daily-${key}`}
-              type="date"
-              min="1000-01-01"
-              max="9999-12-31"
-              required
-              value={filters[key]}
-              onChange={(event) => change({ [key]: event.target.value })}
-              aria-invalid={Boolean(error)}
-              aria-describedby={error ? "daily-range-error" : undefined}
+        <div data-energy-fields="range">
+          {(["startDate", "endDate"] as const).map((key) => (
+            <div key={key} data-energy-field="">
+              <Label htmlFor={`daily-${key}`}>{key === "startDate" ? "起始日期" : "结束日期"}</Label>
+              <Input
+                id={`daily-${key}`}
+                type="date"
+                min="1000-01-01"
+                max="9999-12-31"
+                required
+                value={filters[key]}
+                onChange={(event) => change({ [key]: event.target.value })}
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? "daily-range-error" : undefined}
+              />
+            </div>
+          ))}
+          <div data-energy-field="">
+            <span>限电状态</span>
+            <Choice
+              label="筛选区间限电状态"
+              options={limitOptions}
+              value={filters.limit}
+              change={(value) => change({ limit: value as Limit })}
             />
           </div>
-        ))}
-        <div className="space-y-1.5">
-          <span className="block text-sm font-medium">限电状态</span>
-          <Choice
-            label="筛选区间限电状态"
-            options={limitOptions}
-            value={filters.limit}
-            change={(value) => change({ limit: value as Limit })}
-          />
         </div>
         <Button type="submit" disabled={Boolean(error)}>
-          <Search />
           查询
         </Button>
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           onClick={() => {
             setFilters(initial);
             setSubmitted(true);

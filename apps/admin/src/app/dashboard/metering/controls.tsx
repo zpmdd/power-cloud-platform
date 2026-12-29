@@ -1,4 +1,4 @@
-import { Download, History, PencilLine, Plus } from "lucide-react";
+import { Download } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,17 @@ import {
   type Unit,
 } from "./metering";
 
+export function EnergyColumn({ title }: { title: string }) {
+  const unit = title.indexOf("（");
+  if (unit < 0) return title;
+  return (
+    <>
+      {title.slice(0, unit)}
+      <span className="block text-xs font-normal">{title.slice(unit)}</span>
+    </>
+  );
+}
+
 export function Choice({
   label,
   value,
@@ -33,10 +44,10 @@ export function Choice({
 }) {
   return (
     <Select value={value} onValueChange={change} disabled={disabled}>
-      <SelectTrigger aria-label={label}>
+      <SelectTrigger aria-label={label} title={options[value]} className="max-w-full min-w-0">
         <SelectValue />
       </SelectTrigger>
-      <SelectContent position="popper">
+      <SelectContent position="popper" className="max-w-[calc(100vw-1rem)] wrap-anywhere">
         {Object.entries(options).map(([key, title]) => (
           <SelectItem key={key} value={key}>
             {title}
@@ -93,7 +104,8 @@ export function PlanActions({
 }) {
   const { role } = useStation();
   const exists = row.exportPlanVersion !== null;
-  const action = exists ? "修订上网计划" : "新增上网计划";
+  const verb = exists ? "修订" : "新增";
+  const action = `${verb}上网计划`;
   return (
     <>
       {exists && showHistory && (
@@ -103,19 +115,17 @@ export function PlanActions({
           aria-label={`${row.month} 上网计划记录`}
           onClick={() => open(planTarget(row, true))}
         >
-          <History />
           计划记录
         </Button>
       )}
       {role === "operator" && (
         <Button
-          variant="outline"
+          variant={showHistory ? "outline" : "ghost"}
           size="sm"
           aria-label={`${row.month} ${action}`}
           onClick={() => open(planTarget(row, false))}
         >
-          {exists ? <PencilLine /> : <Plus />}
-          {action}
+          {showHistory ? action : verb}
         </Button>
       )}
     </>
@@ -139,7 +149,7 @@ export function Overview({ summary, kind, unit }: { summary: Summary; kind: Kind
       ];
   return (
     <section className="panel overflow-hidden" aria-label={`${types[kind]}汇总`}>
-      <dl className={planned ? "grid grid-cols-2 @4xl:grid-cols-4" : "grid grid-cols-3"}>
+      <dl data-energy-metrics="" className={planned ? "grid grid-cols-2 @4xl:grid-cols-4" : "grid grid-cols-3"}>
         {items.map(([title, value, suffix]) => (
           <div
             key={title}

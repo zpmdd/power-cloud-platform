@@ -168,7 +168,7 @@ export function YearReport({
                       <PlanDetail row={row} unit={unit} refresh={refresh} />
                     </div>
                   </td>
-                  <td className="min-w-36">
+                  <td className="min-w-[104px]">
                     <div aria-hidden className="space-y-1">
                       {hasPlan && (
                         <div

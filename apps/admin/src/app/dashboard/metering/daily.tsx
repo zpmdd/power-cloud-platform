@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, type Ref, useState } from "react";
 
 import { ArrowUpRight, Plus } from "lucide-react";
 
@@ -22,7 +22,19 @@ type Props = {
   refresh: () => void;
 };
 
-export function Daily(props: Props) {
+type RangeRefresh = { reloadRange: Ref<() => void> };
+
+export function Daily({ data, ...props }: Omit<Props, "data"> & { data?: Monthly | null } & RangeRefresh) {
+  // 仅保留筛选值，重读期间不展示旧日报，也不保留旧的补录目标。
+  const [day, setDay] = useState("all");
+  const [limit, setLimit] = useState("all");
+  if (!data) return null;
+  return <DailyContent {...props} data={data} filters={{ day, setDay, limit, setLimit }} />;
+}
+
+type DayFilters = { day: string; setDay: (value: string) => void; limit: string; setLimit: (value: string) => void };
+
+function DailyContent({ filters, reloadRange, ...props }: Props & RangeRefresh & { filters: DayFilters }) {
   const [range, setRange] = useState(false);
   const heading = (
     <div className="flex flex-wrap items-center gap-3">
@@ -47,6 +59,7 @@ export function Daily(props: Props) {
   );
   return range ? (
     <DailyRange
+      reloadRange={reloadRange}
       heading={heading}
       month={props.data.month}
       calendarDays={props.data.calendarDays}
@@ -54,15 +67,21 @@ export function Daily(props: Props) {
       open={props.open}
     />
   ) : (
-    <MonthDaily {...props} heading={heading} />
+    <MonthDaily {...props} filters={filters} heading={heading} />
   );
 }
 
-function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: ReactNode }) {
+function MonthDaily({
+  data,
+  unit,
+  open,
+  refresh,
+  heading,
+  filters,
+}: Props & { heading: ReactNode; filters: DayFilters }) {
   const { role } = useStation();
   const timing = useDailyTimes(`month=${data.month}`, data.snapshot);
-  const [day, setDay] = useState("all");
-  const [limit, setLimit] = useState("all");
+  const { day, setDay, limit, setLimit } = filters;
   const dates = { startDate: `${data.month}-01`, endDate: `${data.month}-${data.calendarDays}` };
   const available = availableDays(dates, data.days);
   const [selected, setSelected] = useState("");
@@ -86,7 +105,11 @@ function MonthDaily({ data, unit, open, refresh, heading }: Props & { heading: R
             label="筛选日报日期"
             value={day}
             change={setDay}
-            options={{ all: "全部日期", ...Object.fromEntries(data.days.map((record) => [record.date, record.date])) }}
+            options={{
+              all: "全部日期",
+              ...Object.fromEntries(data.days.map((record) => [record.date, record.date])),
+              ...(day !== "all" && !data.days.some((row) => row.date === day) ? { [day]: `${day}（缺报）` } : {}),
+            }}
           />
           <Choice label="筛选限电状态" value={limit} change={setLimit} options={limitOptions} />
           <DailyHistoryButton {...dates} initial={day === "all" ? selectedDate : day} unit={unit} />

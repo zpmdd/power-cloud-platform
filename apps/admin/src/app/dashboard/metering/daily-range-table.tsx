@@ -1,7 +1,5 @@
 import { useState } from "react";
 
-import { History, PencilLine } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
 
 import { useStation } from "../_components/scope";
@@ -27,7 +25,7 @@ export function DailyTable({
   return (
     <>
       <div className="overflow-x-auto">
-        <table className="data-table" aria-label={`生产日报，单位${unit}`}>
+        <table className="data-table" data-ledger="readings" aria-label={`生产日报，单位${unit}`}>
           <thead>
             <tr>
               <th>填报日期（所属日）</th>
@@ -40,7 +38,7 @@ export function DailyTable({
               <th className="text-right">限电量</th>
               <th className="text-right">故障损失</th>
               <th>独立日报版本</th>
-              <th className="text-right">操作</th>
+              <th data-row-actions="">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -72,15 +70,14 @@ export function DailyTable({
                 <td className="text-right">{amount(row.curtailedKwh, unit)}</td>
                 <td className="text-right">{amount(row.faultLossKwh, unit)}</td>
                 <td className="text-muted-foreground">{row.version === null ? "—" : `V${row.version}`}</td>
-                <td className="text-right">
+                <td data-row-actions="">
                   <Button
                     size="sm"
                     variant="ghost"
                     aria-label={`${row.date} 生产日报详情与修订记录`}
                     onClick={() => setDetail(row)}
                   >
-                    <History />
-                    详情与记录
+                    查看
                   </Button>
                   {role === "operator" && (
                     <Button
@@ -92,7 +89,6 @@ export function DailyTable({
                         open({ kind: "daily", version: row.version, period: row.date, values: row, history: false })
                       }
                     >
-                      <PencilLine />
                       {row.version === null ? "补录" : "修订"}
                     </Button>
                   )}

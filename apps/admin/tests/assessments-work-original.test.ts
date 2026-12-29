@@ -47,6 +47,8 @@ test("虚构考核行的查看与修改保留站月、单位和原单标识", ()
   const html = renderToStaticMarkup(view) + renderToStaticMarkup(createElement(TooltipProvider, null, edit));
   const buttons = html.match(/<button\b[^>]*>/g) ?? [];
   assert.equal(buttons.length, 2);
+  assert.match(html, />查看<\/button>.*>修改<\/button>/);
+  assert.doesNotMatch(html, /<svg/);
   assert.ok(buttons[0].includes(`aria-label="查看 ${label}"`));
   assert.ok(buttons[1].includes(`aria-label="修改 ${label}"`));
   for (const button of buttons) {

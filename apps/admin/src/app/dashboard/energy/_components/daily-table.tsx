@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import Link from "next/link";
 
-import { ArrowDown, ArrowRight, ArrowUp, History, PencilLine } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -17,14 +17,16 @@ export function DailyTable({
   daily,
   open,
 }: {
-  energy: Energy;
+  energy?: Energy;
   daily: boolean;
   open: (day: Day, view: DayView) => void;
 }) {
   const { role } = useStation();
-  const { sum, revised, dailyTarget, daysInMonth } = reconcile(energy);
   const [ascending, setAscending] = useState(false);
   const [filter, setFilter] = useState("all");
+  if (!energy?.days.length) return null;
+  const { sum, revised, dailyTarget, daysInMonth } = reconcile(energy);
+  const missingDate = filter !== "all" && filter !== "changed" && !energy.days.some((day) => day.date === filter);
   const arrow = ascending ? "升序" : "降序";
   const SortIcon = ascending ? ArrowUp : ArrowDown;
   let cumulative = 0;
@@ -45,7 +47,7 @@ export function DailyTable({
             本月已报 {energy.days.length} / {daysInMonth} 天 · 已报合计 {number(sum)} kWh
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Select value={filter} onValueChange={setFilter}>
             <SelectTrigger size="sm" className="text-xs" aria-label="筛选日报">
               <SelectValue />
@@ -53,6 +55,11 @@ export function DailyTable({
             <SelectContent position="popper">
               <SelectItem value="all">全部日期</SelectItem>
               <SelectItem value="changed">已修订（{revised}）</SelectItem>
+              {missingDate && (
+                <SelectItem disabled value={filter}>
+                  {filter}（缺报）
+                </SelectItem>
+              )}
               {energy.days.map((day) => (
                 <SelectItem key={day.date} value={day.date}>
                   {day.date}
@@ -98,7 +105,7 @@ export function DailyTable({
               {energy.hasPlan && <th className="hidden text-right @3xl:table-cell">较日均计划 (kWh)</th>}
               <th className="hidden text-right @2xl:table-cell">已报累计 (kWh)</th>
               <th className="hidden text-center @md:table-cell">版本</th>
-              <th className="text-right">操作</th>
+              <th data-row-actions="">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -123,7 +130,7 @@ export function DailyTable({
                     V{day.version}
                   </span>
                 </td>
-                <td className="text-right">
+                <td data-row-actions="">
                   <Button
                     size="sm"
                     variant="ghost"
@@ -131,8 +138,7 @@ export function DailyTable({
                     title="修订记录"
                     onClick={() => open(day, "history")}
                   >
-                    <History />
-                    <span className="hidden @lg:inline">记录</span>
+                    记录
                   </Button>
                   {role === "operator" && (
                     <Button
@@ -142,7 +148,6 @@ export function DailyTable({
                       aria-label={`${day.date} 修订日报`}
                       onClick={() => open(day, "edit")}
                     >
-                      <PencilLine className="hidden @md:block" />
                       修订
                     </Button>
                   )}
@@ -154,7 +159,7 @@ export function DailyTable({
       </div>
       {!shown.length && (
         <Empty>
-          本月还没有修订记录。
+          {missingDate ? "所选日期暂无日报。" : "本月还没有修订记录。"}
           <Button size="sm" variant="outline" onClick={() => setFilter("all")}>
             查看全部日期
           </Button>

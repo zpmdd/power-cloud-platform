@@ -79,7 +79,7 @@ export function GenerationHistory({
         if (!open) dismiss();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{day ? "日报补录与修订记录" : "发电计划历史"}</DialogTitle>
           <DialogDescription>
@@ -193,7 +193,10 @@ export function GenerationEditor({
         if (!open && !busy) dismiss();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md"
+        showCloseButton={!busy}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
