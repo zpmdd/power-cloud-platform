@@ -7,7 +7,7 @@ from uuid import uuid4
 from database import IntegrityError
 from domain import Problem, check, now, verify_version
 
-from .register import _text, storage_key
+from .register import _day, _text, storage_key
 
 
 _FIELDS = {
@@ -24,10 +24,21 @@ def _validated(body, old=None):
     if old:
         expected.add("version")
         verify_version(body, old["version"])
-    check(body.keys() == expected, 400, "请按手工台账表单提交完整资料")
+    check(body.keys() - {"stoppedOn"} == expected, 400, "请按手工台账表单提交完整资料")
     values = {key: _text(body[key], label, limit, required=key in ("name", "type", "assetCode"))
               for key, (label, limit) in _FIELDS.items()}
     check(values["runState"] in ("未登记", "在运", "停运", "检修"), 400, "请选择运行状态")
+    if values["runState"] == "停运":
+        # 旧表单未传日期时只沿用同号上一停运版的有效日期，显式留空不能沿用。
+        prior = old.get("stoppedOn") if old and old["runState"] == "停运" else None
+        try:
+            stopped_on = _day(body.get("stoppedOn", prior), "停运日期")
+        except Problem:
+            stopped_on = None
+        check(stopped_on, 400, "停运时须填写有效的停运日期（YYYY-MM-DD）")
+        values["stoppedOn"] = stopped_on
+    else:
+        check("stoppedOn" not in body, 400, "仅停运时可填写停运日期")
     quantity = body["quantity"]
     check(quantity is None or (type(quantity) is int and 1 <= quantity <= 999999999),
           400, "数量须为 1 至 999999999 的整数或留空")
@@ -36,7 +47,7 @@ def _validated(body, old=None):
         match = re.fullmatch(r"([0-9]{1,12}(?:\.[0-9]{1,6})?) *(?:[kM]?(?:VA|W|Wh|Wp))", values["rated"])
         check(match and float(match[1]) > 0, 400, "额定容量须为正数并带单位，如 20 MVA 或 50 kW")
     if old:
-        check(any(old[key] != value for key, value in values.items()), 400, "手工台账资料未修改")
+        check(any(old.get(key) != value for key, value in values.items()), 400, "手工台账资料未修改")
     return values
 
 
