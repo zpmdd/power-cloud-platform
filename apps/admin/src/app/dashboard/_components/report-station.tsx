@@ -20,7 +20,7 @@ export function ReportStation({ children }: ReportProps) {
   const { station, stations, role, actorId } = useStation();
   const [revision, retry] = useState(0);
   const sites = useMemo(() => [...new Map(stations.map((s) => [s.id, s])).values()], [stations]);
-  if (!sites.some((s) => s.id === station.id)) return <Empty>当前没有可统计的授权电站。</Empty>;
+  if (!sites.some((s) => s.id === station.id)) return <Empty>当前无可统计的授权电站</Empty>;
   return (
     <StationPicker
       key={JSON.stringify([role, actorId, station.id, sites, revision])}
@@ -48,7 +48,10 @@ function StationPicker({
 
   return (
     <>
-      <fieldset aria-label="统计范围" className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+      <fieldset
+        aria-label={rows.length === 1 && current ? `统计范围 · ${current.name}` : "统计范围"}
+        className="flex min-w-0 flex-wrap items-center gap-2 text-sm"
+      >
         {rows.length > 1 && (
           <>
             <Choice
@@ -73,16 +76,16 @@ function StationPicker({
           </>
         )}
         {current && (
-          <span className="text-muted-foreground text-xs" role="status">
-            {rows.length === 1 && `${current.name} · `}
-            {current.owner} · 只读统计{current.id !== initial && "，工作台电站未变"}
+          <span className="text-muted-foreground min-w-0 wrap-anywhere text-(length:--work-body)" role="status">
+            {selection.owner === null && `${current.owner} · `}
+            只读统计{current.id !== initial && "，工作台电站未变"}
           </span>
         )}
       </fieldset>
       {current ? (
         <Fragment key={current.id}>{children({ station: current, owner: current.owner })}</Fragment>
       ) : (
-        <Empty>当前范围内没有可统计的电站。</Empty>
+        <Empty>所选范围无可统计的电站</Empty>
       )}
     </>
   );

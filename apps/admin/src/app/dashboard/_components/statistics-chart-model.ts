@@ -43,10 +43,10 @@ export function categoryAxis(rows: readonly StatisticsRow[], columns: number) {
   const labels = rows.map(({ label }) => (daily ? label.slice(-2) : label));
   const width = labels.reduce(
     (max, label) => {
-      const em = [...label].reduce((sum, char) => sum + (char.charCodeAt(0) < 128 ? 0.63 : 1), 0.4);
+      const em = [...label].reduce((sum, char) => sum + (char.charCodeAt(0) < 128 ? 0.63 : 1), 0.6);
       return Math.max(max, Math.min(em, 8));
     },
-    Math.max(1.8, columns * 0.9),
+    Math.max(2, columns * 0.9),
   );
   return { labels, minWidth: `${rows.length * width}em` };
 }

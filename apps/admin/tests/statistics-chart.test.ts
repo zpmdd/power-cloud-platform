@@ -50,6 +50,7 @@ test("三种虚构统计图均提供带单位的逐项读数和一个键盘入�
     assert.match(html, /二月，计划 3.00 万千瓦时，实绩 无数据/);
     assert.match(html, /三月，计划 1.00 万千瓦时，实绩 -0.50 万千瓦时/);
     assert.equal(html.match(/tabindex="0"/gi)?.length, 1);
+    assert.equal(html.split(">一月<").length - 1, kind === "horizontal" ? 1 : 2);
     assert.doesNotMatch(html, /NaN|Infinity/);
   }
 });
@@ -65,6 +66,23 @@ test("虚构单项零值可以读数，全部未报时不绘制", () => {
     );
   assert.match(draw(0), /虚构甲类，计划 0.00 万千瓦时/);
   const empty = draw(null);
-  assert.match(empty, /暂无可绘制的统计数据/);
+  assert.match(empty, /暂无统计数据/);
   assert.doesNotMatch(empty, /<svg|<button/);
+});
+
+test("虚构年报首个有效月可为零，空月仍可选，细小非零数保留原精度", () => {
+  const data = [
+    ...Array.from({ length: 9 }, (_, index) => ({ label: `${index + 1} 月`, values: [null, null] })),
+    { label: "10 月", values: [null, 0] },
+    { label: "11 月", values: [525, 1.4536] },
+    { label: "12 月", values: [410, 0] },
+  ];
+  const html = renderToStaticMarkup(createElement(StatisticsChart, { ...example, kind: "bar", decimals: 4, data }));
+  const buttons = html.match(/<button[^>]*>/g) ?? [];
+  assert.equal(buttons.length, 12);
+  assert.match(buttons[0], /1 月，计划 无数据，实绩 无数据/);
+  assert.match(buttons[9], /10 月，计划 无数据，实绩 0.0000 万千瓦时/);
+  assert.match(buttons[9], /aria-pressed="true"/);
+  assert.match(buttons[9], /tabindex="0"/i);
+  assert.match(buttons[10], /11 月，计划 525.0000 万千瓦时，实绩 1.4536 万千瓦时/);
 });

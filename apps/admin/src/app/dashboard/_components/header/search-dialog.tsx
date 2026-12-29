@@ -23,37 +23,43 @@ function SearchMenu() {
     <Command loop shouldFilter={false} label="搜索功能">
       <CommandInput value={query} onValueChange={setQuery} placeholder="搜索功能、报表或操作…" />
       <CommandList className="max-h-[min(70vh,24rem)]">
-        <CommandEmpty>{available.length ? "未找到匹配的功能，请换个关键词试试" : "正在核对本机导航…"}</CommandEmpty>
+        <CommandEmpty>{available.length ? "未找到匹配的功能" : "正在加载导航…"}</CommandEmpty>
         {groups.map(({ title, links }) => (
           <CommandGroup key={title} heading={title}>
-            {links.map(({ page, topic }) => (
-              <CommandItem
-                key={page.id}
-                value={`${title}:${page.id}`}
-                onSelect={() => {
-                  setSearchOpen(false);
-                  const target =
-                    query.trim() && prepareSearch
-                      ? (reportSearch(page, query) ??
-                        deviceSearch(page, query) ??
-                        recordSearch(page, query) ??
-                        namedTabSearch(page, query) ??
-                        productionSearch(page, topic))
-                      : undefined;
-                  if ((target || page.url !== path) && !mayLeave()) return;
-                  prepareSearch?.(target);
-                  openPage(target?.href ?? page.url);
-                }}
-              >
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span>{page.title}</span>
-                  {contextFor(page) && <span className="text-muted-foreground text-xs">{contextFor(page)}</span>}
-                  {topic !== page.title && topic !== page.group && (
-                    <span className="text-muted-foreground text-xs">{topic}</span>
-                  )}
-                </span>
-              </CommandItem>
-            ))}
+            {links.map(({ page, topic }) => {
+              const context = contextFor(page);
+              const detail = [
+                context !== page.title && context,
+                topic !== page.title && topic !== page.group && topic !== context && topic,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              return (
+                <CommandItem
+                  key={page.id}
+                  value={`${title}:${page.id}`}
+                  onSelect={() => {
+                    setSearchOpen(false);
+                    const target =
+                      query.trim() && prepareSearch
+                        ? (reportSearch(page, query) ??
+                          deviceSearch(page, query) ??
+                          recordSearch(page, query) ??
+                          namedTabSearch(page, query) ??
+                          productionSearch(page, topic))
+                        : undefined;
+                    if ((target || page.url !== path) && !mayLeave()) return;
+                    prepareSearch?.(target);
+                    openPage(target?.href ?? page.url);
+                  }}
+                >
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5 wrap-anywhere">
+                    <span>{page.title}</span>
+                    {detail && <span className="text-muted-foreground text-xs">{detail}</span>}
+                  </span>
+                </CommandItem>
+              );
+            })}
           </CommandGroup>
         ))}
       </CommandList>

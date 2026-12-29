@@ -96,7 +96,7 @@ export function Login({ notice }: { notice?: string }) {
           <h1 id="login-title" className="text-[max(22px,1.3rem)] font-semibold">
             账号登录
           </h1>
-          <p className="text-muted-foreground mt-1 text-sm">仅供本机演示，请使用虚构账号。</p>
+          <p className="text-muted-foreground mt-1 text-sm">本机演示仅用虚构账号，刷新后需重新登录。</p>
           <form method="post" autoComplete="off" onSubmit={submit} className="mt-5 space-y-4" aria-busy={busy}>
             <div className="space-y-1.5">
               <label htmlFor="login-username" className="block text-sm font-medium">
@@ -116,7 +116,6 @@ export function Login({ notice }: { notice?: string }) {
                   required
                   disabled={busy}
                   className="h-10 min-h-[44px] pl-10"
-                  placeholder="请输入账号"
                 />
               </div>
             </div>
@@ -139,7 +138,6 @@ export function Login({ notice }: { notice?: string }) {
                   required
                   disabled={busy}
                   className="h-10 min-h-[44px] pr-11 pl-10"
-                  placeholder="请输入密码"
                 />
                 <Button
                   type="button"
@@ -179,7 +177,6 @@ export function Login({ notice }: { notice?: string }) {
               )}
             </Button>
           </form>
-          <p className="text-muted-foreground mt-5 text-center text-xs">刷新页面后需重新登录</p>
         </section>
       </div>
     </main>

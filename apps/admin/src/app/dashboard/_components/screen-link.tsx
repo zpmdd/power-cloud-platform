@@ -36,7 +36,7 @@ export function ScreenLink(props: Props) {
         href={href}
         rel="noopener noreferrer"
         target="_blank"
-        aria-label={localIdentity ? label + "，需单独登录" : label}
+        aria-label={localIdentity ? `${label}，需单独登录` : label}
         title={[site.name, month, device?.id, localIdentity && "使用管理者账号单独登录"].filter(Boolean).join(" · ")}
       >
         <Monitor />

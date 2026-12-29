@@ -22,7 +22,7 @@ export function Pending({ error, reload }: { error?: string; reload: () => void 
   return (
     <div role="status" className="work-status">
       <LoaderCircle aria-hidden className="size-5 motion-safe:animate-spin" />
-      正在加载数据…
+      加载中…
     </div>
   );
 }

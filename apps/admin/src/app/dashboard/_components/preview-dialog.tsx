@@ -25,8 +25,8 @@ export function PreviewDialog({ title, actions, children, onClose }: Props) {
           expanded ? "h-dvh max-w-full rounded-none sm:max-w-full" : "h-[82dvh] sm:max-w-4xl"
         }`}
       >
-        <div className="flex items-center gap-2 pr-8">
-          <DialogTitle className="min-w-0 flex-1 truncate" title={title}>
+        <div className="flex min-w-0 flex-wrap items-center gap-2 pr-8">
+          <DialogTitle className="max-h-[25dvh] min-w-0 flex-[1_1_10em] overflow-y-auto wrap-anywhere">
             {title}
           </DialogTitle>
           {actions}
@@ -41,7 +41,7 @@ export function PreviewDialog({ title, actions, children, onClose }: Props) {
             {expanded ? <Minimize /> : <Maximize />}
           </Button>
         </div>
-        <div className="overflow-auto overscroll-contain rounded-md bg-muted">{children}</div>
+        <div className="bg-muted overflow-auto overscroll-contain rounded-md">{children}</div>
       </DialogContent>
     </Dialog>
   );

@@ -109,7 +109,8 @@ function Mark({ value, kind, model }: { value: number | null; kind: Props["kind"
   }
   const origin = model.percent(0);
   const offset = `${Math.min(origin, end)}%`;
-  const length = `${Math.abs(end - origin)}%`;
+  const span = Math.abs(end - origin);
+  const length = `${span}%`;
   return (
     <span
       className={cn(
@@ -119,7 +120,18 @@ function Mark({ value, kind, model }: { value: number | null; kind: Props["kind"
         !horizontal && (value > 0 ? "origin-bottom rounded-t-sm" : "origin-top rounded-b-sm"),
       )}
       style={horizontal ? { left: offset, width: length } : { bottom: offset, height: length }}
-    />
+    >
+      {/* 极短的柱只在实际端点画刻线，柱长仍按原比例。 */}
+      {span < 1 && (
+        <span
+          className={cn(
+            "absolute bg-current",
+            horizontal ? "inset-y-0 w-[2px] -translate-x-1/2" : "inset-x-0 h-[2px] translate-y-1/2",
+          )}
+          style={horizontal ? { left: value > 0 ? "100%" : 0 } : { bottom: value > 0 ? "100%" : 0 }}
+        />
+      )}
+    </span>
   );
 }
 
@@ -139,11 +151,25 @@ function move(event: KeyboardEvent<HTMLButtonElement>, index: number, count: num
   event.currentTarget.parentElement?.querySelectorAll("button")[next]?.focus();
 }
 
-export function StatisticsChart({ title, unit, kind, data, series, description, decimals }: Props) {
+// 窄屏的首个有效月份可能在可视范围外。仅滚动图内横轴，不移动页面或焦点。
+function revealReading(plot: HTMLDivElement | null) {
+  const point = plot?.querySelector<HTMLElement>('button[aria-pressed="true"]');
+  if (plot && point && point.offsetLeft + point.offsetWidth > plot.clientWidth) {
+    plot.scrollLeft = point.offsetLeft - (plot.clientWidth - point.offsetWidth) / 2;
+  }
+}
+
+export function StatisticsChart(props: Props) {
+  // 调用方会重建数组。只有读数或维度变化时才重置选点和悬浮状态。
+  const { kind, title, unit, series, data } = props;
+  return <Chart key={JSON.stringify([kind, title, unit, series, data])} {...props} />;
+}
+
+function Chart({ title, unit, kind, data, series, description, decimals }: Props) {
   const id = useId();
   const model = useMemo(() => chartModel(data, series), [data, series]);
   const format = useMemo(() => chartReading(decimals), [decimals]);
-  const [selected, select] = useState(0);
+  const [selected, select] = useState(() => model?.rows.find((row) => row.values.some((v) => v !== null))?.index ?? 0);
   const [hover, preview] = useState(-1);
   const horizontal = kind === "horizontal";
   const columns = series.map((name, column) => ({
@@ -153,21 +179,21 @@ export function StatisticsChart({ title, unit, kind, data, series, description, 
     color: `var(${palette[column % palette.length]})`,
   }));
   const heading = (
-    <figcaption className="min-w-0 flex-[1_1_15em]">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+    <figcaption className="min-w-0 flex-auto">
+      <div className="flex flex-wrap items-baseline gap-y-1">
         <h2 className="panel-title" id={id}>
           {title}
         </h2>
-        {unit && <span className={note}>单位 · {unit}</span>}
+        {unit && <span className={note}>（{unit}）</span>}
       </div>
       {description && <p className={cn(note, "mt-1")}>{description}</p>}
     </figcaption>
   );
   if (!model) {
     return (
-      <figure className="panel p-4" aria-labelledby={id}>
+      <figure className="panel min-w-0 p-4 wrap-anywhere" aria-labelledby={id}>
         {heading}
-        <p className="work-status">当前范围暂无可绘制的统计数据</p>
+        <p className="work-status">所选范围暂无统计数据</p>
       </figure>
     );
   }
@@ -208,7 +234,9 @@ export function StatisticsChart({ title, unit, kind, data, series, description, 
                   <Grid model={model} horizontal />
                   <Mark value={row.values[column]} kind={kind} model={model} />
                 </span>
-                <span className="max-w-[32cqi] text-right font-semibold">{format(row.values[column])}</span>
+                <span className="max-w-[44cqi] text-right font-semibold @min-[480px]/chart:max-w-[32cqi]">
+                  {format(row.values[column])}
+                </span>
               </span>
             ))}
           </span>
@@ -231,11 +259,13 @@ export function StatisticsChart({ title, unit, kind, data, series, description, 
       )}
     </button>
   ));
-  const axis = categoryAxis(rows, series.length);
+  const axis = categoryAxis(rows, kind === "bar" ? series.length : 1);
+  const origin = model.percent(0);
   return (
     <figure
       className="panel @container/chart flex flex-wrap items-baseline gap-x-5 gap-y-2.5 px-4 pt-3.5 pb-3 leading-normal wrap-anywhere text-(length:--work-body) tabular-nums"
       aria-labelledby={id}
+      aria-description="方向键逐项查看，Home 和 End 跳至首末项"
     >
       {heading}
       <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 font-medium text-(length:--work-note)">
@@ -254,18 +284,18 @@ export function StatisticsChart({ title, unit, kind, data, series, description, 
         ))}
       </div>
       {horizontal ? (
-        <div className="grid max-h-[19rem] min-w-0 basis-full grid-cols-[minmax(0,1fr)_minmax(4em,max-content)] gap-x-3 overflow-y-auto px-1 @min-[480px]/chart:grid-cols-[minmax(5em,min(24%,15em))_minmax(0,1fr)_minmax(4em,max-content)]">
+        <div className="grid max-h-[19rem] min-w-0 basis-full grid-cols-[minmax(0,1fr)_minmax(4em,max-content)] gap-x-3 overflow-y-auto px-1.5 @min-[480px]/chart:grid-cols-[minmax(5em,min(24%,15em))_minmax(0,1fr)_minmax(4em,max-content)]">
           {controls}
           <div
-            className={cn(note, "relative flex justify-between pt-1 @min-[480px]/chart:col-start-2")}
+            className={cn(
+              note,
+              "@container/scale relative flex justify-between gap-x-2 pt-1 @min-[480px]/chart:col-start-2",
+            )}
             aria-hidden="true"
           >
             <span>{tickLabel(ticks[0])}</span>
-            {ticks[0] < 0 && ticks[ticks.length - 1] > 0 && (
-              <span
-                className="absolute -translate-x-1/2 @max-[480px]/chart:sr-only"
-                style={{ left: `${model.percent(0)}%` }}
-              >
+            {origin >= 25 && origin <= 75 && (
+              <span className="absolute -translate-x-1/2 @max-[24em]/scale:sr-only" style={{ left: `${origin}%` }}>
                 0
               </span>
             )}
@@ -284,7 +314,7 @@ export function StatisticsChart({ title, unit, kind, data, series, description, 
               </span>
             ))}
           </div>
-          <div className="overflow-x-auto px-1.5 pt-3 pb-1">
+          <div ref={revealReading} className="relative overflow-x-auto px-1.5 pt-3 pb-1">
             <div style={{ minWidth: axis.minWidth }}>
               <div className={cn(height, "relative flex")}>
                 <Grid model={model} />
@@ -305,17 +335,19 @@ export function StatisticsChart({ title, unit, kind, data, series, description, 
           </div>
         </div>
       )}
-      <div className="flex min-w-0 basis-full flex-wrap items-baseline gap-x-4 gap-y-1 border-t pt-2.5">
-        <strong>{active.label}</strong>
-        {columns.map(({ name, column, key, color }) => (
-          <span key={key}>
-            {name} <b style={{ color }}>{reading(active.values[column])}</b>
-          </span>
-        ))}
-        <span className={cn(note, "ml-auto @max-[480px]/chart:basis-full")}>
-          悬停、点按或用方向键查看{model.missing && " · 缺失值留空"}
-        </span>
-      </div>
+      {!horizontal && (
+        <div
+          aria-hidden="true"
+          className="flex min-w-0 basis-full flex-wrap items-baseline gap-x-4 gap-y-1 border-t pt-2.5"
+        >
+          <strong>{active.label}</strong>
+          {columns.map(({ name, column, key, color }) => (
+            <span key={key} className="flex min-w-0 flex-wrap gap-x-1">
+              {name} <b style={{ color }}>{format(active.values[column])}</b>
+            </span>
+          ))}
+        </div>
+      )}
     </figure>
   );
 }
