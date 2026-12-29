@@ -1,4 +1,4 @@
-"""电力云平台 · 只读的虚构两票档案。"""
+"""电力云平台 · 只读的虚构两票档案和独立的本地资料登记。"""
 import base64
 import calendar
 import csv
@@ -9,6 +9,7 @@ from datetime import date, datetime
 
 from domain import Problem, station_allowed, station_by_id, STATIONS, check
 
+from . import registrations
 from .pdf import render_pdf
 
 
@@ -85,13 +86,14 @@ SAMPLES = {(item["stationId"], item["id"]): item for item in _samples()}
 
 
 def initialize(db):
-    """仅写入虚构索引。附件按站内条目即时生成，无外部文件。"""
+    """先建表，再写入虚构来源索引。本地登记不预填。"""
     db.execute("""
         CREATE TABLE IF NOT EXISTS tickets_archive(
             stationId TEXT NOT NULL, id TEXT NOT NULL, type TEXT NOT NULL,
             title TEXT NOT NULL, archivedOn TEXT NOT NULL,
             PRIMARY KEY(stationId, id))
     """)
+    registrations.initialize(db)
     db.executemany(
         "INSERT INTO tickets_archive (stationId,id,type,title,archivedOn) "
         "VALUES(:stationId,:id,:type,:title,:archivedOn) ON CONFLICT DO NOTHING", SAMPLES.values(),
@@ -107,6 +109,21 @@ def _ticket(row):
     for key in ("project", "completedAt", "subtype", "businessStatus", "qualified", "remark"):
         record[key] = sample[key] if matched else None
     return record
+
+
+def _archive_ticket(db, sid, ticket_id):
+    row = db.execute(
+        "SELECT id,stationId,type,title,archivedOn FROM tickets_archive "
+        "WHERE stationId=? AND id=?", (sid, ticket_id),
+    ).fetchone()
+    check(row, 404, "档案不存在")
+    return _ticket(row)
+
+
+def _options(db, sid, key):
+    rows = db.execute("SELECT id,stationId,type,title,archivedOn FROM tickets_archive WHERE stationId=?",
+                      (sid,))
+    return sorted({item[key] for item in map(_ticket, rows) if item[key]})
 
 
 def _period(filters):
@@ -260,6 +277,8 @@ def _pages(ticket, station_name, filename):
 
 def handle(db, method, sid, tail, query, role, body):
     check(station_allowed(db, role, sid), 403, "无该站权限")
+    if tail[:2] == ["local", "registrations"]:
+        return registrations.handle(db, method, sid, tail[2:], query, role, body)
     check(method == "GET", 403, "两票档案仅供查阅")
     if not tail:
         return _list(db, sid, query)
@@ -273,17 +292,10 @@ def handle(db, method, sid, tail, query, role, body):
     if tail in (["filters", "projects"], ["filters", "subtypes"]):
         key, label = ("project", "项目部") if tail[1] == "projects" else ("subtype", "细分票种")
         check(not query, 400, label + "列表不支持筛选条件")
-        rows = db.execute("SELECT id,stationId,type,title,archivedOn FROM tickets_archive WHERE stationId=?",
-                          (sid,))
-        return sorted({item[key] for item in map(_ticket, rows) if item[key]})
+        return _options(db, sid, key)
 
     check(not query, 400, "详情及附件不支持筛选条件")
-    row = db.execute(
-        "SELECT id,stationId,type,title,archivedOn FROM tickets_archive "
-        "WHERE stationId=? AND id=?", (sid, tail[0]),
-    ).fetchone()
-    check(row, 404, "档案不存在")
-    ticket = _ticket(row)
+    ticket = _archive_ticket(db, sid, tail[0])
     station_name = station_by_id(db, sid)["name"]
     filename = _filename(ticket)
     pages = _pages(ticket, station_name, filename)

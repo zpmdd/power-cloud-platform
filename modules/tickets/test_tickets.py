@@ -36,7 +36,7 @@ class TicketTests(unittest.TestCase):
         tickets.initialize(self.db)
         self.assertEqual(self.request(), before)
         self.db.rollback()
-        self.assertEqual(testkit.contents(self.db), {"tickets_archive": []})
+        self.assertEqual(testkit.contents(self.db), {"tickets_archive": [], "tickets_registration_versions": []})
         tickets.initialize(self.db)
         self.assertEqual(self.request(), before)
 
