@@ -119,7 +119,7 @@ export function WorkspaceDetails({
   return detailSlot ? createPortal(children, detailSlot) : children;
 }
 
-// 纯客户端原页没有服务端标题。离开时只还原自己写入的标题，避免覆盖下一页的元数据。
+// 默认标题由路由元数据提供。自定义菜单离开时只还原自己写入的标题。
 export function syncWorkspaceTitle(target: Pick<Document, "title">, page?: Page) {
   if (!page) return;
   const previous = target.title;
@@ -142,7 +142,8 @@ export function WorkspaceTabs() {
   const track = useRef<HTMLDivElement>(null);
   const pending = useRef("");
 
-  useLayoutEffect(() => syncWorkspaceTitle(document, ready ? current : undefined), [ready, current]);
+  const customPage = ready && menu.status?.layout ? current : undefined;
+  useLayoutEffect(() => syncWorkspaceTitle(document, customPage), [customPage]);
 
   useLayoutEffect(() => {
     const strip = track.current;

@@ -20,6 +20,9 @@ import {
   workspacePages,
 } from "../src/app/dashboard/_components/workspace/navigation";
 import { syncWorkspaceTitle } from "../src/app/dashboard/_components/workspace/workspace-tabs";
+import { metadata as knowledge } from "../src/app/dashboard/knowledge/layout";
+import { metadata as safety } from "../src/app/dashboard/safety/layout";
+import { metadata as standards } from "../src/app/dashboard/standards/layout";
 import { generateMetadata } from "../src/app/dashboard/work/[view]/page";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -77,6 +80,12 @@ test("工作页服务端标题使用当前页签名，交给根布局追加平�
   assert.equal(missing.title, undefined);
 });
 
+test("原模块的路由元数据独立于复用同一业务页面的工作入口", () => {
+  assert.equal(standards.title, "标准库与方案");
+  assert.equal(knowledge.title, "故障类别与案例");
+  assert.equal(safety.title, "检查与隐患");
+});
+
 test("浏览器标题区分全部工作台入口，离开后保留后续页面的标题", () => {
   const target = { title: "电力云平台" };
   const titles = new Set<string>();
@@ -91,8 +100,14 @@ test("浏览器标题区分全部工作台入口，离开后保留后续页面�
   assert.ok(titles.has("生产日报 · 电力云平台"));
   assert.ok(titles.has("发电日报 · 电力云平台"));
 
-  const restore = syncWorkspaceTitle(target, pageFor("/dashboard/knowledge"));
+  const page = pageFor("/dashboard/knowledge");
+  assert.ok(page);
+  target.title = `${knowledge.title} · 电力云平台`;
+  const custom = { ...page, title: "案例查阅" };
+  syncWorkspaceTitle(target, custom)?.();
   assert.equal(target.title, "故障类别与案例 · 电力云平台");
+  const restore = syncWorkspaceTitle(target, custom);
+  assert.equal(target.title, "案例查阅 · 电力云平台");
   target.title = "其他页面";
   restore?.();
   syncWorkspaceTitle(target, undefined);
