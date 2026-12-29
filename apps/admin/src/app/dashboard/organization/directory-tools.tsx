@@ -41,6 +41,7 @@ export function useDirectorySelection<T extends Named>(rows: T[], edit: (item: T
   const { single, header, checkbox } = useVisibleSelection(rows);
   const label = single ? `修改虚构档案 · ${single.name}（${single.id}）` : "请在本页勾选一条虚构档案";
   return {
+    single,
     header: (
       <th className="w-10" title="全选或取消选择本页">
         {header}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 
 import { ChevronDown, FolderTree, LayoutGrid, Pencil, UserPlus, UsersRound } from "lucide-react";
 
@@ -13,15 +13,17 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import { AccountTrial, useAccountTrial } from "./account-trial";
 import { registrationTime } from "./directory-display";
 import { useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
-import { ListTools, RowInfo, useTableRows } from "./list-tools";
+import { ListTools, useTableRows } from "./list-tools";
 import {
   actionNames,
   changes,
@@ -40,8 +42,18 @@ import { type ProfileProps, useProfileSave } from "./profile-save";
 import { PreviewStatus } from "./use-preview";
 
 type UsersProps = EditorProps & { department: string; select: (id: string) => void; reloadList?: () => void };
+type ProfileTarget = { user?: Profile; focus?: "status" | "roles"; trigger?: HTMLButtonElement };
+type OverviewProps = { data: Pick<Directory, "roles" | "departments" | "menus">; user?: Profile };
 
-function ProfileMenus({ data, roleIds, collapsible }: { data: Directory; roleIds: string[]; collapsible?: boolean }) {
+function ProfileMenus({
+  data,
+  roleIds,
+  collapsible,
+}: {
+  data: OverviewProps["data"];
+  roleIds: string[];
+  collapsible?: boolean;
+}) {
   const codes = new Set(data.roles.filter((r) => roleIds.includes(r.id)).flatMap((r) => r.permissions));
   const content = (
     <>
@@ -67,15 +79,65 @@ function ProfileMenus({ data, roleIds, collapsible }: { data: Directory; roleIds
   );
 }
 
+const usage =
+  "停用档案会保留历史、角色分配和原有关联。已有账号关联时，档案状态、主部门和兼职部门可能影响登录及可访问的站点。";
+
+export function ProfileOverview({ data, user }: OverviewProps) {
+  if (!user) return <p>请在本页勾选一条档案，查看档案与角色总览。</p>;
+  return (
+    <>
+      <h3 className="font-medium">
+        {user.name}（档案号 {user.id}）
+      </h3>
+      <p>
+        档案状态 · <State enabled={user.enabled} />
+      </p>
+      <p>主部门 · {names(data.departments, [user.primaryDepartmentId])}</p>
+      {!!user.otherDepartmentIds.length && <p>兼职部门 · {names(data.departments, user.otherDepartmentIds)}</p>}
+      <p>档案角色 · {user.roleIds.length ? names(data.roles, user.roleIds) : "暂无档案角色"}</p>
+      <ProfileMenus data={data} roleIds={user.roleIds} />
+      <div className="space-y-1 border-t pt-2 text-xs leading-5">
+        <strong>档案使用说明</strong>
+        <p>{usage}</p>
+        <p>即使演练清单未列出档案，也不能据此判断档案可删除。</p>
+      </div>
+    </>
+  );
+}
+
+function ProfileInfo({ children, ...props }: OverviewProps & { children: ReactElement }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      <PopoverContent
+        align="end"
+        aria-label="档案与角色总览"
+        className="max-h-[65dvh] w-[min(22rem,88vw)] overflow-y-auto p-4 text-sm wrap-anywhere"
+      >
+        <ProfileOverview {...props} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function Users({ data, department, select, save, refresh, readOnly, reloadList }: UsersProps) {
   const { role, station, actorId } = useStation();
   const directoryFirst = useBusinessView() === "users";
   const editable = role === "operator" && !readOnly;
   const [keyword, setKeyword] = useState("");
   const [name, setName] = useState("");
+  const trial = useAccountTrial(data);
+  const list = trial?.list;
+  const [actorQuery, setActorQuery] = useState("");
+  if (!list && actorQuery) setActorQuery("");
+  const actorFilter = list ? actorQuery.trim() : "";
+  const actors = new Map<string, string>();
+  for (const entry of list?.accounts ?? []) {
+    if (entry.binding.profileId) actors.set(entry.binding.profileId, entry.actorId);
+  }
   const { shown, picker } = useDirectoryColumns(
     "用户",
-    ["档案号", "姓名", "部门", "状态", "创建时间", "档案角色"],
+    ["档案号", ...(list ? ["演练账号编号"] : []), "姓名", "部门", "手机号码", "档案状态", "创建时间", "档案角色"],
     ["姓名", "档案号"],
   );
   const [state, setState] = useState("all");
@@ -84,9 +146,8 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
   const [collapsed, setCollapsed] = useState<string[]>(() =>
     directoryFirst && !department ? data.departments.map((item) => item.id) : [],
   );
-  const [current, setCurrent] = useState<Profile | "new">();
+  const [current, setCurrent] = useState<ProfileTarget>();
   const [createdId, setCreatedId] = useState<string>();
-  const trial = useAccountTrial(data);
   const created = data.users.find((item) => item.id === createdId);
   const { term, tree, matches, ancestors, visibleTree } = departmentTree(data.departments, departmentQuery, collapsed);
   const selected = tree.find(({ item }) => item.id === department);
@@ -96,17 +157,19 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
   const q = keyword.trim().toLowerCase();
   const rows = (department ? members(data, department) : data.users).filter(
     (item) =>
+      (!actorFilter || actors.get(item.id) === actorFilter) &&
       item.name.toLowerCase().includes(name.trim().toLowerCase()) &&
       (assignedRole === "all" || item.roleIds.includes(assignedRole)) &&
       (state === "all" || item.enabled === (state === "enabled")) &&
       [item.id, item.name, names(data.roles, item.roleIds)].join(" ").toLowerCase().includes(q),
   );
   const table = useTableRows(rows, { 姓名: (item) => item.name, 档案号: (item) => item.id });
-  const selection = useDirectorySelection(table.visible, setCurrent, !editable);
+  const selection = useDirectorySelection(table.visible, (user) => setCurrent({ user }), !editable);
   function reset() {
     select("");
     setDepartmentQuery("");
     setAssignedRole("all");
+    setActorQuery("");
     setName("");
     setKeyword("");
     setState("all");
@@ -208,22 +271,30 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
           label="用户列表"
           summary={`${path} · ${rows.length} 人`}
           refresh={reloadList}
-          filtering={Boolean(q || name.trim() || state !== "all" || assignedRole !== "all")}
+          filtering={Boolean(q || name.trim() || actorFilter || state !== "all" || assignedRole !== "all")}
           onSearch={table.first}
           reset={reset}
           actions={
-            editable && (
-              <>
-                <Button size="sm" onClick={() => setCurrent("new")}>
-                  <UserPlus /> 新增人员档案
+            <>
+              {editable && (
+                <>
+                  <Button size="sm" onClick={(event) => setCurrent({ trigger: event.currentTarget })}>
+                    <UserPlus /> 新增人员档案
+                  </Button>
+                  {selection.modify}
+                </>
+              )}
+              <ProfileInfo data={data} user={selection.single}>
+                <Button type="button" size="sm" variant="outline" title="本页单选档案与角色总览">
+                  更多 <ChevronDown />
                 </Button>
-                {selection.modify}
-              </>
-            )
+              </ProfileInfo>
+            </>
           }
           columns={picker}
         >
           <SearchBox value={name} change={setName} label="姓名" />
+          {list && <SearchBox value={actorQuery} change={setActorQuery} label="演练账号编号（精确匹配）" />}
           <SearchBox value={keyword} change={setKeyword} label="搜索姓名、档案号或角色" />
           <Filter label="全部档案状态" value={state} change={setState} />
           <Filter label="全部角色" value={assignedRole} change={setAssignedRole} options={data.roles} quoteNames />
@@ -234,7 +305,11 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
         {created && !table.visible.includes(created) && (
           <div role="status" className="bg-muted/50 flex flex-wrap items-center gap-2 px-4 py-2 text-xs">
             新增的虚构档案 {created.name}（{created.id}）不在当前页。
-            <Button variant="link" size="xs" onClick={() => setCurrent(created)}>
+            <Button
+              variant="link"
+              size="xs"
+              onClick={(event) => setCurrent({ user: created, trigger: event.currentTarget })}
+            >
               查看新档案
             </Button>
           </div>
@@ -245,9 +320,11 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
               <tr>
                 {selection.header}
                 {shown("档案号") && table.heading("档案号")}
+                {list && shown("演练账号编号") && <th>演练账号编号</th>}
                 {shown("姓名") && table.heading("姓名")}
                 {shown("部门") && <th>部门</th>}
-                {shown("状态") && <th>状态</th>}
+                {shown("手机号码") && <th>手机号码</th>}
+                {shown("档案状态") && <th>档案状态</th>}
                 {shown("创建时间") && <th title="首次建档时间，无登记记录时留空">创建时间</th>}
                 {shown("档案角色") && <th>档案角色</th>}
                 <th className="text-right">操作</th>
@@ -258,6 +335,15 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
                 <tr key={item.id} className="has-checked:bg-(--series-primary)/8">
                   {selection.cell(item)}
                   {shown("档案号") && <td className="text-muted-foreground text-xs">{item.id}</td>}
+                  {list && shown("演练账号编号") && (
+                    <td className="text-xs">
+                      {actors.has(item.id) ? (
+                        <span className="font-mono select-all">{actors.get(item.id)}</span>
+                      ) : (
+                        "本清单未列出"
+                      )}
+                    </td>
+                  )}
                   {shown("姓名") && <td className="font-medium">{item.name}</td>}
                   {shown("部门") && (
                     <td>
@@ -269,9 +355,25 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
                       )}
                     </td>
                   )}
-                  {shown("状态") && (
+                  {shown("手机号码") && <td className="text-muted-foreground">未提供</td>}
+                  {shown("档案状态") && (
                     <td>
-                      <State enabled={item.enabled} />
+                      {editable ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          title="在档案中修改状态"
+                          aria-label={`${item.name}（${item.id}）的档案状态 · ${item.enabled ? "启用" : "停用"}，打开档案修改`}
+                          aria-haspopup="dialog"
+                          onClick={(event) => setCurrent({ user: item, focus: "status", trigger: event.currentTarget })}
+                        >
+                          <State enabled={item.enabled} />
+                          <Pencil />
+                        </Button>
+                      ) : (
+                        <State enabled={item.enabled} />
+                      )}
                     </td>
                   )}
                   {shown("创建时间") && <td>{registrationTime(data.profileCreatedAt?.[item.id])}</td>}
@@ -287,15 +389,35 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
                       className="text-(--series-primary)"
                       title={editable ? "修改虚构人员档案" : "查看虚构人员档案"}
                       aria-label={`${item.name}${editable ? "的档案与角色" : "的档案"} · ${item.id}`}
-                      onClick={() => setCurrent(item)}
+                      onClick={(event) => setCurrent({ user: item, trigger: event.currentTarget })}
                     >
                       {editable && <Pencil />}
                       {editable ? "档案与角色" : "查看档案"}
                     </Button>
-                    <RowInfo label={`${item.name} · 用户角色菜单总览`} icon={<LayoutGrid />}>
-                      <p>档案角色 · {names(data.roles, item.roleIds)}</p>
-                      <ProfileMenus data={data} roleIds={item.roleIds} />
-                    </RowInfo>
+                    {editable && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        title="分配角色（档案角色仅供试算）"
+                        aria-label={`为${item.name}（${item.id}）分配角色，仅供试算`}
+                        aria-haspopup="dialog"
+                        onClick={(event) => setCurrent({ user: item, focus: "roles", trigger: event.currentTarget })}
+                      >
+                        分配角色
+                      </Button>
+                    )}
+                    <ProfileInfo data={data} user={item}>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        title="档案使用说明与用户角色菜单总览"
+                        aria-label={`${item.name}（${item.id}）的档案说明与用户角色菜单总览`}
+                      >
+                        <LayoutGrid /> 档案说明
+                      </Button>
+                    </ProfileInfo>
                   </td>
                 </tr>
               ))}
@@ -315,10 +437,10 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
       </section>
       {current && (
         <ProfileDialog
-          key={current === "new" ? current : current.id}
+          key={current.user ? current.user.id : "new"}
           data={data}
-          user={current === "new" ? undefined : current}
-          linked={current !== "new" && trial?.list?.accounts.some((entry) => entry.binding.profileId === current.id)}
+          {...current}
+          linked={current.user && actors.has(current.user.id)}
           readOnly={readOnly}
           refresh={refresh}
           save={save}
@@ -338,9 +460,11 @@ const newProfile: Omit<Profile, "id"> = {
   roleIds: [],
 };
 
-function ProfileDialog(props: ProfileProps & { linked?: boolean }) {
+function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean }) {
   const { data, user } = props;
   const { station, role } = useStation();
+  const status = useRef<HTMLInputElement>(null);
+  const roles = useRef<HTMLLegendElement>(null);
   const initial = user ?? newProfile;
   const [version] = useState(data.version);
   const [name, setName] = useState(initial.name);
@@ -365,6 +489,9 @@ function ProfileDialog(props: ProfileProps & { linked?: boolean }) {
   const { busy, locked, proposed } = form;
   const closeLabel = editable ? "取消" : "关闭";
   const saveLabel = user ? "保存档案" : "确认新增";
+  const impact = props.linked
+    ? "此档案已绑定本机虚构账号。主部门和兼职部门可能影响登录后的站点访问，停用后该账号将无法登录。"
+    : usage;
   const current = data.preview.users.find((item) => item.userId === user?.id)?.after;
   const effective = changed ? proposed?.after : current;
   const duplicates = data.users.filter(
@@ -381,6 +508,14 @@ function ProfileDialog(props: ProfileProps & { linked?: boolean }) {
       <DialogContent
         className="h-[min(90dvh,60rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-3 overflow-y-auto sm:max-w-2xl"
         showCloseButton={!busy}
+        onOpenAutoFocus={(event) => {
+          if (!props.focus) return;
+          const target = props.focus === "status" ? status.current : roles.current;
+          if (!target) return;
+          event.preventDefault();
+          target.focus();
+        }}
+        onCloseAutoFocus={(event) => restoreButtonFocus(props.trigger ?? null, event)}
       >
         <DialogHeader className="pr-6">
           <DialogTitle>
@@ -388,9 +523,9 @@ function ProfileDialog(props: ProfileProps & { linked?: boolean }) {
           </DialogTitle>
           <DialogDescription>
             {station.name} · {user ? user.id : "仅在本站建档"} ·{" "}
-            {props.linked
-              ? "此档案已绑定本机虚构账号。主职和兼职可能影响一站访问，停用后该账号将无法登录。档案角色仅供试算。"
-              : "请填写虚构资料，不创建登录账号，不改变实际权限。"}
+            {user
+              ? `${impact}档案角色仅供试算。`
+              : "请填写虚构资料。新增仅建立人员档案，不创建登录账号，不授予实际权限。"}
           </DialogDescription>
         </DialogHeader>
         {/* 试算和同名提示随输入更新，固定表单起点，避免复选框在点击时移动。 */}
@@ -452,6 +587,7 @@ function ProfileDialog(props: ProfileProps & { linked?: boolean }) {
           </fieldset>
           <label className="flex items-center gap-2 font-medium">
             <input
+              ref={status}
               type="checkbox"
               className="accent-primary size-4"
               checked={enabled}
@@ -462,7 +598,9 @@ function ProfileDialog(props: ProfileProps & { linked?: boolean }) {
           </label>
           <p className="text-muted-foreground text-xs">停用后保留角色分配，站点预览将排除该人员。</p>
           <fieldset className="grid gap-2 sm:grid-cols-2">
-            <legend className="mb-2 font-medium">分配角色（{roleIds.length}）</legend>
+            <legend ref={roles} tabIndex={-1} className="focus-visible:ring-ring mb-2 font-medium focus-visible:ring-2">
+              分配角色（{roleIds.length}）· 档案角色仅供试算
+            </legend>
             {data.roles.map((item) => (
               <label
                 key={item.id}
