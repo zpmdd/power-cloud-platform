@@ -57,7 +57,7 @@ function SavedImpact({ data, entry }: { data: Directory; entry: UserChange }) {
         {created ? "建档时" : "修订后"} · {result(impact.after)}
       </p>
       {impact.pending && <p>个人提议待确认，未参与试算。</p>}
-      <p className="text-muted-foreground">虚构档案仅供模拟，不开通登录，也不改变实际访问权限。</p>
+      <p className="text-muted-foreground">建档不创建账号。关联后，启停可能影响登录，主兼职部门可能影响可访问站点。</p>
     </div>
   );
 }

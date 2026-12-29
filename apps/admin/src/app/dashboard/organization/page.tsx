@@ -181,7 +181,7 @@ export default function Page() {
         detail={
           <>
             {station.name} · 当前角色为{roles[role].name}
-            {role !== "operator" && "（组织目录只读）"} · 虚构档案与草案不改变实际访问权限
+            {role !== "operator" && "（组织目录只读）"} · 档案角色试算和选站草案不发布授权
           </>
         }
       >

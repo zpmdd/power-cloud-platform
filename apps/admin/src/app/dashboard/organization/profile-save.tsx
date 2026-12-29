@@ -136,7 +136,7 @@ export function useProfileSave({ data, user, body, dirty, ready, save, refresh, 
     if (!user) created(id);
     close();
     toast.success(`${body.name} 的虚构档案已${user ? "更新" : "新增"} · ${id}`, {
-      description: "已核对本站档案，不影响登录与实际操作权限。",
+      description: "已核对本站档案。",
     });
   }
 
