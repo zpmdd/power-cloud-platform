@@ -124,6 +124,35 @@
     outline-offset: 2px;
   }
 
+  /* 功能搜索的图标与文字共用整组焦点框，底部留出外轮廓的空间。 */
+  [data-slot="dialog-content"] [data-slot="command-input-wrapper"] {
+    padding-block-end: 4px;
+
+    > [data-slot="input-group"] {
+      background-color: var(--card);
+      border-color: var(--input);
+
+      &:focus-within {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+      }
+
+      > [data-slot="command-input"] {
+        flex: 1;
+        min-width: 0;
+        padding-inline: 8px 0.5rem;
+        color: var(--foreground);
+        outline: none;
+      }
+
+      > [data-slot="command-input"]::placeholder,
+      > [data-slot="input-group-addon"] > svg {
+        color: var(--muted-foreground);
+        opacity: 1;
+      }
+    }
+  }
+
   .data-table th:not(.bg-muted) {
     background-color: var(--table-header);
   }
