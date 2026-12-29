@@ -90,10 +90,10 @@ export function ReferenceKey({
           className="h-1.5 shrink-0 border-x-2 border-b-2 border-current"
           style={{ width: gridWidth / 10 }}
         />
-        <span>每格占图宽、高各 10%</span>
+        <span>每格宽、高各 10%</span>
+        <span className="text-muted-foreground">左上为原点，X 向右、Y 向下</span>
       </div>
-      <p className="text-muted-foreground">左上为原点，X 向右、Y 向下。</p>
-      {!points && <p>本站未配置虚构边界和控制点。</p>}
+      {!points && <p>本站未配置边界和控制点。</p>}
       {points && (boundary || controls) && (
         <>
           <p>

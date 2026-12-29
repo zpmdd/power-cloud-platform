@@ -175,6 +175,11 @@ export function AreaKey({ frames, focus, change }: { frames: Frame[]; focus: str
   return (
     <div className="mt-3 space-y-2 border-t pt-2 text-(length:--work-note)">
       <div className="flex flex-wrap items-center gap-1.5">
+        {frames.length === 0 ? (
+          <span className="text-muted-foreground">当前区域没有下级区域。</span>
+        ) : (
+          <span className="text-muted-foreground">{fixed ? "区域标注（含下级）" : "已保存标注（含下级）"}</span>
+        )}
         {frames.map(({ area, count, color, bounds }) => (
           <button
             key={area.id}
@@ -198,11 +203,6 @@ export function AreaKey({ frames, focus, change }: { frames: Frame[]; focus: str
           </button>
         ))}
       </div>
-      <p className="text-muted-foreground leading-relaxed">
-        {frames.length === 0 && "当前区域没有下级区域。"}
-        {frames.length > 0 &&
-          (fixed ? "虚构区域 · 标注含下级，位置调整不改变区域归属。" : "标注含下级，示意框以已保存点位为准。")}
-      </p>
     </div>
   );
 }

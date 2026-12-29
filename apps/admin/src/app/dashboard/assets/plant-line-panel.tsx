@@ -82,7 +82,6 @@ function LineEditor({
           </DialogTitle>
           <DialogDescription>
             {station.name} · {row.kind === "collector" ? "集电线路" : "送出线路"} · 档案 V{row.version}
-            。只维护本机虚构资料，未提供的项目留空。
           </DialogDescription>
         </DialogHeader>
         <form
@@ -134,12 +133,10 @@ function LineEditor({
                     带入资料
                   </Button>
                 </div>
-                <p className="text-muted-foreground text-xs">带入会替换下方草稿，不改原台账，也不随原台账自动更新。</p>
+                <p className="text-muted-foreground text-sm">带入会覆盖草稿，不改原台账，不同步后续变更。</p>
               </div>
             ) : (
-              <p className="text-muted-foreground text-xs">
-                {options ? "本站暂无手工台账，可直接填写。" : "可直接填写，手工台账暂未提供。"}
-              </p>
+              <p className="text-muted-foreground text-sm">{options ? "本站暂无手工台账" : "手工台账暂未提供"}</p>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
               {lineFields.map(([field, label, limit]) => (
@@ -220,7 +217,7 @@ function LineDetails({ row }: { row: LineRecord }) {
         <DialogHeader>
           <DialogTitle className="pr-6 wrap-anywhere">{row.lineName} · 线路本体</DialogTitle>
           <DialogDescription>
-            {row.kind === "collector" ? "集电线路" : "送出线路"} · 虚构档案 V{row.version}
+            {row.kind === "collector" ? "集电线路" : "送出线路"} · 档案 V{row.version}
           </DialogDescription>
         </DialogHeader>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 wrap-anywhere text-(length:--work-body)">
@@ -315,7 +312,6 @@ export function PlantLinePanel(props: PanelProps) {
   const { choose, reportEdit, viewOutgoing } = props;
   return (
     <>
-      <p className="text-muted-foreground px-4 py-2 text-(length:--work-note)">虚构档案 · 设备数仅含线路成员</p>
       <div className="overflow-x-auto">
         <table
           className="data-table [&_td:not(:last-child)]:max-w-44 [&_td:not(:last-child)]:wrap-anywhere [&_td:not(:last-child)]:whitespace-normal"

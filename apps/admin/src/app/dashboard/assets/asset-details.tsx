@@ -239,9 +239,6 @@ function DeviceParts({ device, reload, standalone }: { device: Detail; reload: (
     return (
       <>
         <ComponentRows parts={parts} lines={device.lineParameters} />
-        {parts.some((part) => part.manufacturer) && (
-          <p className="text-muted-foreground mt-2 text-(length:--work-note)">来源 · 虚构部件目录</p>
-        )}
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {device.specificationVersion !== undefined && (
             <span className="text-muted-foreground text-xs">参数登记 v{device.specificationVersion}</span>
@@ -264,7 +261,7 @@ function PurchaseInfo({ device }: { device: Detail }) {
   if (!purchase) return <Empty>该设备暂无采购资料</Empty>;
   return (
     <section className="space-y-3 rounded-lg border p-4">
-      <h3 className="panel-title">采购信息 · 虚构样本</h3>
+      <h3 className="panel-title">采购信息</h3>
       <dl className="grid gap-3 sm:grid-cols-2">
         {[
           ["采购批次", purchase.batch],
@@ -586,7 +583,7 @@ export function AssetDetails({
       >
         <div className="bg-card space-y-4 p-4 text-sm">
           <p className="text-muted-foreground text-xs wrap-anywhere">
-            {station.name} · {selection.id} · 虚构型号资料
+            {station.name} · {selection.id}
           </p>
           {content}
           <div className="flex justify-end border-t pt-3">

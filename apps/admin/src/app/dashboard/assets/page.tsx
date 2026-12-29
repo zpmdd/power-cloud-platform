@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { ChartNoAxesCombined, X } from "lucide-react";
+import { ChartNoAxesCombined, Info, X } from "lucide-react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
 
@@ -20,6 +20,7 @@ import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import type { BusinessView } from "../_components/workspace/business";
 import { WorkspaceDetails } from "../_components/workspace/workspace-tabs";
+import { RowInfo } from "../organization/list-tools";
 import { areaOutlines, validPositions } from "./area-frames";
 import { AssetDetails, type Selection } from "./asset-details";
 import { AreaTree, AssetFilters, ClassTree } from "./asset-filters";
@@ -379,12 +380,13 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
     !list.error &&
     !catalog.error &&
     (root === undefined || groups === undefined || list.data === undefined);
+  const capacity = view === "stats" || view === "basics" ? null : `装机 ${number(station.capacityMW)} MW`;
   const mapModes = stationPlan ? [] : (["map", "positions"] as const);
   return (
     <div className="@container/assets space-y-5">
       <PageHeading
         title="设备运维中心"
-        detail={`${station.name} · 装机 ${number(station.capacityMW)} MW · 设备与点位均为虚构样例${role !== "operator" ? " · 只读" : ""}`}
+        detail={[capacity, role !== "operator" && "只读"].filter(Boolean).join(" · ")}
         reload={standalone ? undefined : refresh}
       >
         {directoryTitle && !standalone && node && showsMap && (
@@ -540,10 +542,14 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               </TabsList>
             </div>
             {areaName && (view === deviceView || lineView) && (
-              <h2 className="panel-title px-4 pt-3 [overflow-wrap:anywhere]">{areaName}</h2>
-            )}
-            {node?.note && view === deviceView && (
-              <p className="text-muted-foreground px-4 py-2 text-(length:--work-note)">{node.note}</p>
+              <div className="flex items-center gap-1 px-4 pt-3">
+                <h2 className="panel-title min-w-0 wrap-anywhere">{areaName}</h2>
+                {node?.note && view === deviceView && (
+                  <RowInfo label="设备归属范围" icon={<Info aria-hidden />}>
+                    {node.note}
+                  </RowInfo>
+                )}
+              </div>
             )}
             {lineView && (
               <TabsContent value="line">
@@ -566,7 +572,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
             )}
             {node?.members && !lineView && view !== deviceView && (
               <p className="text-muted-foreground px-4 py-2 text-(length:--work-note)">
-                分组仅筛选节点清单。当前视图按原站内区域显示。
+                按站内区域显示，不限当前分组。
               </p>
             )}
             {view === "basics" && (
@@ -581,16 +587,14 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
             )}
             {located && (
               <p className="text-muted-foreground px-4 py-2 text-(length:--work-note)">
-                {operations && fromInventory
-                  ? "正在定位设备，范围为全站已标注点位。"
-                  : "正在定位设备并显示同区域点位。"}
+                {operations && fromInventory ? "定位范围 · 全站已标注设备" : "定位范围 · 同区域已标注设备"}
               </p>
             )}
             {business === "classifications" && view === deviceView && ledger && node?.preset?.kind === "outgoing" && (
               <>
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2">
                   <h3 className="panel-title">线路本体</h3>
-                  <span className="text-muted-foreground text-xs">只读档案 · 仅统计线路成员</span>
+                  <span className="text-muted-foreground text-sm">只读</span>
                 </div>
                 <PlantLinePanel key={node.key} node={node} refresh={inventory.reload} readOnly />
                 <h3 className="panel-title border-t px-4 pt-3">线路成员</h3>
@@ -618,12 +622,11 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
             <TabsContent value={deviceView}>
               {path && node && (
                 <h3 ref={memberHeading} tabIndex={-1} className="mx-4 my-2 text-sm wrap-anywhere">
-                  {station.name}（{station.id}） · 厂站原路径 · {path}
-                  <span className="text-muted-foreground block text-xs">
+                  厂站原路径 · {path}
+                  <span className="text-muted-foreground block text-sm">
                     当前成员 {node.members?.length} 台
                     {node.children.length > 0 && `（含 ${node.children.length} 个方阵）`}
                     {!fromInventory && tableRows && ` · 筛选结果 ${tableRows.length} 台`}
-                    {" · "}无成员时分支隐藏。
                   </span>
                 </h3>
               )}
@@ -635,7 +638,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                   {node &&
                   ledger?.some((row) => matchesDestination(row, destination)) &&
                   tableRows?.some((row) => matchesDestination(row, destination))
-                    ? "已解除厂站归属，可在本行查看归属历史。"
+                    ? "已解除厂站归属。"
                     : "解除去向尚未核清。若目录未更新，请刷新清单核对，勿重复提交。"}
                 </p>
               )}

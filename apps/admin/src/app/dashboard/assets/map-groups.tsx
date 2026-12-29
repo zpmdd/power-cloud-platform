@@ -215,7 +215,7 @@ export function MapGroup({
           <DialogTitle>
             第 {index} 组 · {members.length} 台设备
           </DialogTitle>
-          <DialogDescription>告警 {warnings} 台。选择设备，在图上定位其相对位置。</DialogDescription>
+          <DialogDescription>告警 {warnings} 台</DialogDescription>
         </DialogHeader>
         <GroupMembers
           members={members}

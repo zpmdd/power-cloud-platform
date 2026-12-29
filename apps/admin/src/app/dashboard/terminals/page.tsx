@@ -41,7 +41,8 @@ function TerminalExport({ path, refresh }: { path?: string; refresh: () => void 
       />
       <Button
         disabled={!path || busy || failure?.conflict}
-        title={filename}
+        title={`导出全部匹配项 · ${filename}`}
+        aria-label="导出 CSV（全部匹配项）"
         onClick={() => {
           if (!path || failure?.conflict) return;
           void execute(
@@ -99,15 +100,7 @@ export default function Page() {
 
   return (
     <div className="@container space-y-4">
-      <PageHeading
-        title={work ? "PAD 终端" : "终端台账"}
-        detail={
-          <>
-            {station.name} · {station.id}
-            {!writable && " · 只读"} · 虚构演示台账，状态不代表在线情况，不影响现场作业。
-          </>
-        }
-      />
+      <PageHeading title={work ? "PAD 终端" : "终端台账"} detail={writable ? null : "只读"} />
       <section className="panel min-w-0 overflow-hidden" aria-label="终端档案">
         <RegisterTools
           label="PAD终端"
@@ -178,15 +171,14 @@ export default function Page() {
             </FilterField>
           ))}
         </RegisterTools>
-        <p className="text-muted-foreground px-4 pb-3 wrap-anywhere text-(length:--work-body)" aria-live="polite">
-          {rows && `匹配 ${rows.length} 台 · 启用 ${enabled} 台`}
-          {list.data?.exportPath && " · 导出全部匹配项"}
-          {writable && one && ` · 已选 ${one.name}（${one.code}，${statusNames[one.status]}）`}
-          {writable && one?.status === "enabled" && " · 停用会解除绑定，保留历史"}
-        </p>
+        {rows && (
+          <p className="text-muted-foreground px-4 pb-3 text-(length:--work-body) tabular-nums" aria-live="polite">
+            匹配 {rows.length} 台 · 启用 {enabled} 台
+          </p>
+        )}
         {list.data && !list.data.exportPath && (
           <p role="status" className="text-muted-foreground px-4 pb-3 text-sm @xl:px-5">
-            当前服务未提供终端清单版本，仍可查阅台账。为避免下载与页面不一致，暂不能导出 CSV。
+            当前服务未提供终端清单版本，暂不能导出 CSV。
           </p>
         )}
         {!rows && <Pending {...list} />}
@@ -211,7 +203,7 @@ export default function Page() {
                   <th>电站名称/项目部</th>
                   <th>编号</th>
                   <th className="w-[76px]">SIM 卡</th>
-                  <th className="w-[72px]">状态</th>
+                  <th className="w-[96px]">台账状态</th>
                   <th>绑定人员</th>
                   <th className="w-[114px]">更新时间</th>
                   <th className={writable ? "w-[156px] text-right" : "w-[72px] text-right"}>操作</th>

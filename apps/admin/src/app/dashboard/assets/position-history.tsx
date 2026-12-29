@@ -64,7 +64,7 @@ function HistoryContent({ asset }: { asset: Asset }) {
         <DialogDescription className="wrap-anywhere">
           {station.name} · {station.id} · {asset.name} · {asset.id}
           <br />
-          仅展示已有记录的图面相对位置和锁定状态，不含经纬度及投运资料。
+          相对位置和锁定记录，不含经纬度及投运资料。
         </DialogDescription>
       </DialogHeader>
       {mismatch && <p role="alert">标注履历与本站设备或位置版本不符，请关闭并刷新核对。</p>}

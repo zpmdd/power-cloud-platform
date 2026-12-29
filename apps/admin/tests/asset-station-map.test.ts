@@ -83,7 +83,8 @@ test("虚构站地理位置和标注图先显示站界与选中点，铺图后�
     ] as const) {
       const html = renderGrid([asset], drawn, image);
       assert.equal(html.includes(map.url), visible);
-      assert.match(html, visible ? /本机虚构三维演示.*无地理配准/ : /站内网格示意/);
+      assert.match(html, visible ? /站内三维示意/ : /站内网格示意/);
+      assert.match(html, /相对位置，无地理配准/);
       assert.match(html, /width:min\(200cqw, 320cqh\);height:min\(125cqw, 200cqh\)/);
       assert.match(html, /125% 140%;background-position:0 0, 0 0, 50% 50%/);
       assert.match(html, /场站边界由 P1 至 P6/);

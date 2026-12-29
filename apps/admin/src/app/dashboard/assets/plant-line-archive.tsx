@@ -76,7 +76,9 @@ export function LineArchiveRows({ stationName, rows }: { stationName: string; ro
     );
   return (
     <div className="min-w-0 space-y-2">
-      <p className="font-medium wrap-anywhere">{stationName} · 当前无成员的已登记线路</p>
+      <p className="font-medium wrap-anywhere">
+        {stationName} · {rows.length} 条
+      </p>
       {!rows.length && <Empty>本站暂无已登记且当前无成员的线路档案。</Empty>}
       {rows.map((row) => (
         <div key={targetKey(row)} className="flex flex-wrap items-center gap-2 border-t py-3">
@@ -143,7 +145,7 @@ export function LineArchive(props: { line: LineRecord } | { nodes: PlantNode[]; 
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{history ? "线路档案历版" : "无成员线路档案"}</DialogTitle>
-          <DialogDescription>虚构只读档案 · 同一集电线路共用一份档案。登记时间不代表成员变动时间。</DialogDescription>
+          <DialogDescription>只读 · 同一集电线路共用档案。登记时间不代表成员变动时间。</DialogDescription>
         </DialogHeader>
         {history ? <LineHistory line={props.line} /> : <MemberlessLines nodes={props.nodes} />}
       </DialogContent>

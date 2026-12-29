@@ -96,7 +96,8 @@ test("虚构站图层用预设轮廓显示区域名，地理位置和标注共�
         update: () => undefined,
       }),
     );
-    assert.match(html, /虚构站内示意图 · S1 · 全站/);
+    assert.match(html, /站内示意图 · S1 · 全站/);
+    assert.doesNotMatch(html, /虚构站内示意图/);
     assert.match(html, /放大示意图/);
     const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
     assert.ok(buttons.some((button) => button.includes("隐藏区域") && !button.includes('disabled=""')));
@@ -130,6 +131,7 @@ test("虚构站图层同时展示定位目标、附近设备与独立区域图�
   assert.match(html, /虚构主变/);
   assert.match(html, /虚构箱变/);
   assert.match(html, /一号方阵/);
-  assert.match(html, /多边形为本地虚构区域/);
-  assert.match(html, /拖动图面/);
+  assert.ok(html.includes(areaOutlines(root)[0].polygon));
+  assert.match(html, /区域标注（含下级）/);
+  assert.match(html, /aria-label="点击网格读取相对位置，按回车读取中心点"[^>]*cursor-grab!/);
 });

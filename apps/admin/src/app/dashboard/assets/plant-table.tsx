@@ -124,9 +124,9 @@ export function NodeAssignmentButton({
           新增归属
         </Button>
       </div>
-      <p id={hint} className="text-muted-foreground px-1.5 text-xs wrap-anywhere">
-        {draft?.fixedPath ?? "请选择电压等级组、集电线路下的方阵或具名送出线路。"}
-        {multiple && <span className="block">请先取消多选，每次仅登记一台设备。</span>}
+      <p id={hint} className="text-muted-foreground px-1.5 text-sm wrap-anywhere">
+        {draft?.fixedPath ?? "仅限电压等级组、集电线路方阵或具名送出线路。"}
+        {multiple && <span className="block">每次限登记一台设备。</span>}
       </p>
     </>
   );
@@ -209,7 +209,7 @@ function AssignmentDialog({
         <DialogHeader>
           <DialogTitle>{fixedPath ? "新增归属" : "绑定设备台账"}</DialogTitle>
           <DialogDescription>
-            {station.name}（{station.id}） · 仅登记本站已接入设备的虚构归属，不更改型号、厂家、位置或接线。
+            {station.name}（{station.id}） · 仅登记本站已接入设备的归属，不更改型号、厂家、位置或接线。
           </DialogDescription>
         </DialogHeader>
         <form
@@ -272,8 +272,8 @@ function AssignmentDialog({
                   </select>
                 </label>
                 {draft.kind === "primary" && field("voltageKv", "电压等级（kV，正数，最多四位整数和三位小数）")}
-                {(draft.kind === "collector" || draft.kind === "outgoing") && field("lineName", "虚构线路名")}
-                {draft.kind === "collector" && field("arrayName", "虚构方阵名")}
+                {(draft.kind === "collector" || draft.kind === "outgoing") && field("lineName", "线路名")}
+                {draft.kind === "collector" && field("arrayName", "方阵名")}
                 {draft.kind && !target && (
                   <p className="text-muted-foreground text-xs">请补全分组资料，名称限 40 字且首尾不留空格。</p>
                 )}
@@ -401,10 +401,7 @@ function ChangeDialog({
             <fieldset className="space-y-3 text-sm" disabled={disabled || item.locked}>
               {action === "设置经纬度" ? (
                 <>
-                  <p className="text-muted-foreground">
-                    仅填虚构数值，不用于定位，与示意图 X、Y 无换算关系。经度 −180° 至 180°，纬度 −90° 至 90°，最多 6
-                    位小数。
-                  </p>
+                  <p className="text-muted-foreground">仅填虚构经纬度，最多 6 位小数。不用于定位，不换算图面坐标。</p>
                   {(["longitude", "latitude"] as const).map((axis) => (
                     <div key={axis} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
                       <label htmlFor={id + axis}>
@@ -413,6 +410,7 @@ function ChangeDialog({
                       <Input
                         required
                         id={id + axis}
+                        placeholder={axis === "longitude" ? "−180 至 180" : "−90 至 90"}
                         autoComplete="off"
                         inputMode="decimal"
                         maxLength={11}
@@ -426,15 +424,13 @@ function ChangeDialog({
                   ))}
                   {fields.longitude && fields.latitude && !validDegrees(fields.longitude, fields.latitude) && (
                     <p role="alert" className="text-destructive">
-                      请核对经纬度范围及小数位。
+                      经度须在 −180° 至 180°、纬度在 −90° 至 90° 之间，最多 6 位小数。
                     </p>
                   )}
                 </>
               ) : (
                 <>
-                  <p className="text-muted-foreground">
-                    仅登记虚构投运资料，不操作设备，不修改告警、投运日期或型号样本。
-                  </p>
+                  <p className="text-muted-foreground">仅更新投运登记，不控制设备，不修改告警、投运日期或型号样本。</p>
                   <label className="flex items-center gap-3">
                     投运状态
                     <select
@@ -469,9 +465,7 @@ function ChangeDialog({
           )}
           {editing && (
             <>
-              <p className="text-muted-foreground text-sm">
-                虚构站内相对位置，左上角为原点。每轴 0–100%，最多 6 位小数。
-              </p>
+              <p className="text-muted-foreground text-sm">左上角为原点，每轴 0–100%，最多 6 位小数。</p>
               {(["x", "y"] as const).map((axis) => (
                 <div key={axis} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
                   <label htmlFor={id + axis} className="text-sm">
@@ -617,11 +611,7 @@ function PageRows({
           />,
           assignmentSlot,
         )}
-      {operations ? (
-        <p className="text-muted-foreground border-y px-4 py-2 text-xs">
-          投运为虚构登记值，与告警独立。{!operator && "当前只读。"}
-        </p>
-      ) : (
+      {!operations && (
         <div className="flex flex-wrap items-center gap-2 border-y px-4 py-2">
           {classification && operator && (
             <>
@@ -674,7 +664,7 @@ function PageRows({
               </span>
             ))}
           <span className="text-muted-foreground text-xs" role="status">
-            本页已选 {checked.length} 台{!operator && " · 只读"}
+            本页已选 {checked.length} 台
           </span>
         </div>
       )}
@@ -710,13 +700,13 @@ function PageRows({
                 <>
                   <th>设备型号</th>
                   <th className="hidden @3xl:table-cell">型号厂家</th>
-                  <th>运行状态（投运）</th>
+                  <th>投运状态（登记值）</th>
                   <th>告警状态</th>
                 </>
               ) : (
                 <>
-                  <th>经纬度（虚构）</th>
-                  <th>站内位置（虚构）</th>
+                  <th>经纬度</th>
+                  <th>站内相对位置</th>
                 </>
               )}
               <th>位置标注</th>

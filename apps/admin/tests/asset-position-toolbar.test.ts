@@ -49,7 +49,7 @@ test("虚构单台图面显示当前设备、编辑目标和原值时的保存�
       clear: { checked: false, choose: idle },
     }),
   );
-  assert.match(html, /当前设备　虚构设备 · demo-unit · V3/);
+  assert.match(html, /id="asset-position-current"[^>]*>当前设备　虚构设备 · demo-unit · V3/);
   assert.match(html, /aria-label="编辑标注 虚构设备 · demo-unit"[^>]*aria-controls="asset-position-x"/);
   assert.match(html, /aria-label="清除图面标注 demo-unit"/);
   assert.match(html, /aria-label="保存标注 虚构设备 · demo-unit"[^>]*disabled=""/);

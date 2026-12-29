@@ -164,6 +164,7 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
     setDrawn?.(verified);
   }, [setDrawn, verified]);
   const background = url || (layer && verified && layer.drawn === verified ? layer.image : undefined);
+  const layerTitle = background ? "站内三维示意" : "站内网格示意";
   const center = layer?.center;
   const areaId = selectedArea?.id ?? stationId;
   const canPan = (illustrated === true || Boolean(url)) && zoom > 100;
@@ -276,12 +277,14 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
   return (
     <div className="bg-muted/20 min-w-0 rounded-lg border p-3">
       <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-(length:--work-body)">
-        <span className="text-foreground flex min-w-0 items-center gap-1.5 font-medium">
+        <span className="text-foreground flex min-w-0 flex-wrap items-center gap-1.5 font-medium wrap-anywhere">
           <MapPin className="size-4" />
-          虚构站内示意图 · {stationId} · {!selectedArea || selectedArea === root ? "全站" : selectedArea.name}
+          {layer ? layerTitle : "站内示意图"} · {stationId} ·{" "}
+          {!selectedArea || selectedArea === root ? "全站" : selectedArea.name}
+          {layer && <span className="text-muted-foreground font-normal">（相对位置，无地理配准）</span>}
         </span>
         {!reading && editor && asset && (
-          <span className="min-w-0 wrap-anywhere">
+          <span id="asset-position-current" className="min-w-0 wrap-anywhere">
             当前设备　{asset.name} · {asset.id} · V{asset.version}
             {moving && preview && <span className="text-(--series-primary)"> · 预览 {pointLabel(preview)}</span>}
           </span>
@@ -440,11 +443,6 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
           {url && <p className="mt-1 text-(length:--work-note)">底图仅供相对定位，切换设备或范围后失效。</p>}
         </div>
       )}
-      {layer && (
-        <p className="text-muted-foreground mt-2 text-(length:--work-note)">
-          {background ? "本机虚构三维演示" : "站内网格示意"} · 站内相对位置，无地理配准。
-        </p>
-      )}
       <div
         ref={viewport}
         className={cn(
@@ -583,14 +581,13 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
             ? `预览 ${markers.length} 台，已保存 ${devices.filter((item) => item.position).length} 台`
             : `${markers.length} 台已标注设备`}
           {" · "}
-          {groups.length} 组 · 数字为分组台数{preview && "，含当前标记"}。{disabled && "请先完成位置编辑。"}
+          {groups.length} 组{preview && " · 含当前标记"}
+          {disabled && " · 编辑期间不可切换"}
         </p>
       )}
       {visible && overlaps.length > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-(length:--work-note)">
-          <span>
-            {overlaps.some((marker) => marker.control) ? "重叠设备 · 控制点可在图例下方定位" : "标记重叠，可在此选择"}
-          </span>
+          <span>重叠设备</span>
           {overlaps.map(({ item, point, control }) => (
             <Button
               key={item.id}
@@ -618,7 +615,7 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
           )}
           <RunState status="normal" />
           <RunState status="warning" />
-          <span className="text-muted-foreground">仅显示筛选范围内的标注</span>
+          {!groups && <span className="text-muted-foreground">当前范围 {markers.length} 台</span>}
         </div>
       ) : (
         frames && (
@@ -705,7 +702,7 @@ function DeviceBar({
             {relation(asset.stationId, asset.position)}
             {asset.locked && " · 已锁定"}
           </p>
-          <p className="text-muted-foreground">只读地图 · 相对坐标</p>
+          <p className="text-muted-foreground">地图只读</p>
         </div>
       )}
     </>
@@ -889,20 +886,17 @@ function DeviceEditor({
         <div className="min-w-0 space-y-3 text-(length:--work-body)">
           <h3 className="panel-title">位置标注 · {asset.areaName}</h3>
           <div className="space-y-1">
-            <p id="asset-position-current" className="text-muted-foreground wrap-anywhere">
-              {asset.name} · {asset.id} · 当前位置 · V{asset.version}
-              {asset.locked && " · 已锁定"}
+            <p className="text-muted-foreground wrap-anywhere">
+              {!operator && `${asset.name} · ${asset.id} · V${asset.version} · `}
+              当前位置{!operator && asset.locked && " · 已锁定"}
             </p>
             <p className="font-medium tabular-nums">
               {positionLabel(asset)}
               {relation(asset.stationId, asset.position)}
             </p>
           </div>
-          <p className="text-muted-foreground leading-relaxed text-(length:--work-note)">
-            标注仅保存相对位置，不改变区域归属。
-          </p>
-          {!operator && <p>当前角色只读，运行员可标注位置。</p>}
-          {operator && asset.locked && <p>位置已锁定，请先解锁再移动或清除。</p>}
+          {operator && dirty && !clearing && <p>仅保存相对位置，区域归属不变。</p>}
+          {operator && asset.locked && <p>位置已锁定，无法移动或清除。</p>}
           {operator && !asset.locked && (
             <>
               <div className="grid grid-cols-2 gap-2">

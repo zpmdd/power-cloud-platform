@@ -150,10 +150,10 @@ export function AreaTree({
             {branches}
           </>
         )}
-        <div className="text-muted-foreground mt-3 space-y-1 border-t px-2 pt-3 text-xs">
-          <p role="status">当前区域 · {active === props.root ? "全站" : (active?.name ?? "未找到")}</p>
-          <p>设备数包含下级区域</p>
-        </div>
+        <p role="status" className="text-muted-foreground mt-3 border-t px-2 pt-3 text-sm wrap-anywhere">
+          {active === props.root ? "全站" : (active?.name ?? "区域未找到")}
+          {active && active.children.length > 0 && " · 含下级设备"}
+        </p>
       </div>
     </aside>
   );
@@ -209,6 +209,7 @@ export function ClassTree({
                 type="button"
                 className={row}
                 aria-pressed={root.id === selected}
+                aria-description="含下级设备"
                 aria-expanded={branch === root.id}
                 onClick={() => choose(root.id === selected ? "" : root.id)}
               >
@@ -241,7 +242,6 @@ export function ClassTree({
             </li>
           ))}
       </ul>
-      <p className="text-muted-foreground mt-3 border-t px-2 pt-3 text-xs">父分类包含下级设备</p>
     </aside>
   );
 }
@@ -387,7 +387,7 @@ export function AssetFilters({
   return (
     <details className="border-b text-sm">
       <summary className="cursor-pointer px-4 py-2">
-        设备范围筛选 · {Object.values(filters).some(Boolean) ? "已限定设备范围" : "当前区域全部设备"}
+        设备范围 · {Object.values(filters).some(Boolean) ? "已筛选" : "当前区域全部设备"}
       </summary>
       {controls}
     </details>

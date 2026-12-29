@@ -52,9 +52,7 @@ export function plantDirectory(root: Area | undefined, rows?: Asset[], error?: s
   return {
     nodes: plantNodes(root, rows, operations),
     ledger: supported ? rows : undefined,
-    notice: supported
-      ? "分组按虚构归属登记。未核定设备保留在原分区。"
-      : "未提供完整归属资料，未核定设备仍按原分区显示。",
+    notice: supported ? undefined : "归属资料不全，未核定设备按原分区显示。",
   };
 }
 
@@ -353,7 +351,7 @@ export function PlantDirectory({
             </ul>
           )}
         </StationDirectory>
-        {notice && <p className="text-muted-foreground mt-2 text-xs">{notice}</p>}
+        {notice && <p className="text-muted-foreground mt-2 text-sm">{notice}</p>}
         {showNames && !byKey && (
           <div className="text-muted-foreground mt-2 text-xs">
             {directory.errorStatus === 404 && "暂未提供分支显示名，沿用原名。"}

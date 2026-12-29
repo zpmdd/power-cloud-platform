@@ -1,3 +1,8 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { AssetStats } from "../src/app/dashboard/assets/asset-stats";
 import { emptyFilters } from "../src/app/dashboard/assets/assets";
 import { comparisonCSV, comparisonTable, type StationStats } from "../src/app/dashboard/assets/comparison";
 import assert from "node:assert/strict";
@@ -22,6 +27,15 @@ function station(name: string, approvedMW: number | null): StationStats {
     byArea: {},
   };
 }
+
+test("本站台账不复述顶栏站名，保留业主、能源、全站装机和零告警", () => {
+  const stats = station("甲", 6);
+  const root = { id: stats.stationId, name: stats.stationName, deviceCount: stats.total, children: [] };
+  const html = renderToStaticMarkup(createElement(AssetStats, { stats, root, classes: [] }));
+  assert.ok(!html.includes(stats.stationName));
+  assert.match(html, /能源类型.*光伏.*业主.*虚构业主.*全站装机.*8.*MW/);
+  assert.match(html, /告警设备<\/dt><dd[^>]*>0<\/dd>/);
+});
 
 test("设备台账按类型固定顺序，保留其他类型并逐列合计", () => {
   const table = comparisonTable([station("甲", 6), station("乙", 7)], ["气象仪", "逆变器"], true);

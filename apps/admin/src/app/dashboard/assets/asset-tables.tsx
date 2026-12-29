@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { ChevronLeft, ChevronRight, LockKeyhole, MapPin, MapPinPlus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Info, LockKeyhole, MapPin, MapPinPlus } from "lucide-react";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { RowInfo } from "../organization/list-tools";
 import { assetDevicePage, type DevicePageSelection, devicePageSize } from "./asset-device-page";
 import { Choice, Keyword } from "./asset-filters";
 import { RunState } from "./asset-run-state";
@@ -320,9 +321,6 @@ export function Models({
   }));
   return (
     <>
-      <div className="text-muted-foreground border-t px-4 py-2.5 text-xs leading-relaxed">
-        登记状态仅影响新登记 · 设备数按筛选统计
-      </div>
       {(settings.error !== undefined || (settings.data !== undefined && rows.some((row) => !row.setting))) && (
         <SettingsUnavailable settings={settings} />
       )}
@@ -333,11 +331,18 @@ export function Models({
         >
           <thead>
             <tr>
-              <th>设备型号 / 本站登记</th>
+              <th>
+                <div className="flex items-center gap-1">
+                  设备型号 / 本站登记
+                  <RowInfo label="登记状态" icon={<Info aria-hidden />}>
+                    仅影响本站新登记的设备。
+                  </RowInfo>
+                </div>
+              </th>
               <th>匹配设备名称 / 编号</th>
               <th className="hidden @lg:table-cell">设备类型</th>
               <th className="hidden @md:table-cell">厂家</th>
-              <th className="text-right">设备数</th>
+              <th className="text-right">匹配设备数</th>
               <th className="text-right">操作</th>
             </tr>
           </thead>

@@ -86,7 +86,7 @@ export function CreateTrial({ catalog, close }: { catalog: TrialProfile[]; close
         <DialogHeader className="pr-6">
           <DialogTitle>新建虚构测试站</DialogTitle>
           <DialogDescription>
-            仅用于本机演示。新站对三个演示角色可见，包含示例设备，不复制历史业务数据。站名、容量和项目部创建后固定。
+            三个演示角色均可见。新站含示例设备，不复制历史数据。站名、容量和项目部创建后不可更改。
           </DialogDescription>
         </DialogHeader>
         <form
@@ -99,15 +99,19 @@ export function CreateTrial({ catalog, close }: { catalog: TrialProfile[]; close
         >
           <fieldset disabled={locked} className="min-w-0 space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="trial-name">测试站名称</Label>
-              <Input
-                id="trial-name"
-                value={draft.name}
-                required
-                placeholder="例如 星河"
-                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-              />
-              <p className="text-muted-foreground text-xs">限 1 至 36 字，系统自动添加“测试站·”和“（虚构）”。</p>
+              <Label htmlFor="trial-name">测试站名称（1 至 36 字）</Label>
+              <div className="flex items-center gap-1 text-sm">
+                <span className="shrink-0">测试站·</span>
+                <Input
+                  id="trial-name"
+                  aria-description="系统自动添加前缀“测试站·”和后缀“（虚构）”"
+                  value={draft.name}
+                  required
+                  placeholder="例如 星河"
+                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                />
+                <span className="shrink-0">（虚构）</span>
+              </div>
             </div>
             <div className="space-y-2">
               <Label htmlFor="trial-capacity">装机容量 (MW)</Label>

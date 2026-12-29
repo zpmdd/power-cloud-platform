@@ -34,20 +34,14 @@ export function TrialWorkbench({ editable, closeCreate }: { editable: boolean; c
   return (
     <section className="panel min-w-0 p-4" aria-label="一站试验台">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h2 className="panel-title">一站试验台 · 虚构测试站（{trials.length}）</h2>
-          <p className="text-muted-foreground text-xs leading-relaxed">
-            {editable ? "仅用于演示。站名、容量和项目部建站后固定。" : "只读演示，仅运行员可维护。"}
-            此处含停用站，不受下方筛选影响。
-          </p>
-        </div>
+        <h2 className="panel-title">一站试验台 · 全部测试站（{trials.length}，含停用）</h2>
         {editable && (
           <Button size="sm" onClick={() => setCreating(true)}>
-            <Plus /> 新建虚构测试站
+            <Plus /> 新建测试站
           </Button>
         )}
       </div>
-      {!trials.length && <Empty>暂无虚构测试站</Empty>}
+      {!trials.length && <Empty>暂无测试站</Empty>}
       <ul className="mt-3 divide-y">
         {trials.map((site) => (
           <li key={site.stationId} className="flex flex-wrap items-center justify-between gap-3 py-3 last:pb-0">
@@ -59,7 +53,7 @@ export function TrialWorkbench({ editable, closeCreate }: { editable: boolean; c
                 </span>
               </div>
               <p className="text-muted-foreground text-xs tabular-nums">
-                {site.stationId} · {capacity(site.capacityMW)} MW · V{site.version} · {site.ownerAlias}
+                {site.stationId} · {capacity(site.capacityMW)} MW · {site.ownerAlias}
               </p>
               <p className="text-muted-foreground text-xs">
                 {site.projectId === "PROJECT-S1" ? "与一站共用" : "独立项目部"} · {site.project} · {site.projectId}

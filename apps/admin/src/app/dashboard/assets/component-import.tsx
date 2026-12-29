@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Download, FileUp } from "lucide-react";
+import { Download, FileUp, Info } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { readSample } from "../devices/register-import-file";
+import { RowInfo } from "../organization/list-tools";
 
 type Target = { deviceId?: string; disabled?: boolean; onSaved?: () => void };
 type Receipt = { stationId: string; deviceId: string; version: number; previewId: string };
@@ -75,7 +76,7 @@ function PreviewTable({ report }: { report: Preview }) {
                 <td className="min-w-28">{row.name}</td>
                 <td className="min-w-24">{row.previous ? `${row.previous.value} ${row.previous.unit}` : "未登记"}</td>
                 <td className="min-w-24">
-                  {row.value} {row.unit}
+                  {row.value} {row.unit || (row.previous?.unit && <span className="text-destructive">将清空单位</span>)}
                 </td>
               </tr>
             ))}
@@ -176,13 +177,9 @@ function ImportDialog({
         <DialogHeader>
           <DialogTitle>部件导入</DialogTitle>
           <DialogDescription className="wrap-anywhere">
-            {station.name} · {deviceId} · 仅限虚构数据。仅追加本设备的参数版本，原设备台账保持不变。
+            {station.name} · {deviceId} · 仅限虚构数据。追加参数版本，原设备台账不变。
           </DialogDescription>
         </DialogHeader>
-        <div className="text-muted-foreground space-y-1">
-          <p>铭牌按已有部件编号填写。线路行留空部件编号，填写本设备内的关联线路标识，同一线路请沿用同一标识。</p>
-          <p>每行一个参数。值和单位都留空会保留原记录。修改参数值时请同时核对单位，单位留空按空保存。</p>
-        </div>
         {!checked && (
           <>
             <Button
@@ -196,7 +193,13 @@ function ImportDialog({
               <Download />
               下载虚构空白样表
             </Button>
-            <Label htmlFor="component-csv">选择已填写的 CSV 样表（UTF-8，最多 24 KiB）</Label>
+            <div className="flex items-center gap-1">
+              <Label htmlFor="component-csv">CSV 样表（UTF-8，最多 24 KiB）</Label>
+              <RowInfo label="参数填写规则" icon={<Info aria-hidden />}>
+                <p>每行一个参数。铭牌用已有部件编号。线路行留空部件编号，同一线路沿用本设备内的关联标识。</p>
+                <p>值和单位都留空时保留原记录。修改值时，空单位按空保存。</p>
+              </RowInfo>
+            </div>
             <Input
               type="file"
               id="component-csv"

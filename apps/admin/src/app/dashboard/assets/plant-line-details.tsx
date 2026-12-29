@@ -42,7 +42,7 @@ export function LineProfile({ stationName, row }: { stationName: string; row: Li
   if (!profile) return <Empty>未登记线路本体档案</Empty>;
   return (
     <Tabs defaultValue="components" className="@container/details min-w-0 gap-4">
-      <h3 className="panel-title">虚构线路本体档案 · V{row.version}</h3>
+      <h3 className="panel-title">线路本体档案 · V{row.version}</h3>
       <LedgerFields
         fields={[
           ["电站名称", stationName],

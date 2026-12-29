@@ -215,7 +215,7 @@ function Report({
         <h2 className="panel-title">设备统计 · {rows.length} 站</h2>
         <div className="flex flex-wrap items-center gap-2">
           <ReportBasis>
-            <p>全站装机按站计一次，不随设备筛选折算。</p>
+            <p>授权 {sites.length} 站。全站装机按站计一次，不随设备筛选折算。</p>
             {table.typeCount > 0 && (
               <p>
                 {registrations ? "组件块数仅合计各站档案已登记值。" : "组件仅计匹配的接入行。"}
@@ -242,7 +242,7 @@ function Report({
                   : "text-right";
                 return (
                   <th key={header} scope="col" className={station ? "bg-muted sticky left-0 z-10" : alignment}>
-                    {header}
+                    {station ? "电站名称" : header}
                   </th>
                 );
               })}
@@ -370,11 +370,7 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
 
   return (
     <div className="min-w-0 space-y-4">
-      <PageHeading
-        title={report ? "设备台账统计" : "多站设备统计"}
-        detail={`已授权 ${sites.length} 站 · 虚构样例`}
-        reload={retry}
-      >
+      <PageHeading title={report ? "设备台账统计" : "多站设备统计"} detail={null} reload={retry}>
         <Button variant="outline" onClick={back}>
           <ArrowLeft />
           {report ? "本站台账统计" : "返回设备运维中心"}
@@ -421,7 +417,7 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
           {!error && (!rows || !columns) && <Pending reload={retry} />}
           {rows && columns && !rows.length && (
             <Empty>
-              没有符合条件的授权站点
+              已授权的 {sites.length} 站中无匹配项
               <Button variant="outline" size="sm" onClick={clearStations}>
                 清除站点筛选
               </Button>

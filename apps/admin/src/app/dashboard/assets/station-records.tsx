@@ -62,9 +62,7 @@ export function StationRecords({ section }: { section: Section }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 text-sm">
-        <h2 className="panel-title mr-auto min-w-0 wrap-anywhere">
-          {station.name} · {view.label}
-        </h2>
+        <h2 className="panel-title mr-auto min-w-0 wrap-anywhere">{view.label}</h2>
         <Button size="sm" variant="outline" disabled={year === "1000"} onClick={() => changeYear(-1)}>
           上一年
         </Button>
@@ -95,7 +93,7 @@ export function StationRecords({ section }: { section: Section }) {
           </Button>
         )}
         <p className="text-muted-foreground w-full text-(length:--work-note)">
-          全站 · 按{view.date}归年 · 东八区 · 虚构记录
+          全站 · 按{view.date}归年（东八区）
           {summary
             ? ` · ${inspectionScope(summary)} · ${withdrawals ? "撤派留存（只读）" : "有效清单"}`
             : rows && ` · 共 ${rows.length} 条`}

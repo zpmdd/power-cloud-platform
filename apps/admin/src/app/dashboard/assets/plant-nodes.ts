@@ -129,12 +129,12 @@ export function plantNodes(root: Area, rows: Asset[], operations = false) {
         children: [],
         note: "含本站一次设备本级、电压等级组及站用电系统的登记设备。",
       });
-      node.note = "仅列一次设备本级直属设备。下级设备请查看各分组或成员合计。";
+      node.note = "仅含一次设备本级直属设备。";
       return members;
     }
     if (descendants.length) node.members = descendants;
     node.note = node.members?.length
-      ? "按本站虚构台账归属显示，含下级登记设备。此分组不代表电气接线。"
+      ? "按台账归属统计，含下级登记设备，不代表电气接线。"
       : "本站此节点尚无明确登记的设备。";
     return node.members ?? [];
   }

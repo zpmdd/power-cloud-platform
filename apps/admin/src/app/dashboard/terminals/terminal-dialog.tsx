@@ -1,5 +1,7 @@
 import { useState } from "react";
 
+import { Info } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,6 +20,7 @@ import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { RowInfo } from "../organization/list-tools";
 import { BindingFields, BindingHistory } from "./binding";
 import { type Panel, type Person, statusNames, type Terminal, taskNames } from "./terminal";
 
@@ -26,7 +29,7 @@ function Details({ record }: { record: Terminal }) {
     ["终端编号", record.code],
     ["终端名称", record.name],
     ["任务类型", taskNames[record.taskType]],
-    ["台账状态", statusNames[record.status]],
+    ["台账状态", `${statusNames[record.status]}（与在线情况无关）`],
     ["当前绑定", record.boundPerson === undefined ? "暂无绑定信息" : (record.boundPerson?.name ?? "未绑定")],
     ["备注", record.note || "未填写"],
     ["登记时间", timestamp(record.createdAt)],
@@ -49,25 +52,29 @@ function Details({ record }: { record: Terminal }) {
   );
 }
 
+const codeRule = "编号在系统内唯一，保存为大写。以英文字母或数字开头，可含点、短横线和下划线。";
+
 function Fields({ record, busy }: { record?: Terminal; busy: boolean }) {
   return (
     <fieldset disabled={busy} className="min-w-0 space-y-4">
       <div className="space-y-2">
-        <Label htmlFor="terminal-code">终端编号</Label>
+        <div className="flex items-center gap-1">
+          <Label htmlFor="terminal-code">终端编号</Label>
+          <RowInfo label="终端编号规则" icon={<Info aria-hidden />}>
+            {codeRule}
+          </RowInfo>
+        </div>
         <Input
           id="terminal-code"
           name="code"
           defaultValue={record?.code}
           required
           maxLength={40}
-          aria-describedby="code-help"
+          aria-description={codeRule}
           placeholder="例如 PAD-001"
         />
-        <p id="code-help" className="text-muted-foreground text-xs">
-          编号在系统内唯一，保存为大写。以英文字母或数字开头，可含点、短横线和下划线。
-        </p>
         {record?.codeConflict && (
-          <p className="text-destructive text-xs">历史编号重复。请换用唯一编号，原档案和绑定历史将保留。</p>
+          <p className="text-destructive text-sm">历史编号重复。请换用唯一编号，原档案和绑定历史将保留。</p>
         )}
       </div>
       <div className="space-y-2">
@@ -106,11 +113,6 @@ function Fields({ record, busy }: { record?: Terminal; busy: boolean }) {
           placeholder="最多 200 字，不填写真实设备或人员信息"
         />
       </div>
-      <p className="text-muted-foreground text-xs">
-        {record
-          ? `当前台账为${statusNames[record.status]}，维护档案不改变启停状态。`
-          : "新登记的终端默认停用，可在列表中确认启用。"}
-      </p>
     </fieldset>
   );
 }
@@ -190,6 +192,8 @@ export function TerminalDialog({
           <DialogTitle>{titles[panel.view]}</DialogTitle>
           <DialogDescription>
             {station.name} · {station.id}
+            {panel.view === "create" && " · 默认停用"}
+            {panel.view === "edit" && record && ` · 保持${statusNames[record.status]}状态`}
           </DialogDescription>
         </DialogHeader>
         {!ready && <Pending {...detail} />}
@@ -221,7 +225,7 @@ export function TerminalDialog({
                   </p>
                 )}
                 {target === "enabled" && panel.row.boundPerson !== undefined && (
-                  <p className="text-muted-foreground text-xs">启用后需单独绑定人员，不会恢复旧绑定。</p>
+                  <p className="text-muted-foreground text-sm">启用后需重新绑定人员，不恢复旧绑定。</p>
                 )}
               </>
             )}

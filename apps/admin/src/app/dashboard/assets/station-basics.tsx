@@ -25,10 +25,8 @@ export function StationBasics() {
   return (
     <section className="min-w-0 space-y-4 p-4 wrap-anywhere text-(length:--work-body)" aria-label="本站基础数据">
       <div className="flex flex-wrap items-center gap-2 border-b pb-3">
-        <h2 className="panel-title mr-auto [overflow-wrap:anywhere]">{profile.name} · 基础数据</h2>
-        <span className="text-muted-foreground text-(length:--work-note)">
-          虚构档案 · {statusNames[profile.status]} · V{profile.version}
-        </span>
+        <h2 className="panel-title mr-auto [overflow-wrap:anywhere]">基础数据</h2>
+        <span className="text-muted-foreground text-(length:--work-note)">档案{statusNames[profile.status]}</span>
         <Button
           size="icon-sm"
           variant="outline"

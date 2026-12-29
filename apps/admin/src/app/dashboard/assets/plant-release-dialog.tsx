@@ -90,7 +90,7 @@ export function AssignmentHistory({ item }: { item: Asset }) {
         <DialogHeader>
           <DialogTitle>厂站归属历史</DialogTitle>
           <DialogDescription className="wrap-anywhere">
-            {item.stationId} · {item.name} · {item.id} · 虚构记录，按归属版本倒序
+            {item.stationId} · {item.name} · {item.id}
           </DialogDescription>
         </DialogHeader>
         <HistoryBody item={item} />
@@ -152,7 +152,7 @@ export function ReleaseSummary({ expected }: { expected: ReleaseExpected }) {
             : "线路及其余成员保留。"}
         </p>
       )}
-      <p>仅解除这一台的虚构厂站归属。保留设备台账、模型分类绑定、位置标注与锁、线路资料及归属历史。</p>
+      <p>仅解除这一台设备的厂站归属。保留设备台账、模型分类绑定、位置标注与锁、线路资料及归属历史。</p>
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 
-import { ArrowRight, ChevronRight, Factory, FlaskConical, Grid2X2, Info, List, RefreshCw } from "lucide-react";
+import { ArrowRight, ChevronRight, Factory, FlaskConical, Grid2X2, List, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -55,9 +55,7 @@ function ProfileSummary({ profile, open }: { profile: SiteProfile; open: (button
           >
             档案{statusNames[profile.status]}
           </span>
-          <span className="text-muted-foreground text-xs">
-            {profile.energyType} · V{profile.version}
-          </span>
+          <span className="text-muted-foreground text-sm">{profile.energyType}</span>
         </div>
         <Button
           size="sm"
@@ -273,7 +271,7 @@ export function StationList() {
           <h1>{(view && findBusiness(view)?.title) ?? "站点档案"}</h1>
           {role !== "operator" && <span className={styles.readOnly}>只读</span>}
           <span>
-            {table ? "列表" : "卡片"}范围为全部 <strong>{options.sites.length}</strong> 座授权电站
+            授权电站 <strong>{options.sites.length}</strong> 座
           </span>
           <span>
             总装机 <strong>{incomplete ? "待核" : `${capacity(total)} MW`}</strong>
@@ -299,7 +297,7 @@ export function StationList() {
               aria-expanded={trials === "manage"}
               onClick={() => setTrials(trials === "manage" ? null : "manage")}
             >
-              <FlaskConical /> 虚构测试站{access === "edit" ? "管理" : "（只读）"}
+              <FlaskConical /> 测试站{access === "edit" ? "管理" : "（只读）"}
             </Button>
           )}
           {!table && (
@@ -333,13 +331,6 @@ export function StationList() {
       ) : (
         <StationCards stations={sites} />
       )}
-      <p className={styles.notes}>
-        <Info aria-hidden />
-        <span>
-          仅列已授权虚构站点。预置站启停不影响访问和月度数据。
-          {!localIdentity && "停用的测试站仅在一站试验台可查。"}
-        </span>
-      </p>
     </div>
   );
 }

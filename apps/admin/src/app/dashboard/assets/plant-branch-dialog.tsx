@@ -89,7 +89,7 @@ export function BranchNameDialog({
           <DialogTitle>
             {editable ? "编辑分支显示名" : "分支显示名"} · V{row.version}
           </DialogTitle>
-          <DialogDescription>{station.name} · 仅用于虚构厂站目录，保留原路径、归属和线路档案。</DialogDescription>
+          <DialogDescription>{station.name} · 原路径、归属和线路档案不变。</DialogDescription>
         </DialogHeader>
         <div className="bg-muted/50 space-y-1 rounded-lg p-3 whitespace-pre-wrap">
           <p>原路径 · {path}</p>

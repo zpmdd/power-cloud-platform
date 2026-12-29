@@ -75,9 +75,7 @@ function StationPreview({
         <>
           <div className={styles.identity}>
             <h3>{profile.name}</h3>
-            <span>
-              {profile.stationId} · V{profile.version}
-            </span>
+            <span>{profile.stationId}</span>
             <StationStatus profile={profile} />
           </div>
           <dl>
@@ -126,7 +124,7 @@ function StationPreview({
           </footer>
         </>
       ) : (
-        <p>{selected > 1 ? `已选 ${selected} 站，请仅勾选一个电站核对档案。` : "未选中电站。单选后可在此核对档案。"}</p>
+        <p>{selected > 1 ? `已选 ${selected} 站，仅支持单站预览。` : "暂无选中电站"}</p>
       )}
     </aside>
   );

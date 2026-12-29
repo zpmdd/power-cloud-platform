@@ -2,7 +2,6 @@ import { Box, CircleAlert, Cpu, MapPin } from "lucide-react";
 
 import { number } from "@/lib/power";
 
-import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
 import { type Area, flattenAreas, type ModelClass, type Stats } from "./assets";
 import { classLabels } from "./class-catalog";
@@ -47,7 +46,6 @@ function Distribution({
 }
 
 export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area; classes: ModelClass[] }) {
-  const { station } = useStation();
   const display = classLabels(classes);
   const metrics = [
     { label: "匹配设备", count: stats.total, detail: `${Object.keys(stats.byType).length} 类设备`, icon: Cpu },
@@ -68,7 +66,6 @@ export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area;
   return (
     <>
       <div className="flex flex-wrap gap-x-5 gap-y-1 border-t px-4 py-3 wrap-anywhere text-(length:--work-body)">
-        <span className="min-w-0 font-medium wrap-anywhere">{station.name}</span>
         <span>能源类型　{stats.energyType ?? "—"}</span>
         <span>业主　{stats.owner ?? "—"}</span>
         <span>全站装机　{number(stats.capacityMW)} MW</span>

@@ -42,15 +42,15 @@ export function ClassControls({
     if (refresh) reload();
   }
 
+  if (!current && !editable) return null;
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2 border-t px-4 py-2 text-xs">
+    <div className="flex min-w-0 flex-wrap items-center gap-2 border-t px-4 py-2 text-sm">
       <div className="mr-auto min-w-0 [overflow-wrap:anywhere]">
         <span className="font-medium whitespace-pre-wrap">{label ?? "全部模型分类"}</span>
         <span className="text-muted-foreground">
-          {current?.custom && ` · 自建组 V${current.version}`}
+          {current?.custom && " · 自建组"}
           {current?.parentId && !current.custom && " · 预置分类"}
           {current?.parentId === null && " · 含下级设备"}
-          {" · "}目录 V{rows[0].catalogVersion}
         </span>
       </div>
       {current?.parentId && (

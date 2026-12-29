@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { ArrowLeft, History } from "lucide-react";
+import { ArrowLeft, History, Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +22,7 @@ import { roles, timestamp } from "@/lib/power";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
+import { RowInfo } from "../organization/list-tools";
 import {
   capacity,
   capacityCell,
@@ -234,9 +235,11 @@ export function ProfileDialog({
             {profile.name} · {history ? "版本历史" : "档案详情"}
           </DialogTitle>
           <DialogDescription>
-            {manageTrial ? "一站试验台" : "虚构样例"} · {profile.stationId} · 装机 {capacity(profile.capacityMW)} MW ·
-            设备 {profile.deviceCount} 台{!history && ` · V${profile.version}`}
+            {manageTrial && "一站试验台 · "}
+            {profile.stationId} · 装机 {capacity(profile.capacityMW)} MW · 设备 {profile.deviceCount} 台
+            {!history && ` · V${profile.version}`}
             {!editable && " · 只读"}
+            {editable && !history && " · 仅填虚构资料"}
           </DialogDescription>
         </DialogHeader>
         {history ? (
@@ -274,7 +277,7 @@ export function ProfileDialog({
                     </div>
                   ) : (
                     <div className="space-y-2">
-                      <Label htmlFor="site-status">{manageTrial ? "测试站状态" : "演示档案状态"}</Label>
+                      <Label htmlFor="site-status">{manageTrial ? "测试站状态" : "档案状态"}</Label>
                       <Select value={status} onValueChange={setStatus} disabled={busy}>
                         <SelectTrigger id="site-status" className="w-full">
                           <SelectValue />
@@ -291,21 +294,25 @@ export function ProfileDialog({
                   )}
                 </div>
                 {!parameters && !profile.trial && (
-                  <p className="text-muted-foreground text-xs">当前服务未提供电站参数维护，仍可修改原档案。</p>
+                  <p className="text-muted-foreground text-sm">当前服务不支持修改电站参数。</p>
                 )}
                 {parameters && (
                   <fieldset disabled={busy} className="grid min-w-0 gap-3 sm:grid-cols-2">
-                    <legend className="mb-1 text-sm font-medium">虚构电站参数（选填）</legend>
-                    <p className="text-muted-foreground col-span-full text-xs">
-                      未登记请留空，填 0 表示已确认数值为零。请勿填写真实位置或实测数据。
-                    </p>
+                    <legend className="mb-1 text-sm font-medium">
+                      <span className="flex items-center">
+                        电站参数（选填）
+                        <RowInfo label="参数填写规则" icon={<Info aria-hidden />}>
+                          未登记请留空，0 表示已确认数值为零。请勿填写真实位置或实测数据。
+                        </RowInfo>
+                      </span>
+                    </legend>
                     <div className="col-span-full space-y-2">
                       <Label htmlFor="site-address">电站地址描述</Label>
                       <Input
                         id="site-address"
                         maxLength={120}
                         value={parameters.address}
-                        placeholder="请在虚构描述中注明“虚构”"
+                        placeholder="地址须含“虚构”"
                         onChange={(event) => setParameters({ ...parameters, address: event.target.value })}
                       />
                     </div>
@@ -378,11 +385,10 @@ export function ProfileDialog({
                 </div>
               </dl>
             )}
-            <p className="text-muted-foreground text-xs leading-relaxed">
-              {editable && "请仅填写虚构资料。"}
-              {!profile.trial && "档案启停不改变站点授权、设备状态或生产业务。"}
+            <p className="text-muted-foreground text-sm leading-relaxed">
+              {!profile.trial && "档案启停不影响站点授权与访问、月度数据、设备状态或生产业务。"}
               {profile.trial && !manageTrial && "测试站仅可在一站试验台停用或恢复。"}
-              {manageTrial && "停用后，所有演示角色均无法选择和访问该站。恢复后可继续查看原记录。"}
+              {manageTrial && "停用后所有角色均无法访问本站，档案仅在一站试验台可查。恢复后原记录仍可用。"}
             </p>
           </div>
         )}
