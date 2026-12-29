@@ -312,6 +312,8 @@ def _changes(sid, resource, tail, result):
                   "departments": "修订部门"}
         if tail == ["menu-layout"]:
             yield "organization", "保存菜单方案", sid + "-menu", result["version"]
+        elif tail[:1] == ["station-drafts"]:
+            yield "organization", "保存部门电站草案", result["departmentId"], result["version"]
         elif tail == ["users"]:
             yield "organization", "新增人员档案", result["createdUserId"], result["version"]
         elif tail == ["departments"]:

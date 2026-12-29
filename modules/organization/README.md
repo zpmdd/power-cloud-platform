@@ -4,11 +4,13 @@
 
 ## 接口
 
-前缀为 `/api/stations/{sid}/organization`。沿用统一入口的站点限制、JSON 和事务。演示模式由 `X-Demo-Role` 提供请求角色，独立身份模式由统一入口解析角色并限制站点。审核员和管理者只读。仅 `operator` 能试算、维护虚构部门、档案和角色及保存草案或菜单方案。菜单方案单独返回，其他保存操作返回完整新目录。
+前缀为 `/api/stations/{sid}/organization`。沿用统一入口的站点限制、JSON 和事务。演示模式由 `X-Demo-Role` 提供请求角色，独立身份模式由统一入口解析角色并限制站点。审核员和管理者只读。仅 `operator` 能试算、维护虚构部门、档案和角色及保存草案或菜单方案。菜单方案和部门电站草案各自返回独立回执，其他保存操作返回完整新目录。
 
 | 方法和后缀 | 请求与响应 |
 | --- | --- |
-| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、departmentEditing、departmentSorting、departmentCreatedAt、profileCreatedAt、menuLayoutEditing、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
+| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、departmentEditing、departmentSorting、departmentCreatedAt、profileCreatedAt、menuLayoutEditing、stationDrafts、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
+| GET /station-drafts/{departmentId} | 按当前站和本站部门稳定编号读取最新虚构选站草案及可核对范围 |
+| PUT /station-drafts/{departmentId} | 仅运行员。提交 organizationVersion、version、coveredStationIds、stationIds，返回与 GET 同结构的新版本 |
 | GET /departments | 部门数组。id、parentId、name、code、kind、enabled。按父子顺序排列，根的 parentId 为 null。可传 name、code、kind、enabled |
 | POST /departments/preview 或 /departments/{id}/preview | 试算新增或调整部门。返回当前组织版本和拟调整后的人员影响，不保存 |
 | POST /departments | 确认新增，返回新目录和仅本次回执携带的 createdDepartmentId |
@@ -29,13 +31,13 @@
 | GET /history | 默认按 version 倒序返回人员、角色、草案历史。加 `?includeDepartments=true` 同时返回部门调整。可用 /users/{id}/history、/roles/{id}/history、/departments/{id}/history 查询单个站内对象 |
 | GET /preview | 返回本站已存草案的影响，无草案时使用样例基准 |
 | POST /preview | 传版本和完整方案，试算后返回预览，不写库 |
-| PUT /draft | 传版本和完整方案，覆盖本站唯一草案。仅保存，不发布 |
+| PUT /draft | 传版本和完整方案，覆盖本站授权草案。仅保存，不发布 |
 
 查询参数均可选，多条件取交集。name 和 code 忽略大小写按包含匹配，kind 为精确类型，布尔参数用 true 或 false。角色创建时间按东八区起止日期 YYYY-MM-DD 查询，含首尾两天。重复、空值和非法参数返回 400，无匹配返回空数组。
 
 用户与角色名称限 1 至 24 个可见字符，请仅填写虚构名称。用户必须有一个本站启用的主部门，兼职部门不得重复、停用或与主部门重合。
 
-方案含三个字符串数组。departmentIds 选定直接授权部门，roleIds 选定允许纳入本站的业务角色，userIds 仅记录个人直授提议。空数组有效。baseline 是固定的虚构基准，draft、savedAt 首次保存前均为 null。时间含东八区偏移。version 是本站部门、档案、角色和草案共用的整数版本。保存后加一，预览后其他人修改了档案也会造成提交冲突。
+本站授权方案含三个字符串数组。departmentIds 选定直接授权部门，roleIds 选定允许纳入本站的业务角色，userIds 仅记录个人直授提议。空数组有效。baseline 是固定的虚构基准，draft、savedAt 首次保存前均为 null。时间含东八区偏移。version 是本站部门、档案、角色和本站授权草案共用的整数版本。保存后加一，预览后其他人修改了档案也会造成提交冲突。
 
 错误返回 `{"error":"原因"}`。400 表示字段、停用对象、重复项或无变更等问题，403 表示请求角色无权操作，404 表示站内对象或路径不存在，409 表示版本冲突，请重新读取快照并复核。
 
@@ -103,13 +105,21 @@
 
 角色目录的 CSV 在本地生成，只取当前页的内置虚构称呼。分配状态列可见时，清单沿用该列的启用、停用文字。自填的非内置名称略过，页面显示略过数量。目录没有独立的角色显示顺序值，清单保留页面排列，不生成序号。导出不请求其他接口。
 
-## 按部门试选电站
+## 部门电站草案
 
-后台「组织与授权 → 电站授权」默认打开「本站授权草案」。切换到「按部门试选电站」后，运行员、审核员和管理者均可在界面上核对拟定范围。选择一个本站启用的虚构部门，按站名或编号搜索并勾选电站。清单逐站标注试选状态，搜索不会隐藏已经勾选的结果。切换身份、当前站点或部门，离开试选页或刷新页面，均清空试选。
+组织快照的 `stationDrafts: true` 表示支持按部门保存虚构选站记录，仅供核对。旧服务没有该标志时只能临时试选，不应显示为无记录。所属部门只读，选站不改变归属、组织版本、角色或实际访问范围。本站授权草案、`POST /preview` 和 `PUT /draft` 仍独立，均不从这里取值。
 
-部门来自本站组织快照。候选电站只取工作台已有的 `GET /api/stations` 结果，独立身份模式还受登录时获准的站点范围限制。列表表示当前登录可见的电站，不能据此判断所选部门已有的权限。页面不读取其他站的组织，不按同名部门或相同编号推断关联和继承。
+GET 和 PUT 均不带查询参数。回包的 `stationId`、`departmentId` 对应路径，`fictional: true`、`applied: false` 固定。`organizationVersion` 为当前组织目录版本，`candidateStationIds` 与本次 `GET /api/stations` 使用同一目录规则，只查询本站部门。
 
-试选只保留在当前页面内存中，不调用草案试算或保存接口，不写历史，不改变正式权限。本站草案的未保存修改独立保留。试选不需要新增接口或数据表，原有 `POST /preview`、`PUT /draft` 均拒绝额外的 `stationIds` 字段。
+| 回读 | 含义 |
+| --- | --- |
+| `version: 0, savedAt: null, partial: false, draft: null` | 本站该部门尚无记录。可明确保存空首版 |
+| 正版本、`partial: false` | `draft.coveredStationIds` 是保存时核对的站号，`draft.stationIds` 是其中的勾选项。空数组表示当时已存为空。新候选未在旧覆盖内时，上版没有提供该项 |
+| 正版本、`partial: true` | 原覆盖中有站当前未提供。只返回当前可见的覆盖和勾选项，即使勾选数组为空也无法判定原件为空，禁止覆盖 |
+
+PUT 只接受接口表所列四项。两个版本均取自本次 GET。覆盖数组须包含全部当前候选，勾选数组为其子集，均不得重复。按集合比较，筛选、排序不会缩小保存范围。仅启用部门可保存。字段无效或无变化返回 400，版本或范围不符、原件不完整返回 409。重新读取核对后再决定是否调整，不自动重发。
+
+保存只在 `organization_station_drafts` 按站号、部门号追加下一版，`savedAt` 为服务端东八区时间。可按原路径再次 GET 核对回执。既有部门不补记录。业务变更标签为“保存部门电站草案”，不记录覆盖或勾选明细。
 
 ## 当前登录权限与草案预计
 
@@ -160,11 +170,11 @@
 
 虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。
 
-后台试选可按以下步骤核对。
+部门电站草案可独立用内存虚构样例核对。甲部门保存空首版，乙部门保存本站，甲部门再改选本站。甲、乙分别读回第 2、1 版，组织版本不变。
 
-1. 用可见两站的虚构管理者打开「按部门试选电站」。未选部门时可查询电站，勾选框禁用。选择运行一组后勾选两站，搜索一个无匹配项的名称，确认拟定范围仍列出两站且每项均显示未保存、权限不变。清除搜索后核对勾选，再清空试选。
-2. 重新勾选后改选数据管理部，确认原勾选和查询清空，停用的筹备组不可选。分别切站、切换演示角色或更换本机登录身份，确认不沿用旧选择，单站身份只能看到获准的一站。
-3. 用虚构运行员在本站草案中作一项未保存的调整，切换到试选页勾选电站，再返回草案。核对草案仍保留原修改，试选没有新增调整历史，重新进入试选页时勾选为空。
+```sh
+PYTHONPATH=services/api:. python3 -B -m unittest -v modules.organization.test_station_drafts.StationDraftTest.test_empty_and_selected_departments_keep_independent_versions
+```
 
 在统一入口注册模块并初始化全新样例库后，以运行员读取 `GET /api/stations/S1/organization`，确认 version 为 1。以下两次请求传入相同的 JSON。
 

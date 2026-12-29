@@ -5,12 +5,12 @@ from datetime import date
 
 from domain import station_allowed, STATIONS, Problem, check, now, verify_version
 
-from . import catalog, departments, history, menu_layout
+from . import catalog, departments, history, menu_layout, station_drafts
 from .preview import department_preview, lineage, memberships, preview, profile_preview
 
 
 def initialize(db):
-    # 部门、人员、角色与授权草案共用站内组织版本，虚构菜单布局独立计版。
+    # 部门、人员、角色与授权草案共用站内组织版本，菜单布局和部门电站草案各自计版。
     db.execute("""
         CREATE TABLE IF NOT EXISTS organization_state(
             station TEXT PRIMARY KEY, version INTEGER NOT NULL,
@@ -20,6 +20,7 @@ def initialize(db):
     history.initialize(db)
     departments.initialize(db)
     menu_layout.initialize(db)
+    station_drafts.initialize(db)
     seed_stations(db, STATIONS)
 
 
@@ -54,7 +55,7 @@ def read_for_access(db):
 
 
 def _snapshot(data):
-    return dict(data, departmentSorting=True, menuLayoutEditing=True,
+    return dict(data, departmentSorting=True, menuLayoutEditing=True, stationDrafts=True,
                 loginActions=catalog.login_actions(), loginGuide=catalog.login_guide(),
                 preview=preview(data, data["draft"] or data["baseline"]))
 
@@ -187,14 +188,27 @@ def _edit_role(data, item, body):
     item.update(name=name, code=code, assignable=body["assignable"])
 
 
-def handle(db, method, sid, tail, query, role, body):
+def handle(db, method, sid, tail, query, role, body, *, candidate_station_ids=None):
     """站点鉴权与事务由统一入口负责。只有运行员能维护虚构档案和拟定草案。"""
     check(station_allowed(db, role, sid), 403, "无该站权限")
-    if method == "GET":
-        return _get(db, _read(db, sid), tail, query)
-    check(role == "operator", 403, "当前角色只读")
-    check(not query and isinstance(body, dict))
+    if method != "GET":
+        check(role == "operator", 403, "当前角色只读")
+        check(not query and isinstance(body, dict))
+    if len(tail) == 2 and tail[0] == "station-drafts":
+        check(method in ("GET", "PUT"), 405, "部门电站草案仅支持读取和保存")
+        check(not query, 400, "部门电站草案不接受查询参数")
+        row = db.execute("SELECT version FROM organization_state WHERE station=?", (sid,)).fetchone()
+        check(row, 404, "本站暂无组织档案")
+        version = row["version"]
+        department = _item(departments.read(db, sid, version), tail[1])
+        current = station_drafts.read(db, sid, department["id"], version, candidate_station_ids)
+        if method == "GET":
+            return current
+        check(department["enabled"], 409, "部门已停用，请刷新后核对")
+        return station_drafts.save(db, current, body)
     data = _read(db, sid)
+    if method == "GET":
+        return _get(db, data, tail, query)
     if method == "PUT" and tail == ["menu-layout"]:
         return menu_layout.save(db, data, body)
     impact = None

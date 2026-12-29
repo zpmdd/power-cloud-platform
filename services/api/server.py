@@ -128,17 +128,22 @@ def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
     check(scope, 403, "角色无效")
     path = url.path.rstrip("/").split("/")
     dispatch = path[:4] == ["", "api", "production", "dispatch"]
+    directory = path == ["", "api", "stations"]
+    station_draft = (len(path) == 7 and path[:3] == ["", "api", "stations"]
+                     and path[4:6] == ["organization", "station-drafts"])
     extra = []
     if allowed_stations is not None:
         scope = scope.intersection(allowed_stations)
     elif "S1" in scope and (
-            dispatch or path == ["", "api", "stations"] or len(path) >= 4 and path[3].startswith("T")
+            dispatch or directory or station_draft or len(path) >= 4 and path[3].startswith("T")
             or path == ["", "api", "reports", "comparison"] and any(
                 sid.startswith("T") for sid in parse_qs(url.query).get("station", []))):
         extra = trial_sites(db)
         scope = scope.union(site["id"] for site in extra)
-    if method == "GET" and path == ["", "api", "stations"]:
-        return [s for s in STATIONS + extra if s["id"] in scope]
+    if directory or station_draft:
+        sites = [s for s in STATIONS + extra if s["id"] in scope]
+        if directory and method == "GET":
+            return sites
     if dispatch:
         check(not url.query, 400, "多站下达不接受查询参数")
         return production_dispatch.handle(db, method, path[4:], body, role, actor_id, scope)
@@ -154,6 +159,11 @@ def route(db, method, url, role, body, allowed_stations=None, actor_id=None):
         return trials.handle(db, method, tail[1:], parse_qs(url.query, keep_blank_values=True), role, body)
     if resource in REGISTRY:
         query = parse_qs(url.query, keep_blank_values=True)
+        if station_draft:
+            check(all(isinstance(s.get("name"), str) and s["name"].strip() for s in sites),
+                  409, "候选电站资料不完整，请刷新后核对")
+            return REGISTRY[resource].handle(db, method, sid, tail, query, role, body,
+                                             candidate_station_ids=[s["id"] for s in sites])
         if resource in ACTOR_MODULES:
             return REGISTRY[resource].handle(db, method, sid, tail, query, role, body, actor_id=actor_id)
         return REGISTRY[resource].handle(db, method, sid, tail, query, role, body)
