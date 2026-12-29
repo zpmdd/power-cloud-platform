@@ -180,6 +180,27 @@ export function DeviceTypeFilter({
   );
 }
 
+export function RegisterCodes({
+  bayCode,
+  registration,
+}: {
+  bayCode?: string;
+  registration?: Pick<RegisterRow, "assetCode">;
+}) {
+  return (
+    <dl className="wrap-anywhere">
+      <dt className="sr-only">设备间隔编码</dt>
+      <dd>{bayCode?.length ? bayCode : "—"}</dd>
+      {registration && (
+        <>
+          <dt className="sr-only">资产编号</dt>
+          <dd className="text-muted-foreground text-xs">{registration.assetCode || "—"}</dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
 export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const { station, role, changeNotice } = useStation();
   const list = useResource<ListedDevice[]>(role, stationPath(station.id, "devices"));
@@ -594,20 +615,28 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
             <div className={cn("overflow-auto", !work && "max-h-60 @4xl:max-h-none")}>
               <table
                 aria-label="设备台账"
-                className="data-table min-w-[936px] table-fixed [&_td]:px-[6px] [&_th]:px-[6px]"
+                className="data-table min-w-[936px] table-fixed [&_td]:px-[5px] [&_th]:px-[5px] [&_th>span]:block [&_th>span]:font-normal"
               >
                 <thead>
                   <tr>
-                    <th className="w-[42px]">{table.all}</th>
-                    <th className="w-[11%]">电站名称</th>
-                    <th>设备间隔编码</th>
-                    <th className="w-[15%]">设备名称</th>
-                    <th>设备类型</th>
-                    <th className="w-[12%]">设备型号</th>
-                    <th className="text-right">额定容量/数量</th>
-                    <th>运行状态</th>
-                    <th>告警状态</th>
-                    <th className={writable ? "w-[188px] text-right" : "w-[140px] text-right"}>操作</th>
+                    <th className="w-[36px] text-center">{table.all}</th>
+                    <th>电站名称</th>
+                    <th className="w-[12.5%]">
+                      设备间隔编码<span>资产编号</span>
+                    </th>
+                    <th className="w-[12.5%]">
+                      设备名称<span>设备编号</span>
+                    </th>
+                    <th className="w-[8%]">
+                      设备类型<span>档案来源</span>
+                    </th>
+                    <th>
+                      设备型号<span>厂家</span>
+                    </th>
+                    <th className="w-[8.5%] text-right">额定容量/数量</th>
+                    <th className="w-[76px]">运行状态</th>
+                    <th className="w-[76px]">告警状态</th>
+                    <th className={writable ? "w-[176px] text-right" : "w-[132px] text-right"}>操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -615,28 +644,33 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                     const registered = registrationFor(row, registrations);
                     return (
                       <tr key={row.id} aria-selected={current?.id === row.id || table.selected.includes(row)}>
-                        <td>{table.check(row)}</td>
+                        <td className="text-center">{table.check(row)}</td>
                         <td>{station.name}</td>
-                        <td>{row.bayCode || "—"}</td>
+                        <td>
+                          <RegisterCodes bayCode={row.bayCode} registration={registered} />
+                        </td>
                         <td>
                           <button
                             type="button"
-                            className="font-medium hover:underline aria-pressed:text-(--series-primary)"
+                            className="max-w-full text-left font-medium wrap-anywhere hover:underline aria-pressed:text-(--series-primary)"
                             aria-pressed={current?.id === row.id}
                             onClick={() => selectDevice(row.id)}
                           >
                             {row.name}
                           </button>
+                          <div className="text-muted-foreground text-(length:--work-note)">
+                            <span className="sr-only">设备编号</span>
+                            {row.id}
+                          </div>
+                        </td>
+                        <td>
+                          {row.type}
                           {row.source === "manual" ? (
-                            <div className="text-(--series-primary) text-(length:--work-note)">手工台账 · {row.id}</div>
+                            <div className="text-(--series-primary) text-(length:--work-note)">手工台账</div>
                           ) : (
-                            <div className="text-muted-foreground text-(length:--work-note)">已接入 · {row.id}</div>
-                          )}
-                          {registered && (
-                            <div className="text-muted-foreground text-xs">资产编号 {registered.assetCode || "—"}</div>
+                            <div className="text-muted-foreground text-(length:--work-note)">已接入</div>
                           )}
                         </td>
-                        <td>{row.type}</td>
                         <td>
                           {row.model || "—"}
                           <div className="text-muted-foreground text-xs">{row.manufacturer}</div>

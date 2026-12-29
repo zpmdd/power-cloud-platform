@@ -2,6 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { RegisterCodes } from "../src/app/dashboard/devices/device-register";
 import { RegisterFields } from "../src/app/dashboard/devices/register-details";
 import {
   capacityText,
@@ -12,7 +13,7 @@ import {
   validOperating,
   validStoppedOn,
 } from "../src/app/dashboard/devices/register-operating";
-import { defaults, filterDevices, withCatalog } from "../src/app/dashboard/devices/register-rows";
+import { defaults, filterDevices, registrationFor, withCatalog } from "../src/app/dashboard/devices/register-rows";
 import type { RegisterRow } from "../src/app/dashboard/devices/registration";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -36,6 +37,24 @@ const old: RegisterRow = {
   organization: "虚构单位",
   note: "",
 };
+
+test("虚构台账可按间隔编码和资产编号分别查找，两个编号各自保留标签和原值", () => {
+  const bayCode = "EX-BAY-A2";
+  const rows = withCatalog(device.stationId, [device], [{ ...device, bayCode }]);
+  for (const assetCode of ["DEMO-EX-A2", "EXAMPLE-ASSET-2025-000000000000000002"]) {
+    const records = new Map([[device.id, { ...old, assetCode }]]);
+    for (const query of [bayCode, assetCode]) {
+      assert.deepEqual(filterDevices(rows, { ...defaults, query }, records), rows);
+    }
+    const codes = createElement(RegisterCodes, {
+      bayCode: rows[0].bayCode,
+      registration: registrationFor(rows[0], records),
+    });
+    const html = renderToStaticMarkup(codes);
+    const fields = Array.from(html.matchAll(/<d[td]\b[^>]*>([^<]*)<\/d[td]>/g), ([, text]) => text);
+    assert.deepEqual(fields, ["设备间隔编码", bayCode, "资产编号", assetCode]);
+  }
+});
 
 test("接入设备优先显示台账容量和数量，运行状态与告警可同时筛选", () => {
   const row: RegisterRow = { ...old, version: 2, operating: { rated: "25 MVA", quantity: 2, runState: "在运" } };
