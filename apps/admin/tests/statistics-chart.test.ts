@@ -1,0 +1,70 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { StatisticsChart } from "../src/app/dashboard/_components/statistics-chart";
+import { categoryAxis, chartModel, linePaths } from "../src/app/dashboard/_components/statistics-chart-model";
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const example = {
+  title: "虚构月度电量",
+  unit: "万千瓦时",
+  series: ["计划", "实绩"],
+  decimals: 2,
+  data: [
+    { label: "一月", values: [2, 0] },
+    { label: "二月", values: [3, null] },
+    { label: "三月", values: [1, -0.5] },
+  ],
+} as const;
+
+test("虚构月报共用零线，折线和面积在缺报月份断开", () => {
+  const model = chartModel(example.data, example.series);
+  assert.ok(model);
+  assert.ok(model.percent(-0.5) < model.percent(0) && model.percent(0) < model.percent(3));
+  assert.ok(model.ticks.includes(0));
+  const { line, area } = linePaths(model.rows, 1, model.percent);
+  assert.equal(line.match(/M/g)?.length, 2);
+  assert.equal(area.match(/Z/g)?.length, 2);
+  assert.ok(!line.includes("L"));
+});
+
+test("虚构同月日统计只在横轴简写，读数保留完整日期和微小非零值", () => {
+  const data = [
+    { label: "2026-03-01", values: [0.001] },
+    { label: "2026-03-02", values: [1.1] },
+  ] as const;
+  assert.deepEqual(categoryAxis(data, 1).labels, ["01", "02"]);
+  const html = renderToStaticMarkup(
+    createElement(StatisticsChart, { ...example, data, series: ["实绩"], kind: "line" }),
+  );
+  assert.match(html, /2026-03-01，实绩 0.001 万千瓦时/);
+  assert.match(html, /<linearGradient/);
+});
+
+test("三种虚构统计图均提供带单位的逐项读数和一个键盘入口", () => {
+  for (const kind of ["bar", "line", "horizontal"] as const) {
+    const html = renderToStaticMarkup(createElement(StatisticsChart, { ...example, kind }));
+    assert.match(html, /一月，计划 2.00 万千瓦时，实绩 0.00 万千瓦时/);
+    assert.match(html, /二月，计划 3.00 万千瓦时，实绩 无数据/);
+    assert.match(html, /三月，计划 1.00 万千瓦时，实绩 -0.50 万千瓦时/);
+    assert.equal(html.match(/tabindex="0"/gi)?.length, 1);
+    assert.doesNotMatch(html, /NaN|Infinity/);
+  }
+});
+
+test("虚构单项零值可以读数，全部未报时不绘制", () => {
+  const draw = (value: number | null) =>
+    renderToStaticMarkup(
+      createElement(StatisticsChart, {
+        ...example,
+        kind: "line",
+        data: [{ label: "虚构甲类", values: [value, null] }],
+      }),
+    );
+  assert.match(draw(0), /虚构甲类，计划 0.00 万千瓦时/);
+  const empty = draw(null);
+  assert.match(empty, /暂无可绘制的统计数据/);
+  assert.doesNotMatch(empty, /<svg|<button/);
+});
