@@ -1,3 +1,6 @@
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { emptyTaskPeriod } from "../src/app/dashboard/production/task-list";
 import { initialWorkTab, initialWorkYear, selectPage } from "../src/app/dashboard/production/work-entry";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -20,6 +23,14 @@ test("新建和维护默认采用所选月份的年度，切换执行和审核�
   assert.equal(initialWorkYear("production-create", "execute", month), "");
   assert.equal(initialWorkYear("production-review", "review", month), "");
   assert.equal(initialWorkYear(undefined, "history", month), "");
+});
+
+test("虚构站新建和维护清单零命中时分列已选年度与计划开始月", () => {
+  const year = initialWorkYear("production-create", "create", "2032-06");
+  const create = emptyTaskPeriod({ year, month: "" }, 1, 0);
+  const history = emptyTaskPeriod({ year: "2033", month: "02" }, 1, 0);
+  assert.equal(renderToStaticMarkup(create).replace(/<[^>]+>/g, ""), " · 已选年度 2032 年");
+  assert.equal(renderToStaticMarkup(history).replace(/<[^>]+>/g, ""), " · 已选年度 2033 年 · 计划开始月 2 月");
 });
 
 test("按页全选及取消只作用于本页，保留其他页选中工单的版本", () => {

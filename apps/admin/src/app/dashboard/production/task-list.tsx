@@ -127,6 +127,17 @@ export function taskFilterOptions(
   };
 }
 
+export function emptyTaskPeriod({ year, month }: Pick<Criteria, "year" | "month">, total: number, shown?: number) {
+  if (!year || !total || shown !== 0) return null;
+  // 跟随 ListTools 的筛选表单收展，不另存开关状态。
+  return (
+    <span className="hidden group-has-[>form[hidden]]/task-list:inline">
+      {` · 已选年度 ${year} 年`}
+      {month && ` · 计划开始月 ${Number(month)} 月`}
+    </span>
+  );
+}
+
 export function TaskTitle({ title, workYear }: Pick<ProductionTask, "title" | "workYear">) {
   // 只认明确标出的年份，设备编号和年月日期都不能代替下达年度。
   const appendYear =
@@ -371,6 +382,7 @@ export function TaskList({
       <span role="status" className="text-muted-foreground ml-2 text-xs font-normal">
         {fromRecord ? "站内记录 · 原号回看" : `本站共 ${rows.length} 条`}
         {!fromRecord && shown && (filtering || locatedId) && ` · 当前显示 ${shown.length} 条`}
+        {taskPage && maintenance && !dateError && emptyTaskPeriod(filters, rows.length, shown?.length)}
         {creating && " · 列表显示已下达工单，按方案新建和导入均需确认后下达"}
         {adjustList && " · 撤派仅限本页单选一张未执行的普通直派工单，须核对首派凭据"}
         {mode === "execute" && canAct && " · 运行员可填报或补充"}
@@ -443,7 +455,7 @@ export function TaskList({
     </>
   );
   return (
-    <section className="panel min-w-0 overflow-hidden">
+    <section className="panel group/task-list min-w-0 overflow-hidden">
       {business && mode !== "execute" ? (
         <ListTools
           label={titles[mode]}
