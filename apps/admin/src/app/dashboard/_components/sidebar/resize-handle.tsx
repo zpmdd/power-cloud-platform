@@ -4,13 +4,11 @@ import { type PointerEvent, useEffect, useRef, useState } from "react";
 
 import { GripVertical } from "lucide-react";
 
-import { minSidebarWidth } from "@/components/preference-sidebar";
+import { minSidebarWidth, resizeWidth, useSidebarWidth } from "@/components/preference-sidebar";
 import { useSidebar } from "@/components/ui/sidebar";
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
 import styles from "./sidebar.module.css";
-
-const clamp = (value: number) => Math.round(Math.max(60, Math.min(320, value)));
 
 function clearPreview(root: HTMLElement) {
   delete root.dataset.resizing;
@@ -18,12 +16,12 @@ function clearPreview(root: HTMLElement) {
 }
 
 export function ResizeHandle() {
-  const last = usePreferencesStore((state) => state.values.sidebar_width);
+  const last = useSidebarWidth();
   const setPreference = usePreferencesStore((state) => state.setPreference);
   const { open, setOpen, isMobile, toggleSidebar } = useSidebar();
   const [preview, setPreview] = useState<number | null>(null);
   const drag = useRef<{ x: number; start: number; root: HTMLElement; pointer: number } | null>(null);
-  const width = preview ?? (open ? Math.max(last, minSidebarWidth) : 60);
+  const width = preview ?? (open ? last : 60);
 
   useEffect(
     () => () => {
@@ -42,7 +40,7 @@ export function ResizeHandle() {
     const state = drag.current;
     if (!state || state.pointer !== e.pointerId) return;
     const dx = e.clientX - state.x;
-    if (!cancel && Math.abs(dx) >= 3) commit(clamp(state.start + dx));
+    if (!cancel && Math.abs(dx) >= 3) commit(resizeWidth(state.start, state.start + dx));
     clearPreview(state.root);
     drag.current = null;
     setPreview(null);
@@ -78,7 +76,7 @@ export function ResizeHandle() {
         };
         if (Object.hasOwn(sizes, e.key)) {
           e.preventDefault();
-          commit(clamp(sizes[e.key]));
+          commit(resizeWidth(width, sizes[e.key]));
         }
       }}
       onPointerDown={(e) => {
@@ -94,7 +92,7 @@ export function ResizeHandle() {
         if (!state || state.pointer !== e.pointerId) return;
         const dx = e.clientX - state.x;
         if (preview === null && Math.abs(dx) < 3) return;
-        const next = clamp(state.start + dx);
+        const next = resizeWidth(state.start, state.start + dx);
         state.root.dataset.resizing = "true";
         state.root.style.setProperty("--drag-width", `${next}px`);
         setPreview(next);

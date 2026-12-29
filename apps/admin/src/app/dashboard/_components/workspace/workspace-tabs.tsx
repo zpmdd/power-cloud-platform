@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { useScope } from "../scope";
+import { useSidebarSections } from "../sidebar/section-navigation";
 import { useMenuWorkspace } from "./menu-application";
 import { pageFor, pageLabel, pathOf } from "./navigation";
 import { TabManager } from "./tab-manager";
@@ -120,6 +121,7 @@ export function WorkspaceDetails({
 export function WorkspaceTabs() {
   const { tabs, pinned, path, closeTabs, openPage, available, current, setDetailSlot } = useMenuWorkspace();
   const { mayLeave } = useScope();
+  const { contextFor } = useSidebarSections();
   const track = useRef<HTMLDivElement>(null);
   const pending = useRef("");
 
@@ -181,7 +183,7 @@ export function WorkspaceTabs() {
   }
 
   return (
-    <nav aria-label="多标签工作台" className="workspace-frame workbench-strip flex items-stretch border-t">
+    <nav aria-label="多标签工作台" className="workbench-strip flex min-w-0 items-stretch">
       <div
         className="workspace-tabs flex min-w-0 flex-1 [scrollbar-width:none] items-center gap-1 overflow-x-auto overscroll-x-contain [overflow-anchor:none]"
         ref={track}
@@ -202,13 +204,11 @@ export function WorkspaceTabs() {
           const label = pageLabel(page, available);
           return (
             <Fragment key={page.url}>
-              <div
-                data-active={active}
-                className="workbench-tab hover:bg-muted flex h-full max-w-full shrink-0 items-center text-[0.8125rem]"
-              >
+              <div data-active={active} className="workbench-tab flex h-full max-w-full shrink-0 items-center">
                 <WorkspaceLink
                   prefetch={false}
                   href={href}
+                  title={[contextFor(page), label].filter(Boolean).join(" › ")}
                   aria-current={active ? "page" : undefined}
                   aria-keyshortcuts={fixed || tabs.length === 1 ? undefined : "Delete"}
                   tabIndex={active || (!current && index === 0) ? 0 : -1}
@@ -223,7 +223,7 @@ export function WorkspaceTabs() {
                       close(route, active);
                     }
                   }}
-                  className="focus-visible:ring-ring flex h-full min-w-0 items-center gap-1.5 rounded-md px-2 whitespace-nowrap focus-visible:ring-2 focus-visible:ring-inset"
+                  className="focus-visible:ring-ring flex h-full min-w-0 items-center gap-1.5 px-2 whitespace-nowrap focus-visible:ring-2 focus-visible:ring-inset"
                 >
                   {fixed && <Pin aria-label="已固定" className="size-3.5 shrink-0" />}
                   <span className="truncate">{label}</span>

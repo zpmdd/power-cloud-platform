@@ -1,8 +1,6 @@
 .shell {
-  --nav-blue: var(--series-primary);
-  --nav-hover: color-mix(in srgb, var(--sidebar-foreground) 6%, transparent);
+  --nav-blue: var(--primary);
 }
-
 .shell [data-slot="sidebar-inner"] {
   background: var(--sidebar);
 }
@@ -16,10 +14,8 @@
 }
 .handle {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  right: -7px;
-  width: 14px;
+  inset: 0 -6px 0 auto;
+  width: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -32,72 +28,126 @@
 .handle > * {
   pointer-events: none;
 }
+.handle > span:first-child {
+  opacity: 0;
+}
 .handle::before {
   content: "";
   position: absolute;
-  inset: 0 6px;
+  inset: 0 5px;
   z-index: -1;
 }
 .handle:is(:hover, :focus-visible)::before,
 .shell[data-resizing] .handle::before {
   background: var(--nav-blue);
 }
-.handle:is(:hover, :focus-visible) > span:first-child {
+.handle:is(:hover, :focus-visible) > span:first-child,
+.shell[data-resizing] .handle > span:first-child {
+  opacity: 1;
   color: var(--nav-blue);
   border-color: var(--nav-blue);
 }
 .shell [data-collapsible="offcanvas"] .handle {
   display: none;
 }
-.shell [data-slot="sidebar-container"],
-div:has(> .section) {
+div:has(> .panel) {
   container: nav / inline-size;
 }
-.section {
+.panel {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  border-radius: inherit;
+  background: var(--sidebar);
+  --nav-hover: var(--sidebar-field, var(--sidebar-accent));
+  --nav-line: var(--sidebar-border);
+  --nav-text: var(--sidebar-foreground);
+  --nav-heading: var(--sidebar-heading, var(--sidebar-accent-foreground));
+  --nav-active: var(--sidebar-accent);
+  --nav-current: var(--sidebar-accent-foreground);
+  --nav-focus: var(--sidebar-ring);
+}
+.panel .section {
   scrollbar-width: thin;
   scrollbar-color: transparent transparent;
   overscroll-behavior: contain;
+  color: var(--nav-text);
 }
-.section:is(:hover, :focus-within) {
-  scrollbar-color: var(--border) transparent;
+.panel .section:is(:hover, :focus-within) {
+  scrollbar-color: var(--nav-line) transparent;
 }
-.brand {
+.panel .brand {
   display: flex;
   align-items: center;
   flex: 1;
   min-width: 0;
   gap: 10px;
   padding-inline: 18px;
-  height: 60px;
+  height: 56px;
   white-space: nowrap;
   font-size: 1rem;
   font-weight: 650;
+  letter-spacing: 0.035em;
+  color: var(--nav-heading);
+}
+.brand .mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: var(--radius);
+  background: var(--sidebar-primary);
+  color: var(--sidebar-primary-foreground);
 }
 .section .find {
-  margin-inline: 12px;
-  height: 35px;
+  margin: 8px 12px 0;
+  height: 36px;
   padding-inline: 10px;
-  border-radius: 6px;
+  border: none;
+  border-radius: var(--radius);
   gap: 8px;
   justify-content: flex-start;
-  color: color-mix(in srgb, var(--muted-foreground) 70%, var(--sidebar-foreground));
-  background: var(--background);
-  font-size: 0.8125rem;
+  color: var(--nav-text);
+  background: var(--nav-hover);
+  box-shadow: none;
+  font-size: max(14px, 0.775rem);
   font-weight: 450;
+}
+.find .long {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.find svg {
+  width: 17px;
+  height: 17px;
+}
+.section .find kbd {
+  margin-left: auto;
+  font-size: max(14px, 0.7rem);
+  font-family: inherit;
+  background: transparent;
 }
 .shell[data-resizing] .find {
   transition: none;
 }
 .section .find:hover {
-  background: var(--muted);
+  color: var(--nav-heading);
+  background: color-mix(in srgb, var(--nav-text) 10%, var(--nav-hover));
 }
 .menu {
-  padding: 0 9px 14px;
+  padding: 0 12px 16px;
 }
 .menu > .group + .group {
-  margin-top: 5px;
-  padding-top: 5px;
-  border-top: 1px solid var(--sidebar-border);
+  margin-top: 4px;
+}
+.menu > .group:last-child:not(:only-child) {
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--nav-line);
 }
 .heading,
 .target,
@@ -106,22 +156,23 @@ div:has(> .section) {
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 34px;
-  padding: 5px 10px;
-  border-radius: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--radius);
   text-align: left;
-  font-size: 0.8125rem;
+  font-size: max(14px, 0.8rem);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.heading {
-  min-height: 36px;
-  font-weight: 530;
+.menu .heading {
+  min-height: 40px;
+  color: var(--nav-heading);
+  font-weight: 540;
 }
 .compact {
-  width: 40px;
-  height: 40px;
-  margin: 0 auto 5px;
+  width: 42px;
+  height: 42px;
+  margin: 0 auto 6px;
   justify-content: center;
 }
 .heading:hover,
@@ -130,27 +181,25 @@ div:has(> .section) {
 .compact[aria-expanded="true"] {
   background: var(--nav-hover, var(--muted));
 }
-.heading:focus-visible,
-.target:focus-visible,
-.compact:focus-visible,
-.brand:focus-visible {
-  outline: 2px solid var(--sidebar-ring);
+.panel :is(.heading, .target, .compact, .brand, .find):focus-visible,
+.flyout :is(.heading, .target):focus-visible {
+  outline: 2px solid var(--nav-focus, var(--ring));
   outline-offset: -2px;
 }
 .menu > .group > .heading,
 .menu > .target {
-  min-height: 39px;
-  font-size: 0.85rem;
-  font-weight: 610;
+  min-height: 42px;
+  font-size: max(15px, 0.825rem);
+  font-weight: 580;
 }
 .menu > .group > .children > .target {
-  padding-left: 37px;
+  padding-left: 36px;
 }
 .menu .children .heading {
   padding-left: 24px;
 }
 .children .children {
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--nav-line, var(--border));
   margin: 2px 0 4px 31px;
   padding-left: 7px;
 }
@@ -159,7 +208,8 @@ div:has(> .section) {
   width: 18px;
   height: 18px;
   flex: none;
-  color: color-mix(in srgb, currentColor 80%, transparent);
+  color: var(--nav-text, currentColor);
+  stroke-width: 1.8;
 }
 .children .heading svg {
   width: 16px;
@@ -187,29 +237,150 @@ div:has(> .section) {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.compact[data-selected="true"] svg,
-.heading[data-path="true"] > svg:first-child {
-  color: var(--series-primary);
-}
-.menu [data-selected="true"],
 .flyout [data-selected="true"] {
-  color: var(--series-primary);
-  background: color-mix(in srgb, var(--series-primary) 11%, transparent);
-  font-weight: 620;
-  box-shadow: inset 3px 0 var(--series-primary);
+  color: var(--primary);
+  background: var(--row-selected, var(--muted));
+  font-weight: 600;
 }
-@container nav (width < 212px) {
+
+.panel .menu [data-selected="true"] {
+  color: var(--nav-current);
+  background: var(--nav-active);
+  font-weight: 600;
+}
+html[data-theme-preset="haiyue-blue"] .panel {
+  --nav-current: #fff;
+  --nav-active: #3b688c;
+}
+html[data-theme-preset="obsidian-blue"] .panel {
+  --nav-current: var(--primary);
+  --nav-active: var(--row-selected);
+}
+:where(html[data-theme-preset="obsidian-blue"]) .panel .brand {
+  height: 60px;
+}
+:where(html[data-theme-preset="obsidian-blue"]) .panel .menu .children .target {
+  min-height: 34px;
+}
+:where(html[data-theme-preset="obsidian-blue"]) .menu .group .heading {
+  min-height: 38px;
+}
+
+/* 云杉青将分组与页内目录并列，收起后仍可从原有浮层进入每个分组。 */
+.panel[data-index="true"] {
+  padding-left: 64px;
+  background: linear-gradient(to right, var(--sidebar) 64px, #f2f5f0 64px);
+  --nav-line: #d5e0d9;
+  --nav-text: #1e302f;
+  --nav-heading: #1e302f;
+  --nav-hover: #e5ede7;
+  --nav-current: #00695e;
+  --nav-active: var(--row-selected, #dcede7);
+  --nav-focus: #00695e;
+}
+.panel[data-index="true"] .brand {
+  padding-inline: 16px 0;
+}
+.panel[data-index="true"] .brand .mark {
+  position: absolute;
+  left: 16px;
+  color: white;
+  background: #00695e;
+}
+.panel[data-index="true"] .find {
+  margin: 6px 10px 0;
+  padding-inline: 8px;
+  gap: 6px;
+}
+.panel[data-index="true"] .menu {
+  padding-inline: 10px;
+}
+.rail {
+  position: absolute;
+  inset: 64px auto 0 0;
+  width: 64px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  --nav-text: var(--sidebar-foreground);
+  --nav-hover: var(--sidebar-field, var(--sidebar-accent));
+  --nav-focus: var(--sidebar-ring);
+}
+.rail .compact {
+  position: relative;
+  margin-bottom: 12px;
+  color: var(--sidebar-foreground);
+}
+.rail .compact[aria-pressed="true"] {
+  background: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+}
+.rail .compact svg {
+  width: 21px;
+  height: 21px;
+  color: currentColor;
+}
+.panel .menu [data-selected="true"] svg {
+  color: currentColor;
+}
+.rail .compact[aria-current]::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  width: 3px;
+  height: 20px;
+  border-radius: 2px;
+  background: var(--sidebar-foreground);
+}
+.index {
+  padding-top: 12px;
+  margin-top: 6px;
+  border-top: 1px solid var(--nav-line);
+}
+.index h2 {
+  padding: 0 8px 8px;
+  color: var(--nav-current);
+  font-size: max(15px, 0.85rem);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.menu .index .heading {
+  margin-top: 5px;
+  padding-inline: 6px;
+  gap: 6px;
+  min-height: 42px;
+}
+.index .heading svg:first-child {
+  color: var(--nav-current);
+  width: 16px;
+  height: 16px;
+}
+.menu .index .children .target {
+  padding-left: 28px;
+}
+.index .target[data-selected="true"] {
+  box-shadow: inset 3px 0 var(--nav-current);
+}
+@container nav (width < 224px) {
   .section .find kbd {
     display: none;
   }
   .menu {
-    padding-inline: 6px;
+    padding-inline: 8px;
   }
   .menu .children .heading {
-    padding-left: 15px;
+    padding-left: 16px;
   }
   .children .children {
     margin-left: 22px;
+  }
+  .panel[data-index="true"] .brand {
+    padding-left: 8px;
+    font-size: 0.9rem;
+  }
+  .menu .index .heading {
+    gap: 4px;
+    padding-inline: 2px;
   }
 }
 @container nav (width < 180px) {
@@ -220,7 +391,7 @@ div:has(> .section) {
   .menu .arrow {
     display: none;
   }
-  .brand,
+  .panel .brand,
   .menu .heading,
   .section .find {
     padding: 0;
@@ -241,8 +412,11 @@ div:has(> .section) {
   }
 }
 @media (max-width: 767px), (pointer: coarse) {
-  .target,
-  .heading {
-    min-height: 42px;
+  .panel .menu > .target,
+  .panel .menu .children .target,
+  .panel .menu .index > .target,
+  .panel .menu .group .heading,
+  .flyout :is(.target, .heading) {
+    min-height: 44px;
   }
 }

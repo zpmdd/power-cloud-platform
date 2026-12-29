@@ -32,28 +32,30 @@ export default function Layout({ children }: Readonly<{ children: ReactNode }>) 
             <SectionProvider>
               <AppSidebar />
               <SidebarInset className="min-w-0 overflow-x-clip peer-data-[variant=inset]:border">
-                <header className="[html[data-navbar-style=sticky]_&]:bg-background/95 flex min-w-0 shrink-0 flex-col rounded-t-[inherit] border-b [html[data-navbar-style=sticky]_&]:sticky [html[data-navbar-style=sticky]_&]:top-0 [html[data-navbar-style=sticky]_&]:z-40 [html[data-navbar-style=sticky]_&]:backdrop-blur-md">
+                <header className="workbench-header min-w-0 shrink-0 rounded-t-[inherit] [html[data-navbar-style=sticky]_&]:sticky [html[data-navbar-style=sticky]_&]:top-0 [html[data-navbar-style=sticky]_&]:z-40">
                   <div className="workspace-frame workbench-toolbar">
                     <div className="workbench-location">
                       <SidebarTrigger aria-label="切换侧栏" />
                       <Breadcrumbs />
                     </div>
                     <div className="workbench-context">
-                      <span className="workbench-demo" title="虚构演示数据">
-                        虚构演示<span>数据</span>
-                      </span>
                       <StationSelect />
+                      <span className="workbench-demo" title="虚构演示数据">
+                        虚构演示
+                      </span>
                     </div>
                     <div className="workbench-actions">
                       <WorkbenchTools>
                         <LayoutControls />
-                        <ThemeSwitcher />
                       </WorkbenchTools>
+                      <div className="flex shrink-0">
+                        <ThemeSwitcher />
+                      </div>
                       <RoleMenu />
                     </div>
+                    <WorkspaceTabs />
                     <SearchDialog />
                   </div>
-                  <WorkspaceTabs />
                 </header>
                 <div className="workspace-frame workbench-content min-h-0 flex-1">
                   <StationContent>{children}</StationContent>

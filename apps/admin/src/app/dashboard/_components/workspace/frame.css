@@ -1,19 +1,24 @@
-/* 字号跟随阅读偏好，工作台边距与工具按钮按实际可用宽度布局。 */
-.workbench-toolbar,
-.workbench-strip,
+/* 列表、页签与顶栏使用同一条起始线。字号跟随阅读偏好，工具热区独立计量。 */
+.workbench-header,
 .workbench-content {
-  padding-inline: clamp(10px, 1.4vw, 18px);
+  --frame-gutter: clamp(12px, 1.45vw, 24px);
 }
 .workbench-content {
-  padding-block: 16px;
+  padding: 16px var(--frame-gutter);
+}
+.workbench-header {
+  container: workbench / inline-size;
+  background: var(--card);
+  color: var(--card-foreground);
+  box-shadow: inset 0 -1px var(--border);
 }
 .workbench-toolbar {
-  container: workbench / inline-size;
-  display: flex;
-  min-height: 50px;
+  display: grid;
+  grid-template-areas: "location context actions" "tabs tabs tabs";
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-rows: 56px 36px;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0 10px;
+  reading-flow: grid-rows;
 }
 .workbench-location,
 .workbench-path,
@@ -26,47 +31,46 @@
   min-width: 0;
 }
 .workbench-location {
-  flex: 1 1 0;
-  gap: 10px;
-}
-.workbench-location > button {
-  margin-left: -6px;
+  grid-area: location;
+  padding-left: calc(var(--frame-gutter) - 8px);
+  gap: 8px;
 }
 .workbench-path {
+  margin-right: 12px;
   color: var(--muted-foreground);
-  font-size: 0.7875rem;
+  font-size: max(14px, 0.75rem);
   white-space: nowrap;
 }
 .workbench-path svg {
   width: 14px;
   height: 14px;
-  margin: 0 6px;
+  margin: 0 5px;
   flex: none;
 }
 .workbench-path strong {
   color: var(--foreground);
-  font-weight: 600;
+  font-weight: 550;
   flex-shrink: 0;
-  max-width: 65%;
+  max-width: 64%;
 }
 .workbench-path strong:only-child {
   max-width: 100%;
 }
 .workbench-context {
-  gap: 8px;
-  max-width: 36%;
+  grid-area: context;
+  gap: 10px;
+  max-width: min(32cqi, 390px);
 }
 .workbench-demo {
-  padding: 3px 7px;
-  background: #fff5da;
-  color: #80500e;
-  border-radius: 4px;
-  font-size: 0.7rem;
+  color: var(--muted-foreground);
+  padding: 0 12px;
+  line-height: 18px;
+  border-left: 1px solid var(--border);
+  font-size: max(14px, 0.7rem);
   white-space: nowrap;
 }
-.dark .workbench-demo {
-  background: #48341d;
-  color: #ffe3a8;
+.workbench-context .workbench-site-label {
+  display: none;
 }
 .workbench-station,
 .workbench-station [data-slot="select-value"] {
@@ -75,27 +79,35 @@
 }
 .workbench-station {
   height: 36px;
-  padding: 0 4px;
+  padding: 0 6px;
 }
 .workbench-actions {
-  flex: none;
+  grid-area: actions;
+  padding-right: calc(var(--frame-gutter) - 6px);
 }
-.workbench-toolbar :is(button[data-size="icon"], [data-slot="sidebar-trigger"]) {
+.workbench-actions > button[data-size="icon"],
+.workbench-secondary > button[data-size="icon"],
+.workbench-location [data-slot="sidebar-trigger"] {
   width: 36px;
   height: 36px;
-}
-.workbench-toolbar button svg {
-  width: 18px;
-  height: 18px;
+  border-radius: var(--radius);
 }
 .workbench-actions .workbench-account {
+  position: relative;
   height: 36px;
-  margin-left: 6px;
+  margin-left: 12px;
   gap: 6px;
-  font-size: 0.8125rem;
-  padding: 0 4px 0 10px;
-  border-left: 1px solid var(--border);
-  border-radius: 0 6px 6px 0;
+  font-size: max(14px, 0.8rem);
+  padding: 0 6px;
+  border-radius: var(--radius);
+}
+.workbench-account::before {
+  content: "";
+  height: 20px;
+  width: 1px;
+  background: var(--border);
+  position: absolute;
+  left: -7px;
 }
 .workbench-name {
   max-width: 6em;
@@ -103,42 +115,150 @@
 .workbench-actions .workbench-more {
   display: none;
 }
-
 .workbench-strip {
-  height: max(40px, calc(2rem + 1px));
+  grid-area: tabs;
+  height: 36px;
+  padding-inline: var(--frame-gutter);
+  background: var(--table-header, var(--muted));
+  box-shadow:
+    inset 0 1px var(--border),
+    inset 0 -1px var(--border);
 }
 .workbench-tab {
-  color: color-mix(in srgb, var(--foreground) 74%, var(--muted-foreground));
-  border-bottom: 2px solid transparent;
+  position: relative;
+  color: var(--muted-foreground);
+  font-size: max(14px, 0.8rem);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.workbench-tab > a {
+  padding-inline: 12px;
+}
+.workbench-tab:first-child > a {
+  padding-inline: 8px 14px;
+}
+.workbench-tab svg {
+  width: 15px;
+  height: 15px;
+}
+.workbench-tab:hover {
+  color: var(--foreground);
+  background-color: var(--muted);
 }
 .workbench-tab[data-active="true"] {
-  color: var(--series-primary);
-  background: color-mix(in srgb, currentColor 6%, var(--card));
+  color: var(--primary);
+  background: var(--card);
   font-weight: 600;
-  border-color: currentColor;
+}
+.workbench-tab[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 6px 0;
+  height: 2px;
+  background: currentColor;
+  pointer-events: none;
 }
 .workbench-tab > button {
   margin-right: 4px;
 }
-@media (hover: hover) and (pointer: fine) {
-  .workbench-tab:not(:hover, :focus-within, [data-active="true"]) > button {
-    opacity: 0;
-  }
+.workbench-tab :focus-visible {
+  outline-offset: -2px;
 }
 .workbench-all-tabs {
   height: 30px;
-  padding-inline: 12px 4px;
+  padding-inline: 10px 4px;
   align-self: center;
   margin-left: 8px;
-  border-left: 1px solid var(--border);
-  border-radius: 0 5px 5px 0;
-  font-size: 0.775rem;
-  color: var(--series-primary);
+  gap: 6px;
+  font-size: max(14px, 0.75rem);
+  color: var(--muted-foreground);
 }
-.workbench-all-tabs span {
-  font-weight: 650;
+.workbench-all-tabs span:last-of-type {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.workbench-all-tabs svg {
+  width: 15px;
+  height: 15px;
+}
+.workbench-tab > button svg {
+  width: 14px;
+  height: 14px;
+}
+.workbench-toolbar :is(.workbench-location, .workbench-actions, .workbench-context) button svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.8;
+}
+.workbench-toolbar :is(.workbench-account, .workbench-station) svg:last-child {
+  width: 15px;
+  height: 15px;
+  color: var(--muted-foreground);
+}
+/* 详情由业务页通过 portal 提供，限制单枚标签，保留整条横向滚动。 */
+.workspace-tabs {
+  container: tabs / inline-size;
+}
+[data-workspace-details] :is(div, button, [role="tablist"]) {
+  max-height: 32px;
+  border-radius: var(--radius);
+}
+[data-workspace-details] :is(button, [role="tablist"]) {
+  max-height: 30px;
+}
+[data-workspace-details] button[aria-pressed] {
+  max-width: min(16rem, calc(100cqi - 52px));
+}
+[data-workspace-details] button[data-size="icon-sm"] {
+  width: 30px;
+}
+html[data-theme-preset="spruce-green"] .workbench-strip {
+  background: transparent;
+  box-shadow: inset 0 -1px var(--border);
+}
+html[data-theme-preset="spruce-green"] .workbench-tab[data-active="true"] {
+  background: transparent;
 }
 
+/* 在窄工作区里保留两行。宽度足够时，曜石蓝将同一条页签嵌入顶栏。 */
+@container workbench (width >= 960px) {
+  html[data-theme-preset="obsidian-blue"] .workbench-toolbar {
+    grid-template-areas: "location tabs context actions";
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-rows: 60px;
+  }
+  html[data-theme-preset="obsidian-blue"] .workbench-location {
+    gap: 0;
+  }
+  html[data-theme-preset="obsidian-blue"] .workbench-path {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  html[data-theme-preset="obsidian-blue"] .workbench-strip {
+    background: transparent;
+    box-shadow: none;
+    padding-inline: 8px;
+  }
+  html[data-theme-preset="obsidian-blue"] .workbench-tab {
+    border-radius: var(--radius);
+  }
+  html[data-theme-preset="obsidian-blue"] .workbench-tab[data-active="true"] {
+    background: var(--row-selected);
+  }
+  html[data-theme-preset="obsidian-blue"] .workbench-context {
+    max-width: min(24cqi, 320px);
+  }
+}
+@container workbench (width < 1250px) {
+  .workbench-name {
+    display: none;
+  }
+  html[data-theme-preset="obsidian-blue"] .workbench-all-label {
+    display: none;
+  }
+}
 @container workbench (width < 960px) {
   .workbench-secondary {
     display: none;
@@ -146,10 +266,8 @@
   .workbench-actions .workbench-more {
     display: inline-flex;
   }
-  .workbench-name,
-  .workbench-site-label,
-  .workbench-demo span {
-    display: none;
+  .workbench-context {
+    max-width: 36cqi;
   }
 }
 @container workbench (width < 730px) {
@@ -162,15 +280,15 @@
   }
 }
 @container workbench (width < 620px) {
+  .workbench-toolbar {
+    grid-template-areas: "location actions" "context context" "tabs tabs";
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 44px 40px 36px;
+  }
   .workbench-context {
-    order: 1;
-    width: 100%;
+    padding-inline: calc(var(--frame-gutter) - 6px);
     max-width: 100%;
     justify-content: space-between;
-  }
-  .workbench-location,
-  .workbench-actions {
-    height: 42px;
   }
   .workbench-location {
     gap: 4px;
@@ -179,11 +297,18 @@
     margin: 0 2px;
     width: 12px;
   }
-}
-@media (max-width: 480px) {
   .workbench-all-tabs {
     padding-inline: 6px 0;
     margin-left: 4px;
     gap: 3px;
+  }
+}
+@container workbench (width < 420px) {
+  .workbench-path > span,
+  .workbench-all-label {
+    display: none;
+  }
+  .workbench-path strong {
+    max-width: 100%;
   }
 }

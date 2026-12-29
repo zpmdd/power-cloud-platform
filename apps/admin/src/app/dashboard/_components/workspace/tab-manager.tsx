@@ -91,9 +91,10 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
           variant="ghost"
           size="sm"
           className="workbench-all-tabs hover:bg-muted tabular-nums"
+          aria-label={`全部页签 ${tabs.length}`}
           title={`管理标签页 · 已打开 ${tabs.length} 项`}
         >
-          全部页签 <span>{tabs.length}</span>
+          <span className="workbench-all-label">全部页签</span> <span>{tabs.length}</span>
           <ChevronDown className="size-3.5 group-aria-expanded/button:rotate-180 motion-safe:transition-transform" />
         </Button>
       </PopoverTrigger>

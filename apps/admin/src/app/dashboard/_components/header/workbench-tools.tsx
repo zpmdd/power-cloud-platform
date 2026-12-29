@@ -2,7 +2,7 @@
 
 import { type ReactNode, useSyncExternalStore } from "react";
 
-import { CircleQuestionMark, Ellipsis, Maximize, MessageSquareMore, Minimize, Search } from "lucide-react";
+import { Bell, CircleQuestionMark, Ellipsis, Maximize, Minimize, Search } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -115,7 +115,7 @@ export function WorkbenchTools({ children }: { children: ReactNode }) {
             title="工作台提醒"
             aria-label={`工作台提醒，${messages.length} 条`}
           >
-            <MessageSquareMore />
+            <Bell />
             {messages.length > 0 && (
               <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-amber-500" />
             )}

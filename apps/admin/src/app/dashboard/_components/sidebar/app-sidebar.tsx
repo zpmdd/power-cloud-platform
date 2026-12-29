@@ -5,7 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { NavigationSidebar } from "@/components/navigation-sidebar";
 import { Button } from "@/components/ui/button";
-import { SidebarContent, SidebarFooter, SidebarHeader, useSidebar } from "@/components/ui/sidebar";
+import { SidebarFooter, SidebarHeader, useSidebar } from "@/components/ui/sidebar";
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
 import { homeHref } from "../workspace/business";
@@ -16,83 +16,85 @@ import { ResizeHandle } from "./resize-handle";
 import styles from "./sidebar.module.css";
 
 export function AppSidebar() {
-  const { variant, collapsible } = usePreferencesStore(
+  const { variant, collapsible, indexed } = usePreferencesStore(
     useShallow(({ values }) => ({
       variant: values.sidebar_variant,
+      indexed: String(values.theme_preset) === "spruce-green",
       collapsible: values.sidebar_collapsible,
     })),
   );
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile, open } = useSidebar();
+  const split = indexed && (isMobile || open);
   const { setSearchOpen } = useWorkspace();
   const menu = useMenuApplication();
 
   return (
     <NavigationSidebar label="电力云平台导航" variant={variant} collapsible={collapsible}>
-      <SidebarHeader className={`${styles.section} gap-0 p-0 pb-2`}>
-        <div className="flex items-center">
-          <WorkspaceLink
-            prefetch={false}
-            href={homeHref}
-            aria-label="电力云平台"
-            className={styles.brand}
-            onNavigate={() => setOpenMobile(false)}
-          >
-            <span className="flex size-[31px] shrink-0 items-center justify-center rounded-lg bg-(--series-primary) text-white">
-              <Zap className="size-[19px] fill-current" />
-            </span>
-            <span className={styles.long}>电力云平台</span>
-          </WorkspaceLink>
-          {isMobile && (
-            <Button
-              size="icon-sm"
-              className="mr-3"
-              variant="ghost"
-              aria-label="关闭侧栏"
-              onClick={() => setOpenMobile(false)}
+      <div className={styles.panel} data-index={split}>
+        <SidebarHeader className={`${styles.section} gap-0 p-0 pb-2`}>
+          <div className="flex items-center">
+            <WorkspaceLink
+              prefetch={false}
+              href={homeHref}
+              aria-label="电力云平台"
+              className={styles.brand}
+              onNavigate={() => setOpenMobile(false)}
             >
-              <X />
-            </Button>
-          )}
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          className={styles.find}
-          aria-label="搜索功能与最近访问"
-          title="搜索功能与最近访问（⌘ K 或 Ctrl K）"
-          aria-keyshortcuts="Meta+k Control+k"
-          onClick={() => {
-            setOpenMobile(false);
-            setSearchOpen(true);
-          }}
-        >
-          <Search />
-          <span className={styles.long}>搜索功能</span>
-          <kbd className={`${styles.long} bg-muted ml-auto rounded border px-1.5 text-[0.6875rem]`}>⌘ K</kbd>
-        </Button>
-      </SidebarHeader>
-      <SidebarContent className={`${styles.section} overflow-x-hidden! overflow-y-auto!`}>
-        <NavMain />
-      </SidebarContent>
-      {menu?.status?.stored && (
-        <SidebarFooter className={`${styles.section} border-t p-0 pb-2`}>
-          <Button
-            variant="ghost"
-            className={`${styles.find} mt-2`}
-            aria-label="恢复默认导航"
-            title={`${menu.status.error ?? "只影响本站当前身份的本机导航"} 恢复默认导航`}
-            onClick={menu.restore}
-          >
-            <RotateCcw />
-            <span className={styles.long}>{menu.status.layout ? "恢复默认" : "清除本机导航设置"}</span>
-            {menu.status.layout && (
-              <span className={`${styles.long} ml-auto truncate text-xs tabular-nums`}>
-                本机 V{menu.status.layout.version}
+              <span className={styles.mark}>
+                <Zap aria-hidden="true" size={21} strokeWidth={2.25} />
               </span>
+              <span className={styles.long}>电力云平台</span>
+            </WorkspaceLink>
+            {isMobile && (
+              <Button
+                size="icon-sm"
+                className="mr-2"
+                variant="ghost"
+                aria-label="关闭侧栏"
+                onClick={() => setOpenMobile(false)}
+              >
+                <X />
+              </Button>
             )}
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            className={styles.find}
+            aria-label="搜索功能与最近访问"
+            title="搜索功能与最近访问（⌘ K 或 Ctrl K）"
+            aria-keyshortcuts="Meta+k Control+k"
+            onClick={() => {
+              setOpenMobile(false);
+              setSearchOpen(true);
+            }}
+          >
+            <Search />
+            <span className={styles.long}>搜索功能</span>
+            <kbd className={styles.long}>⌘ K</kbd>
           </Button>
-        </SidebarFooter>
-      )}
+        </SidebarHeader>
+        <NavMain split={split} />
+        {menu?.status?.stored && (
+          <SidebarFooter className={`${styles.section} border-t p-0 pb-2`}>
+            <Button
+              variant="ghost"
+              className={`${styles.find} mt-2`}
+              aria-label="恢复默认导航"
+              title={`${menu.status.error ?? "只影响本站当前身份的本机导航"} 恢复默认导航`}
+              onClick={menu.restore}
+            >
+              <RotateCcw />
+              <span className={styles.long}>{menu.status.layout ? "恢复默认" : "清除本机导航设置"}</span>
+              {menu.status.layout && (
+                <span className={`${styles.long} ml-auto truncate text-xs tabular-nums`}>
+                  本机 V{menu.status.layout.version}
+                </span>
+              )}
+            </Button>
+          </SidebarFooter>
+        )}
+      </div>
       <ResizeHandle />
     </NavigationSidebar>
   );

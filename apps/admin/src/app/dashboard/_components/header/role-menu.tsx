@@ -25,7 +25,7 @@ export function RoleMenu() {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" className="workbench-account" title={label} aria-label={label}>
-          <Icon aria-hidden="true" className="text-(--series-primary)" />
+          <Icon aria-hidden="true" className="text-primary" />
           {username && <span className="workbench-name truncate">{username}</span>}
           <span className="workbench-role">{roles[role].name}</span>
           <ChevronDown aria-hidden="true" className="workbench-role text-muted-foreground" />
@@ -82,7 +82,7 @@ export function RoleMenu() {
                 <button
                   type="button"
                   key={key}
-                  className="hover:bg-muted flex items-center gap-3 rounded-lg p-2 text-left text-sm aria-pressed:bg-blue-500/10 aria-pressed:text-(--series-primary)"
+                  className="hover:bg-muted aria-pressed:text-primary flex items-center gap-3 rounded-lg p-2 text-left text-sm aria-pressed:bg-(--row-selected)"
                   aria-pressed={role === key}
                   onClick={() => {
                     setOpen(false);
