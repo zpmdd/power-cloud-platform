@@ -1,5 +1,14 @@
-import { type ComponentProps, cloneElement, type ReactNode, useId, useLayoutEffect, useState } from "react";
+import {
+  type ComponentProps,
+  cloneElement,
+  type ReactElement,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useState,
+} from "react";
 
+import { cn } from "cn";
 import { History, PencilLine } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -44,6 +53,39 @@ type TableProps = {
 };
 
 const cycleHeading = "检验周期（月）";
+
+export function RecordCell({ name, value }: { name: string; value: string | ReactElement }) {
+  if (
+    typeof value !== "string" ||
+    name.endsWith("日期") ||
+    name === "类型" ||
+    name === "事故类别（自述）" ||
+    name === "台账状态"
+  ) {
+    return <td className="whitespace-nowrap">{value || "—"}</td>;
+  }
+  if (name.endsWith("时间")) {
+    return (
+      <td title={value}>
+        <span className="whitespace-pre">{value.replace(" ", "\n") || "—"}</span>
+      </td>
+    );
+  }
+  if (name === cycleHeading) return <td className="text-right">{value || "—"}</td>;
+  return (
+    <td>
+      <div
+        className={cn(
+          "max-w-60 wrap-anywhere whitespace-pre-wrap",
+          name === "事件描述" ? "min-w-[7em]" : "min-w-[4em]",
+        )}
+        title={value}
+      >
+        {value || "—"}
+      </div>
+    </td>
+  );
+}
 
 export function Records(props: TableProps) {
   const { station } = useStation();
@@ -266,16 +308,21 @@ function RecordTable<T extends Tool | Incident>({
           </span>
         </div>
       )}
-      <div className="overflow-x-auto">
+      <section
+        aria-label={kind === "events" ? "不安全事件表格，可横向滚动" : "安全工器具台账表格，可横向滚动"}
+        className="overflow-x-auto"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: 键盘可聚焦表格滚动区，横向查看完整列。
+        tabIndex={0}
+      >
         <table
           data-ledger=""
-          className="data-table [&_th[aria-sort]>button]:whitespace-normal [&_th[aria-sort]>button>svg]:shrink-0"
+          className="data-table [&_th[aria-sort]>button>svg]:shrink-0"
           aria-label={kind === "events" ? "不安全事件" : "安全工器具台账"}
         >
           <thead>
             <tr>
               {operator && (
-                <th className="w-10 text-center">
+                <th className="w-[40px] text-center">
                   <input
                     type="checkbox"
                     aria-label="全选本页可修改记录"
@@ -289,11 +336,19 @@ function RecordTable<T extends Tool | Incident>({
                 </th>
               )}
               {Object.keys(fields).map((name) =>
-                cloneElement(heading(name), { key: name, className: name === cycleHeading ? "text-right" : undefined }),
+                cloneElement(heading(name), {
+                  key: name,
+                  className: cn(
+                    name === cycleHeading && "text-right",
+                    name.length > 4
+                      ? "[&>button]:min-w-[calc(4em+1rem)] [&>button]:text-balance [&>button]:whitespace-normal"
+                      : "[&>button]:whitespace-nowrap",
+                  ),
+                }),
               )}
               {kind === "tools" && <th>到期提示</th>}
               {loans && <th>领用演练</th>}
-              <th className="bg-muted sticky right-0 border-l text-right">操作</th>
+              <th className="border-l text-right">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -317,26 +372,21 @@ function RecordTable<T extends Tool | Incident>({
                     </td>
                   )}
                   {Object.entries(fields).map(([name, value]) => (
-                    <td key={name} className={name === cycleHeading ? "text-right" : undefined}>
-                      {name === "状态" && "description" in item ? (
-                        <EventStatus status={item.status} />
-                      ) : (
-                        <div
-                          className="max-w-60 min-w-16 wrap-anywhere whitespace-pre-wrap tabular-nums"
-                          title={value(item)}
-                        >
-                          {value(item) || "—"}
-                        </div>
-                      )}
-                    </td>
+                    <RecordCell
+                      key={name}
+                      name={name}
+                      value={
+                        name === "状态" && "description" in item ? <EventStatus status={item.status} /> : value(item)
+                      }
+                    />
                   ))}
                   {"code" in item && (
-                    <td>
+                    <td className="whitespace-nowrap">
                       <CheckDue tool={item} />
                     </td>
                   )}
                   {loans && "code" in item && <LoanCell tool={item} reload={reload} />}
-                  <td className="bg-card sticky right-0 border-l text-right">
+                  <td className="border-l text-right">
                     <RecordAction
                       kind={kind}
                       label={label}
@@ -384,7 +434,7 @@ function RecordTable<T extends Tool | Incident>({
             })}
           </tbody>
         </table>
-      </div>
+      </section>
       {!rows.length && children}
       {pager}
     </>

@@ -1,11 +1,32 @@
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { RecordAction } from "../src/app/dashboard/equipment/record-table";
+import { RecordAction, RecordCell } from "../src/app/dashboard/equipment/record-table";
+import { EventStatus } from "../src/app/dashboard/equipment/status";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("虚构事件与工器具清单保留完整日期和短状态，描述可换行", () => {
+  const cell = (name: string, value: string | ReactElement) =>
+    renderToStaticMarkup(createElement(RecordCell, { name, value }));
+  const stamp = "2026-09-17 16:20:00";
+  for (const name of ["发生时间", "发现时间", "完成时间"]) {
+    assert.match(cell(name, stamp), /class="whitespace-pre">2026-09-17\n16:20:00<\/span>/);
+  }
+  assert.match(cell("发现时间", "未知"), />未知<\/span>/);
+  assert.match(cell("完成时间", ""), />—<\/span>/);
+  assert.match(
+    cell("状态", createElement(EventStatus, { status: "submitted" })),
+    /<td class="whitespace-nowrap">.*待评估/,
+  );
+  for (const name of ["最后一次校验日期", "下次校验日期"]) {
+    assert.match(cell(name, "2026-09-17"), /<td class="whitespace-nowrap">2026-09-17<\/td>/);
+  }
+  assert.match(cell("台账状态", "在库"), /<td class="whitespace-nowrap">在库<\/td>/);
+  assert.match(cell("事件描述", "虚构事件说明"), /wrap-anywhere.*>虚构事件说明<\/div>/);
+});
 
 test("虚构工器具行内查看和事件修改保留编号和文字入口", () => {
   const props = { kind: "tools" as const, label: "DEMO-A" };

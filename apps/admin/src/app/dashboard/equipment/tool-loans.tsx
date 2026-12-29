@@ -35,12 +35,10 @@ export function LoanCell({ tool, reload }: { tool: Tool; reload: () => void }) {
   const action = borrowed ? "归还" : "领用";
   return (
     <td>
-      <div className="flex items-center gap-2">
-        <span
-          className="max-w-36 min-w-16 wrap-anywhere whitespace-normal"
-          title={borrowed ? loan.borrower : undefined}
-        >
-          {borrowed ? `领用中 · ${loan.borrower}` : "可领用"}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="max-w-36 wrap-anywhere" title={borrowed ? loan.borrower : undefined}>
+          <span className="whitespace-nowrap">{borrowed ? "领用中" : "可领用"}</span>
+          {borrowed && ` · ${loan.borrower}`}
         </span>
         {role === "operator" && (
           <Button size="sm" variant="outline" aria-label={`${action} ${tool.code}`} onClick={() => setOpen(true)}>
