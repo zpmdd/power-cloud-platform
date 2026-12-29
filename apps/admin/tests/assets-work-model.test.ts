@@ -53,14 +53,28 @@ test("虚构型号与厂家按关键字匹配，首屏保留选择、翻页和�
   });
   const html = renderToStaticMarkup(createElement(TooltipProvider, null, list));
   const loading = renderToStaticMarkup(createElement(TooltipProvider, null, cloneElement(list, { rows: undefined })));
-  for (const screen of [loading, html]) {
-    assert.match(screen, /aria-label="收起设备型号筛选"/);
-    assert.match(screen, /aria-label="刷新设备型号"/);
-    assert.match(screen, /aria-label="关键字（型号\/目录厂家\/工商全称）"/);
-    assert.match(screen, /placeholder="型号或厂家"/);
-    assert.match(screen, /aria-label="型号登记范围"/);
+  for (const [screen, disabled] of [
+    [loading, true],
+    [html, false],
+  ] as const) {
+    const tools = screen.match(/<fieldset\b([^>]*)>([\s\S]*?)<\/fieldset>/);
+    assert.ok(tools);
+    assert.equal(/\sdisabled(?:=|\s|$)/.test(tools[1]), disabled);
+    const filters = tools[2].match(/<form\b([^>]*)>([\s\S]*?)<\/form>/);
+    assert.ok(filters);
+    assert.doesNotMatch(filters[1], /\shidden(?:=|\s|$)/);
+    assert.match(filters[2], /aria-label="设备类型"/);
+    assert.match(tools[2], /<button\b(?=[^>]*aria-expanded="true")[^>]*aria-label="收起设备型号筛选"/);
+    assert.match(tools[2], /aria-label="刷新设备型号"/);
+    assert.match(filters[2], /<input\b[^>]*aria-label="关键字（型号\/目录厂家\/工商全称）"/);
+    assert.match(filters[2], /placeholder="型号或厂家"/);
+    assert.match(tools[2], /aria-label="型号登记范围"/);
   }
-  assert.match(loading, /正在加载数据/);
+  const status = loading.match(/<div\b[^>]*role="status"[^>]*>([\s\S]*?)<\/div>/);
+  assert.ok(status);
+  assert.equal(status[1].replace(/<[^>]+>/g, "").trim(), "加载中…");
+  assert.doesNotMatch(loading, /<table\b/);
+  assert.doesNotMatch(html, /加载中…/);
   assert.match(html, /全选当前页型号/);
   assert.equal(html.match(/选择型号 DEMO-/g)?.length, 4);
   const triggers = html.match(/<button\b[^>]*data-slot="tooltip-trigger"[^>]*>/g) ?? [];
