@@ -128,10 +128,9 @@ export function MenuPreview({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
         <Filter label="全部角色" options={roles} quoteNames value={selected} change={select} />
-        <p className="text-muted-foreground flex-1 basis-52 text-xs leading-5">
-          {profile ? `${profile.name}（${profile.id}）` : !unknown && "全部岗位动作"}
+        <p className="text-muted-foreground flex-1 basis-52 text-sm">
+          仅预览已启用入口，保留方案序号
           {profile && !profile.assignable && " · 已停止新分配"}
-          {" · 预览排除停用节点、停用组下的入口和空组，保留方案序号。"}
         </p>
         {draft && save && (
           <Button disabled={busy || !current || unknown} onClick={() => setConfirming(true)}>
@@ -205,9 +204,7 @@ export function MenuHistory({
   const versions = [...history, { version: 1, before: null, after: first.before, at: null }];
   return (
     <div className="panel divide-y">
-      <p className="text-muted-foreground px-4 py-3 text-xs leading-5">
-        菜单版本独立于组织版本。{restore && "恢复会把历史方案放入草稿，预览并确认后另存为新版本，原记录保留。"}
-      </p>
+      {restore && <p className="text-muted-foreground px-4 py-3 text-sm">恢复至草稿，确认后另存新版，保留原记录。</p>}
       {versions.map(({ version, before, after, at }) => (
         <div key={version} className="flex flex-wrap items-start gap-2 p-4">
           <details className="min-w-0 flex-1 basis-56">

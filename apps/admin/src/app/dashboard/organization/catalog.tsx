@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Download, Plus } from "lucide-react";
+import { Download, Info, Plus } from "lucide-react";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,7 @@ import { DirectoryAction, DirectoryMore } from "./directory-actions";
 import { departmentHierarchy, localDirectoryCsv, menuCreationTime, registrationTime } from "./directory-display";
 import { DirectoryField, useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
-import { ListTools, useTableRows } from "./list-tools";
+import { ListTools, RowInfo, useTableRows } from "./list-tools";
 import { menuCatalog, menuRows } from "./menu-layout";
 import type { LayoutNode } from "./menu-navigation";
 import { MenuPosition } from "./menu-position";
@@ -38,7 +38,12 @@ import {
 import { roleScope } from "./role-catalog";
 import { RoleEditor } from "./role-editor";
 
-type ListProps = { data: Directory; inspect: (id: string) => void; reloadList?: () => void; openArchive: OpenArchive };
+type ListProps = {
+  data: Directory;
+  inspect: (id: string, button: HTMLButtonElement) => void;
+  reloadList?: () => void;
+  openArchive: OpenArchive;
+};
 
 type DepartmentsProps = ListProps &
   EditorProps & {
@@ -210,15 +215,10 @@ export function Departments({
           </DirectoryField>
         </div>
       </ListTools>
-      <div className="text-muted-foreground space-y-1 px-4 pb-3 text-xs leading-5">
-        {!supported && <p>当前服务仅支持查阅部门与成员。请升级服务后再维护虚构部门。</p>}
-        {supported && role !== "operator" && <p>当前角色只读，可展开部门或查看成员。</p>}
-        {maintenance && readOnly && (
-          <p>授权草案尚未处理完毕。请先在电站授权中保存、撤销修改或核对保存结果，再维护部门。</p>
-        )}
-        {archived && <p>留档部门按原树顺序列出，保留原号和停用状态。下方路径取自当前完整目录。</p>}
-        {filtering && !archived && <p>筛选时显示所有匹配部门，重置后恢复原展开状态。</p>}
-        <p>同级按排序值从小到大排列，未设置的排在最后。没有首次登记记录的部门，创建时间留空。</p>
+      <div className="text-muted-foreground space-y-1 px-4 pb-3 text-sm empty:hidden">
+        {!supported && <p>当前服务仅支持查阅部门与成员。</p>}
+        {maintenance && readOnly && <p>授权草案未处理完，部门暂时只读。</p>}
+        {archived && <p>留档部门已停用，层级取自当前目录。</p>}
         {saved && filtering && !rows.includes(saved) && (
           <p role="status">
             已保存的 {namedId(data.departments, saved.id)} 不在当前筛选范围内。
@@ -312,7 +312,7 @@ export function Departments({
                           variant="ghost"
                           size="sm"
                           className="text-(--series-primary)"
-                          onClick={() => inspect(item.id)}
+                          onClick={(event) => inspect(item.id, event.currentTarget)}
                           aria-label={`查看${label}成员`}
                         >
                           {membership.get(item.id)?.size} 人 · 查看
@@ -539,9 +539,15 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList, open
                   <Download /> 本页无可导出项
                 </Button>
               ))}
+            {sheet && (
+              <RowInfo label="本页导出范围" icon={<Info aria-hidden />}>
+                <p>CSV 仅含本页内置虚构名称{shown("分配状态") ? "和分配状态" : ""}，与勾选无关。</p>
+                {sheet.count < table.visible.length && <p>略过 {table.visible.length - sheet.count} 条非内置名称。</p>}
+              </RowInfo>
+            )}
           </>
         }
-        summary={`${archived ? "留档角色" : "角色管理"} · ${rows.length} 个`}
+        summary={`${archived ? "留档角色" : "虚构角色"} · ${rows.length} 个`}
         refresh={reloadList}
         filtering={Boolean(start || end || code || keyword || name || state !== "all")}
         onSearch={table.first}
@@ -584,7 +590,12 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList, open
             />
           </DirectoryField>
           <DirectoryField label="关键词">
-            <SearchBox value={keyword} change={setKeyword} label="搜索动作、标识或完整角色编号" />
+            <SearchBox
+              value={keyword}
+              change={setKeyword}
+              label="搜索动作、标识或完整角色编号"
+              placeholder="动作、标识、角色号"
+            />
           </DirectoryField>
         </div>
       </ListTools>
@@ -609,11 +620,6 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList, open
           )}
         </p>
       )}
-      <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
-        显示顺序取自档案，横线表示未记录。
-        {sheet && `本地 CSV 仅含本页内置虚构名称${shown("分配状态") ? "和分配状态" : ""}，不按勾选范围导出。`}
-        {sheet && sheet.count < table.visible.length && `已略过 ${table.visible.length - sheet.count} 条非内置名称。`}
-      </p>
       <div className="overflow-x-auto">
         <table aria-label="虚构角色档案" className="data-table [&_input]:accent-primary [&_input]:size-4">
           <thead>
@@ -685,7 +691,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList, open
                         variant="ghost"
                         className="text-(--series-primary)"
                         aria-label={`查看权限（${item.permissions.length}） · ${choiceName(data.roles, item)}`}
-                        onClick={() => inspect(item.id)}
+                        onClick={(event) => inspect(item.id, event.currentTarget)}
                       >
                         查看权限（{item.permissions.length}）
                       </Button>
@@ -709,9 +715,6 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList, open
         </Empty>
       )}
       {table.pager}
-      <p className="text-muted-foreground border-t px-4 py-3 text-xs">
-        虚构岗位仅用于草案预览。停止新分配后，已有分配保留至手动撤销。
-      </p>
       {editing && (
         <RoleEditor
           {...editing}
@@ -838,17 +841,28 @@ export function Menus({
         }}
         refresh={query ? filtered.reload : reloadList}
         actions={
-          groups.length > 0 &&
-          !filtering && (
-            <Button size="sm" variant="outline" onClick={() => setCollapsed(collapsed.length ? [] : groups)}>
-              {collapsed.length ? "全部展开" : "全部收起"}
-            </Button>
-          )
+          <>
+            {groups.length > 0 && !filtering && (
+              <Button size="sm" variant="outline" onClick={() => setCollapsed(collapsed.length ? [] : groups)}>
+                {collapsed.length ? "全部展开" : "全部收起"}
+              </Button>
+            )}
+            <RowInfo label="目录范围" icon={<Info aria-hidden />}>
+              <p>虚构岗位动作不代表实际访问范围。创建时间仅取节点建档记录。</p>
+              {nodes && <p>含停用入口，筛选保留上级路径。表头排序仅改变显示。</p>}
+              {change && <p>启停与位置调整作用于本站完整方案，预览确认后才保存。</p>}
+            </RowInfo>
+          </>
         }
       >
         <div data-directory-fields="">
           <DirectoryField label="关键词">
-            <SearchBox value={keyword} change={setKeyword} label="搜索菜单、组件或权限标识" />
+            <SearchBox
+              value={keyword}
+              change={setKeyword}
+              label="搜索菜单、组件或权限标识"
+              placeholder="菜单、组件或权限"
+            />
           </DirectoryField>
           {nodes && (
             <DirectoryField label="菜单状态">
@@ -869,17 +883,7 @@ export function Menus({
           </DirectoryField>
         </div>
       </ListTools>
-      <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
-        创建时间只取当前节点的建档记录，没有单项记录时显示横线。
-        {nodes && (
-          <>
-            目录保留{profile ? "所选岗位的" : "全部"}动作，含已停用入口。点击排序只改变列表显示。
-            {scope !== "all" && "按节点自身状态筛选，保留匹配项的上级路径。"}
-            {change && "启停和位置调整作用于本站完整方案，预览确认后才保存。"}
-            {profile && !profile.assignable && "该岗位已停止新分配。"}
-          </>
-        )}
-      </p>
+      {profile && !profile.assignable && <p className="px-4 pb-3 text-sm">该岗位已停止新分配。</p>}
       {!rows && <Pending {...filtered} />}
       {rows && !rows.length && <Empty>没有匹配的菜单或动作</Empty>}
       {rows && rows.length > 0 && (
@@ -977,9 +981,6 @@ export function Menus({
           </table>
         </div>
       )}
-      <p className="text-muted-foreground border-t px-4 py-3 text-xs">
-        组件标识和动作来自虚构目录。菜单可见性与站点数据范围分别核算。
-      </p>
       {moving && change && nodes && (
         <MenuPosition item={moving} nodes={nodes} change={change} close={() => setMoving(undefined)} />
       )}

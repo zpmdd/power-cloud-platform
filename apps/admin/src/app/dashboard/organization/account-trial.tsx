@@ -66,13 +66,10 @@ export function AccountTrial({ data, trial, refresh, readOnly }: Props) {
         <ChevronRight className="size-4 shrink-0 group-open:rotate-90" />
         <span className="min-w-0 space-y-1">
           <span className="panel-title block">本机账号演练 · {list.accounts.length} 个虚构账号</span>
-          <span className="text-muted-foreground block text-xs leading-5">
-            仅指定演练库生效。按账号编号设置岗位和站点，关联档案后按部门限制一站访问。组织草案和角色试算不生效。
-          </span>
         </span>
       </summary>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs">
-        <span className="text-muted-foreground">不含本人 · 一站组织 V{data.version} · 保存后请目标账号重新登录</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-sm">
+        <span className="text-muted-foreground">仅演练库 · 不含本人 · 一站组织 V{data.version} · 保存后需重新登录</span>
         <Button
           variant="outline"
           size="icon"
@@ -192,7 +189,7 @@ function History({
       <DialogContent className="max-h-[90dvh] min-w-0 grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl">
         <DialogHeader className="pr-6">
           <DialogTitle>账号版本历史</DialogTitle>
-          <DialogDescription>{row.actorId} · 各按版本倒序，时间为东八区。历史关联仅列保存时的编号。</DialogDescription>
+          <DialogDescription>{row.actorId} · 东八区 · 关联编号取自保存时</DialogDescription>
         </DialogHeader>
         {history === undefined && <Pending {...log} />}
         {history !== undefined &&

@@ -79,15 +79,12 @@ export function StationTrial({
               用户 · 本站提议
             </Button>
           </div>
-          <SearchBox label="搜索部门名称或编号" value={query} change={setQuery} />
+          <SearchBox label="搜索部门名称或编号" placeholder="名称或编号" value={query} change={setQuery} />
           {id && !department && (
             <p role="status" className="text-xs">
               原选部门已不在现行启用目录，请重新选择。
             </p>
           )}
-          <p className="text-muted-foreground text-xs leading-5">
-            角色和用户入口前往本站授权草案，不带入部门选站。个人提议不计入预览。
-          </p>
         </div>
         <fieldset className="max-h-[55dvh] min-w-0 space-y-1 overflow-auto p-2">
           <legend className="sr-only">选择本站部门</legend>
@@ -308,13 +305,16 @@ function StationChoices({
         </div>
         <div className="max-w-lg">
           <DirectoryField label="电站检索">
-            <SearchBox label="电站名称、编号、业主简称或地区" value={query} change={setQuery} />
+            <SearchBox
+              label="电站名称、编号、业主简称或地区"
+              placeholder="名称、编号、业主或地区"
+              value={query}
+              change={setQuery}
+            />
           </DirectoryField>
         </div>
-        <p className="text-muted-foreground text-xs leading-5">
-          {supported
-            ? "按本站和部门独立保存虚构草案，仅供核对，不改变所属部门或实际访问范围。"
-            : "当前服务未提供部门电站草案。仅可临时试选，切换或离开后清空，不改变实际访问范围。"}
+        <p className="text-muted-foreground text-sm">
+          {supported ? "本站虚构草案按部门保存，不改变实际授权。" : "仅供试选，切换或离开后清空，不改变实际授权。"}
           {supported && (role !== "operator" || readOnly) && " 当前只读。"}
         </p>
         <div role="status" className="text-sm leading-6">

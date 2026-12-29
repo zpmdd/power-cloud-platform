@@ -92,7 +92,7 @@ export function History({ data }: { data: Directory }) {
   return (
     <section className="panel @container overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 p-4">
-        <h2 className="panel-title mr-auto">调整历史 · {rows.length} 条</h2>
+        <h2 className="panel-title mr-auto">本站虚构目录与草案 · {rows.length} 条</h2>
         <div data-directory-fields="" className="flex-1 basis-[480px]">
           <DirectoryField label="关键词">
             <SearchBox label="搜索名称或编号" value={keyword} change={setKeyword} />
@@ -121,7 +121,7 @@ export function History({ data }: { data: Directory }) {
       </div>
       {history.some((entry) => entry.version > data.version) && (
         <p role="status" className="px-4 pb-3 text-xs">
-          历史中有更新的记录，请点“刷新数据”同步本站目录。
+          本站目录有更新，请刷新数据。
         </p>
       )}
       {!rows.length && <Empty>{history.length ? "未找到匹配的调整" : "本站尚无调整记录"}</Empty>}
@@ -200,9 +200,7 @@ export function History({ data }: { data: Directory }) {
           );
         })}
       </div>
-      <p className="text-muted-foreground border-t px-4 py-3 text-xs">
-        只记录本站虚构目录与草案的保存操作。同名人员可按完整档案号区分。单独试算和未保存的修改不留记录，早期版本不补录历史。
-      </p>
+      <p className="text-muted-foreground border-t px-4 py-3 text-sm">仅含保存记录，早期历史未补录。</p>
     </section>
   );
 }

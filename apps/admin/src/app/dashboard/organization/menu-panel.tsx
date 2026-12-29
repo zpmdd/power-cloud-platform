@@ -25,9 +25,7 @@ export function MenuPanel({ report, ...props }: MenuProps & View & { report: (st
   if (!supported)
     return (
       <div className="space-y-3">
-        <p className="text-muted-foreground text-sm">
-          当前服务仅提供完整菜单目录与岗位查询。请升级服务后再设置和预览虚构导航。
-        </p>
+        <p className="text-muted-foreground text-sm">当前服务仅支持目录与岗位查询。</p>
         <Menus {...props} />
       </div>
     );
@@ -52,10 +50,10 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps & View) {
     <div className="flex min-w-0 flex-col gap-3" inert={list.busy} aria-busy={list.busy}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
-          <h2 className="panel-title">虚构菜单方案</h2>
-          <p className="text-muted-foreground text-xs leading-5">
-            菜单版本 V{layout.version} · {layout.savedAt ? timestamp(layout.savedAt) : "初始方案"}
-            {role !== "operator" && " · 当前角色对方案只读"} · 保存后需单独应用，岗位权限与电站授权不变。
+          <h2 className="panel-title">虚构菜单方案 V{layout.version}</h2>
+          <p className="text-muted-foreground text-sm">
+            {layout.savedAt ? timestamp(layout.savedAt) : "初始方案"}
+            {role !== "operator" && " · 方案只读"} · 保存不自动应用
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -79,7 +77,7 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps & View) {
         <div role="alert" className="bg-muted flex flex-wrap items-center justify-between gap-2 rounded-lg p-3 text-sm">
           <span>
             菜单 V{layout.version + 1} 保存结果未确认。请重读核对历史，勿重复提交。
-            <span className="text-muted-foreground block text-xs">重读只核对方案内容，无法确认由谁保存。</span>
+            <span className="text-muted-foreground block text-sm">仅核对内容，无法确认保存人。</span>
           </span>
           <Button size="sm" disabled={busy || failure?.conflict} onClick={() => void editor.persist()}>
             {busy ? "正在重读…" : "重读核对"}

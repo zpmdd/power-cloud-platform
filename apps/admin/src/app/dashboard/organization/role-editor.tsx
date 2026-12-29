@@ -145,8 +145,8 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
           <DialogTitle>{item ? "修改虚构角色" : "新增虚构目录角色"}</DialogTitle>
           <DialogDescription>
             {item
-              ? `角色编号 ${item.id} 固定。名称和权限字符用于目录展示与查询，不修改动作和数据范围。`
-              : `${station.name} · 目录 V${version}。仅新增本站虚构定义，不创建账号，不绑定人员，不改变访问权限。`}
+              ? `固定编号 ${item.id} · 不改变动作与数据范围。`
+              : `${station.name} · 目录 V${version}。仅建虚构角色，不创建账号、绑定人员或授权。`}
           </DialogDescription>
         </DialogHeader>
         <label htmlFor="org-role-name" className="space-y-1.5">
@@ -159,8 +159,8 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
             onChange={(e) => setName(e.target.value)}
             aria-invalid={!validName || usedName}
           />
-          {!validName && <span className="text-destructive text-xs">请填写 1 至 24 个可见字符的虚构角色名称。</span>}
-          {usedName && <span className="text-destructive text-xs">本站角色名称已存在。</span>}
+          {!validName && <span className="text-destructive text-sm">请填写 1 至 24 个可见字符的虚构角色名称。</span>}
+          {usedName && <span className="text-destructive text-sm">本站角色名称已存在。</span>}
         </label>
         <label htmlFor="org-role-code" className="space-y-1.5">
           权限字符
@@ -173,10 +173,10 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
             onChange={(e) => setCode(e.target.value)}
             aria-invalid={!validCode || usedCode}
           />
-          <span className={validCode ? "text-muted-foreground text-xs" : "text-destructive text-xs"}>
-            最多 32 位，以英文字母开头，可含数字、下划线和短横线，保存时转为大写。
+          <span className={validCode ? "text-muted-foreground text-sm" : "text-destructive text-sm"}>
+            英文字母开头，最多 32 位，可含数字、下划线和短横线，自动转大写。
           </span>
-          {usedCode && <span className="text-destructive block text-xs">本站权限字符已存在。</span>}
+          {usedCode && <span className="text-destructive block text-sm">本站权限字符已存在。</span>}
         </label>
         {item ? (
           <>
@@ -191,9 +191,7 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
               />
               允许新分配
             </label>
-            <p className="bg-muted/50 rounded-lg p-3 text-xs leading-5">
-              当前已分配给 {count} 人。取消勾选并保存后停止新分配，已有分配保留。
-            </p>
+            <p className="bg-muted/50 rounded-lg p-3 text-sm leading-5">停止新分配后，保留已有 {count} 人的分配。</p>
           </>
         ) : (
           <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm wrap-anywhere">
@@ -203,7 +201,6 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
               </p>
             )}
             <p>停止新分配 · 数据范围未配置 · 无菜单动作</p>
-            <p className="text-muted-foreground text-xs">保存后由系统生成固定角色编号和创建时间。</p>
           </div>
         )}
         <Failure

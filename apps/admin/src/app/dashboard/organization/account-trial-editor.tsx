@@ -103,12 +103,12 @@ function Settings({
           </label>
         ))}
       </fieldset>
-      <p className="text-muted-foreground text-xs">运行员和审核员仅限一站。管理者可选一站、二站或两站。</p>
+      <p className="text-muted-foreground text-sm">运行员和审核员限一站，管理者可选单站或两站。</p>
       {menuPageIds && menuPageIds.length > 0 && (
         <details className="rounded-lg border p-3">
           <summary className="cursor-pointer font-medium">不显示的菜单 · 已选 {selected.length} 项</summary>
-          <p className="text-muted-foreground mt-2 text-xs leading-5">
-            仅影响该账号重新登录后的导航。隐藏菜单不会撤销操作权限，清空后仍按工作台菜单方案显示。
+          <p className="text-muted-foreground mt-2 text-sm">
+            重新登录后生效，仅隐藏入口，不撤销权限。清空后沿用工作台方案。
           </p>
           <div className="my-2 flex flex-wrap gap-2">
             <Button
@@ -206,8 +206,8 @@ function Binding({
           </p>
           <fieldset className="min-w-0">
             <legend className="mb-1 font-medium">一站授权部门 · 已选 {draft.departmentIds.length} 个</legend>
-            <p className="text-muted-foreground mb-2 text-xs leading-5">
-              有效主职、兼职及其启用的上级与所选部门匹配后，合并为一站来源。更换档案需重新选择部门。
+            <p className="text-muted-foreground mb-2 text-sm">
+              一站来源含有效主职、兼职及启用的上级。更换档案需重选部门。
             </p>
             <div className="grid gap-2 sm:grid-cols-2">
               {data.departments.map((dept) => {
@@ -245,15 +245,11 @@ function Binding({
             >
               清空部门
             </Button>
-            <span className="text-muted-foreground text-xs">不选部门会保留绑定并撤销一站访问。</span>
+            <span className="text-muted-foreground text-sm">不选部门会保留绑定并撤销一站访问。</span>
           </div>
         </>
       )}
-      {!profile && (
-        <p className="text-muted-foreground text-xs">
-          未绑定时仅按账号的启停、岗位和基本站点核定。解除绑定可恢复原有基本站点。
-        </p>
-      )}
+      {!profile && <p className="text-muted-foreground text-sm">未绑定时按账号状态、岗位和基本站点核定。</p>}
     </>
   );
 }
@@ -272,7 +268,7 @@ function Comparison({ data, row, next }: Pick<Props, "data" | "row"> & { next: T
     ["有效站点", row.effectiveStations.join("、") || "无", next.effectiveStations.join("、") || "无"],
   ];
   return (
-    <section className="bg-muted/40 space-y-2 rounded-lg border p-3 text-xs leading-5" aria-live="polite">
+    <section className="bg-muted/40 space-y-2 rounded-lg border p-3 text-sm" aria-live="polite">
       <h3 className="text-sm font-medium">当前设置 → 变更后预计</h3>
       {fields
         .filter(([label, a, b]) => a !== b || label === "有效站点" || label === "来源并集")
@@ -355,9 +351,7 @@ export function TrialEditor({ data, list, row, mode, close, refresh, saved, read
           )}
           {review && <p>请按完整账号编号核对。确认后仅修改本机演练库，目标账号须重新登录。</p>}
           {review && mode === "accounts" && !!list.menuPageIds?.length && (
-            <p className="text-muted-foreground text-xs leading-5">
-              菜单选择只影响重新登录后的导航，不改变操作权限。实际访问仍由服务按岗位和站点核定。
-            </p>
+            <p className="text-muted-foreground text-sm">菜单仅影响导航，实际权限由岗位和站点决定。</p>
           )}
         </div>
         <DialogFooter className="flex-col sm:flex-col">

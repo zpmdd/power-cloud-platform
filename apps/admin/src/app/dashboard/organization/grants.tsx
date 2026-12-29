@@ -34,9 +34,9 @@ function identical(a: Plan, b: Plan) {
 }
 
 const hints = {
-  departmentIds: "勾选直接授权部门。下级继承上级，兼职与主部门的范围合并。",
-  roleIds: "选择本站候选角色。未分配的岗位可在用户管理中先试算。预览还需匹配部门和数据范围。",
-  userIds: "个人直授规则待确认。此处仅记录提议，不计入预览权限。",
+  departmentIds: "下级继承上级，主职与兼职范围合并。",
+  roleIds: "角色需同时匹配部门与数据范围。",
+  userIds: "个人直授规则待确认，提议不计入试算。",
 };
 
 export type DraftState = "clean" | "editing" | "saving" | "unverified";
@@ -139,10 +139,10 @@ export function Grants({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
-          <h2 className="panel-title">{station.name} · 授权草案</h2>
-          <p className="text-muted-foreground text-xs">
-            管理部门为{names(data.departments, [data.ownerDepartmentId])} ·{" "}
-            {data.savedAt ? `上次保存于 ${timestamp(data.savedAt)}` : "尚未保存，默认展示样例基准"}
+          <h2 className="panel-title">虚构授权草案</h2>
+          <p className="text-muted-foreground text-sm">
+            管理部门 · {names(data.departments, [data.ownerDepartmentId])} ·{" "}
+            {data.savedAt ? `上次保存于 ${timestamp(data.savedAt)}` : "未保存 · 样例基准"}
           </p>
         </div>
         {editable && (
@@ -213,7 +213,7 @@ export function Grants({
                 用户
               </ToggleGroupItem>
             </ToggleGroup>
-            <p className="text-muted-foreground text-xs leading-5">{hints[kind]}</p>
+            <p className="text-muted-foreground text-sm">{hints[kind]}</p>
           </div>
           <fieldset
             disabled={locked || stale || unavailable}
@@ -243,10 +243,10 @@ export function Grants({
         </section>
         <section className="panel overflow-hidden">
           <div className="space-y-1 p-4">
-            <h2 className="panel-title">草案预计 · 相对样例基准的变化</h2>
-            <p className="text-muted-foreground text-xs leading-5">
+            <h2 className="panel-title">相对样例基准的变化</h2>
+            <p className="text-muted-foreground text-sm">
               {plan.departmentIds.length} 个直接授权部门 · {plan.roleIds.length} 个候选角色 · {plan.userIds.length}{" "}
-              条个人提议 · 自动预览，保存不生效
+              条个人提议 · 保存不改变权限
             </p>
           </div>
           {(trial.pending || trial.failure) && (

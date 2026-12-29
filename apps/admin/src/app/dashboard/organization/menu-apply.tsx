@@ -36,16 +36,14 @@ export function LocalMenu({ layout, blocked }: { layout: MenuLayout; blocked: bo
   const scope = `${station.name}（${station.id}） · ${localIdentity ? "本机账号" : "演示角色"} · ${roles[role].name}`;
   return (
     <div className="bg-muted/40 flex min-w-0 flex-wrap items-center gap-3 rounded-lg border px-3 py-2">
-      <div className="min-w-0 flex-1 basis-60 space-y-1 text-xs leading-5 [overflow-wrap:anywhere]">
+      <div className="min-w-0 flex-1 basis-60 space-y-1 text-sm [overflow-wrap:anywhere]">
         <p className="font-medium" role="status">
           {scope} · {applied ? `本机菜单 V${applied.version}` : "默认导航"}
           {status?.checking && " · 正在核对方案…"}
         </p>
-        <p className="text-muted-foreground">
-          {!layout.savedAt && "先保存菜单方案，再应用到本机。"}
-          {blocked && !!layout.savedAt && "请先处理菜单修改并核对保存结果。"}
-          只调整本机侧栏、搜索和标签入口。未列入方案的功能照常保留，岗位筛选仅用于预览。
-        </p>
+        {(!layout.savedAt || blocked) && (
+          <p className="text-muted-foreground">{layout.savedAt ? "请先核对菜单修改。" : "方案保存后可应用。"}</p>
+        )}
         {status?.error && (
           <p role="alert" className="text-destructive">
             {status.error}
@@ -69,13 +67,11 @@ export function LocalMenu({ layout, blocked }: { layout: MenuLayout; blocked: bo
               <DialogTitle>确认将菜单 V{layout.version} 应用到本机？</DialogTitle>
               <DialogDescription className="[overflow-wrap:anywhere]">
                 {scope}
-                。仅此浏览器的当前站点和身份使用该虚构方案。不会发布到其他工作台，也不改变服务端授权或业务页内操作。
+                。虚构方案仅调整本机当前站点与身份的侧栏、搜索和页签，保留方案外入口。不改变授权和页内操作。
               </DialogDescription>
             </DialogHeader>
             <LocalPreview layout={layout} />
-            <p className="text-muted-foreground text-xs leading-5">
-              侧栏底部可随时恢复默认导航。重载时会重新核对版本，方案过期或无法核实时使用默认导航。
-            </p>
+            <p className="text-muted-foreground text-sm">方案过期或无法核实时恢复默认导航。</p>
             <DialogFooter>
               <Button variant="outline" onClick={() => setConfirming(false)}>
                 取消

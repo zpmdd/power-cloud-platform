@@ -252,8 +252,8 @@ export function CatalogArchive({ data, target, readOnly, close, replace, refresh
           </DialogDescription>
         </DialogHeader>
         <ArchiveValues item={item} path={archivePath(data, target)} />
-        <p className="text-muted-foreground text-xs leading-5">
-          留档保留原号、原值和所有历史，从现行目录及新引用候选中移出。原号还原后仍
+        <p className="text-muted-foreground text-sm">
+          留档移出现行目录及新引用候选，保留原号、原值与历史。还原后仍
           {group === "departments" ? "停用" : "停止新分配"}，不改变任何实际访问范围。
         </p>
         {!!reasons.length && (
@@ -262,7 +262,7 @@ export function CatalogArchive({ data, target, readOnly, close, replace, refresh
           </p>
         )}
         {blocked && (
-          <p className="text-muted-foreground text-xs">当前只读。{readOnly && "请先处理未完成的草案或目录编辑。"}</p>
+          <p className="text-muted-foreground text-sm">当前只读。{readOnly && "请先处理未完成的草案或目录编辑。"}</p>
         )}
         {changed && <p role="alert">当前保留值与留档原件不一致，仅可核对。</p>}
         {!events && (

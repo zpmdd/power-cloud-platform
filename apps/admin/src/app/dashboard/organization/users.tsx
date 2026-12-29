@@ -1,6 +1,6 @@
 import { type ReactElement, useRef, useState } from "react";
 
-import { ChevronDown, FolderTree, UserPlus, UsersRound } from "lucide-react";
+import { ChevronDown, FolderTree, Info, UserPlus, UsersRound } from "lucide-react";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,7 @@ import { DirectoryHint, DirectoryMore } from "./directory-actions";
 import { registrationTime } from "./directory-display";
 import { DirectoryField, useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
-import { ListTools, useTableRows } from "./list-tools";
+import { ListTools, RowInfo, useTableRows } from "./list-tools";
 import {
   actionNames,
   changes,
@@ -59,7 +59,7 @@ function ProfileMenus({
   const codes = new Set(data.roles.filter((r) => roleIds.includes(r.id)).flatMap((r) => r.permissions));
   const content = (
     <>
-      <p className="text-muted-foreground mt-2 text-xs">此处汇总虚构岗位配置，本站范围见电站授权预览。</p>
+      <p className="text-muted-foreground mt-2 text-xs">虚构角色配置，不代表本站授权。</p>
       {!codes.size && <p className="mt-2 text-xs">暂无菜单动作</p>}
       {data.menus.map((menu) => {
         const actions = Object.entries(menu.actions).filter(([code]) => codes.has(code));
@@ -99,9 +99,9 @@ export function ProfileOverview({ data, user }: OverviewProps) {
       <p>档案角色 · {user.roleIds.length ? names(data.roles, user.roleIds) : "暂无档案角色"}</p>
       <ProfileMenus data={data} roleIds={user.roleIds} />
       <div className="space-y-1 border-t pt-2 text-xs leading-5">
-        <strong>档案使用说明</strong>
+        <strong>档案关联</strong>
         <p>{usage}</p>
-        <p>即使演练清单未列出档案，也不能据此判断档案可删除。</p>
+        <p>演练清单未列出，不代表档案可删除。</p>
       </div>
     </>
   );
@@ -264,10 +264,15 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
           )}
         </div>
         <div className="space-y-2 border-b p-3">
-          <SearchBox value={departmentQuery} change={setDepartmentQuery} label="搜索部门名称或编号" />
+          <SearchBox
+            value={departmentQuery}
+            change={setDepartmentQuery}
+            label="搜索部门名称或编号"
+            placeholder="名称或编号"
+          />
           {term && (
             <p role="status" className="text-muted-foreground text-xs leading-5">
-              {matches.length ? `匹配 ${matches.length} 个部门，点选查看成员` : "未找到匹配的部门，请调整搜索词"}
+              {matches.length ? `匹配 ${matches.length} 个部门` : "未找到匹配的部门"}
             </p>
           )}
         </div>
@@ -324,7 +329,6 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
             );
           })}
         </div>
-        <p className="text-muted-foreground border-t px-4 py-3 text-xs">含下级与兼职，同一人员只计一次。</p>
       </aside>
       <section className={`panel @container overflow-hidden ${directoryFirst ? "order-first" : ""}`}>
         <ListTools
@@ -349,6 +353,10 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
                   更多 <ChevronDown />
                 </Button>
               </ProfileInfo>
+              <RowInfo label="档案人数与创建时间" icon={<Info aria-hidden />}>
+                <p>部门人数含下级与兼职，同一人员只计一次。</p>
+                <p>创建时间取首次建档记录，未登记时留空。</p>
+              </RowInfo>
             </>
           }
           columns={picker}
@@ -359,11 +367,21 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
             </DirectoryField>
             {list && (
               <DirectoryField label="账号编号">
-                <SearchBox value={actorQuery} change={setActorQuery} label="演练账号编号（精确匹配）" />
+                <SearchBox
+                  value={actorQuery}
+                  change={setActorQuery}
+                  label="演练账号编号（精确匹配）"
+                  placeholder="完整编号"
+                />
               </DirectoryField>
             )}
             <DirectoryField label="关键词">
-              <SearchBox value={keyword} change={setKeyword} label="搜索姓名、档案号或角色" />
+              <SearchBox
+                value={keyword}
+                change={setKeyword}
+                label="搜索姓名、档案号或角色"
+                placeholder="姓名、档案号、角色"
+              />
             </DirectoryField>
             <DirectoryField label="档案状态">
               <Filter label="全部档案状态" value={state} change={setState} />
@@ -377,9 +395,6 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
           <p role="status" className="px-4 pb-3 text-sm">
             原选部门或角色已不在现行目录，请重新选择或重置筛选。
           </p>
-        )}
-        {shown("创建时间") && (
-          <p className="text-muted-foreground px-4 pb-3 text-xs">创建时间取自首次建档记录，无法核实的留空。</p>
         )}
         {created && !table.visible.includes(created) && (
           <div role="status" className="bg-muted/50 flex flex-wrap items-center gap-2 px-4 py-2 text-xs">
@@ -404,7 +419,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
                 {shown("部门") && <th>部门</th>}
                 {shown("手机号码") && <th>手机号码</th>}
                 {shown("档案状态") && <th>档案状态</th>}
-                {shown("创建时间") && <th title="首次建档时间，无登记记录时留空">创建时间</th>}
+                {shown("创建时间") && <th>创建时间</th>}
                 {shown("档案角色") && <th>档案角色</th>}
                 <th className="text-right">操作</th>
               </tr>
@@ -574,9 +589,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
           </DialogTitle>
           <DialogDescription>
             {station.name} · {user ? user.id : "仅在本站建档"} ·{" "}
-            {user
-              ? `${impact}档案角色仅供试算。`
-              : "请填写虚构资料。新增仅建立人员档案，不创建登录账号，不授予实际权限。"}
+            {user ? impact : "虚构档案，不创建登录账号或授予权限。"}
           </DialogDescription>
         </DialogHeader>
         {/* 试算和同名提示随输入更新，固定表单起点，避免复选框在点击时移动。 */}
@@ -652,7 +665,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
             />
             启用档案
           </label>
-          <p className="text-muted-foreground text-xs">停用后保留角色分配，站点预览将排除该人员。</p>
+          <p className="text-muted-foreground text-sm">停用保留角色分配，站点预览排除此人。</p>
           <fieldset className="grid gap-2 sm:grid-cols-2">
             <legend ref={roles} tabIndex={-1} className="focus-visible:ring-ring mb-2 font-medium focus-visible:ring-2">
               分配角色（{roleIds.length}）· 档案角色仅供试算
@@ -684,7 +697,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
           <section className="rounded-lg border p-3 text-xs leading-5" aria-live="polite">
             <h3 className="text-sm font-medium">草案预计 · 按{data.draft ? "已存草案" : "样例基准"}计算</h3>
             <PreviewStatus {...form.trial} refresh={form.requestRefresh} />
-            {(!body.name || !primaryDepartmentId) && <p>填写名称并选择主部门后自动试算。</p>}
+            {(!body.name || !primaryDepartmentId) && <p>试算需要姓名和主部门。</p>}
             {!user && proposed && (
               <p className="mt-1 font-medium [overflow-wrap:anywhere]">
                 预计档案号 {proposed.userId}（此前未建档） · {body.name} · {enabled ? "启用" : "停用"}

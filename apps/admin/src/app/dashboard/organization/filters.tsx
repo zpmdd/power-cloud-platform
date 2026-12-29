@@ -8,14 +8,19 @@ import type { Named } from "./organization";
 
 type FilterProps = { value: string; change: (value: string) => void };
 
-export function SearchBox({ value, change, label }: FilterProps & { label: string }) {
+export function SearchBox({
+  value,
+  change,
+  label,
+  placeholder = label,
+}: FilterProps & { label: string; placeholder?: string }) {
   return (
     <div className="relative w-full @sm:w-56">
       <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
       <Input
         type="search"
         aria-label={label}
-        placeholder={label}
+        placeholder={placeholder}
         className="h-8 pl-8 text-sm"
         value={value}
         onChange={(e) => change(e.target.value)}

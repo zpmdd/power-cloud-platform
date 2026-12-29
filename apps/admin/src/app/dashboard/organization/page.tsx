@@ -1,8 +1,11 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useId, useRef, useState } from "react";
 
-import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
+import { ArrowLeft, ChevronDown } from "lucide-react";
+
+import { BusinessContext, useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { localIdentity, stationPath } from "@/lib/api";
@@ -10,12 +13,13 @@ import { roles } from "@/lib/power";
 
 import { PageHeading } from "../_components/controls";
 import { useDiscardChanges } from "../_components/discard-changes";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { MenuDestination } from "../_components/workspace/menu-application";
 import { Departments, Roles } from "./catalog";
 import { CatalogArchive } from "./catalog-archive";
-import { type ArchiveTarget, validArchiveCatalog } from "./catalog-archive-model";
+import { type ArchiveTarget, catalogRows, validArchiveCatalog } from "./catalog-archive-model";
 import { validTree } from "./department-model";
 import { type DraftState, Grants } from "./grants";
 import { History } from "./history";
@@ -29,6 +33,15 @@ import type { StationEditState } from "./station-draft-editor";
 import { StationTrial } from "./station-trial";
 import { Users } from "./users";
 
+const panels: Record<string, string> = {
+  users: "用户管理",
+  departments: "部门管理",
+  roles: "角色管理",
+  menus: "菜单管理",
+  grants: "电站授权",
+  history: "调整历史",
+};
+
 function LoginActions({ data }: { data: Directory }) {
   const { role, stations } = useStation();
   const actions = data.loginActions?.[role];
@@ -38,9 +51,8 @@ function LoginActions({ data }: { data: Directory }) {
     guide?.dispatchImportAction === "production.assign" && actions?.includes(guide.dispatchImportAction);
   const describe = (prefix: string) => actionNames(data, actions?.filter((code) => code.startsWith(prefix)) ?? []);
   return (
-    <section className="bg-muted/40 space-y-2 rounded-lg border px-4 py-3 text-xs leading-5">
+    <section className="bg-muted/40 mt-2 space-y-2 rounded-lg border px-4 py-3 text-sm">
       <div className="flex flex-wrap items-center gap-x-3">
-        <h2 className="text-sm font-medium">当前登录权限 · {roles[role].name}</h2>
         <span className="text-muted-foreground">
           {localIdentity ? "本机账号" : "演示角色"} · 可访问 {stations.map((site) => site.id).join("、")}
         </span>
@@ -54,7 +66,7 @@ function LoginActions({ data }: { data: Directory }) {
             </div>
             <div>
               <dt className="font-medium">生产方案</dt>
-              <dd>{plans.length ? plans.join("、") : "当前说明未列出方案操作，请在生产计划任务页核对。"}</dd>
+              <dd>{plans.length ? plans.join("、") : "未列出方案操作"}</dd>
             </div>
             <div>
               <dt className="font-medium">生产申请与工单</dt>
@@ -63,9 +75,7 @@ function LoginActions({ data }: { data: Directory }) {
             </div>
           </dl>
           <p className="text-muted-foreground border-t pt-2">
-            {guide
-              ? "权限说明第 2 版 · 适用于支持生产方案清单导出的服务，仅列本站设备登记、生产方案与工单。"
-              : "基础版说明仅列本站设备登记和生产工单。"}
+            {guide ? "第 2 版 · 本站设备、生产方案及工单。" : "基础版 · 本站设备及工单。"}
             具体操作还取决于单据状态，保存草案不改变登录权限。
           </p>
         </>
@@ -83,6 +93,10 @@ export default function Page() {
   const view = useBusinessView();
   const initial = organizationView(view);
   const [tab, setTab] = useState<string>(initial.tab);
+  const links = useId();
+  const [showPanels, setShowPanels] = useState(false);
+  const [origin, setOrigin] = useState<{ tab: "roles" | "departments"; button: HTMLButtonElement } | null>(null);
+  const back = useRef<HTMLButtonElement>(null);
   const [stationTab, setStationTab] = useState(initial.stationTab);
   const [stationDepartment, setStationDepartment] = useState("");
   const [stationState, setStationState] = useState<StationEditState>("clean");
@@ -129,7 +143,12 @@ export default function Page() {
     if (!stationLocked) stationDiscard.confirmDiscard(proceed);
   }
   function changeTab(value: string) {
-    if (value !== tab && !departmentEditor && !menuBusy && !archive) leaveStation(() => setTab(value));
+    if (value !== tab && !departmentEditor && !menuBusy && !archive)
+      leaveStation(() => {
+        setTab(value);
+        setOrigin(null);
+        if (value === origin?.tab) requestAnimationFrame(() => restoreButtonFocus(origin.button));
+      });
   }
   useScopeChangeNotice(
     [drafting && notice, menuDirty && menuNotice, stationDirty && stationNotice].filter(Boolean).join(""),
@@ -171,27 +190,74 @@ export default function Page() {
   ) {
     return <Pending error="组织目录的站点、版本或部门层级不符，请重新加载。" reload={reload} />;
   }
+  const returnTo = origin?.tab ?? (view && tab !== initial.tab ? initial.tab : undefined);
+  const viewingRole = tab === "menus" && (menuView === "settings" || menuView === "preview") && menuRole !== "all";
+  const target =
+    data &&
+    (viewingRole
+      ? catalogRows(data, "roles").find((item) => item.id === menuRole)
+      : tab === "users" && department && catalogRows(data, "departments").find((item) => item.id === department));
+  const roleTitle = menuView === "preview" ? "菜单管理 · 导航预览" : "菜单管理 · 角色权限";
+  const userTitle = tab === "users" && target ? "用户管理 · 部门成员" : panels[tab];
+  const panelTitle = viewingRole ? roleTitle : userTitle;
+  const locked = list.busy || !!departmentEditor || menuBusy || stationLocked || !!archive;
   return (
     <div className={styles.directory} aria-busy={list.busy}>
       <Suspense fallback={null}>
         <MenuDestination section="organization" current={tab} onSelect={changeTab} />
       </Suspense>
-      <PageHeading
-        title="组织与授权"
-        reload={list.busy || saving || departmentEditor || menuBusy || stationLocked || archive ? undefined : refresh}
-        detail={
-          <>
-            {station.name} · 当前角色为{roles[role].name}
-            {role !== "operator" && "（组织目录只读）"} · 档案角色试算和选站草案不发布授权
-          </>
-        }
-      >
-        {data && (
-          <span className="text-muted-foreground text-xs tabular-nums">
-            {tab === "menus" ? "组织版本" : "本站版本"} V{data.version}
-          </span>
-        )}
-      </PageHeading>
+      {/* 页内面板只更新标题，工作台入口与业务上下文保持不变。 */}
+      <BusinessContext.Provider value={undefined}>
+        <PageHeading
+          title={view || origin ? panelTitle : "组织与授权"}
+          reload={locked || saving ? undefined : refresh}
+          detail={
+            <>
+              {target ? (
+                <strong className="text-foreground">
+                  {target.name}（{target.id}） ·{" "}
+                </strong>
+              ) : null}
+              {station.name}
+              {role !== "operator" && " · 组织目录只读"}
+              {data && ` · 组织 V${data.version}`}
+            </>
+          }
+        >
+          {returnTo && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              ref={back}
+              disabled={locked}
+              onClick={() => changeTab(returnTo)}
+            >
+              <ArrowLeft aria-hidden />
+              返回{panels[returnTo]}
+            </Button>
+          )}
+          {view && !!data?.departments.length && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={locked}
+              aria-controls={links}
+              aria-expanded={showPanels}
+              onClick={() => setShowPanels(!showPanels)}
+            >
+              页内切换
+              {!showPanels &&
+                (menuDirty || drafting || stationDirty) &&
+                (stationReview || menuState === "unverified" || draftState === "unverified"
+                  ? " · 待核对"
+                  : " · 未保存")}
+              <ChevronDown aria-hidden className={showPanels ? "rotate-180" : undefined} />
+            </Button>
+          )}
+        </PageHeading>
+      </BusinessContext.Provider>
       {readOnly && (
         <p role="status" className="bg-muted rounded-lg p-3 text-sm">
           {notice}
@@ -219,7 +285,7 @@ export default function Page() {
       {data && !data.departments.length && <Empty>本站暂无组织档案</Empty>}
       {data && data.departments.length > 0 && (
         <Tabs inert={list.busy || !!archive} value={tab} onValueChange={changeTab} className="min-w-0 gap-4">
-          <div className="overflow-x-auto border-b">
+          <div id={links} hidden={!!view && !showPanels} className="overflow-x-auto border-b">
             <TabsList variant="line" aria-label="组织与授权" className="mb-0.5 gap-3">
               <TabsTrigger value="users">用户管理</TabsTrigger>
               <TabsTrigger value="departments">部门管理</TabsTrigger>
@@ -238,15 +304,14 @@ export default function Page() {
               <TabsTrigger value="history">调整历史</TabsTrigger>
             </TabsList>
           </div>
-          {(tab === "grants" || tab === "menus") &&
-            (view ? (
-              <details className="text-sm">
-                <summary className="text-muted-foreground mb-2 cursor-pointer">当前登录权限说明</summary>
-                <LoginActions data={data} />
-              </details>
-            ) : (
+          {(tab === "grants" || tab === "menus") && (
+            <details className="text-sm">
+              <summary className="text-muted-foreground w-fit cursor-pointer">
+                当前登录权限 · {roles[role].name}
+              </summary>
               <LoginActions data={data} />
-            ))}
+            </details>
+          )}
           <TabsContent value="users" className="min-w-0">
             <Users
               data={data}
@@ -258,7 +323,11 @@ export default function Page() {
               select={setDepartment}
             />
           </TabsContent>
-          <TabsContent value="roles" className="min-w-0">
+          <TabsContent
+            value="roles"
+            forceMount={origin?.tab === "roles" || undefined}
+            className="min-w-0 data-[state=inactive]:hidden"
+          >
             <Roles
               data={data}
               openArchive={openArchive}
@@ -266,10 +335,12 @@ export default function Page() {
               readOnly={readOnly}
               save={replace}
               refresh={refresh}
-              inspect={(id) => {
+              inspect={(id, button) => {
                 setMenuView("settings");
                 setMenuRole(id);
+                setOrigin({ tab: "roles", button });
                 setTab("menus");
+                requestAnimationFrame(() => back.current?.focus());
               }}
             />
           </TabsContent>
@@ -288,7 +359,11 @@ export default function Page() {
               reloadList={reloadList}
             />
           </TabsContent>
-          <TabsContent value="departments" className="min-w-0">
+          <TabsContent
+            value="departments"
+            forceMount={origin?.tab === "departments" || undefined}
+            className="min-w-0 data-[state=inactive]:hidden"
+          >
             <Departments
               data={data}
               openArchive={openArchive}
@@ -298,9 +373,11 @@ export default function Page() {
               save={replace}
               refresh={refresh}
               readOnly={drafting}
-              inspect={(id) => {
+              inspect={(id, button) => {
                 setDepartment(id);
+                setOrigin({ tab: "departments", button });
                 setTab("users");
+                requestAnimationFrame(() => back.current?.focus());
               }}
             />
           </TabsContent>
