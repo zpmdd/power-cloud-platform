@@ -31,7 +31,7 @@ test("虚构方案表级入口初始可见，本页单选后标明原号和旧�
   assert.match(html, /aria-haspopup="dialog"/);
   assert.match(html, /aria-label="移出目录 · 所选 · 虚构巡检方案 · sample-a"/);
   assert.match(html, /已生成任务不受影响/);
-  assert.match(html, /lucide-trash-2.*移出目录<\/button>/);
+  assert.match(html, /lucide-list-minus.*移出目录<\/button>/);
 });
 
 test("同名虚构方案的行内状态开关显示本行编号及启用状态", () => {
@@ -57,7 +57,8 @@ test("虚构停用方案行末独立指向本行，留存回执保留原状态�
   };
   assert.ok(removable(row, row.stationId));
   const html = renderToStaticMarkup(createElement(RemovalTrigger, { plan: row, row: true, onClick: () => undefined }));
-  assert.match(html, /aria-label="移出目录 · 本行 · 虚构巡检方案 · sample-b"/);
+  assert.match(html, /aria-label="更多操作 · 移出目录 · 本行 · 虚构巡检方案 · sample-b"/);
+  assert.match(html, /aria-haspopup="menu"[^>]*>更多<\/button>/);
   const reason = "虚构月度安排已结束";
   assert.ok(
     matchesRemoval(

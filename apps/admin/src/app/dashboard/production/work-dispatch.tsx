@@ -101,8 +101,8 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
   if (plan && !plan.items.length) notice = "请先维护方案执行项。";
   const single = (
     <>
-      <div className="grid gap-4 border-b p-4 sm:grid-cols-2 @4xl:grid-cols-3">
-        <div className="space-y-1 text-sm">
+      <div className="grid gap-4 border-b p-4 @2xl:grid-cols-[minmax(9rem,1fr)_minmax(0,2fr)]">
+        <div className="min-w-0 space-y-2 text-sm">
           <Label htmlFor="dispatch-year">年度（必填）</Label>
           <Input
             id="dispatch-year"
@@ -119,6 +119,7 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
           <Label htmlFor="dispatch-plan">工作计划（必选）</Label>
           <select
             id="dispatch-plan"
+            title={source && `${source.name} · ${source.id}`}
             required
             value={planId}
             onChange={(event) => switchWork(event.target.value, "")}
@@ -159,7 +160,7 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
             </p>
           </div>
         )}
-        <div className="col-span-full grid gap-4 sm:grid-cols-2 @4xl:grid-cols-4">
+        <div className="col-span-full grid gap-4 @2xl:grid-cols-2 @4xl:grid-cols-4">
           <div className="col-span-full space-y-2">
             <Label htmlFor="dispatch-title">工作任务（必填）</Label>
             <Textarea
@@ -236,7 +237,7 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
         plan={plan}
         actions={
           editable && !planId ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-muted-foreground text-xs">请先选择工作计划</span>
               <Button type="button" size="sm" disabled>
                 新增

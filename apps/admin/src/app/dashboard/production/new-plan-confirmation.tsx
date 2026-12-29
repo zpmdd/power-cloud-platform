@@ -1,7 +1,5 @@
 import { useState } from "react";
 
-import { Send } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -126,7 +124,6 @@ export function NewPlanConfirmation({
                 返回修改
               </Button>
               <Button disabled={busy} onClick={() => send("submit")}>
-                <Send />
                 确认保存并送审
               </Button>
             </>

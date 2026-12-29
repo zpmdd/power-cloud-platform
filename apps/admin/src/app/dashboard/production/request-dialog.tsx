@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { CornerUpLeft, History, Send } from "lucide-react";
+import { History } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -253,7 +253,10 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
         if (!open && !busy && !pending) confirmDiscard(close);
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy && !pending}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
+        showCloseButton={!busy && !pending}
+      >
         <DialogHeader className="pr-6">
           <DialogTitle>{editing ? formTitle : "执行前预审"}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
@@ -367,7 +370,6 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
               </Button>
               {editing && (
                 <Button form="production-proposal" type="submit" disabled={blocked || invalid}>
-                  <Send />
                   {busy ? "正在提交…" : submitLabel}
                 </Button>
               )}
@@ -379,11 +381,9 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
               {access?.review && pending !== "approve" && (
                 <>
                   <Button variant="outline" disabled={blocked || !trimFormText(note)} onClick={() => decide("return")}>
-                    <CornerUpLeft />
                     退回修改
                   </Button>
                   <Button disabled={blocked || !access.approve} onClick={() => setConfirm(true)}>
-                    <Send />
                     通过并下达
                   </Button>
                 </>

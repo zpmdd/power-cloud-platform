@@ -1,7 +1,5 @@
 import { useState } from "react";
 
-import { RotateCcw, Search } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -9,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { type Plan, statusNames } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
+import { FilterGrid } from "../plans/filter-grid";
 import { defaultFilters, type Filters, inspectionQuery, statuses } from "./inspection";
 
 export function Choice<T extends string>({
@@ -70,7 +69,7 @@ function DateRange({
 }) {
   const keys = planned ? (["plannedStartDate", "plannedEndDate"] as const) : (["startDate", "endDate"] as const);
   return keys.map((key, index) => (
-    <div className="min-w-0 flex-[1_1_9rem] space-y-2" key={key}>
+    <div className="min-w-0 space-y-2" key={key}>
       <Label className="text-muted-foreground text-xs" htmlFor={`inspection-${key}`}>
         {planned ? "计划" : "派单"}
         {index === 0 ? "起始日" : "结束日"}
@@ -126,8 +125,8 @@ export function InspectionFilters({
         if (!invalid) apply({ ...draft, workPlan: draft.workPlan.trim() });
       }}
     >
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 flex-[1_1_10rem]">
+      <FilterGrid>
+        <div className="min-w-0">
           <Choice
             id="inspection-plan"
             label="巡检方案"
@@ -140,7 +139,7 @@ export function InspectionFilters({
             change={(planId) => setDraft({ ...draft, planId })}
           />
         </div>
-        <div className="min-w-0 flex-[1_1_7rem]">
+        <div className="min-w-0">
           <Choice<Filters["status"]>
             id="inspection-status"
             label="当前状态"
@@ -152,7 +151,7 @@ export function InspectionFilters({
             change={(status) => setDraft({ ...draft, status })}
           />
         </div>
-        <div className="min-w-0 flex-[1_1_9rem] space-y-2">
+        <div className="min-w-0 space-y-2">
           <Label className="text-muted-foreground text-xs" htmlFor="inspection-planned-year">
             计划年度（开始年）
           </Label>
@@ -168,7 +167,7 @@ export function InspectionFilters({
             onChange={(event) => setDraft({ ...draft, plannedYear: event.target.value })}
           />
         </div>
-        <div className="min-w-0 flex-[2_1_14rem] space-y-2">
+        <div className="min-w-0 space-y-2">
           <Label className="text-muted-foreground text-xs" htmlFor="inspection-work-plan">
             工作计划（精确匹配）
           </Label>
@@ -187,9 +186,8 @@ export function InspectionFilters({
             ))}
           </datalist>
         </div>
-      </div>
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-0 flex-[1_1_8rem]">
+
+        <div className="min-w-0">
           <Choice<Filters["period"]>
             id="inspection-period"
             label="派单日期"
@@ -204,46 +202,52 @@ export function InspectionFilters({
           />
         </div>
         {period === "year" && (
-          <Input
-            type="text"
-            inputMode="numeric"
-            aria-label="派单年度"
-            pattern="[1-9][0-9]{3}"
-            required
-            maxLength={4}
-            title="请输入四位年度"
-            className="w-24 tabular-nums"
-            value={draft.year}
-            onChange={(event) => setDraft({ ...draft, year: event.target.value })}
-          />
+          <label htmlFor="inspection-dispatch-year" className="text-muted-foreground grid min-w-0 gap-2 text-xs">
+            派单年度
+            <Input
+              id="inspection-dispatch-year"
+              type="text"
+              inputMode="numeric"
+              aria-label="派单年度"
+              pattern="[1-9][0-9]{3}"
+              required
+              maxLength={4}
+              title="请输入四位年度"
+              className="text-foreground tabular-nums"
+              value={draft.year}
+              onChange={(event) => setDraft({ ...draft, year: event.target.value })}
+            />
+          </label>
         )}
         {period === "month" && (
-          <Input
-            type="month"
-            aria-label="派单月份"
-            required
-            min="1000-01"
-            max="9999-12"
-            pattern="[1-9][0-9]{3}-(0[1-9]|1[0-2])"
-            placeholder="YYYY-MM"
-            className="w-40 tabular-nums"
-            value={draft.month}
-            onChange={(event) => setDraft({ ...draft, month: event.target.value })}
-          />
+          <label htmlFor="inspection-dispatch-month" className="text-muted-foreground grid min-w-0 gap-2 text-xs">
+            派单月份
+            <Input
+              id="inspection-dispatch-month"
+              type="month"
+              aria-label="派单月份"
+              required
+              min="1000-01"
+              max="9999-12"
+              pattern="[1-9][0-9]{3}-(0[1-9]|1[0-2])"
+              placeholder="YYYY-MM"
+              className="text-foreground tabular-nums"
+              value={draft.month}
+              onChange={(event) => setDraft({ ...draft, month: event.target.value })}
+            />
+          </label>
         )}
         {period === "range" && <DateRange draft={draft} invalid={invalidRange} change={setDraft} />}
         <DateRange planned draft={draft} invalid={invalidPlan} change={setDraft} />
         <div className="flex gap-2">
           <Button type="submit" disabled={invalid}>
-            <Search />
             查询
           </Button>
           <Button type="button" variant="outline" onClick={reset}>
-            <RotateCcw />
             重置
           </Button>
         </div>
-      </div>
+      </FilterGrid>
       {invalid ? (
         <div role="alert" className="text-destructive text-xs">
           {invalidRange && <p>派单起始日不能晚于结束日。</p>}

@@ -7,6 +7,7 @@ import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
+import { FilterGrid } from "../plans/filter-grid";
 import { type ApprovalBatch, type BatchAction, batchEnabled, canIssue, pendingApproval } from "./approval-batch";
 import { ApprovalBatchDialog } from "./approval-batch-dialog";
 import { Filter, LocatedNumber, ProjectFilter, SearchField } from "./filters";
@@ -146,7 +147,7 @@ export function RequestPanel({
   const candidates = availablePlans(production);
   const stale = checked.some((row) => !canIssue(row, candidates));
   return (
-    <section className="panel overflow-hidden">
+    <section className="panel min-w-0 overflow-hidden">
       <div className="space-y-3 p-4 @xl:px-5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="panel-title">执行前预审</h2>
@@ -172,37 +173,45 @@ export function RequestPanel({
           <LocatedNumber kind="申请" id={locatedId} clear={clearLocation} />
         ) : (
           requests.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              <SearchField
-                value={query}
-                change={(query) => setFilters({ ...filters, query })}
-                placeholder="计划名称或编号、任务、申请或工单编号"
-              />
+            <FilterGrid>
+              <div className="grid gap-1">
+                <span className="text-muted-foreground text-xs font-medium">计划、任务或编号</span>
+                <SearchField
+                  value={query}
+                  change={(query) => setFilters({ ...filters, query })}
+                  placeholder="计划名称或编号、任务、申请或工单编号"
+                />
+              </div>
               <ProjectFilter
+                showLabel
                 current={currentProject}
                 rows={requests}
                 value={project}
                 change={(project) => setFilters({ ...filters, project })}
               />
               <Filter
+                showLabel
                 label="工作计划编号"
                 value={planId}
                 change={(planId) => setFilters({ ...filters, planId })}
                 options={options.plans}
               />
               <Filter
+                showLabel
                 label="计划开始年"
                 value={year}
                 change={(year) => setFilters({ ...filters, year })}
                 options={options.years}
               />
               <Filter
+                showLabel
                 label="任务类别"
                 value={category}
                 change={(category) => setFilters({ ...filters, category })}
                 options={options.categories}
               />
               <Filter
+                showLabel
                 label="预审状态"
                 value={status}
                 change={(status) => setFilters({ ...filters, status })}
@@ -213,7 +222,7 @@ export function RequestPanel({
                   重置筛选
                 </Button>
               )}
-            </div>
+            </FilterGrid>
           )
         )}
         {batch && rows.length > 0 && (
@@ -247,7 +256,7 @@ export function RequestPanel({
         </Empty>
       ) : (
         <div className="overflow-x-auto">
-          <table className="data-table @max-lg:**:is-[td,th]:px-2">
+          <table className="data-table @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2" aria-label="执行前预审">
             <thead>
               <tr>
                 {batch && (
@@ -357,7 +366,7 @@ export function RequestPanel({
                       )}
                     </td>
                     <td className="hidden max-w-52 @4xl:table-cell">
-                      <p className="line-clamp-2 [overflow-wrap:anywhere] whitespace-normal">
+                      <p className="max-h-24 overflow-y-auto wrap-anywhere whitespace-pre-wrap">
                         {displayApprovalNote(latest?.note)}
                       </p>
                       {latest && (

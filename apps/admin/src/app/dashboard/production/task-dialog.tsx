@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-import { Archive, CornerUpLeft, History, LoaderCircle, Send } from "lucide-react";
+import { CornerUpLeft, History, LoaderCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -594,7 +594,6 @@ function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, s
                     if (results) send({ action: "submit", note: description, itemResults: results });
                   }}
                 >
-                  <Send />
                   {task.status === "returned" ? "重新提交结果" : "提交结果审核"}
                 </Button>
               )}
@@ -605,11 +604,9 @@ function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, s
                     variant="outline"
                     onClick={() => send({ action: "return", note })}
                   >
-                    <CornerUpLeft />
                     退回补充
                   </Button>
                   <Button disabled={blocked || photoBlocked} onClick={() => setConfirm(true)}>
-                    <Archive />
                     审核归档
                   </Button>
                 </>

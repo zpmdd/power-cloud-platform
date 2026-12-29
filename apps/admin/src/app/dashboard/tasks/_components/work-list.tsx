@@ -1,6 +1,6 @@
 import { type MouseEventHandler, type ReactElement, type ReactNode, useMemo, useRef, useState } from "react";
 
-import { Check, ClipboardList, ClipboardPlus, Eye, History, PencilLine, Undo2 } from "lucide-react";
+import { Eye, Undo2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -14,8 +14,10 @@ import { Empty, Pending } from "../../_components/state";
 import { ViewHint } from "../../_components/view-hint";
 import { WorkspaceLink } from "../../_components/workspace/workspace";
 import { ListTools, useTableRows } from "../../organization/list-tools";
+import { FilterGrid } from "../../plans/filter-grid";
 import { ImportTasks } from "../../plans/import-tasks";
 import { dateProblem, type PlannedTask } from "../../plans/plan-dates";
+import { type RowAction, RowMore } from "../../plans/row-more";
 import { BatchReview, reviewLimit } from "./batch-review";
 import { RescheduleDialog } from "./reschedule-dialog";
 import { useReviewPosition } from "./review-list-state";
@@ -109,21 +111,12 @@ function reviewHint(text: string, trigger: ReactElement) {
 
 export function WorkStationCell({ name, review }: { name: string; review: boolean }) {
   const cell = (
-    <td className="min-w-32 wrap-anywhere whitespace-normal" title={review ? undefined : name}>
+    <td className="min-w-24 wrap-anywhere whitespace-normal" title={review ? undefined : name}>
       {name}
     </td>
   );
   return review ? reviewHint(name, cell) : cell;
 }
-
-const icons = {
-  查看: Eye,
-  审核: Check,
-  调整计划: PencilLine,
-  填报: ClipboardList,
-  补充: ClipboardPlus,
-  核对撤派: Undo2,
-};
 
 export function WorkActionButton({
   entry,
@@ -134,11 +127,10 @@ export function WorkActionButton({
 }: {
   entry: WorkProps["entry"];
   taskId: string;
-  label: keyof typeof icons;
+  label: "查看" | "审核" | "填报" | "补充";
   disabled?: boolean;
   onClick: MouseEventHandler<HTMLButtonElement>;
 }) {
-  const Icon = icons[label];
   const showHint = label === "审核" || (label === "查看" && entry !== "inspection-review");
   const button = (
     <Button
@@ -151,12 +143,50 @@ export function WorkActionButton({
       disabled={disabled}
       onClick={onClick}
     >
-      <Icon />
       {label}
     </Button>
   );
   if (entry === "inspection-maintain" && label === "查看") return <ViewHint sideOffset={4}>{button}</ViewHint>;
   return showHint ? reviewHint(label, button) : button;
+}
+
+export function WorkRowMenu({
+  task,
+  adjust,
+  history,
+  withdraw,
+  changeLocked,
+  locked,
+  checkable,
+}: {
+  task: Task;
+  adjust?: RowAction["select"];
+  history?: RowAction["select"];
+  withdraw?: RowAction["select"];
+  changeLocked: boolean;
+  locked: boolean;
+  checkable?: boolean;
+}) {
+  const actions: RowAction[] = [];
+  const pending = changeLocked ? "请先处理未完成的修改" : undefined;
+  if (adjust) actions.push({ label: "调整计划", disabled: changeLocked, hint: pending, select: adjust });
+  if (history)
+    actions.push({
+      label: "处理记录",
+      disabled: locked,
+      hint: locked ? "请先处理当前操作" : undefined,
+      select: history,
+    });
+  if (withdraw) {
+    const reason = task.status === "assigned" ? "原单依据不全" : "已有办理记录";
+    actions.push({
+      label: "核对撤派",
+      disabled: changeLocked || !checkable,
+      hint: checkable ? pending : reason,
+      select: withdraw,
+    });
+  }
+  return <RowMore row={task.id} actions={actions} />;
 }
 
 export function workRowAction(entry: WorkProps["entry"], role: Role, task: PlannedTask, issue: WorkProps["issue"]) {
@@ -381,15 +411,17 @@ export function WorkList({
           </>
         }
       >
-        <StationField />
-        {filters(first)}
+        <FilterGrid>
+          <StationField />
+          {filters(first)}
+        </FilterGrid>
       </ListTools>
       {withdrawalEntry && (
         <p className="text-muted-foreground px-4 pb-3 text-xs">
           {changeLocked
             ? "请先处理未存内容或待核记录，待当前操作完成后再核对撤派。"
             : "请在本页只勾选一张未执行的任务，再核对派发来源和历史引用。"}
-          {!create && "行末按钮只核对本行。"}
+          {!create && "行末“更多”中的核对撤派只针对本行。"}
         </p>
       )}
       {canBatch && (
@@ -410,7 +442,7 @@ export function WorkList({
       {pending ??
         (rows.length ? (
           <div className="overflow-x-auto">
-            <table className="data-table" aria-label="巡检任务列表">
+            <table className="data-table [&_td]:px-2 [&_th]:px-2" aria-label="巡检任务列表">
               <thead>
                 <tr>
                   {canSelect && <th>{header(review ? "选择本页可审任务" : "全选本页任务")}</th>}
@@ -420,7 +452,7 @@ export function WorkList({
                   <th>计划开始日期</th>
                   <th>计划结束日期</th>
                   <th>状态</th>
-                  <th>操作</th>
+                  <th className="text-right">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -437,10 +469,10 @@ export function WorkList({
                     <tr key={task.id} className={marked.has(task) ? "bg-muted/50" : undefined}>
                       {canSelect && <td>{checkbox(task, `选择任务 ${task.id}`)}</td>}
                       <WorkStationCell name={station.name} review={review} />
-                      <td className="min-w-36 wrap-anywhere whitespace-pre-wrap">
+                      <td className="min-w-28 wrap-anywhere whitespace-pre-wrap">
                         {task.workPlan?.trim() || "未记录"}
                       </td>
-                      <td className="min-w-44 wrap-anywhere whitespace-normal">
+                      <td className="min-w-36 wrap-anywhere whitespace-normal">
                         <button
                           type="button"
                           data-task={label === "查看" || label === "审核" ? task.id : undefined}
@@ -454,10 +486,10 @@ export function WorkList({
                         {issue.has(task) && <p className="text-xs">{issue.get(task)?.reason} · 只读</p>}
                         <span className="text-xs text-amber-800 dark:text-amber-300">{editLabel(task)}</span>
                       </td>
-                      <td>{task.plannedDate || "未记录"}</td>
-                      <td>{task.plannedEndDate ?? task.plannedDate ?? "未记录"}</td>
+                      <td className="tabular-nums">{task.plannedDate || "未记录"}</td>
+                      <td className="tabular-nums">{task.plannedEndDate ?? task.plannedDate ?? "未记录"}</td>
                       {content.status}
-                      <td>
+                      <td className="text-right">
                         {entry === "inspection-maintain" && label !== "查看" && (
                           <WorkActionButton
                             entry={entry}
@@ -466,44 +498,26 @@ export function WorkList({
                             onClick={(e) => showTabs([task], e.currentTarget)}
                           />
                         )}
-                        {target && (
-                          <WorkActionButton
-                            entry={entry}
-                            taskId={target.id}
-                            label="调整计划"
-                            disabled={adjustmentLocked}
-                            onClick={(event) => adjust({ task: target, trigger: event.currentTarget })}
-                          />
-                        )}
                         {content.button}
-                        {entry === "inspection-maintain" && hasTaskHistory(task) && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-(--series-primary)"
-                            aria-label={`处理记录 · ${task.id}`}
-                            title="处理记录"
-                            disabled={locked}
-                            onClick={(event) => edit({ id: task.id, trigger: event.currentTarget, history: true })}
-                          >
-                            <History /> 记录
-                          </Button>
-                        )}
-                        {withdrawalEntry && !create && (
-                          <WorkActionButton
-                            entry={entry}
-                            taskId={task.id}
-                            label="核对撤派"
-                            disabled={changeLocked || !checkable}
-                            onClick={(event) => {
-                              if (checkable)
-                                withdraw({
-                                  task: checkable,
-                                  trigger: event.currentTarget,
-                                  entry,
-                                  fromSelection: false,
-                                });
-                            }}
+                        {entry === "inspection-maintain" && (
+                          <WorkRowMenu
+                            task={task}
+                            locked={locked}
+                            changeLocked={changeLocked}
+                            checkable={!!checkable}
+                            adjust={target ? (trigger) => adjust({ task: target, trigger }) : undefined}
+                            history={
+                              hasTaskHistory(task)
+                                ? (trigger) => edit({ id: task.id, trigger, history: true })
+                                : undefined
+                            }
+                            withdraw={
+                              withdrawalEntry
+                                ? (trigger) => {
+                                    if (checkable) withdraw({ task: checkable, trigger, entry, fromSelection: false });
+                                  }
+                                : undefined
+                            }
                           />
                         )}
                       </td>

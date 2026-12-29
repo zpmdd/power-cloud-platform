@@ -42,13 +42,19 @@ export function RemovedRow({ plan, view }: { plan: Row; view: () => void }) {
         <div className="text-muted-foreground text-xs">{timestamp(plan.at)}</div>
       </td>
       <td className="min-w-40 wrap-anywhere whitespace-pre-wrap">{plan.reason}</td>
-      <td className="max-w-56 whitespace-normal">
+      <td className="max-w-56 text-right whitespace-normal tabular-nums">
         {plan.taskCount} / {plan.executedCount}
         <span className="text-muted-foreground mt-1 block text-xs">{dispatchBreakdown(plan)}</span>
       </td>
-      <td>
-        <Button variant="ghost" size="sm" aria-label={`历史与影响 · ${plan.name} · ${plan.id}`} onClick={view}>
-          <History /> 历史与影响
+      <td className="text-right">
+        <Button
+          className="text-primary"
+          variant="ghost"
+          size="sm"
+          aria-label={`历史与影响 · ${plan.name} · ${plan.id}`}
+          onClick={view}
+        >
+          历史与影响
         </Button>
       </td>
     </tr>
@@ -77,8 +83,8 @@ function RemovedResults({ rows, reload }: { rows: Row[]; reload: () => void }) {
               <th>名称 / 原编号</th>
               <th>移出版本 / 时间</th>
               <th>移出原因</th>
-              <th>累计已派 / 已执行</th>
-              <th>查阅</th>
+              <th className="text-right">累计已派 / 已执行</th>
+              <th className="text-right">查阅</th>
             </tr>
           </thead>
           <tbody>

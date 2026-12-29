@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { ArrowRight, Download, FileUp } from "lucide-react";
+import { Download, FileUp } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,7 @@ import { type CheckedImport, confirmImport, downloadTemplate, type ImportReport,
 import { type PlannedTask, periodLabel } from "./plan-dates";
 import { type ReceiptState, readReceipts } from "./receipt-status";
 
-const repeatWarning = "重新导入同一文件可能再次派单，请先到「巡检任务」核对。";
+const repeatWarning = "重新导入同一文件可能再次派单，请先到「巡检任务执行」核对。";
 
 function Preview({ report, failed }: { report: ImportReport; failed: boolean }) {
   return (
@@ -187,7 +187,7 @@ function Receipt({ tasks, close }: { tasks: PlannedTask[]; close: () => void }) 
                   openPage("/dashboard/tasks");
                 }}
               >
-                查看详情 <ArrowRight />
+                查看详情
               </Button>
             )}
           </li>
@@ -290,7 +290,7 @@ function ImportDialog({
             {failure && (
               <p role="alert" className="text-destructive">
                 {retry
-                  ? "未确认派单结果。请按原请求重试，或先到巡检任务核对，避免重复导入。"
+                  ? "未确认派单结果。请按原请求重试，或先到「巡检任务执行」核对，避免重复导入。"
                   : "本次预检已失效，请核对最新方案并重新预检。"}
               </p>
             )}

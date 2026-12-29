@@ -33,7 +33,7 @@ test("虚构单站巡检目录未指定电站时，选项、行内站名和提�
   assert.match(cells, /sample-plan/);
 });
 
-test("虚构巡检方案的眼形和查看文字共用一个带浮签的行内按钮", () => {
+test("虚构巡检方案使用一个带浮签的查看文字按钮", () => {
   const plan = { name: "虚构巡检方案", id: "sample-plan" };
   const html = renderToStaticMarkup(
     createElement(TooltipProvider, null, createElement(PlanViewButton, { plan, onClick: () => undefined })),
@@ -43,5 +43,6 @@ test("虚构巡检方案的眼形和查看文字共用一个带浮签的行内�
   assert.match(buttons[0], /data-slot="tooltip-trigger"/);
   assert.match(buttons[0], /aria-label="查看 虚构巡检方案 · sample-plan"/);
   assert.doesNotMatch(buttons[0], /\stitle=/);
-  assert.match(html, /lucide-eye.*<\/svg>\s*查看<\/button>/);
+  assert.match(html, />查看<\/button>/);
+  assert.doesNotMatch(html, /<svg/);
 });

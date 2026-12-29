@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { History, RefreshCw, X } from "lucide-react";
+import { RefreshCw, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -278,13 +278,12 @@ export function HistorySheet({ item, refresh, open, onOpenChange }: SheetProps) 
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetTrigger asChild>
         <Button variant="ghost" size="sm" className="text-(--series-primary)" aria-label={`查看任务 ${item.id} 的历史`}>
-          <History />
-          <span className="hidden @sm:inline">历史</span>
+          查看历史
         </Button>
       </SheetTrigger>
       <SheetContent
         showCloseButton={false}
-        className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
+        className="gap-0 overflow-y-auto wrap-anywhere data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
       >
         <SheetHeader className="gap-1 border-b pr-12">
           <SheetTitle>历史回溯 · {item.title}</SheetTitle>

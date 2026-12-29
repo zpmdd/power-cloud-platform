@@ -391,8 +391,8 @@ export function StandardEditor({
           </p>
         )}
         {rows.map((row, index) => (
-          <fieldset key={row.key} className="space-y-3 rounded-lg border p-3">
-            <div className="flex items-center justify-between">
+          <fieldset key={row.key} className="min-w-0 space-y-3 rounded-lg border p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium text-(--series-primary)">第 {index + 1} 项</span>
               <OrderButtons
                 removeId={`inspection-${row.key}-remove`}

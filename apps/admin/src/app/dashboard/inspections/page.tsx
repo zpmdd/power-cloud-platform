@@ -4,8 +4,6 @@ import { useState } from "react";
 
 import Link from "next/link";
 
-import { CalendarRange, ChartColumn, ClipboardList } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
@@ -16,7 +14,7 @@ import { PageHeading } from "../_components/controls";
 import { ReportStation } from "../_components/report-station";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
-import { useBusinessView } from "../_components/workspace/business-view";
+import { BusinessContext, useBusinessView } from "../_components/workspace/business-view";
 import { MonthlyExecution } from "./execution";
 import { InspectionFilters } from "./filters";
 import {
@@ -66,26 +64,23 @@ export default function InspectionsPage() {
 
   return (
     <Tabs value={view} onValueChange={setView} className="min-w-0 gap-4">
-      <PageHeading
-        title="巡检统计与追溯"
-        detail={monthly ? "生产按计划开始月统计，巡检按派单月统计" : `${station.name} · 只读 · 按东八区派单月份汇总`}
-        reload={monthly ? undefined : refresh}
-      >
-        <TabsList aria-label="巡检视图" className="@max-md:[&_button]:text-xs @md:[&_button]:px-3">
-          <TabsTrigger value="tasks">
-            <ClipboardList className="hidden @md:block" />
-            任务明细
-          </TabsTrigger>
-          <TabsTrigger value="report">
-            <ChartColumn className="hidden @md:block" />
-            执行报表
-          </TabsTrigger>
-          <TabsTrigger value="execution">
-            <CalendarRange className="hidden @md:block" />
-            任务执行统计
-          </TabsTrigger>
-        </TabsList>
-      </PageHeading>
+      {/* 共用统计模块保留原入口和页签，标题与当前菜单一致。 */}
+      <BusinessContext.Provider value={undefined}>
+        <PageHeading
+          title={entry === "execution" ? "任务执行统计" : "巡检统计与追溯"}
+          detail={monthly ? "生产按计划开始月统计，巡检按派单月统计" : `${station.name} · 只读 · 按东八区派单月份汇总`}
+          reload={monthly ? undefined : refresh}
+        >
+          <TabsList
+            aria-label="巡检视图"
+            className="max-w-full flex-wrap gap-1 group-data-horizontal/tabs:h-auto [&_button]:min-h-8 @md:[&_button]:px-3"
+          >
+            <TabsTrigger value="tasks">任务明细</TabsTrigger>
+            <TabsTrigger value="report">执行报表</TabsTrigger>
+            <TabsTrigger value="execution">任务执行统计</TabsTrigger>
+          </TabsList>
+        </PageHeading>
+      </BusinessContext.Provider>
       <TabsContent value="execution" className="min-w-0 space-y-4">
         {entry === "execution" ? (
           <WorkExecution />

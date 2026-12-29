@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 
-import { Download, Search } from "lucide-react";
+import { Download } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useOperation } from "@/hooks/use-resource";
@@ -50,7 +50,7 @@ function ScopeFields({ sites, scope, change }: { sites: WorkSite[]; scope: Scope
   const projectSites = inScope(departmentSites, { ...all, project: scope.project });
   const available = inScope(projectSites, { ...all, owner: scope.owner });
   return (
-    <div className="col-span-full flex flex-wrap items-end gap-3 border-t pt-3 [&>div]:min-w-40">
+    <div className="col-span-full grid grid-cols-subgrid items-end gap-3 border-t pt-3">
       <Choice
         id="execution-project"
         label="项目部"
@@ -158,7 +158,7 @@ function WorkResults({
       <div className="panel space-y-3 p-4">
         <form
           aria-label="任务执行情况统计查询"
-          className="grid grid-cols-2 items-end gap-3 @2xl:grid-cols-4 @5xl:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]"
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] items-end gap-3"
           onSubmit={(event) => {
             event.preventDefault();
             if (!invalid) apply(draft);
@@ -176,9 +176,8 @@ function WorkResults({
               change={(department) => setDraft({ ...draft, scope: { ...all, department } })}
             />
           </ExecutionFields>
-          <div className="col-span-2 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" disabled={invalid}>
-              <Search />
               统计
             </Button>
             {reports && rows?.length && !changed ? (

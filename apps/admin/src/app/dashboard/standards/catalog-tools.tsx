@@ -4,6 +4,7 @@ import { RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
+import { ViewHint } from "../_components/view-hint";
 import { FilterToggle } from "../organization/list-tools";
 
 type Props = {
@@ -17,6 +18,26 @@ type Props = {
   children: ReactNode;
 };
 
+export function CatalogRefresh({ label, hint, refresh }: { label: string; hint?: string; refresh?: () => void }) {
+  const reason = "请先处理当前打开的配置";
+  const button = (
+    <Button
+      type="button"
+      size="icon-sm"
+      className="size-[32px] [&_svg]:size-[16px]"
+      variant="outline"
+      aria-label={label}
+      title={refresh ? undefined : reason}
+      disabled={!refresh}
+      onClick={refresh}
+    >
+      <RefreshCw aria-hidden />
+    </Button>
+  );
+  if (!refresh) return button;
+  return <ViewHint text={hint ?? label}>{button}</ViewHint>;
+}
+
 export function CatalogTools({ count, actions, open, onOpenChange, filtered, pending, refresh, children }: Props) {
   const id = useId();
   return (
@@ -26,17 +47,7 @@ export function CatalogTools({ count, actions, open, onOpenChange, filtered, pen
         {actions}
         <div className="ml-auto flex items-center gap-1.5">
           <FilterToggle label="巡检标准" controls={id} open={open} onOpenChange={onOpenChange} />
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="outline"
-            aria-label="刷新巡检标准"
-            title={refresh ? "刷新标准目录及所选标准的巡检项目" : "请先处理当前打开的配置"}
-            disabled={!refresh}
-            onClick={refresh}
-          >
-            <RefreshCw />
-          </Button>
+          <CatalogRefresh label="刷新巡检标准" hint="刷新标准目录及所选标准的巡检项目" refresh={refresh} />
         </div>
         {!open && (filtered || pending) && (
           <div className="flex basis-full flex-wrap gap-2 text-xs text-(--series-primary)" role="status">

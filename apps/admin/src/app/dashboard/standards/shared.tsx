@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 
-import { ArrowDown, ArrowUp, Camera, Trash2 } from "lucide-react";
+import { Camera } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -164,32 +164,32 @@ export function OrderButtons<T>({
     update(next);
   }
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex flex-wrap items-center gap-1">
       <Button
         type="button"
-        size="icon-sm"
+        size="sm"
         variant="ghost"
         title="上移"
         aria-label={`上移${label}`}
         disabled={index === 0}
         onClick={() => move(-1)}
       >
-        <ArrowUp />
+        上移
       </Button>
       <Button
         type="button"
-        size="icon-sm"
+        size="sm"
         variant="ghost"
         title="下移"
         aria-label={`下移${label}`}
         disabled={index === rows.length - 1}
         onClick={() => move(1)}
       >
-        <ArrowDown />
+        下移
       </Button>
       <Button
         type="button"
-        size="icon-sm"
+        size="sm"
         variant="ghost"
         id={removeId}
         title="移除"
@@ -197,7 +197,7 @@ export function OrderButtons<T>({
         className="text-destructive"
         onClick={() => update(rows.filter((_, i) => i !== index))}
       >
-        <Trash2 />
+        移除
       </Button>
     </div>
   );
@@ -397,7 +397,7 @@ export function SaveDialog({
       }}
     >
       <DialogContent
-        className="max-h-[92dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-3xl"
+        className="max-h-[92dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] wrap-anywhere sm:max-w-3xl"
         showCloseButton={!busy}
         onOpenAutoFocus={(event) => {
           const field = initialFocusId && document.getElementById(initialFocusId);

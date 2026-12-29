@@ -19,6 +19,7 @@ import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
+import { FilterGrid } from "../plans/filter-grid";
 import { DispatchDialog } from "./dispatch-dialog";
 import { Filter, SearchField } from "./filters";
 import { ImportDialog } from "./import-dialog";
@@ -158,7 +159,7 @@ export function PlanPanel(props: Props) {
       className={
         directory
           ? "panel min-w-0 overflow-hidden"
-          : "panel grid overflow-hidden @3xl:grid-cols-[minmax(19rem,2fr)_3fr]"
+          : "panel grid min-w-0 grid-cols-1 overflow-hidden @4xl:grid-cols-[minmax(19rem,2fr)_minmax(0,3fr)]"
       }
     >
       {directory ? (
@@ -235,9 +236,9 @@ export function PlanPanel(props: Props) {
           notice={itemsFirst ? taskNotice : [productionNotice, inspectionNotice].filter(Boolean).join(" ")}
         />
       ) : (
-        <section className="min-w-0 border-b @3xl:border-r @3xl:border-b-0">
+        <section className="min-w-0 border-b @4xl:border-r @4xl:border-b-0">
           <div className="space-y-3 p-4 @xl:p-5">
-            <div className="flex items-baseline justify-between">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="panel-title">生产计划方案</h2>
               {editable && (
                 <Button size="sm" variant="outline" onClick={() => setDialog("new")}>
@@ -249,20 +250,24 @@ export function PlanPanel(props: Props) {
             {currentProject && (
               <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">本站档案项目部　{currentProject}</p>
             )}
-            <div className="flex flex-wrap gap-2">
-              <SearchField
-                value={query}
-                change={(query) => changeFilters({ ...filters, query })}
-                placeholder={descriptions ? "搜索方案名称、任务或说明" : undefined}
-              />
+            <FilterGrid>
+              <div className="grid gap-1">
+                <span className="text-muted-foreground text-xs font-medium">方案或任务</span>
+                <SearchField
+                  value={query}
+                  change={(query) => changeFilters({ ...filters, query })}
+                  placeholder={descriptions ? "搜索方案名称、任务或说明" : undefined}
+                />
+              </div>
               <Filter
+                showLabel
                 label="类别"
                 quoteNames
                 value={category}
                 change={(category) => changeFilters({ ...filters, category })}
                 options={Array.from(categories, (name): [string, string] => [name, name])}
               />
-            </div>
+            </FilterGrid>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-muted-foreground text-xs">
                 当前筛选 {matches.length} 个方案
@@ -289,7 +294,7 @@ export function PlanPanel(props: Props) {
               </div>
             )}
           </div>
-          <div className="max-h-56 divide-y overflow-y-auto border-t @3xl:max-h-[calc(100dvh-24rem)] @3xl:min-h-48">
+          <div className="max-h-56 divide-y overflow-y-auto border-t @4xl:max-h-[calc(100dvh-24rem)] @4xl:min-h-48">
             {matches.map((row) => (
               <button
                 key={row.id}
@@ -514,7 +519,7 @@ function PlanHistory({ plan, initialVersion }: { plan: Plan; initialVersion?: nu
           {history === undefined && !resource.error ? "读取中…" : current?.reason || "未取得，请核对版本记录"}
         </p>
       )}
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>方案版本记录</DialogTitle>
           <DialogDescription className="pr-6 [overflow-wrap:anywhere]">

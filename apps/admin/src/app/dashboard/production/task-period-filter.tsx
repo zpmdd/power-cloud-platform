@@ -38,15 +38,15 @@ export function TaskPeriodFilter({
 }) {
   const errorId = useId();
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div className="contents">
       {(["from", "to"] as const).map((key) => {
         const update = (input: HTMLInputElement) =>
           change({ ...value, [key]: input.validity.badInput ? null : input.value });
         return (
-          <Label key={key} className="text-muted-foreground min-w-0 gap-2 text-xs">
+          <Label key={key} className="text-muted-foreground grid min-w-0 gap-1 text-xs">
             <span className="shrink-0">{key === "from" ? "查询开始日" : "查询结束日"}</span>
             <Input
-              className="text-foreground w-36 min-w-0 tabular-nums"
+              className="text-foreground w-full min-w-0 font-normal tabular-nums"
               type="date"
               min="1000-01-01"
               max="9999-12-31"
@@ -62,11 +62,13 @@ export function TaskPeriodFilter({
         );
       })}
       {error ? (
-        <p id={errorId} role="alert" className="text-destructive text-xs">
+        <p id={errorId} role="alert" className="text-destructive col-span-full text-xs">
           {error}
         </p>
       ) : (
-        <p className="text-muted-foreground text-xs">可只填一端。计划期与查询日期有重叠即显示，含首尾两日。</p>
+        <p className="text-muted-foreground col-span-full text-xs">
+          可只填一端。计划期与查询日期有重叠即显示，含首尾两日。
+        </p>
       )}
     </div>
   );

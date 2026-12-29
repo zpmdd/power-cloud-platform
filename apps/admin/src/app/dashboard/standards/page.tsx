@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { Copy, History, PencilLine, Plus, Search } from "lucide-react";
+import { Copy, History, PencilLine, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -129,7 +129,7 @@ function Library() {
   }
 
   return (
-    <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(18rem,32%)_minmax(0,1fr)]">
+    <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(20rem,32%)_minmax(0,1fr)]">
       <section className="panel overflow-hidden">
         <CatalogTools
           count={data?.items.length}
@@ -151,49 +151,56 @@ function Library() {
           }
         >
           <form
-            className="grid grid-cols-2 gap-2 border-b px-3 pb-3"
+            className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] items-end gap-3 border-b px-3 pb-3 [&_[data-slot=select-trigger]]:w-full"
             onSubmit={(event) => {
               event.preventDefault();
               select("");
               setSearch(q.trim());
             }}
           >
-            <Input
-              className="col-span-2"
-              type="search"
-              placeholder="请输入关键字"
-              aria-label="标准名称或编号"
-              maxLength={80}
-              value={q}
-              onChange={(event) => setQ(event.target.value)}
-            />
-            <Picker
-              label="筛选设备类型"
-              value={device}
-              change={(value) => {
-                select("");
-                setDevice(value);
-              }}
-              options={{
-                all: "全部设备类型",
-                ...Object.fromEntries(data?.deviceTypes.map((kind) => [kind, kind]) ?? []),
-              }}
-            />
-            <Picker
-              label="筛选关联方案"
-              value={plan.id}
-              change={(id) => {
-                select("");
-                setPlan(options[id]);
-              }}
-              options={options}
-            />
-            <div className="col-span-2 flex items-center gap-1">
-              <Button size="sm" variant="outline" type="submit">
-                <Search />
-                查询
-              </Button>
-              <Button size="sm" variant="ghost" type="button" onClick={reset}>
+            <label htmlFor="standard-name-search" className="text-muted-foreground col-span-full grid gap-1.5 text-xs">
+              标准名称或编号
+              <Input
+                id="standard-name-search"
+                className="text-foreground"
+                type="search"
+                placeholder="请输入关键字"
+                aria-label="标准名称或编号"
+                maxLength={80}
+                value={q}
+                onChange={(event) => setQ(event.target.value)}
+              />
+            </label>
+            <div className="min-w-0 space-y-1.5">
+              <span className="text-muted-foreground text-xs">设备类型</span>
+              <Picker
+                label="筛选设备类型"
+                value={device}
+                change={(value) => {
+                  select("");
+                  setDevice(value);
+                }}
+                options={{
+                  all: "全部设备类型",
+                  ...Object.fromEntries(data?.deviceTypes.map((kind) => [kind, kind]) ?? []),
+                }}
+              />
+            </div>
+            <div className="min-w-0 space-y-1.5">
+              <span className="text-muted-foreground text-xs">关联方案</span>
+              <Picker
+                label="筛选关联方案"
+                value={plan.id}
+                change={(id) => {
+                  select("");
+                  setPlan(options[id]);
+                }}
+                options={options}
+              />
+            </div>
+            <div className="col-span-full flex items-center gap-2">
+              <Button type="submit">查询</Button>
+              <Button variant="outline" type="button" onClick={reset}>
                 重置
               </Button>
             </div>
@@ -225,7 +232,7 @@ function Library() {
           ))}
       </section>
       <section className="panel overflow-hidden">
-        <div className="flex min-h-14 items-center justify-between gap-2 border-b px-4 py-3">
+        <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
           <h2 className="panel-title">巡检项目{current && ` · ${current.items.length}`}</h2>
           {maintainable && current && (
             <Button size="sm" disabled={current.items.length >= 30} onClick={() => editStandard(current, "add")}>
@@ -355,13 +362,11 @@ export default function Page() {
   const { station, role, month } = useStation();
   const [tab, setTab] = useState("library");
   const tabs = useSearchTabs("standards", tab, setTab);
-  const [refresh, setRefresh] = useState(0);
   if (tabs.pending) return tabs.pending;
   return (
     <div {...tabs.interactions} className="space-y-5">
       <PageHeading
         title="巡检标准"
-        reload={() => setRefresh((value) => value + 1)}
         detail={
           <>
             {station.name}
@@ -374,15 +379,18 @@ export default function Page() {
       </PageHeading>
       <Tabs value={tab} onValueChange={tabs.onValueChange} className="min-w-0 gap-4">
         {tabs.destination}
-        <TabsList aria-label="巡检标准与方案">
+        <TabsList
+          aria-label="巡检标准与方案"
+          className="max-w-full flex-wrap group-data-horizontal/tabs:h-auto [&_button]:min-h-8"
+        >
           <TabsTrigger value="library">标准库</TabsTrigger>
           <TabsTrigger value="plans">巡检方案</TabsTrigger>
         </TabsList>
         <TabsContent value="library" className="min-w-0">
-          <Library key={refresh} />
+          <Library />
         </TabsContent>
         <TabsContent value="plans" className="min-w-0">
-          <PlanList key={month + refresh} />
+          <PlanList key={month} />
         </TabsContent>
       </Tabs>
     </div>

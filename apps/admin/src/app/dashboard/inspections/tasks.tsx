@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { number, statusNames } from "@/lib/power";
 
+import { PageNumbers } from "../_components/page-numbers";
 import { PlanPeriod } from "../tasks/_components/plan-period";
 import { HistorySheet } from "./history";
 import { type Inspection, inspectionTime, statusColor } from "./inspection";
@@ -172,7 +173,7 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
         </table>
       </div>
       {pages > 1 && (
-        <nav aria-label="任务明细分页" className="flex flex-wrap items-center justify-end gap-3 border-t px-4 py-3">
+        <nav aria-label="任务明细分页" className="flex flex-wrap items-center justify-end gap-1.5 border-t px-4 py-3">
           <Button
             variant="outline"
             size="icon-sm"
@@ -182,9 +183,7 @@ export function TaskTable({ tasks, refresh }: { tasks: Inspection[]; refresh: ()
           >
             <ChevronLeft />
           </Button>
-          <span role="status" className="text-muted-foreground text-xs tabular-nums">
-            第 {current} / {pages} 页
-          </span>
+          <PageNumbers current={current} pages={pages} onChange={changePage} />
           <Button
             variant="outline"
             size="icon-sm"

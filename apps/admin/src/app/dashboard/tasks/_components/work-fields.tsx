@@ -75,7 +75,7 @@ export function WorkDialog({
       }}
     >
       <DialogContent
-        className="max-h-[93dvh] grid-cols-1 overflow-y-auto sm:max-w-[min(90vw,76rem)]"
+        className="max-h-[93dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-[min(90vw,76rem)]"
         showCloseButton={!locked}
         onCloseAutoFocus={(event) => {
           if (trigger?.isConnected) {

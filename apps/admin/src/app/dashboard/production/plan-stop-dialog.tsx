@@ -52,8 +52,8 @@ export function StopTrigger({
       }
       onClick={(event) => plan && open({ action: "stopDispatch", plan, row, trigger: event.currentTarget })}
     >
-      <CircleStop />
-      {label}
+      {!row && <CircleStop />}
+      {row && wholePlan ? "停派全案" : label}
     </Button>
   );
 }
@@ -82,7 +82,7 @@ export function RetireTrigger({
       }
       onClick={(event) => target && open({ ...target, row, trigger: event.currentTarget })}
     >
-      <ListMinus />
+      {!row && <ListMinus />}
       退出编排
     </Button>
   );

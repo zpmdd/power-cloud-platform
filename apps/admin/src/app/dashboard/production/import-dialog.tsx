@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 
-import { Download, FileUp, Send } from "lucide-react";
+import { Download, FileUp } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -197,7 +197,10 @@ function ImportStep({
         if (!open && !uncertain) quit();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl" showCloseButton={!busy && !uncertain}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-3xl"
+        showCloseButton={!busy && !uncertain}
+      >
         <DialogHeader className="pr-6">
           <DialogTitle>导入生产任务 CSV</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
@@ -299,7 +302,6 @@ function ImportStep({
               aria-describedby={blocked ? undefined : noticeId}
               onClick={confirm}
             >
-              <Send />
               {uncertain ? "重试原请求" : `确认直接下达 ${checked.report.total} 条`}
             </Button>
           )}

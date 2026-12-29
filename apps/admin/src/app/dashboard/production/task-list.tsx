@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { Check, FileUp, RotateCcw, Search } from "lucide-react";
+import { FileUp } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,6 +13,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { ListTools, useTableRows } from "../organization/list-tools";
+import { FilterGrid } from "../plans/filter-grid";
 import { CreateByPlanButton } from "./dispatch-dialog";
 import { Filter, LocatedNumber, ProjectFilter, SearchField } from "./filters";
 import { ImportDialog } from "./import-dialog";
@@ -288,9 +289,9 @@ export function TaskList({
           returned: statusNames.returned,
         };
   const conditions = (
-    <>
+    <FilterGrid>
       <ProjectFilter
-        showLabel={taskPage}
+        showLabel
         retainValue={!!retained}
         current={currentProject}
         rows={data.tasks}
@@ -298,10 +299,10 @@ export function TaskList({
         change={(project) => change({ project })}
       />
       {business && (
-        <label className="flex min-w-0 items-center gap-2 text-sm">
+        <label className="text-muted-foreground grid min-w-0 gap-1 text-xs font-medium">
           电站名称
           <select
-            className="bg-background h-9 max-w-52 rounded-md border px-2"
+            className="bg-background text-foreground h-9 w-full rounded-md border px-2 text-sm font-normal"
             value={station.id}
             title={changeNotice ?? sites.label(station)}
             disabled={!!changeNotice}
@@ -320,14 +321,14 @@ export function TaskList({
       )}
       <Filter
         label="年度"
-        showLabel={taskPage}
+        showLabel
         options={years}
         value={filters.year}
         change={(year) => change({ year, month: "" })}
       />
       <Filter
         label={business ? "工作计划" : "方案"}
-        showLabel={taskPage}
+        showLabel
         quoteNames
         options={Object.fromEntries(plans)}
         value={filters.planId}
@@ -335,22 +336,24 @@ export function TaskList({
       />
       <Filter
         label={business ? "任务类别" : "类别"}
-        showLabel={taskPage}
+        showLabel
         quoteNames
         options={categories}
         value={filters.category}
         change={(category) => change({ category })}
       />
-      {business && <span className="text-sm">工作任务</span>}
-      <SearchField
-        value={filters.q}
-        change={(q) => change({ q })}
-        placeholder={business ? "请输入工作任务" : undefined}
-      />
+      <div className="grid min-w-0 gap-1">
+        <span className="text-muted-foreground text-xs font-medium">{business ? "工作任务" : "方案或任务"}</span>
+        <SearchField
+          value={filters.q}
+          change={(q) => change({ q })}
+          placeholder={business ? "请输入工作任务" : undefined}
+        />
+      </div>
       {(business || mode !== "review") && (
         <Filter
           label="状态"
-          showLabel={taskPage}
+          showLabel
           options={maintenance ? statusNames : stageStatuses}
           value={filters.status}
           change={(status) => change({ status })}
@@ -358,23 +361,28 @@ export function TaskList({
       )}
       <Filter
         label="月份"
+        showLabel
         options={months}
         disabled={!filters.year}
         value={filters.month}
         change={(month) => change({ month })}
       />
-      <Input
-        className="w-48 max-w-full"
-        type="search"
-        aria-label="工单或申请编号、尾号"
-        placeholder="工单或申请编号、尾号"
-        value={number}
-        onChange={(event) => change({}, { number: event.target.value })}
-      />
+      <label htmlFor="production-task-number" className="text-muted-foreground grid min-w-0 gap-1 text-xs font-medium">
+        工单或申请编号
+        <Input
+          id="production-task-number"
+          className="text-foreground max-w-full font-normal"
+          type="search"
+          aria-label="工单或申请编号、尾号"
+          placeholder="工单或申请编号、尾号"
+          value={number}
+          onChange={(event) => change({}, { number: event.target.value })}
+        />
+      </label>
       {(maintenance || business) && (
         <TaskPeriodFilter value={period} change={(period) => change({}, { period })} error={dateError} />
       )}
-    </>
+    </FilterGrid>
   );
   const heading = (
     <>
@@ -490,13 +498,11 @@ export function TaskList({
               {conditions}
               {business && (
                 <Button type="submit" size="sm" title="条件即时生效，定位到筛选结果">
-                  <Search />
                   搜索
                 </Button>
               )}
               {(business || filtering || number) && (
                 <Button type="button" variant="outline" size="sm" onClick={reset}>
-                  <RotateCcw />
                   重置
                 </Button>
               )}
@@ -575,7 +581,7 @@ export function TaskList({
       )}
       {shown && (business || shown.length > 0) && (
         <div className="overflow-x-auto">
-          <table className="data-table @max-lg:**:is-[td,th]:px-2">
+          <table className="data-table [&_td]:px-2 [&_th]:px-2" aria-label={titles[mode]}>
             <thead>
               <tr>
                 {selectable && (
@@ -667,8 +673,8 @@ export function TaskList({
                     )}
                     {business && (
                       <>
-                        <td className="max-w-40 wrap-anywhere">{projectName(task)}</td>
-                        <td className="max-w-40 wrap-anywhere">{sites.label(station)}</td>
+                        <td className="max-w-40 min-w-20 wrap-anywhere whitespace-normal">{projectName(task)}</td>
+                        <td className="max-w-40 min-w-20 wrap-anywhere whitespace-normal">{sites.label(station)}</td>
                         <td className="max-w-60 wrap-anywhere whitespace-pre-wrap">
                           {task.planName}
                           <p className="text-muted-foreground text-xs">
@@ -753,12 +759,12 @@ export function TaskList({
                     <td className="text-muted-foreground hidden text-xs @5xl:table-cell">
                       {latest ? <time dateTime={latest.at}>{timestamp(latest.at)}</time> : "未记录"}
                     </td>
-                    <td className="text-right">
+                    <td className="text-primary text-right [&_button]:px-2">
                       {canAdjust && complete && task.status === "assigned" && (
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label={`调整计划 ${taskLabel(task)}`}
+                          aria-label={`调期 · 调整计划 ${taskLabel(task)}`}
                           onClick={() => setAdjusting(task)}
                         >
                           调期
@@ -771,7 +777,6 @@ export function TaskList({
                         onClick={() => setSelected(task)}
                         aria-label={`${action} ${task.title} ${taskLabel(task)}`}
                       >
-                        {business && actions.includes("submit") && <Check />}
                         {action}
                       </Button>
                     </td>

@@ -13,7 +13,7 @@ import { stationPath } from "@/lib/api";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
-import { useBusinessView } from "../_components/workspace/business-view";
+import { BusinessContext, useBusinessView } from "../_components/workspace/business-view";
 import { MenuDestination, useMenuApplication } from "../_components/workspace/menu-application";
 import { type ApprovalBatch, batchEnabled } from "./approval-batch";
 import { ApprovalBatchResult } from "./approval-batch-dialog";
@@ -62,8 +62,14 @@ export default function Page() {
       : undefined;
   const entry = useBusinessView();
   const [tab, setTab] = useState<string>(() => initialWorkTab(entry));
-  const instruction =
-    entry === "production-create" ? "按方案新建，先核对本站执行项和日期" : "生产任务与巡检分开，执行后审核结果";
+  let instruction = "生产任务与巡检分开，执行后审核结果";
+  let planLabel = "生产方案";
+  if (entry === "production-items") {
+    planLabel = "方案任务清单";
+    instruction = "选择方案查看主任务、追加任务与执行项";
+  } else if (entry === "production-plans") planLabel = "生产计划方案";
+  else if (entry === "production-create") instruction = "按方案新建，先核对本站执行项和日期";
+  else if (entry === "dispatch") instruction = "按本站方案下达，跨站任务可选按项目部下达";
   const tabList = useRef<HTMLDivElement>(null);
   const [locatedId, setLocatedId] = useState("");
   const [approvalAnchor, setApprovalAnchor] = useState<ApprovalAnchor>();
@@ -208,7 +214,7 @@ export default function Page() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-4">
       <Suspense fallback={null}>
         <RecordLink stationId={station.id} open={setRecord} />
         <MenuDestination
@@ -217,53 +223,57 @@ export default function Page() {
           onSelect={(entry) => show(entry === "requests" || entry === "review" ? entry : "")}
         />
       </Suspense>
-      <PageHeading
-        title="生产计划任务"
-        reload={dispatchNotice ? undefined : refresh}
-        detail={
-          <>
-            {station.name} · 虚构演示 ·{" "}
-            {entry === "dispatch" ? "按本站方案下达，跨站任务可选按项目部下达" : instruction}
-            {role === "manager" && " · 只读"}
-          </>
-        }
-      >
-        <div className="contents" inert={!!dispatchNotice}>
-          {!record &&
-            data &&
-            overview &&
-            canCreateAndSubmit(role, station.id, currentProject, overview, approvals.data) && (
-              <NewPlanApprovalButton
-                key={JSON.stringify([station.id, role, actorId, username])}
-                plans={data.plans}
-                project={currentProject}
-                refresh={refresh}
-                saved={requestSaved}
-              />
-            )}
-          {data && !record && versioned && role === "operator" && view !== "dispatch" && (
-            <CrossDispatchButton
-              key={JSON.stringify(["dispatch", station.id, role, actorId, username])}
-              refresh={refresh}
-            />
-          )}
-          {data && !record && versioned && role === "operator" && view !== "create" && (
-            <CreateByPlanButton
-              key={station.id}
-              plans={candidates}
-              currentProject={currentProject}
-              refresh={refresh}
-              issued={issued}
-            />
-          )}
-          {data && !record && !versioned && view !== "plans" && role === "operator" && (
-            <Button onClick={() => show("plans")}>
-              <Plus />
-              按方案下达
-            </Button>
-          )}
-        </div>
-      </PageHeading>
+      {/* 方案任务清单沿用原业务键，标题用新菜单名，操作仍读取原入口。 */}
+      <BusinessContext.Provider value={entry === "production-items" ? undefined : entry}>
+        <PageHeading
+          title={entry === "production-items" ? planLabel : "生产计划任务"}
+          reload={dispatchNotice ? undefined : refresh}
+          detail={
+            <>
+              {station.name} · 虚构演示 · {instruction}
+              {role === "manager" && " · 只读"}
+            </>
+          }
+        >
+          <BusinessContext.Provider value={entry}>
+            <div className="contents" inert={!!dispatchNotice}>
+              {!record &&
+                data &&
+                overview &&
+                canCreateAndSubmit(role, station.id, currentProject, overview, approvals.data) && (
+                  <NewPlanApprovalButton
+                    key={JSON.stringify([station.id, role, actorId, username])}
+                    plans={data.plans}
+                    project={currentProject}
+                    refresh={refresh}
+                    saved={requestSaved}
+                  />
+                )}
+              {data && !record && versioned && role === "operator" && view !== "dispatch" && (
+                <CrossDispatchButton
+                  key={JSON.stringify(["dispatch", station.id, role, actorId, username])}
+                  refresh={refresh}
+                />
+              )}
+              {data && !record && versioned && role === "operator" && view !== "create" && (
+                <CreateByPlanButton
+                  key={station.id}
+                  plans={candidates}
+                  currentProject={currentProject}
+                  refresh={refresh}
+                  issued={issued}
+                />
+              )}
+              {data && !record && !versioned && view !== "plans" && role === "operator" && (
+                <Button onClick={() => show("plans")}>
+                  <Plus />
+                  按方案下达
+                </Button>
+              )}
+            </div>
+          </BusinessContext.Provider>
+        </PageHeading>
+      </BusinessContext.Provider>
       {data &&
         !record &&
         profile.error &&
@@ -299,10 +309,15 @@ export default function Page() {
           className="min-w-0 gap-4"
         >
           <div className="overflow-x-auto border-b">
-            <TabsList ref={tabList} variant="line" aria-label="生产计划任务" className="mb-0.5 gap-2 @lg:gap-4">
+            <TabsList
+              ref={tabList}
+              variant="line"
+              aria-label="生产计划任务"
+              className="mb-0.5 max-w-full flex-wrap justify-start gap-x-2 gap-y-2 group-data-horizontal/tabs:h-auto @lg:gap-x-3 [&_button]:min-h-8 [&_button]:flex-none"
+            >
               {entry === "dispatch" && <TabsTrigger value="dispatch">工作任务下达</TabsTrigger>}
               {entry === "production-create" && <TabsTrigger value="create">生产任务新建</TabsTrigger>}
-              <TabsTrigger value="plans">{entry === "production-plans" ? "生产计划方案" : "生产方案"}</TabsTrigger>
+              <TabsTrigger value="plans">{planLabel}</TabsTrigger>
               {versioned && (
                 <TabsTrigger value="requests">
                   执行前预审
@@ -342,7 +357,7 @@ export default function Page() {
               />
             </TabsContent>
           )}
-          <TabsContent value="plans">
+          <TabsContent value="plans" className="min-w-0">
             <PlanPanel
               plans={data.plans}
               availablePlanIds={data.availablePlanIds}

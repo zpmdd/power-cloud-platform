@@ -1,6 +1,6 @@
-import { type MouseEventHandler, useId, useState } from "react";
+import { useId, useState } from "react";
 
-import { Trash2 } from "lucide-react";
+import { ListMinus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ import { Issued } from "../standards/changes";
 import { cycles } from "../standards/plan-editor";
 import type { Configuration, PlanImpact, Revision } from "../standards/shared";
 import { configurationProblem, currentPlan, detailPath, type PlanRow } from "./plan-data";
+import { RowMore } from "./row-more";
 
 type Receipt = Configuration & Revision & { confirmed: boolean; canAssign: boolean };
 type Target = { plan: Configuration; trigger: HTMLButtonElement };
@@ -119,21 +120,26 @@ export function RemovalTrigger({
 }: {
   plan?: Configuration;
   row?: boolean;
-  onClick: MouseEventHandler<HTMLButtonElement>;
+  onClick: (trigger: HTMLButtonElement) => void;
 }) {
+  const hint = plan ? "移出后不再新派，已生成任务不受影响" : "请选择本页一个已配置的本站方案";
+  if (row) {
+    const name = plan ? `移出目录 · 本行 · ${plan.name} · ${plan.id}` : "移出目录";
+    return <RowMore row={name} actions={[{ label: "移出目录", name, hint, disabled: !plan, select: onClick }]} />;
+  }
   return (
     <Button
       type="button"
       size="sm"
-      variant={row ? "ghost" : "outline"}
+      variant="outline"
       className="text-destructive"
       disabled={!plan}
       aria-haspopup="dialog"
-      aria-label={plan ? `移出目录 · ${row ? "本行" : "所选"} · ${plan.name} · ${plan.id}` : "移出目录"}
-      title={plan ? "移出后不再新派，已生成任务不受影响" : "请选择本页一个已配置的本站方案"}
-      onClick={onClick}
+      aria-label={plan ? `移出目录 · 所选 · ${plan.name} · ${plan.id}` : "移出目录"}
+      title={hint}
+      onClick={(event) => onClick(event.currentTarget)}
     >
-      <Trash2 /> 移出目录
+      <ListMinus /> 移出目录
     </Button>
   );
 }
@@ -145,11 +151,7 @@ export function RemovePlan({ plan, row, reload }: { plan?: Configuration; row?: 
   const eligible = plan && removable(plan, station.id) ? plan : undefined;
   return (
     <>
-      <RemovalTrigger
-        plan={eligible}
-        row={row}
-        onClick={(event) => eligible && open({ plan: eligible, trigger: event.currentTarget })}
-      />
+      <RemovalTrigger plan={eligible} row={row} onClick={(trigger) => eligible && open({ plan: eligible, trigger })} />
       {target && (
         <RemovalDialog {...target} stale={eligible !== target.plan} close={() => open(undefined)} reload={reload} />
       )}

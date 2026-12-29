@@ -3,10 +3,12 @@ import { type ReactNode, useState } from "react";
 import { Info, PencilLine, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../_components/scope";
 import { ListTools, RowInfo, useTableRows } from "../organization/list-tools";
+import { FilterGrid } from "../plans/filter-grid";
 import { RemovePlan } from "../plans/plan-removal";
 import { RemovedPlans } from "../plans/removed-plans";
 import { PlanAction } from "../standards/plan-editor";
@@ -27,12 +29,12 @@ export function ExecutionItems({ plan, actions }: { plan?: Pick<Plan, "items">; 
         {actions}
       </div>
       <div className="overflow-x-auto">
-        <table className="data-table" aria-label="工作任务执行项">
+        <table className="data-table [&_td]:px-2 [&_th]:px-2" aria-label="工作任务执行项">
           <thead>
             <tr>
               <th>执行项描述</th>
               <th>填报类型</th>
-              <th>操作</th>
+              <th className="text-right">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -40,10 +42,28 @@ export function ExecutionItems({ plan, actions }: { plan?: Pick<Plan, "items">; 
               <tr key={item.id}>
                 <td className="wrap-anywhere whitespace-pre-wrap">{item.label}</td>
                 <td>{{ text: "文本", integer: "整数", choice: "单选" }[item.type]}</td>
-                <td>
-                  <RowInfo label={`填报要求 · ${item.label}`} icon={<Info />}>
-                    {instruction(item)}
-                  </RowInfo>
+                <td className="text-right">
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="text-primary"
+                        aria-label={`填报要求 · ${item.label}`}
+                      >
+                        填报要求
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="end"
+                      aria-label={`填报要求 · ${item.label}`}
+                      className="max-h-[65dvh] w-[min(22rem,88vw)] overflow-y-auto text-sm wrap-anywhere"
+                    >
+                      <h3 className="font-medium">填报要求 · {item.label}</h3>
+                      {instruction(item)}
+                    </PopoverContent>
+                  </Popover>
                 </td>
               </tr>
             ))}
@@ -130,7 +150,7 @@ export function WorkPlans({
     if (row) return !shown.some((entry) => entry.type === "production" && entry.plan === plan && entry.task === task);
     return task ? retiring?.plan !== plan || retiring.task !== task : selected !== plan;
   }
-  const label = items ? "工作任务列表" : "生产计划方案";
+  const label = items ? "方案任务清单" : "生产计划方案";
   const chosen = planId ? plans.find((p) => p.id === planId) : undefined;
   const planOptions = items
     ? plans.map((p): [string, string] => [p.id, available.has(p) ? p.name : `${p.name}（${dispatchStatus(p, false)}）`])
@@ -149,11 +169,15 @@ export function WorkPlans({
     setChecked([]);
   }
   return (
-    <div className={items ? "grid min-w-0 @4xl:grid-cols-[2fr_1fr]" : ""}>
+    <div
+      className={
+        items ? "grid min-w-0 divide-y @4xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] @4xl:divide-x @4xl:divide-y-0" : ""
+      }
+    >
       <section className="min-w-0">
         <ListTools
           label={label}
-          summary={items ? `${planLabel} — 工作任务列表` : label}
+          summary={items ? `${planLabel} · 方案任务清单` : label}
           filtering={Boolean(query || planId || planType)}
           refresh={refresh}
           onSearch={first}
@@ -213,31 +237,34 @@ export function WorkPlans({
             </>
           }
         >
-          {items && (
-            <Filter
-              label="生产计划方案"
-              quoteNames
-              options={planOptions}
-              value={planId}
-              change={(id) => {
-                restart();
-                filterPlan(id);
-              }}
-            />
-          )}
-          <span className="text-sm">{items ? "任务内容" : "计划名称"}</span>
-          <SearchField
-            value={query}
-            placeholder={items ? "输入任务内容" : "请输入计划名称"}
-            change={(value) => {
-              restart();
-              search(value);
-            }}
-          />
-          {!items && (
-            <>
-              <span className="text-sm">计划类型</span>
+          <FilterGrid>
+            {items && (
               <Filter
+                showLabel
+                label="生产计划方案"
+                quoteNames
+                options={planOptions}
+                value={planId}
+                change={(id) => {
+                  restart();
+                  filterPlan(id);
+                }}
+              />
+            )}
+            <div className="grid min-w-0 gap-1">
+              <span className="text-muted-foreground text-xs font-medium">{items ? "任务内容" : "计划名称"}</span>
+              <SearchField
+                value={query}
+                placeholder={items ? "输入任务内容" : "请输入计划名称"}
+                change={(value) => {
+                  restart();
+                  search(value);
+                }}
+              />
+            </div>
+            {!items && (
+              <Filter
+                showLabel
                 label="计划类型"
                 value={planType}
                 options={allowInspection ? planTypes : { production: planTypes.production }}
@@ -246,8 +273,8 @@ export function WorkPlans({
                   filterType(value);
                 }}
               />
-            </>
-          )}
+            )}
+          </FilterGrid>
         </ListTools>
         {notice && (
           <p role="status" className="px-4 py-2 text-sm">
@@ -255,7 +282,7 @@ export function WorkPlans({
           </p>
         )}
         <div className="max-h-[55dvh] overflow-auto">
-          <table className="data-table" aria-label={label}>
+          <table className="data-table [&_td]:px-2 [&_th]:px-2" aria-label={label}>
             <thead className="bg-card sticky top-0 z-10">
               <tr>
                 <th className="w-9">
@@ -287,7 +314,7 @@ export function WorkPlans({
                     <th>计划描述</th>
                   </>
                 )}
-                <th>操作</th>
+                <th className="text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -345,8 +372,10 @@ export function WorkPlans({
                   </td>
                   {items && row.type === "production" ? (
                     <>
-                      <td>{(row.task ?? row.plan).cycle}</td>
-                      <td className="max-w-40 whitespace-normal">{(row.task ?? row.plan).months.join("、")}</td>
+                      <td className="max-w-32 wrap-anywhere whitespace-normal">{(row.task ?? row.plan).cycle}</td>
+                      <td className="max-w-40 min-w-20 whitespace-normal">
+                        {(row.task ?? row.plan).months.join("、")}
+                      </td>
                     </>
                   ) : (
                     <>
@@ -359,18 +388,23 @@ export function WorkPlans({
                       <td className="wrap-anywhere whitespace-pre-wrap">{row.plan.description || "—"}</td>
                     </>
                   )}
-                  <td>
+                  <td className="text-primary text-right [&_button]:px-2">
                     {row.type === "production" && edit && available.has(row.plan) ? (
                       <Button
-                        size="icon-sm"
+                        size="sm"
                         variant="ghost"
                         aria-label={`修改 ${row.plan.name} ${row.task?.id ?? ""}`}
                         onClick={() => edit(row.plan, row.task)}
                       >
-                        <PencilLine />
+                        修改
                       </Button>
                     ) : (
-                      <Button variant="link" size="sm" onClick={() => view(row)}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`查看 ${row.plan.name} · ${row.task?.id ?? row.plan.id}`}
+                        onClick={() => view(row)}
+                      >
                         查看
                       </Button>
                     )}

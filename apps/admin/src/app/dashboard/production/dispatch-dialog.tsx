@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-import { Plus, Trash2 } from "lucide-react";
+import { Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -239,7 +239,10 @@ function DispatchForm({
         if (!open && !busy && !retryId) confirmDiscard(close);
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy && !retryId}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
+        showCloseButton={!busy && !retryId}
+      >
         <DialogHeader>
           <DialogTitle>{plan ? title : "按方案新建生产任务"}</DialogTitle>
           <DialogDescription>
@@ -348,11 +351,11 @@ function DispatchForm({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
+                        size="sm"
                         aria-label={`移除第 ${index + 1} 条任务`}
                         onClick={() => setRows(rows.filter((entry) => entry.key !== row.key))}
                       >
-                        <Trash2 />
+                        移除
                       </Button>
                     )}
                     {batch && row.checked && !row.extra && (

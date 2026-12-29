@@ -30,7 +30,7 @@ export function Overview({ summary }: { summary: Summary }) {
             key={label}
             className="min-w-0 space-y-2 p-4 not-last:border-r @max-4xl:nth-[-n+2]:border-b @max-4xl:nth-[2]:border-r-0 @xl:px-5"
           >
-            <dt className="text-muted-foreground flex items-center gap-2 text-[0.8125rem]">
+            <dt className="text-muted-foreground flex flex-wrap items-center gap-2 text-sm font-medium">
               <Icon className="size-4" />
               {label}
             </dt>
@@ -44,7 +44,7 @@ export function Overview({ summary }: { summary: Summary }) {
         ))}
       </dl>
       <div className="space-y-3 border-t px-4 py-3.5 @xl:px-5">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[0.8125rem]">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
           <h2 className="font-medium">当前状态</h2>
           <span>{inspectionScope(summary)}</span>
           {statuses.map((status) => (
@@ -55,12 +55,15 @@ export function Overview({ summary }: { summary: Summary }) {
             </span>
           ))}
         </div>
-        <div className="bg-muted flex h-2 overflow-hidden rounded-sm" aria-hidden>
+        <div
+          className="bg-muted flex h-2.5 origin-left overflow-hidden rounded-sm motion-safe:transition-transform motion-safe:duration-300 motion-safe:starting:scale-x-0"
+          aria-hidden
+        >
           {total > 0 &&
             statuses.map((status) => (
               <span
                 key={status}
-                className={statusColor[status]}
+                className={`motion-safe:transition-[width] motion-safe:duration-300 ${statusColor[status]}`}
                 style={{ width: `${(byStatus[status] / total) * 100}%` }}
               />
             ))}
@@ -73,13 +76,18 @@ export function Overview({ summary }: { summary: Summary }) {
 export function RateCell({ count, rate, color }: { count: number; rate: number | null; color: string }) {
   return (
     <td>
-      <div className="ml-auto w-fit min-w-24 space-y-1.5">
+      <div className="min-w-28 space-y-1.5 tabular-nums">
         <div className="flex justify-between gap-2">
           <span>{number(count)} 项</span>
           <span className="font-medium">{percent(rate)}</span>
         </div>
-        <div aria-hidden className="bg-muted h-1 overflow-hidden rounded-sm">
-          {rate !== null && <div className={`h-full ${color}`} style={{ width: `${rate}%` }} />}
+        <div aria-hidden className="bg-muted h-1.5 overflow-hidden rounded-sm">
+          {rate !== null && (
+            <div
+              className={`h-full origin-left motion-safe:transition-[scale,width] motion-safe:duration-300 motion-safe:starting:scale-x-0 ${color}`}
+              style={{ width: `${rate}%` }}
+            />
+          )}
         </div>
       </div>
     </td>
@@ -124,7 +132,7 @@ function Breakdown({ monthly, rows }: { monthly: boolean; rows: Report["byPlan"]
             <tbody>
               {rows.map((row) => (
                 <tr key={"month" in row ? row.month : row.planId}>
-                  <td className="bg-card sticky left-0 max-w-56 text-left font-medium [overflow-wrap:anywhere] whitespace-normal">
+                  <td className="bg-card sticky left-0 max-w-[min(14rem,40vw)] min-w-24 text-left font-medium [overflow-wrap:anywhere] whitespace-normal">
                     {"month" in row ? monthLabel(row.month) : row.planName}
                   </td>
                   <td>{number(row.total)}</td>

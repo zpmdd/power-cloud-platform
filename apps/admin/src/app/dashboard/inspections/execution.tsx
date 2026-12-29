@@ -1,7 +1,5 @@
 import { Fragment, type ReactNode, useState } from "react";
 
-import { Search } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -147,14 +145,23 @@ export function ExecutionGrid(
   const headings = gridHeadings(rows);
   return (
     <section className="panel min-w-0 overflow-hidden">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b px-4 py-3">
+        <h2 className="panel-title">各项目部逐月执行情况</h2>
+        {months.length > 1 && (
+          <span className="text-muted-foreground text-xs">可横向滚动对照各月，项目部名称保持可见</span>
+        )}
+      </div>
       <div className="overflow-x-auto">
-        <table className="data-table text-center tabular-nums [&_th]:text-center" aria-label="任务执行情况统计">
+        <table
+          className="data-table text-center tabular-nums [&_td]:px-3 [&_th]:px-3 [&_th]:text-center"
+          aria-label="任务执行情况统计"
+        >
           <thead>
             <tr>
               <th rowSpan={2} scope="col">
                 生产部
               </th>
-              <th rowSpan={2} scope="col">
+              <th rowSpan={2} scope="col" className="bg-muted sticky left-0">
                 项目部
               </th>
               {showType && (
@@ -185,7 +192,7 @@ export function ExecutionGrid(
               <tr key={row.key}>
                 <td className="min-w-32 wrap-anywhere whitespace-normal">{row.productionDepartment ?? "未登记"}</td>
                 <td
-                  className="min-w-32 wrap-anywhere whitespace-normal"
+                  className="bg-card sticky left-0 max-w-40 min-w-28 wrap-anywhere whitespace-normal"
                   title={"stationName" in props ? props.stationName : undefined}
                 >
                   {row.project}
@@ -295,7 +302,7 @@ export function MonthlyExecution({ station }: { station: Station }) {
           <form
             id="execution-filters"
             aria-label="任务执行统计查询"
-            className="grid w-full grid-cols-2 gap-3 @2xl:grid-cols-4 @4xl:flex-1"
+            className="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] items-end gap-3 @4xl:flex-1"
             onSubmit={(event) => {
               event.preventDefault();
               if (invalid) return;
@@ -308,7 +315,6 @@ export function MonthlyExecution({ station }: { station: Station }) {
           </form>
           <div className="flex gap-2">
             <Button type="submit" form="execution-filters" variant="outline" disabled={invalid}>
-              <Search />
               查询
             </Button>
             {data && (

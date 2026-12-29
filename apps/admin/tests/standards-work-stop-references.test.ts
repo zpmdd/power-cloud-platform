@@ -42,9 +42,11 @@ test("标准库工具栏对应所选原号，同名空框架子行仍有独立�
     }),
   );
   assert.match(tree, /aria-expanded="true".*虚构分组.*2 条/);
-  const actions = tree.match(/<button[^>]+aria-label="停止新引用[^>]+>/g) ?? [];
+  const actions = tree.match(/<button[^>]+aria-label="更多操作[^>]+>/g) ?? [];
   assert.equal(actions.length, 2);
-  assert.match(actions[1], /本行 · 虚构巡检标准 · demo-b · V3/);
+  assert.match(actions[1], /虚构巡检标准 · demo-b · V3/);
+  assert.match(actions[1], /aria-description="复制标准、停止新引用"/);
+  assert.match(actions[1], /aria-haspopup="menu"/);
   assert.doesNotMatch(actions[1], / disabled=/);
 });
 

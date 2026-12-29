@@ -1,9 +1,10 @@
 import { Fragment, type ReactNode, useState } from "react";
 
-import { Ban, ChevronRight, Copy, PencilLine, Trash2 } from "lucide-react";
+import { Ban, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
+import { type RowAction, RowMore } from "../plans/row-more";
 import {
   type Catalog,
   type CheckItem,
@@ -23,36 +24,56 @@ export type StopTarget = { standard: Summary; trigger: HTMLButtonElement };
 export function StopReferenceButton({
   standard,
   row,
+  copy,
   stop,
 }: {
   standard?: Summary;
   row?: boolean;
+  copy?: (row: Summary) => void;
   stop?: (target: StopTarget) => void;
 }) {
   const label = standard
     ? `停止新引用 · ${row ? "本行" : "所选"} · ${standard.name} · ${standard.id} · V${standard.version}`
     : "停止新引用";
   const title = standard ? label : "请先选择一条巡检标准";
+  const disabled =
+    !stop ||
+    !standard?.id.trim() ||
+    !standard.name.trim() ||
+    standard.referenceStopped ||
+    !Number.isSafeInteger(standard.version) ||
+    standard.version < 1;
+  if (row && standard) {
+    const actions: RowAction[] = [];
+    if (copy)
+      actions.push({
+        label: "复制标准",
+        name: `复制标准 ${standard.name} 为草稿，保存前不写入`,
+        hint: "仅打开复制草稿，保存前不写入",
+        select: () => copy(standard),
+      });
+    actions.push({
+      label: "停止新引用",
+      name: label,
+      disabled,
+      hint: standard?.referenceStopped ? "已停止新引用" : undefined,
+      select: (trigger) => standard && stop?.({ standard, trigger }),
+    });
+    return <RowMore row={`${standard.name} · ${standard.id} · V${standard.version}`} actions={actions} />;
+  }
   return (
     <Button
       type="button"
-      size={row ? "icon-sm" : "sm"}
-      variant={row ? "ghost" : "outline"}
+      size="sm"
+      variant="outline"
       aria-haspopup="dialog"
       aria-label={label}
       title={standard?.referenceStopped ? "已停止新引用" : title}
-      disabled={
-        !stop ||
-        !standard?.id.trim() ||
-        !standard.name.trim() ||
-        standard.referenceStopped ||
-        !Number.isSafeInteger(standard.version) ||
-        standard.version < 1
-      }
+      disabled={disabled}
       onClick={(event) => standard && stop?.({ standard, trigger: event.currentTarget })}
     >
       <Ban />
-      {!row && "停止新引用"}
+      停止新引用
     </Button>
   );
 }
@@ -92,12 +113,12 @@ export function StandardTree({
 
   return (
     <div className="max-h-72 overflow-auto @4xl:max-h-[62dvh]">
-      <table className="data-table min-w-[17rem] table-fixed [&_td]:px-2 [&_th]:px-2" aria-label="巡检标准目录">
+      <table className="data-table min-w-[19rem] table-fixed [&_td]:px-2 [&_th]:px-2" aria-label="巡检标准目录">
         <thead>
           <tr>
             <th>名称</th>
-            <th className="w-18">巡检类型</th>
-            <th className={copy ? "w-30 text-center" : "w-13 text-center"}>操作</th>
+            <th className="w-16 whitespace-normal">巡检类型</th>
+            <th className={edit ? "w-28 text-right" : "w-14 text-right"}>操作</th>
           </tr>
         </thead>
         <tbody className="[overflow-wrap:anywhere] whitespace-normal">
@@ -139,33 +160,35 @@ export function StandardTree({
                         </button>
                       </td>
                       <td>{row.inspectionType}</td>
-                      <td className="text-center">
+                      <td className="text-right">
                         {edit ? (
-                          <div className="flex justify-center gap-1">
+                          <div className="text-primary flex flex-wrap justify-end [&_button]:px-1.5">
                             {!row.referenceStopped && (
                               <Button
                                 variant="ghost"
-                                size="icon-sm"
+                                size="sm"
                                 title="维护标准"
                                 aria-label={`维护标准 ${row.name}`}
                                 onClick={() => edit(row)}
                               >
-                                <PencilLine />
+                                维护
                               </Button>
                             )}
-                            {copy && (
+                            {row.referenceStopped && copy && (
                               <Button
                                 type="button"
                                 variant="ghost"
-                                size="icon-sm"
+                                size="sm"
                                 title="仅打开复制草稿，保存前不写入"
                                 aria-label={`复制标准 ${row.name} 为草稿，保存前不写入`}
                                 onClick={() => copy(row)}
                               >
-                                <Copy />
+                                复制
                               </Button>
                             )}
-                            {!row.referenceStopped && <StopReferenceButton row standard={row} stop={stop} />}
+                            {!row.referenceStopped && (
+                              <StopReferenceButton row standard={row} copy={copy} stop={stop} />
+                            )}
                           </div>
                         ) : (
                           <span className="text-muted-foreground text-xs">只读</span>
@@ -256,7 +279,7 @@ export function ProjectGrid<T extends { item: CheckItem & { id?: string } }>({
               <th className="w-[13%]">填写示例</th>
             </>
           )}
-          {action && <th className="w-19 text-center">操作</th>}
+          {action && <th className="w-25 text-right">操作</th>}
         </tr>
       </thead>
       <tbody className="[overflow-wrap:anywhere] whitespace-pre-wrap">
@@ -302,7 +325,7 @@ export function ProjectGrid<T extends { item: CheckItem & { id?: string } }>({
                       <FillCells item={item} />
                     </>
                   )}
-                  {action && <td className="text-center">{action(row)}</td>}
+                  {action && <td className="text-right">{action(row)}</td>}
                 </tr>
               );
             }),
@@ -323,24 +346,24 @@ export function ProjectTable({ standard, edit }: { standard?: Standard; edit?: (
         empty={standard ? "此版仅有标准框架，未登记巡视项目。" : "暂无数据，请选择巡检标准。"}
         action={({ item, index }) =>
           edit && !standard?.referenceStopped ? (
-            <div className="flex justify-center gap-0.5">
+            <div className="text-primary flex justify-end [&_button]:px-1.5">
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="sm"
                 title="编辑项目"
                 aria-label={`编辑项目 ${item.target} ${item.name}${item.inspectionObject ? ` · ${objectLabel(item.inspectionObject)}` : ""}`}
                 onClick={() => edit({ index })}
               >
-                <PencilLine />
+                编辑
               </Button>
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="sm"
                 title="在维护窗中移除项目"
                 aria-label={`在维护窗中移除项目 ${item.target} ${item.name}${item.inspectionObject ? ` · ${objectLabel(item.inspectionObject)}` : ""}`}
                 onClick={() => edit({ index, remove: true })}
               >
-                <Trash2 />
+                移除
               </Button>
             </div>
           ) : (

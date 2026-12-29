@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Plus, Send, Trash2 } from "lucide-react";
+import { Plus, Send } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -90,10 +90,11 @@ export function ItemEditor({
   const parsed = readDraft(row);
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-2 border-t py-3">
-      <div className="flex items-center gap-2">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
         <span className="text-muted-foreground text-xs tabular-nums">{position}</span>
         <Input
           required
+          className="col-span-2 sm:col-span-1"
           aria-label={`${name}名称`}
           maxLength={1000}
           value={row.label}
@@ -107,7 +108,7 @@ export function ItemEditor({
             if (value === "text" || value === "integer" || value === "choice") change({ type: value });
           }}
         >
-          <SelectTrigger aria-label={`${name}类型`}>
+          <SelectTrigger className="col-start-2 w-full sm:col-start-auto sm:w-auto" aria-label={`${name}类型`}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper">
@@ -121,12 +122,12 @@ export function ItemEditor({
         <Button
           type="button"
           variant="ghost"
-          size="icon"
+          size="sm"
           disabled={!remove || disabled}
-          aria-label={`删除${name}`}
+          aria-label={`移除${name}`}
           onClick={remove}
         >
-          <Trash2 />
+          移除
         </Button>
       </div>
       {row.type === "integer" && (
@@ -294,7 +295,10 @@ function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props)
         if (!open && !busy) confirmDiscard(close);
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
+        showCloseButton={!busy}
+      >
         <DialogHeader>
           <DialogTitle>{plan ? `${task ? editTitle : "编辑生产方案"} · V${plan.version}` : createTitle}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">

@@ -82,7 +82,7 @@ function Original({
   else if (busy) label = "正在核对";
   else if (issue) label = "重新核对";
   return (
-    <li className="bg-muted/35 min-w-0 space-y-2 rounded-md border p-2.5 [overflow-wrap:anywhere]">
+    <li className="min-w-0 space-y-2 border-b py-3 wrap-anywhere last:border-b-0">
       <p className="font-medium whitespace-pre-wrap">
         第 {position} 张 · {photo.name}
       </p>
@@ -90,7 +90,7 @@ function Original({
         {unavailable ? "原件待核实" : source} · {photo.mime === "image/png" ? "PNG" : "JPEG"} ·{" "}
         {photo.size.toLocaleString("zh-CN")} 字节
       </p>
-      <dl className="text-muted-foreground grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-xs">
+      <dl className="text-muted-foreground grid min-w-0 gap-x-3 gap-y-1 text-xs sm:grid-cols-[auto_minmax(0,1fr)]">
         <dt>图号</dt>
         <dd className="font-mono break-all select-all">{photo.id}</dd>
         <dt>SHA-256</dt>
@@ -138,7 +138,7 @@ function Original({
             src={url}
             width={800}
             height={520}
-            className="max-h-[50dvh] w-full rounded-md object-contain"
+            className="bg-muted/40 max-h-[50dvh] w-full rounded-md border object-contain"
             alt={`${key} · ${photo.name}`}
             onError={() => failed("原图无法显示，请重新核对。")}
           />

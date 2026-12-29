@@ -10,7 +10,7 @@ import {
   type PlanChange,
   planChangeProblem,
 } from "../src/app/dashboard/tasks/_components/task-action";
-import { WorkActionButton } from "../src/app/dashboard/tasks/_components/work-list";
+import { WorkRowMenu } from "../src/app/dashboard/tasks/_components/work-list";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -57,16 +57,19 @@ const change: PlanChange = {
   confirmedOfflineDrafts: true,
 };
 
-test("维护行铅笔标明本单调整计划，业务年度和原计划日期分别展示", () => {
+test("维护行更多菜单标明本单调整计划，业务年度和原计划日期分别展示", () => {
   const button = renderToStaticMarkup(
-    createElement(WorkActionButton, {
-      entry: "inspection-maintain",
-      taskId: task.id,
-      label: "调整计划",
-      onClick: () => undefined,
+    createElement(WorkRowMenu, {
+      task,
+      changeLocked: false,
+      locked: false,
+      adjust: () => undefined,
+      history: () => undefined,
     }),
   );
-  assert.match(button, /aria-label="调整计划 · demo-inspection".*lucide-pencil-line/);
+  assert.match(button, /aria-label="更多操作 · demo-inspection"/);
+  assert.match(button, /aria-description="调整计划、处理记录"/);
+  assert.match(button, /aria-haspopup="menu"[^>]*>更多<\/button>/);
   const fields = renderToStaticMarkup(
     createElement(PlanChangeFields, {
       task: { ...task, workYear: "2027" },

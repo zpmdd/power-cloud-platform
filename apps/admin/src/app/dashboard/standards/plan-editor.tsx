@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { PencilLine, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -356,10 +356,10 @@ export function PlanAction({ id, saved, reload }: Omit<EditorActions, "close"> &
           type="button"
           size="sm"
           variant="ghost"
-          className="text-(--series-primary)"
+          className="text-primary px-2"
+          aria-label={`配置巡检方案 · ${id}`}
           onClick={() => setOpen(true)}
         >
-          <PencilLine />
           配置
         </Button>
       ) : (

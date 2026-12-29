@@ -1,6 +1,6 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useState } from "react";
 
-import { Archive, ArrowLeft, CalendarRange, ClipboardPlus, CornerUpLeft, Send } from "lucide-react";
+import { Archive, CalendarRange, ClipboardPlus, CornerUpLeft, Send } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -526,18 +526,15 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
               )}
               {submitting && (
                 <Button disabled={!canPerform("submit")} onClick={() => perform("submit")}>
-                  <Send />
                   {task.status === "returned" ? "重新提交" : "提交审核"}
                 </Button>
               )}
               {reviewing && (
                 <>
                   <Button variant="outline" disabled={!canPerform("return")} onClick={() => perform("return")}>
-                    <ArrowLeft />
                     退回补充
                   </Button>
                   <Button disabled={!canPerform("archive")} onClick={() => setConfirming(true)}>
-                    <Archive />
                     审核归档
                   </Button>
                   <Dialog open={confirming} onOpenChange={setConfirming}>

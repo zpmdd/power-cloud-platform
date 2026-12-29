@@ -12,7 +12,7 @@ import {
   withdrawalTarget,
 } from "../src/app/dashboard/tasks/_components/withdrawal";
 import { WithdrawalFacts } from "../src/app/dashboard/tasks/_components/withdrawal-dialog";
-import { WorkActionButton } from "../src/app/dashboard/tasks/_components/work-list";
+import { WorkRowMenu } from "../src/app/dashboard/tasks/_components/work-list";
 import type { InspectionReading } from "../src/lib/power";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -85,14 +85,17 @@ test("虚构巡检清单按本页唯一勾选核对单张派发来源及原号",
 test("虚构维护行按本行原号核对导入首版和调期后的当前计划", () => {
   assert.ok(canCheckWithdrawal(imported, stationId));
   const button = renderToStaticMarkup(
-    createElement(WorkActionButton, {
-      entry: "inspection-maintain",
-      taskId: imported.id,
-      label: "核对撤派",
-      onClick: () => undefined,
+    createElement(WorkRowMenu, {
+      task: imported,
+      changeLocked: false,
+      locked: false,
+      checkable: true,
+      history: () => undefined,
+      withdraw: () => undefined,
     }),
   );
-  assert.match(button, /aria-label="核对撤派 · fictional-import"/);
+  assert.match(button, /aria-label="更多操作 · fictional-import"/);
+  assert.match(button, /aria-description="处理记录、核对撤派"/);
   const check = withdrawalCheck(imported, { task: imported, original, candidate: true, source: "import" });
   const text = renderToStaticMarkup(createElement(WithdrawalFacts, { task: imported, check }));
   assert.match(

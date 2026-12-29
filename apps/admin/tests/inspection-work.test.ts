@@ -127,7 +127,7 @@ test("虚构巡检维护行独立显示查看入口，保留上方提示通道�
       onClick: () => undefined,
     }),
   );
-  assert.match(html, /<button[^>]*data-state="closed"[^>]*>.*lucide-eye.*查看<\/button>/);
+  assert.match(html, /<button[^>]*data-state="closed"[^>]*>查看<\/button>/);
   assert.equal(html.match(/data-slot="tooltip-trigger"/g)?.length, 1);
   assert.ok(html.includes(`data-task="${task.id}"`));
   assert.ok(html.includes(`aria-label="查看 · ${task.id}"`));

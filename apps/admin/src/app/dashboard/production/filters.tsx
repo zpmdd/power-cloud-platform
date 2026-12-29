@@ -58,7 +58,10 @@ export function SearchField({
 }) {
   return (
     <div className="relative min-w-0 flex-1 basis-44">
-      <Search aria-hidden className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
+      <Search
+        aria-hidden
+        className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
+      />
       <Input
         type="search"
         value={value}
@@ -133,8 +136,8 @@ export function Filter({
   );
   if (!showLabel) return field;
   return (
-    <div className="flex max-w-full min-w-0 items-center gap-2 text-sm">
-      <span className="shrink-0">{label}</span>
+    <div className="grid max-w-full min-w-0 gap-1 text-sm">
+      <span className="text-muted-foreground text-xs font-medium">{label}</span>
       {field}
     </div>
   );

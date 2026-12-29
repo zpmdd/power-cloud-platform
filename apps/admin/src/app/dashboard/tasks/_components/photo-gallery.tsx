@@ -257,7 +257,7 @@ function Preview({
             <Expand className="absolute right-1.5 bottom-1.5 size-5 rounded bg-black/60 p-1 text-white" />
           </button>
         </DialogTrigger>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
+        <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-4xl">
           <DialogHeader className="min-w-0 pr-7">
             <DialogTitle className="leading-normal [overflow-wrap:anywhere]">{photo.name}</DialogTitle>
             <DialogDescription>
@@ -373,7 +373,7 @@ export function PhotoGallery({
             photo={photo}
             position={repeated ? ` · 第 ${index + 1} 张，共 ${photos.length} 张` : ""}
           />
-          <p className="truncate text-xs" title={photo.name}>
+          <p className="text-xs wrap-anywhere" title={photo.name}>
             {photo.name}
           </p>
           <div className="flex flex-wrap items-center justify-between gap-1">

@@ -158,7 +158,7 @@ function checkArchivedRow(entry: "inspection-create" | "inspection-maintain") {
   const markup = renderAction(row, true);
   assert.match(markup, /#sample-02 · V5<\/p>/);
   assert.match(markup, /<td>审核通过 · 已归档/);
-  assert.match(markup, /<button[^>]*aria-label="查看 · sample-02"[^>]*data-task="sample-02"[^>]*>.*lucide-eye/);
+  assert.match(markup, /<button[^>]*aria-label="查看 · sample-02"[^>]*data-task="sample-02"[^>]*>查看<\/button>/);
 
   const first = workTabState(all, [], "").open([neighbor.task]);
   assert.ok(first);
@@ -207,14 +207,14 @@ test("虚构归档巡检从维护行查看同号详情并返回原行", () => {
   checkArchivedRow("inspection-maintain");
 });
 
-test("虚构巡检审核行由已提交的图卡记录显示同号对钩和单一审核提示入口", () => {
+test("虚构巡检审核行由已提交的图卡记录显示同号文字按钮和单一审核提示入口", () => {
   const issue = taskIssue(form);
   const row = workRowAction("inspection-review", "reviewer", form, new Map(issue ? [[form, issue]] : []));
   const html = renderAction(row, false);
   assert.match(html, /#sample-02 · V2<\/p>/);
   assert.match(html, /<td>待审核<\/td>/);
   assert.equal(html.match(/data-slot="tooltip-trigger"/g)?.length, 1);
-  assert.match(html, /<button[^>]*aria-label="审核 · sample-02"[^>]*>.*lucide-check.*审核<\/button>/);
+  assert.match(html, /<button[^>]*aria-label="审核 · sample-02"[^>]*>审核<\/button>/);
   assert.doesNotMatch(html, /\stitle=/);
 });
 

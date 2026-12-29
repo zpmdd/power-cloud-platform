@@ -324,31 +324,39 @@ export function TaskBoard() {
                     ))}
                   </select>
                 </label>
-                <details className="min-w-0 text-xs">
+                <details className="col-span-full min-w-0 text-sm">
                   <summary className="cursor-pointer text-(--series-primary)">
-                    {from || to ? `${from || "不限"} 至 ${to || "不限"}` : "按计划期筛选"}
+                    {from || to ? `计划期筛选 · ${from || "不限"} 至 ${to || "不限"}` : "按计划期筛选"}
                   </summary>
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <Input
-                      className="w-auto max-w-full"
-                      aria-label="查询开始日"
-                      type="date"
-                      value={from}
-                      onChange={(e) => {
-                        setFrom(e.target.value);
-                        first();
-                      }}
-                    />
-                    <Input
-                      className="w-auto max-w-full"
-                      aria-label="查询结束日"
-                      type="date"
-                      value={to}
-                      onChange={(e) => {
-                        setTo(e.target.value);
-                        first();
-                      }}
-                    />
+                    <label htmlFor="inspection-query-from" className="text-muted-foreground grid min-w-0 gap-1 text-xs">
+                      查询开始日
+                      <Input
+                        id="inspection-query-from"
+                        className="text-foreground w-auto max-w-full"
+                        aria-label="查询开始日"
+                        type="date"
+                        value={from}
+                        onChange={(e) => {
+                          setFrom(e.target.value);
+                          first();
+                        }}
+                      />
+                    </label>
+                    <label htmlFor="inspection-query-to" className="text-muted-foreground grid min-w-0 gap-1 text-xs">
+                      查询结束日
+                      <Input
+                        id="inspection-query-to"
+                        className="text-foreground w-auto max-w-full"
+                        aria-label="查询结束日"
+                        type="date"
+                        value={to}
+                        onChange={(e) => {
+                          setTo(e.target.value);
+                          first();
+                        }}
+                      />
+                    </label>
                   </div>
                   {reversed && (
                     <p className="text-destructive" role="alert">
@@ -382,7 +390,7 @@ export function TaskBoard() {
   return (
     <div className="space-y-5">
       <PageHeading
-        title="巡检任务"
+        title="巡检任务执行"
         detail={`${station.name} · ${role === "manager" ? "只读" : "按任务追溯填报和审核记录"}`}
         reload={busy ? undefined : refresh}
       >
@@ -487,7 +495,7 @@ export function TaskBoard() {
                     `待审任务已排除 ${excluded.length} 张，可批审 ${reviewable.length} 张。排除原因包括${issueSummary(excluded)}。`}
                 </p>
               )}
-              <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-2">
+              <div className="grid grid-cols-[minmax(6rem,1fr)_minmax(0,1.6fr)] gap-2">
                 <PlanFilter
                   label="计划开始年度"
                   value={year}
@@ -577,7 +585,7 @@ export function TaskBoard() {
                   className="hover:bg-muted/50 block w-full space-y-2 px-4 py-3.5 text-left focus-visible:-outline-offset-2 aria-pressed:bg-blue-500/7 aria-pressed:inset-shadow-[3px_0_var(--series-primary)]"
                 >
                   <span className="flex items-center justify-between gap-2 text-sm font-medium">
-                    <span className="truncate">{task.title}</span>
+                    <span className="min-w-0 wrap-anywhere">{task.title}</span>
                     <Status value={task.status} />
                   </span>
                   <span className="text-muted-foreground flex flex-wrap justify-between gap-1 text-xs tabular-nums">
@@ -588,7 +596,7 @@ export function TaskBoard() {
                       <span>派单 {(inspectionTime(task.history[0].at) || task.history[0].at).slice(0, 16)}</span>
                     )}
                   </span>
-                  <span className="text-muted-foreground block truncate text-xs" title={task.workPlan}>
+                  <span className="text-muted-foreground block text-xs wrap-anywhere" title={task.workPlan}>
                     工作计划 {task.workPlan?.trim() || "未记录"}
                   </span>
                   {editing.has(task) && (
@@ -608,7 +616,7 @@ export function TaskBoard() {
             </div>
           </section>
           {selected && (
-            <section className="panel">
+            <section className="panel min-w-0 wrap-anywhere">
               <div className="space-y-1 border-b p-4 @xl:px-5">
                 <div className="flex flex-wrap items-center gap-3">
                   <h2 className="font-semibold [overflow-wrap:anywhere]">{selected.title}</h2>

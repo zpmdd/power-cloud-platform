@@ -3,7 +3,7 @@
 import { type MouseEventHandler, type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, ChevronDown, ClipboardList, Eye, RotateCw } from "lucide-react";
+import { ArrowRight, ChevronDown, ClipboardList, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +28,7 @@ import { StandardTable, WorkDialog } from "../tasks/_components/work-fields";
 import { useWorkSelection } from "../tasks/_components/work-selection";
 import { Assign } from "./assign";
 import { dispatchLabel } from "./dispatch-counts";
+import { FilterGrid } from "./filter-grid";
 import { ImportTasks } from "./import-tasks";
 import {
   canAssign,
@@ -250,7 +251,7 @@ function PlanFields({
   if (!Object.hasOwn(options, filters.workPlan))
     options[filters.workPlan] = workPlanLabel(filters.workPlan.slice("value:".length));
   return (
-    <>
+    <FilterGrid>
       <div className="min-w-0 flex-1 basis-56 space-y-1.5" title={options[filters.workPlan]}>
         <span className="text-muted-foreground text-xs">生产工作计划</span>
         <Picker
@@ -289,7 +290,7 @@ function PlanFields({
           onChange={(event) => change({ ...filters, name: event.target.value })}
         />
       </div>
-    </>
+    </FilterGrid>
   );
 }
 
@@ -369,11 +370,11 @@ export function PlanViewButton({
         <Button
           variant="ghost"
           size="sm"
-          className="text-(--series-primary)"
+          className="text-primary px-2"
           aria-label={`查看 ${plan.name} · ${plan.id}`}
           onClick={onClick}
         >
-          <Eye /> 查看
+          查看
         </Button>
       </TooltipTrigger>
       <TooltipContent side="top">查看</TooltipContent>
@@ -419,11 +420,11 @@ export function DirectoryStationField({
 export function PlanIdentityCells({ plan }: { plan: PlanRow & { stationName: string } }) {
   return (
     <>
-      <td className="min-w-36 wrap-anywhere whitespace-pre-wrap">{workPlanLabel(plan.workPlan)}</td>
-      <td className="min-w-32 wrap-anywhere whitespace-normal" title={plan.stationName}>
+      <td className="min-w-24 wrap-anywhere whitespace-pre-wrap">{workPlanLabel(plan.workPlan)}</td>
+      <td className="min-w-24 wrap-anywhere whitespace-normal" title={plan.stationName}>
         {plan.stationName}
       </td>
-      <td className="min-w-36 wrap-anywhere whitespace-normal">
+      <td className="min-w-28 wrap-anywhere whitespace-normal">
         {plan.name}
         <div className="text-muted-foreground text-xs">{plan.id}</div>
       </td>
@@ -571,25 +572,18 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
         {rows && !visible.length && <Empty>{rows.length ? "没有符合条件的方案" : "所选范围暂无巡检方案"}</Empty>}
         {visible.length > 0 && (
           <div className="overflow-x-auto">
-            <table className="data-table" aria-label="巡检方案目录">
+            <table className="data-table [&_td]:px-2 [&_th]:px-2" aria-label="巡检方案目录">
               <thead>
                 <tr>
                   {role === "operator" && <th>{header("全选本页方案")}</th>}
                   <th>生产工作计划</th>
                   <th>电站名称</th>
                   <th>名称</th>
-                  <th>计划执行数</th>
+                  <th className="text-right">计划执行数</th>
                   <th>执行周期</th>
-                  <th>累计执行数</th>
+                  <th className="text-right">累计执行数</th>
                   <th>状态</th>
-                  <th>
-                    操作
-                    {role === "operator" && table.visible.some((row) => local(row) && !("legacy" in row)) && (
-                      <span className="text-muted-foreground block max-w-52 text-xs font-normal whitespace-normal">
-                        在状态列停用方案后不再新派，已生成任务不受影响
-                      </span>
-                    )}
-                  </th>
+                  <th className="text-right">操作</th>
                 </tr>
               </thead>
               <tbody>
@@ -602,9 +596,9 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
                       <td>{local(plan) ? checkbox(plan, `选择方案 ${plan.name} · ${plan.id}`) : "只读"}</td>
                     )}
                     <PlanIdentityCells plan={plan} />
-                    <td>{plannedCount(plan)}</td>
+                    <td className="text-right">{plannedCount(plan)}</td>
                     <td>{"legacy" in plan ? "未记录" : plan.cycle}</td>
-                    <td className="max-w-64 whitespace-normal">
+                    <td className="max-w-56 text-right whitespace-normal">
                       {plan.executedCount ?? "待核"}
                       <span className="text-muted-foreground mt-1 block text-xs">{dispatchLabel(plan)}</span>
                     </td>
@@ -616,7 +610,7 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
                       )}
                     </td>
                     <td>
-                      <div className="flex gap-1">
+                      <div className="flex justify-end">
                         <PlanViewButton
                           plan={plan}
                           onClick={(event) =>
@@ -639,6 +633,9 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
         )}
         {rows && table.pager}
         <p className="text-muted-foreground border-t p-4 text-xs">
+          {role === "operator" &&
+            table.visible.some((row) => local(row) && !("legacy" in row)) &&
+            "在状态列停用方案后不再新派，已生成任务不受影响。"}
           计划执行数按周期填写，未填显示为 —。按各站本方案全期统计，有效单含归档，提交过即计执行，退回重提只计一次。
         </p>
       </section>
@@ -711,7 +708,7 @@ function StationPlans() {
         )}
         <Button variant="outline" asChild>
           <WorkspaceLink href="/dashboard/tasks">
-            巡检任务 <ArrowRight />
+            巡检任务执行 <ArrowRight />
           </WorkspaceLink>
         </Button>
       </PageHeading>
@@ -722,7 +719,6 @@ function StationPlans() {
           <section aria-label="巡检方案筛选" className="panel flex flex-wrap items-end gap-3 p-4">
             <PlanFields rows={rows} filters={filters} change={filter} />
             <Button type="button" variant="outline" onClick={() => filter(initialFilters)}>
-              <RotateCw />
               重置
             </Button>
           </section>

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { Archive, CornerUpLeft, ListChecks } from "lucide-react";
+import { ListChecks } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -462,11 +462,9 @@ function ReviewPanel({
               disabled={!canReview}
               onClick={() => changeStep({ action: "return", tasks: selected })}
             >
-              <CornerUpLeft className="hidden sm:block" />
               批量退回
             </Button>
             <Button disabled={!canReview} onClick={() => changeStep({ action: "archive", tasks: selected })}>
-              <Archive className="hidden sm:block" />
               批量归档
             </Button>
           </>
