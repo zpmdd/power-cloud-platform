@@ -8,6 +8,7 @@ import { type RowAction, RowMore } from "../plans/row-more";
 import {
   type Catalog,
   type CheckItem,
+  canReference,
   FillKind,
   FillType,
   objectKey,
@@ -112,13 +113,13 @@ export function StandardTree({
   );
 
   return (
-    <div className="max-h-72 overflow-auto @4xl:max-h-[62dvh]">
-      <table className="data-table min-w-[19rem] table-fixed [&_td]:px-2 [&_th]:px-2" aria-label="巡检标准目录">
+    <div className="@container max-h-72 overflow-auto @4xl:max-h-[62dvh]">
+      <table className="data-table min-w-[22em] table-fixed [&_td]:px-2 [&_th]:px-2" aria-label="巡检标准目录">
         <thead>
           <tr>
             <th>名称</th>
-            <th className="w-16 whitespace-normal">巡检类型</th>
-            <th className={edit ? "w-28 text-right" : "w-14 text-right"}>操作</th>
+            <th className="w-[max(6.75em,24%)] text-center">巡检类型</th>
+            <th className={edit ? "w-[8em] text-right" : "w-[4.5em] text-right"}>操作</th>
           </tr>
         </thead>
         <tbody className="[overflow-wrap:anywhere] whitespace-normal">
@@ -146,20 +147,25 @@ export function StandardTree({
                       <td className="py-0">
                         <button
                           type="button"
-                          className="block w-full py-2 pl-3 text-left"
+                          className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 py-1.5 pl-2 text-left @min-[640px]:grid-cols-[minmax(0,1fr)_18%_18%] @min-[640px]:text-right"
+                          aria-label={`${row.sortOrder}. ${row.name} · ${row.deviceType} · ${row.itemCount} 项 · V${row.version} · ${referenceStatus(row)}`}
                           aria-pressed={selected === row.id}
                           onClick={() => select(row.id)}
                         >
-                          <span className="font-medium">
+                          <span className="col-span-full text-left font-medium @min-[640px]:col-auto">
                             {row.sortOrder}. {row.name}
+                            {row.deviceType !== name && (
+                              <span className="text-muted-foreground font-normal"> · {row.deviceType}</span>
+                            )}
                           </span>
-                          <span className="text-muted-foreground mt-0.5 block text-xs">
-                            {row.deviceType} · {row.itemCount} 项 · V{row.version}
-                          </span>
-                          <span className="text-muted-foreground block text-xs">{referenceStatus(row)}</span>
+                          <span className="whitespace-nowrap">{row.itemCount} 项</span>
+                          <span className="text-muted-foreground">V{row.version}</span>
+                          {!canReference(row) && (
+                            <span className="col-span-full text-left text-balance">{referenceStatus(row)}</span>
+                          )}
                         </button>
                       </td>
-                      <td>{row.inspectionType}</td>
+                      <td className="text-center text-balance">{row.inspectionType}</td>
                       <td className="text-right">
                         {edit ? (
                           <div className="text-primary flex flex-wrap justify-end [&_button]:px-1.5">
