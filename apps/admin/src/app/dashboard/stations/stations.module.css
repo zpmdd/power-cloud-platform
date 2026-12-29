@@ -173,6 +173,7 @@
 .filters label {
   text-align: right;
   color: var(--muted-foreground);
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -181,6 +182,7 @@
   min-width: 0;
   padding-inline: 9px;
   background-color: var(--card);
+  font-weight: 550;
 }
 
 .filters [data-slot="select-value"] {
@@ -193,7 +195,7 @@
 
 .filters input::placeholder {
   font-size: var(--note-size);
-  font-weight: 400;
+  font-weight: 450;
   color: var(--muted-foreground);
 }
 
@@ -273,7 +275,7 @@
 }
 
 .selection strong {
-  font-weight: 500;
+  font-weight: 550;
 }
 
 .tools button {
@@ -345,7 +347,7 @@
   color: var(--muted-foreground);
   font-size: max(13px, 0.75rem);
   line-height: 1.45;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .table td {
@@ -370,7 +372,7 @@
 }
 
 .table td:nth-child(2) {
-  font-weight: 500;
+  font-weight: 550;
 }
 
 .table th:is(:nth-child(3), :nth-child(4)) {
@@ -389,6 +391,10 @@
   width: max(120px, 10cqi);
   text-align: right;
   padding-inline: 4px 8px;
+}
+
+.table td:is(:nth-child(9), :nth-child(10)) {
+  font-weight: 500;
 }
 
 /* 单位与标题分行，给电站、调度和业主的完整名称留出空间。 */
@@ -433,6 +439,7 @@
   align-items: center;
   gap: 6px;
   color: var(--muted-foreground);
+  font-weight: 500;
 }
 
 .status::before {
@@ -614,6 +621,7 @@
 
 .preview dt {
   color: var(--muted-foreground);
+  font-weight: 500;
 }
 
 .preview .figures {
@@ -623,7 +631,7 @@
 
 .figures dd {
   text-align: right;
-  font-weight: 500;
+  font-weight: 550;
 }
 
 .preview footer {
