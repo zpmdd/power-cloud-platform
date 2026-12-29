@@ -303,7 +303,7 @@ html[data-theme-preset="obsidian-blue"] .panel {
   gap: 6px;
 }
 .panel[data-index="true"] .menu {
-  padding-inline: 10px;
+  padding-inline: 4px;
 }
 .rail {
   position: absolute;
@@ -356,8 +356,8 @@ html[data-theme-preset="obsidian-blue"] .panel {
 }
 .menu .index .heading {
   margin-top: 5px;
-  padding-inline: 6px;
-  gap: 6px;
+  padding-inline: 4px;
+  gap: 4px;
   min-height: 42px;
 }
 .index .heading svg:first-child {
@@ -365,8 +365,9 @@ html[data-theme-preset="obsidian-blue"] .panel {
   width: 16px;
   height: 16px;
 }
+/* 与父级文字对齐，留足滚动条出现后八个汉字的宽度。 */
 .menu .index .children .target {
-  padding-inline: 28px 6px;
+  padding-inline: 24px 4px;
 }
 .index .target[data-selected="true"] {
   box-shadow: inset 3px 0 var(--nav-current);
@@ -387,10 +388,6 @@ html[data-theme-preset="obsidian-blue"] .panel {
   .panel[data-index="true"] .brand {
     padding-left: 8px;
     font-size: 0.9rem;
-  }
-  .menu .index .heading {
-    gap: 4px;
-    padding-inline: 2px;
   }
 }
 @container nav (width < 180px) {
