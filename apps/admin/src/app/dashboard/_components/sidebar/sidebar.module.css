@@ -106,8 +106,9 @@ div:has(> .panel) {
   margin: 8px 12px 0;
   height: 36px;
   padding-inline: 10px;
-  border: none;
+  border: 1px solid var(--nav-line);
   border-radius: var(--radius);
+  --ring: var(--nav-focus);
   gap: 8px;
   justify-content: flex-start;
   color: var(--nav-text);
@@ -126,7 +127,9 @@ div:has(> .panel) {
   height: 17px;
 }
 .section .find kbd {
+  flex: none;
   margin-left: auto;
+  color: inherit;
   font-size: max(14px, 0.7rem);
   font-family: inherit;
   background: transparent;
@@ -362,7 +365,7 @@ html[data-theme-preset="obsidian-blue"] .panel {
   box-shadow: inset 3px 0 var(--nav-current);
 }
 @container nav (width < 224px) {
-  .section .find kbd {
+  .panel[data-index="true"] .find kbd {
     display: none;
   }
   .menu {

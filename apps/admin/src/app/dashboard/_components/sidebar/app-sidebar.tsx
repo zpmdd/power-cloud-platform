@@ -59,7 +59,7 @@ export function AppSidebar() {
           </div>
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             className={styles.find}
             aria-label="搜索功能与最近访问"
             title="搜索功能与最近访问（⌘ K 或 Ctrl K）"

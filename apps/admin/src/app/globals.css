@@ -154,7 +154,6 @@
     --border: var(--sidebar-border);
     --ring: var(--sidebar-ring);
     --series-primary: var(--sidebar-ring);
-    --nav-hover: var(--sidebar-field);
     color: var(--sidebar-foreground);
   }
 
@@ -169,10 +168,6 @@
   [data-slot="sidebar-header"] a > span:first-child {
     background-color: var(--sidebar-primary);
     color: var(--sidebar-primary-foreground);
-  }
-
-  [data-slot="sidebar-header"] kbd {
-    background-color: var(--sidebar);
   }
 
   :where([data-slot="sidebar-content"]) nav [data-selected="true"] {
