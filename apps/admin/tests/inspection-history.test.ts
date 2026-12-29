@@ -1,4 +1,17 @@
-import { hasTaskItems, needsOriginalCheck, taskIssue } from "../src/app/dashboard/tasks/_components/task-history";
+import { createElement, Fragment } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { answerValues, checkItems } from "../src/app/dashboard/tasks/_components/answers";
+import {
+  hasTaskItems,
+  hasWithdrawal,
+  needsOriginalCheck,
+  taskIssue,
+} from "../src/app/dashboard/tasks/_components/task-history";
+import { TaskFacts, TaskItems } from "../src/app/dashboard/tasks/_components/work-fields";
+import { WorkTabs } from "../src/app/dashboard/tasks/_components/work-tabs";
+import { workStatus } from "../src/app/dashboard/tasks/_components/work-task";
 import type { Answer, InspectionItem, Task } from "../src/lib/power";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -108,13 +121,50 @@ test("明示缺项或旧服务丢失部分项目时，单审、批审与退回�
   assert.equal(hasTaskItems({ inspectionSnapshot: "a".repeat(64) }), false);
 });
 
-test("已提交的每一次答案必须与派单项目一一对应，当前值必须与最后一次重提一致", () => {
+function checkedArchive() {
   const revised = [...answers.slice(0, -1), { itemId: "note", value: "已补充" }];
   const history = [...form.history, returned, { ...submit, answers: revised }];
   const next = { ...form, answers: [...revised].reverse(), version: 4, history };
   assert.equal(taskIssue(next), undefined);
   const archive = { ...returned, action: "archive" } as const;
-  assert.equal(taskIssue({ ...next, version: 5, status: "archived", history: [...history, archive] }), undefined);
+  const archived: Task = { ...next, version: 5, status: "archived", history: [...history, archive] };
+  assert.equal(taskIssue(archived), undefined);
+  return { next, history, archived };
+}
+
+test("虚构归档巡检的清单状态与已选详情签的单号、版次和原项目相符", () => {
+  const { archived } = checkedArchive();
+  assert.equal(hasWithdrawal(archived), false);
+  assert.equal(workStatus(archived), "审核通过 · 已归档");
+  const inspection = checkItems(archived.inspectionItems, answerValues(archived.answers ?? []));
+  const html = renderToStaticMarkup(
+    createElement(WorkTabs, {
+      listTitle: "新建任务列表",
+      tabs: [text, archived],
+      current: archived,
+      locked: false,
+      title: () => "查看详情",
+      select: () => undefined,
+      close: () => undefined,
+      list: null,
+      detail: createElement(
+        Fragment,
+        null,
+        createElement(TaskFacts, { task: archived, stationName: "虚构示例电站" }),
+        createElement(TaskItems, { task: archived, inspection, review: false }),
+      ),
+    }),
+  );
+  assert.match(html, /aria-selected="false"[^>]*>查看详情 · #sample-01<\/button>/);
+  assert.match(html, /aria-selected="true"[^>]*>查看详情 · #sample-02<\/button>/);
+  assert.match(html, /<p[^>]*>#sample-02 · V5<\/p>/);
+  assert.match(html, /任务状态<\/dt><dd[^>]*>审核通过 · 已归档<\/dd>/);
+  assert.match(html, /巡检方案<\/dt><dd[^>]*>sample · V1<\/dd>/);
+  assert.match(html, /虚构图卡标准 · V2<\/button>.*<td>4 \/ 4<\/td>/);
+});
+
+test("已提交的每一次答案必须与派单项目一一对应，当前值必须与最后一次重提一致", () => {
+  const { next, history } = checkedArchive();
   assert.equal(taskIssue({ ...next, answers })?.itemsIncomplete, true);
   for (const bad of [
     undefined,
