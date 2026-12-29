@@ -65,7 +65,8 @@ export function Statistics({
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-4">
-        <div className="flex gap-1">
+        <h3 className="panel-title">复审状态</h3>
+        <div className="bg-muted flex flex-wrap gap-1 rounded-lg p-1">
           {(Object.keys(groups) as Group[]).map((key) => (
             <Button
               size="sm"
@@ -78,7 +79,7 @@ export function Statistics({
             </Button>
           ))}
         </div>
-        <p className="text-muted-foreground text-xs">点击证件数查看明细。人数按站内编号去重，含持过期证件人员。</p>
+        <p className="text-muted-foreground text-sm">人数含持过期证件人员</p>
       </div>
       <div className="overflow-x-auto">
         <table className="data-table" aria-label={`按${groups[group]}统计持证情况`}>
@@ -99,7 +100,7 @@ export function Statistics({
               const share = (100 * counts.total) / total.total;
               return (
                 <tr key={label}>
-                  <td className="font-medium whitespace-pre-wrap">
+                  <td className="max-w-56 min-w-24 font-medium wrap-anywhere whitespace-pre-wrap">
                     {label}
                     {detail && <p className="text-muted-foreground text-xs font-normal">{detail}</p>}
                   </td>
@@ -236,9 +237,10 @@ export function CertificateMatrix({
   }
   return (
     <>
-      <p className="text-muted-foreground px-4 pb-3 text-xs">
-        类别按证件份数统计，合计人数按站内编号去重。同一人多证计 1 人、多份证件。点击份数查看明细。
-      </p>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 pb-3">
+        <h3 className="panel-title">持证分布</h3>
+        <span className="text-muted-foreground text-sm">类别按份统计，人数按站内编号去重</span>
+      </div>
       <div className="mb-4 overflow-x-auto border-b">
         <table className="data-table" aria-label="部门和项目部持证情况">
           <thead>
@@ -247,7 +249,7 @@ export function CertificateMatrix({
               <th>项目部</th>
               {categories.length ? (
                 categories.map((category) => (
-                  <th key={category} className="text-right whitespace-pre">
+                  <th key={category} className="max-w-56 min-w-28 text-right wrap-anywhere whitespace-pre-wrap">
                     {commonCertificates.includes(category) ? category : choiceLabel(category)}
                   </th>
                 ))
@@ -269,8 +271,8 @@ export function CertificateMatrix({
               const label = `${choiceLabel(department)} / ${choiceLabel(project)}`;
               return (
                 <tr key={JSON.stringify([department, project])}>
-                  <td className="whitespace-pre">{department}</td>
-                  <td className="whitespace-pre">{project}</td>
+                  <td className="max-w-56 min-w-24 wrap-anywhere whitespace-pre-wrap">{department}</td>
+                  <td className="max-w-56 min-w-24 wrap-anywhere whitespace-pre-wrap">{project}</td>
                   {cells(label, { department, project }, counts, people, total)}
                 </tr>
               );

@@ -7,6 +7,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { useStation } from "../_components/scope";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { useSafetyTabs } from "../_components/workspace/safety-tabs";
+import styles from "../safety/management.module.css";
 import { Certificates } from "./certificates";
 import { Records } from "./records";
 import { TrainingSections } from "./shared";
@@ -20,7 +21,7 @@ export default function Page() {
   const scope = station.id + role;
   if (tabs.pending) return tabs.pending;
   return (
-    <Tabs {...tabs.interactions} value={view} onValueChange={tabs.onValueChange} className="min-w-0 gap-4">
+    <Tabs {...tabs.interactions} value={view} onValueChange={tabs.onValueChange} className={`${styles.page} gap-4`}>
       {tabs.destination}
       <TrainingSections>
         {view === "records" ? (

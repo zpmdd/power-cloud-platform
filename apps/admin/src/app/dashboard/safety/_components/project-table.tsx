@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { Download, Eye } from "lucide-react";
+import { Download } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -180,7 +180,7 @@ export function ReportDownload({ data, row }: { data: ProjectData; row?: Project
       type="button"
       title={failure?.conflict ? "版本已变更，请重新搜索" : label}
       aria-label={label}
-      size={data.periodType === "week" ? "sm" : "icon-sm"}
+      size="sm"
       variant={data.periodType === "week" ? "outline" : "ghost"}
       disabled={busy || station.id !== data.stationId || failure?.conflict}
       onClick={() => {
@@ -190,8 +190,7 @@ export function ReportDownload({ data, row }: { data: ProjectData; row?: Project
         );
       }}
     >
-      <Download />
-      {data.periodType === "week" && "导出"}
+      {data.periodType === "week" && <Download />}导出
       {failure && (
         <span role="alert" className="sr-only">
           {failure.message}
@@ -203,26 +202,18 @@ export function ReportDownload({ data, row }: { data: ProjectData; row?: Project
 
 export function ReportBasis({ ticketColumns }: Pick<ProjectData, "ticketColumns">) {
   return (
-    <div className="text-muted-foreground space-y-1 text-xs leading-relaxed">
-      <p>事故按同一项目发生日和明确登记的事故自述计数，仅供核对。事件类型另列，未登记的事故类别不补零。</p>
+    <div className="text-muted-foreground space-y-2 text-sm leading-relaxed">
+      <p>事故按项目、发生日和自述类别计数，未登记不补零。事件类型另列。</p>
       {ticketColumns ? (
         <>
-          <p>
-            工作票按细类、操作票按主类统计。只计本站本周（含首尾）归档的票，同一票号计一次，含作废留档。未填项目部的票不分摊。
-          </p>
-          <p>
-            数量含未判定的票。合格率按合格份数除以已判定份数计算，判定以档案中明确登记的合格或不合格为准。无对应归档记录显示“未采集”，有票但均未判定时合格率显示“未提供”。
-          </p>
+          <p>工作票按细类、操作票按主类。本周归档的同一票号计一次，含作废留档。未填项目部的票不分摊。</p>
+          <p>数量含未判定票。合格率为合格份数除以已判定份数。无档案标为“未采集”，均未判定时合格率标为“未提供”。</p>
         </>
       ) : (
-        <p>工作票按归档日和实录票种计份，含作废留档。合格率为合格份数占已判定份数的比例。未提供判定的票不进分母。</p>
+        <p>工作票按归档日和票种计份，含作废留档。合格率仅统计已判定票。</p>
       )}
-      <p>
-        发现问题、整改按项目和实际检查日分别合计已填自述项数。已填次数与实检次数分列，空值不参与合计。关联隐患和复查销号另计。
-      </p>
-      <p>
-        隐患按最近一次提交自述的实际完成日列示（北京时间），退回后保留上次自述直至重提。实际完成时间不代表复查通过。
-      </p>
+      <p>发现问题、整改按项目和实际检查日累计已填项数，空值不计。关联隐患与销号另计。</p>
+      <p>隐患按最近提交的自述完成日（北京时间）列示，退回后保留至重提。完成不代表复查通过。</p>
     </div>
   );
 }
@@ -257,7 +248,7 @@ function BreakdownTable({ rows, ticketColumns }: Pick<ProjectData, "rows" | "tic
   return (
     <div className="overflow-x-auto">
       <table
-        className="data-table min-w-max text-center tabular-nums [&_th]:border-r [&_th]:text-center"
+        className="data-table text-center tabular-nums [&_td]:min-w-20 [&_td]:whitespace-normal [&_th]:border-r [&_th]:text-center [&_th]:whitespace-normal"
         aria-label="按项目分项统计"
       >
         <thead>
@@ -407,13 +398,13 @@ export function ProjectTable({ data, rows }: { data: ProjectData; rows: ProjectR
                 <td>
                   <div className="flex justify-end">
                     <Button
-                      size="icon-sm"
+                      size="sm"
                       variant="ghost"
                       aria-label={`查看${projectName(row)}月报`}
                       title="查看月报"
                       onClick={() => select(row)}
                     >
-                      <Eye />
+                      查看
                     </Button>
                     <ReportDownload data={data} row={row} />
                   </div>
@@ -439,11 +430,10 @@ export function ProjectTable({ data, rows }: { data: ProjectData; rows: ProjectR
               </DialogDescription>
             </DialogHeader>
             <BreakdownTable rows={[detail]} />
-            <ReportBasis />
-            <dl className="grid gap-3 sm:grid-cols-3">
+            <dl className="bg-border grid gap-px overflow-hidden rounded-lg border sm:grid-cols-3">
               {metrics.map((key) => (
-                <div key={key} className="rounded-md border p-3">
-                  <dt className="text-muted-foreground text-xs">
+                <div key={key} className="bg-background p-3">
+                  <dt className="text-muted-foreground text-sm">
                     {measures[key].title} · {measures[key].date}
                   </dt>
                   <dd className="mt-1 font-medium tabular-nums">
@@ -452,6 +442,10 @@ export function ProjectTable({ data, rows }: { data: ProjectData; rows: ProjectR
                 </div>
               ))}
             </dl>
+            <details className="space-y-2 text-sm">
+              <summary className="cursor-pointer">统计口径</summary>
+              <ReportBasis />
+            </details>
             <Button className="justify-self-end" variant="outline" onClick={() => select(undefined)}>
               关闭
             </Button>

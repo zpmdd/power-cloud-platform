@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-import { ArrowLeft, ChevronDown, Download, RotateCcw } from "lucide-react";
+import { ArrowLeft, ChevronDown, Download } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -71,7 +71,6 @@ function Search({ ctx, filters, change }: { ctx: Context; filters: Filters; chan
         </div>
       ))}
       <Button variant="outline" disabled={!Object.values(filters).some(Boolean)} onClick={() => change(initial)}>
-        <RotateCcw />
         清空筛选
       </Button>
     </section>
@@ -237,9 +236,7 @@ export function Receipts({
         </Button>
       </PageHeading>
       <Search ctx={ctx} filters={filters} change={change} />
-      <p className="text-muted-foreground text-xs">
-        按当前设备和状态精确筛选。展开记录可核对历史设备、退回意见和重送内容。时间均为东八区。
-      </p>
+      <p className="text-muted-foreground text-xs">按当前设备和状态精确匹配 · 东八区</p>
       {error && (
         <p role="alert" className="text-destructive text-sm">
           {error}

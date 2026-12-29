@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 
-import { Check, FilePenLine, Save, Send, TriangleAlert } from "lucide-react";
+import { Check, FilePenLine, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -288,7 +288,7 @@ function ReportDialog({
       }}
     >
       <DialogContent
-        className="flex max-h-[90dvh] min-w-0 flex-col overflow-y-auto sm:max-w-3xl"
+        className="flex max-h-[90dvh] min-w-0 flex-col overflow-y-auto overscroll-contain sm:max-w-3xl"
         showCloseButton={!busy && !review.busy}
       >
         <DialogHeader>
@@ -309,7 +309,7 @@ function ReportDialog({
         {!report && <Pending {...detail} />}
         {report && (
           <>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.8125rem] tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm tabular-nums">
               <Status value={report.status} />
               <span aria-live="polite">
                 {refilling ? "本次重填" : progressLabel}已填 {filled} / {items.length} 项 · 异常 {issues} 项
@@ -383,7 +383,7 @@ function ReportDialog({
                       value={item.note}
                       aria-label={`${item.category} · ${item.name}的备注`}
                       placeholder="备注（选填）"
-                      className="min-h-9 text-[0.8125rem]"
+                      className="min-h-9 text-sm"
                       onChange={(event) => change({ ...item, note: event.target.value })}
                     />
                   </fieldset>
@@ -431,7 +431,7 @@ function ReportDialog({
               </div>
             )}
             {editing && !unverified && !draft.uncertain && (
-              <p role="status" className="text-muted-foreground text-[0.8125rem]">
+              <p role="status" className="text-muted-foreground text-sm">
                 {!confirmation &&
                   (refilling
                     ? "请填写至少一项结果或备注，首存后可继续填报或提交。"
@@ -478,7 +478,6 @@ function ReportDialog({
                       disabled={lock || !canRefill || !items.some((item) => item.result || stripServiceText(item.note))}
                       onClick={() => draft.run({ action: "refill", answers: Object.values(changes) })}
                     >
-                      <Save />
                       保存重填草稿
                     </Button>
                   )}
@@ -488,11 +487,9 @@ function ReportDialog({
                   {regular && (
                     <>
                       <Button variant="secondary" disabled={lock} onClick={() => write("save")}>
-                        <Save />
                         保存草稿
                       </Button>
                       <Button disabled={lock || filled !== items.length} onClick={() => setConfirmation("submit")}>
-                        <Send />
                         {busy ? "处理中…" : "提交"}
                       </Button>
                     </>
@@ -561,9 +558,7 @@ export function Monthly({
   const headerDepartment = source?.month === month ? department : undefined;
   const dialogDepartment = source?.month === targetMonth ? targetDepartment : headerDepartment;
   const detailLabel = current?.review ? "查看详情与复核" : "查看详情";
-  const templateHint = current?.id
-    ? "本月已保留首次保存时的检查项，后续维护不会修改本表。"
-    : "首次保存时将固定本月的检查项及类别。";
+  const templateHint = current?.id ? "本月检查项已固定，后续维护不影响本表。" : "首次保存时将固定本月的检查项及类别。";
 
   function startReport() {
     if (!targetMonth) return { reason: chooseMonth };
@@ -622,7 +617,7 @@ export function Monthly({
                   {progress && <Status value={current.status} />}
                   {current.status === "submitted" && <ReviewStage review={current.review} />}
                 </div>
-                <p className="text-muted-foreground text-xs">
+                <p className="text-muted-foreground text-sm wrap-anywhere">
                   {current.project} · {current.id ? "模板快照" : "当前模板"} V{current.templateVersion}
                   {current.updatedAt && (
                     <>
@@ -682,10 +677,8 @@ export function Monthly({
               </Empty>
             )}
             {progress && current.status !== "submitted" && current.total > 0 && (
-              <p className="text-muted-foreground border-t px-4 py-3 text-xs">
-                {current.status === "withdrawn"
-                  ? "以上为撤回前整表，原号及项目部该月登记保留。可在详情中查看草稿档案。"
-                  : templateHint}
+              <p className="text-muted-foreground border-t px-4 py-3 text-sm">
+                {current.status === "withdrawn" ? "撤回前整表 · 原号与项目部该月登记保留。" : templateHint}
               </p>
             )}
           </>

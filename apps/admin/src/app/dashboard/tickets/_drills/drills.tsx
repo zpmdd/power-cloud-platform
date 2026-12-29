@@ -74,7 +74,7 @@ export default function Drills() {
           <>
             {station.name} · {role === "manager" && "只读 · "}
             {rows ? list.data?.notice : notice}
-            <p>只记录流程回执，不控制设备。演练回执单独导出，不计入两票档案或报表。</p>
+            <p>不控制设备，回执单独导出，不计入档案或报表。</p>
           </>
         }
         reload={refresh}
@@ -108,58 +108,58 @@ export default function Drills() {
               </p>
             )}
             {!names?.size && <Empty>本站暂无可选设备，暂不能填票。</Empty>}
-            {names?.size && !rows.length ? (
-              <Empty>本站暂无流程演练。{allowed(ctx, null).length > 0 && "可点击「填票演练」开始。"}</Empty>
-            ) : null}
+            {names?.size && !rows.length ? <Empty>本站暂无流程演练。</Empty> : null}
             {matches.length > 0 && (
-              <table className="data-table daily-table">
-                <caption className="sr-only">本站虚构演练，按最近更新时间排列</caption>
-                <thead>
-                  <tr>
-                    <th>演练主题 / 设备</th>
-                    <th className="hidden @xl:table-cell">票种</th>
-                    <th>进度</th>
-                    <th className="hidden @3xl:table-cell" aria-sort="descending">
-                      更新时间
-                    </th>
-                    <th className="text-right">明细</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {matches.map((row) => (
-                    <tr key={row.id}>
-                      <td>
-                        <p className="font-medium wrap-anywhere whitespace-normal">{row.title}</p>
-                        <p className="text-muted-foreground text-xs wrap-anywhere whitespace-normal">
-                          <span className="@xl:hidden">{types[row.type]} · </span>
-                          {ctx.devices.get(row.deviceId)} · {row.deviceId}
-                          <DrillLookup id={row.id} showReceipts={showReceipts} />
-                        </p>
-                        <p className="text-muted-foreground text-xs whitespace-normal @3xl:hidden">
-                          {timestamp(row.updatedAt)}
-                        </p>
-                      </td>
-                      <td className="hidden @xl:table-cell">{types[row.type]}</td>
-                      <td>
-                        {states[row.status]}
-                        <p className="text-muted-foreground text-xs">V{row.version}</p>
-                      </td>
-                      <td className="hidden @3xl:table-cell">{timestamp(row.updatedAt)}</td>
-                      <td className="text-right">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="text-(--series-primary)"
-                          aria-label={`${types[row.type]} · ${row.title} · ${row.id} 演练明细`}
-                          onClick={() => select(row)}
-                        >
-                          {allowed(ctx, row).length ? "办理" : "查看"}
-                        </Button>
-                      </td>
+              <div className="overflow-x-auto">
+                <table data-ledger="" className="data-table daily-table">
+                  <caption className="sr-only">本站虚构演练，按最近更新时间排列</caption>
+                  <thead>
+                    <tr>
+                      <th>演练主题 / 设备</th>
+                      <th className="hidden @xl:table-cell">票种</th>
+                      <th>进度</th>
+                      <th className="hidden @3xl:table-cell" aria-sort="descending">
+                        更新时间
+                      </th>
+                      <th className="text-right">明细</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {matches.map((row) => (
+                      <tr key={row.id}>
+                        <td>
+                          <p className="font-medium wrap-anywhere whitespace-normal">{row.title}</p>
+                          <p className="text-muted-foreground text-xs wrap-anywhere whitespace-normal">
+                            <span className="@xl:hidden">{types[row.type]} · </span>
+                            {ctx.devices.get(row.deviceId)} · {row.deviceId}
+                            <DrillLookup id={row.id} showReceipts={showReceipts} />
+                          </p>
+                          <p className="text-muted-foreground text-xs whitespace-normal @3xl:hidden">
+                            {timestamp(row.updatedAt)}
+                          </p>
+                        </td>
+                        <td className="hidden @xl:table-cell">{types[row.type]}</td>
+                        <td>
+                          {states[row.status]}
+                          <p className="text-muted-foreground text-xs">V{row.version}</p>
+                        </td>
+                        <td className="hidden @3xl:table-cell">{timestamp(row.updatedAt)}</td>
+                        <td className="text-right">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="text-(--series-primary)"
+                            aria-label={`${types[row.type]} · ${row.title} · ${row.id} 演练明细`}
+                            onClick={() => select(row)}
+                          >
+                            {allowed(ctx, row).length ? "办理" : "查看"}
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </>
         )}

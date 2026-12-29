@@ -1,7 +1,7 @@
 import { type ComponentProps, useState } from "react";
 
 import { cn } from "cn";
-import { Ban, ChevronDown, ChevronRight, FileUp, History, PencilLine, Plus, Search } from "lucide-react";
+import { Ban, ChevronDown, FileUp, History, PencilLine, Plus, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -261,40 +261,48 @@ export function Records({
   const workHint = checks ? "检查单位 / 检查内容" : "位置 / 内容";
   const legacyHint = checks ? "检查内容、单位、检查人或编号" : "位置、隐患内容、责任人或编号";
   const fields = (
-    <>
+    <div data-filters="">
       {changeProject && (
         <>
-          <span className="text-sm">项目部</span>
-          <ProjectSelect value={project} projects={projects} change={changeProject} />
-          <span className="text-sm">电站名称</span>
-          <LedgerStation />
-          <span className="text-sm">状态</span>
+          <div data-field="">
+            项目部
+            <ProjectSelect value={project} projects={projects} change={changeProject} />
+          </div>
+          <div data-field="">
+            电站名称
+            <LedgerStation />
+          </div>
         </>
       )}
-      <Select value={status} onValueChange={setStatus}>
-        <SelectTrigger aria-label={checks ? "检查状态" : "隐患状态"}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent position="popper">
-          <SelectItem value="all">全部状态（{filtered.length}）</SelectItem>
-          {Object.entries(labels).map(([key, label]) => (
-            <SelectItem key={key} value={key}>
-              {label}（{filtered.filter((row) => row.status === key).length}）
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {changeProject && <span className="text-sm">关键字</span>}
-      <div className="relative min-w-0 flex-auto basis-52 @2xl:max-w-80">
-        <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
-        <Input
-          type="search"
-          className="pl-8"
-          aria-label={checks ? "搜索检查" : "搜索隐患"}
-          placeholder={changeProject ? workHint : legacyHint}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
+      <div data-field="">
+        状态
+        <Select value={status} onValueChange={setStatus}>
+          <SelectTrigger aria-label={checks ? "检查状态" : "隐患状态"}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper">
+            <SelectItem value="all">全部状态（{filtered.length}）</SelectItem>
+            {Object.entries(labels).map(([key, label]) => (
+              <SelectItem key={key} value={key}>
+                {label}（{filtered.filter((row) => row.status === key).length}）
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <div data-field="">
+        关键字
+        <div className="relative min-w-0">
+          <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
+          <Input
+            type="search"
+            className="pl-8"
+            aria-label={checks ? "搜索检查" : "搜索隐患"}
+            placeholder={changeProject ? workHint : legacyHint}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
       </div>
       {checks && (
         <InspectionConditions
@@ -303,28 +311,30 @@ export function Records({
           change={setInspectionFilters}
         />
       )}
-      <Button
-        type="button"
-        variant={limitPeriod ? "secondary" : "outline"}
-        aria-pressed={limitPeriod}
-        disabled={!period && !limitPeriod}
-        onClick={() => setLimitPeriod(!limitPeriod)}
-      >
-        {limitPeriod ? `仅看 ${period?.period ?? "本期"}` : "仅看本期"}
-      </Button>
-      {!checks && (
+      <div data-actions="" data-wide="">
         <Button
           type="button"
-          variant={extraCount ? "secondary" : "outline"}
-          aria-expanded={expanded}
-          aria-controls={expanded ? "hazard-conditions" : undefined}
-          onClick={() => setExpanded(!expanded)}
+          variant={limitPeriod ? "secondary" : "outline"}
+          aria-pressed={limitPeriod}
+          disabled={!period && !limitPeriod}
+          onClick={() => setLimitPeriod(!limitPeriod)}
         >
-          附加条件（{extraCount}）
-          <ChevronDown className={cn("size-4", expanded && "rotate-180")} />
+          {limitPeriod ? `仅看 ${period?.period ?? "本期"}` : "仅看本期"}
         </Button>
-      )}
-    </>
+        {!checks && (
+          <Button
+            type="button"
+            variant={extraCount ? "secondary" : "outline"}
+            aria-expanded={expanded}
+            aria-controls={expanded ? "hazard-conditions" : undefined}
+            onClick={() => setExpanded(!expanded)}
+          >
+            附加条件（{extraCount}）
+            <ChevronDown className={cn("size-4", expanded && "rotate-180")} />
+          </Button>
+        )}
+      </div>
+    </div>
   );
   const summary = !error && !unavailable && !pending && (
     <span role="status" className="text-muted-foreground text-xs tabular-nums">
@@ -430,10 +440,7 @@ export function Records({
       {!error && !unavailable && pending && <Empty>等待报表的起止日期。也可清除筛选，查看全部日期。</Empty>}
       {!error && !unavailable && !pending && (
         <div className="overflow-x-auto">
-          <table
-            className="data-table @max-lg:**:is-[td,th]:px-2"
-            aria-label={checks ? "安全生产检查台账" : "隐患排查治理台账"}
-          >
+          <table data-ledger="" className="data-table" aria-label={checks ? "安全生产检查台账" : "隐患排查治理台账"}>
             <thead>
               <tr>
                 {toolbar ? (
@@ -458,7 +465,11 @@ export function Records({
                         <th>检查内容</th>
                         <th>检查时间</th>
                         <th>检查人</th>
-                        <th>发现问题 / 整改（自述项数）</th>
+                        <th className="text-right">
+                          发现问题 / 整改
+                          <br />
+                          （自述项数）
+                        </th>
                         <th>归档时间</th>
                       </>
                     ) : (
@@ -467,8 +478,15 @@ export function Records({
                         <th>隐患内容</th>
                         <th>负责人</th>
                         <th>发现时间</th>
-                        <th>完成时间（自述）</th>
-                        <th>最近提交 / 复查销号</th>
+                        <th>
+                          完成时间
+                          <br />
+                          （自述）
+                        </th>
+                        <th>
+                          最近提交 /<br />
+                          复查销号
+                        </th>
                       </>
                     )}
                   </>
@@ -508,32 +526,35 @@ export function Records({
                             }}
                           />
                         </td>
-                        <td className="max-w-44 truncate" title={row.project}>
+                        <td className="max-w-44 min-w-14 wrap-anywhere whitespace-normal" title={row.project}>
                           {row.project || "未填项目部"}
                         </td>
-                        <td className="max-w-44 truncate" title={station.name}>
+                        <td className="max-w-44 min-w-14 wrap-anywhere whitespace-normal" title={station.name}>
                           {station.name}
                         </td>
-                        <td className="max-w-48 truncate" title={inspection ? row.unit : row.location}>
+                        <td
+                          className="max-w-48 min-w-14 wrap-anywhere whitespace-normal"
+                          title={inspection ? row.unit : row.location}
+                        >
                           {(inspection ? row.unit : row.location) || "未采集"}
                         </td>
                       </>
                     )}
-                    <td className="max-w-64">
+                    <td className="max-w-64 min-w-24">
                       <button
                         type="button"
                         onClick={view}
                         aria-label={`查看详情 ${title}`}
-                        className="block max-w-full truncate text-left font-medium hover:underline"
+                        className="block max-w-full text-left font-medium wrap-anywhere whitespace-normal hover:underline"
                       >
                         {title}
                       </button>
-                      <div className="text-muted-foreground mt-1 truncate text-xs">
+                      <div className="text-muted-foreground mt-1 text-xs wrap-anywhere whitespace-normal">
                         #{row.id.slice(0, 8)}
                         {!toolbar && !inspection && ` · ${row.location || "未记录位置"}`}
                       </div>
                       {!toolbar && inspection && (
-                        <div className="text-muted-foreground mt-1 truncate text-xs @2xl:hidden">
+                        <div className="text-muted-foreground mt-1 text-xs wrap-anywhere whitespace-normal @2xl:hidden">
                           检查单位 {row.unit || "—"} · 检查人 {row.inspector || "—"}
                         </div>
                       )}
@@ -543,16 +564,16 @@ export function Records({
                     ) : (
                       <>
                         <td className="hidden max-w-48 @2xl:table-cell">
-                          <div className="truncate" title={inspection ? row.unit : row.owner}>
+                          <div className="wrap-anywhere whitespace-normal" title={inspection ? row.unit : row.owner}>
                             {inspection ? row.unit || "—" : row.owner || "未记录责任人"}
                           </div>
-                          <div className="text-muted-foreground mt-1 truncate text-xs">
+                          <div className="text-muted-foreground mt-1 text-xs wrap-anywhere whitespace-normal">
                             {row.project || "未填项目部"}
                           </div>
                         </td>
                         {inspection && (
                           <td
-                            className="hidden max-w-36 truncate @2xl:table-cell"
+                            className="hidden max-w-36 min-w-14 wrap-anywhere whitespace-normal @2xl:table-cell"
                             title={row.inspector || "未填检查人"}
                           >
                             {row.inspector || "—"}
@@ -587,8 +608,7 @@ export function Records({
                           aria-label={`${revisionTitle(row)} ${title}`}
                           onClick={() => open({ type: "detail", kind, id: row.id, edit: true })}
                         >
-                          <PencilLine />
-                          <span className="hidden @3xl:inline">{inspection ? "修改计划" : "调整责任人和期限"}</span>
+                          {inspection ? "修改计划" : "调整"}
                         </Button>
                       )}
                       <Button
@@ -605,7 +625,6 @@ export function Records({
                         aria-label={`${action} ${title}`}
                       >
                         {action}
-                        <ChevronRight className="hidden @md:block" />
                       </Button>
                     </td>
                   </tr>
@@ -636,16 +655,16 @@ function WorkColumns({ row }: { row: SafetyRecord }) {
         {checkedDayLabel(row)}
         <div className="text-muted-foreground text-xs">计划 {row.plannedDate}</div>
       </td>
-      <td className="max-w-44 truncate" title={row.inspector}>
+      <td className="max-w-44 min-w-14 wrap-anywhere whitespace-normal" title={row.inspector}>
         {row.inspector?.trim() ? row.inspector : "未采集"}
       </td>
-      <td>
+      <td className="text-right">
         {row.problemCount ?? "未填"} / {row.rectifiedCount ?? "未填"}
       </td>
     </>
   ) : (
     <>
-      <td className="max-w-44 truncate" title={row.owner}>
+      <td className="max-w-44 min-w-14 wrap-anywhere whitespace-normal" title={row.owner}>
         {row.owner || "未采集"}
       </td>
       <td>

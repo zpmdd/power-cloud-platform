@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { Download, Eye } from "lucide-react";
+import { Download } from "lucide-react";
 import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
 import { flushSync } from "react-dom";
 
@@ -259,7 +259,7 @@ function Original({
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
-              size="icon-sm"
+              size="sm"
               variant="ghost"
               disabled={busy}
               aria-label={`预览${pdf ? "PDF 原件" : "原图"} ${photo.name}`}
@@ -268,20 +268,20 @@ function Original({
                 open(false);
               }}
             >
-              <Eye />
+              预览
             </Button>
           </TooltipTrigger>
           <TooltipContent>预览</TooltipContent>
         </Tooltip>
         <Button
-          size="icon-sm"
+          size="sm"
           variant="ghost"
           disabled={busy}
           title="下载"
           aria-label={`下载原件 ${photo.name}`}
           onClick={() => open(true)}
         >
-          <Download />
+          下载
         </Button>
         {preview && (
           <Preview

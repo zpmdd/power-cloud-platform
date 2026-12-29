@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { ChevronLeft, ChevronRight, Download, Eye } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
@@ -138,9 +138,9 @@ export function Materials({
   function download(attachment: Attachment, url: string | null | undefined, label: string) {
     if (!url) return null;
     return (
-      <Button size="icon-sm" variant="ghost" asChild>
+      <Button size="sm" variant="ghost" asChild>
         <a href={url} download={attachment.name} aria-label={label} title={label}>
-          <Download />
+          下载
         </a>
       </Button>
     );
@@ -164,13 +164,13 @@ export function Materials({
               <td>生成进度图</td>
               <td className="text-right">
                 <Button
-                  size="icon-sm"
+                  size="sm"
                   variant="ghost"
                   title="预览"
                   aria-label="预览进度图"
                   onClick={() => setPreview("image")}
                 >
-                  <Eye />
+                  预览
                 </Button>
                 {download(image, imageSrc, "下载进度图")}
               </td>
@@ -181,7 +181,7 @@ export function Materials({
               <td>生成摘要 · {pages.length} 页</td>
               <td className="text-right">
                 <Button
-                  size="icon-sm"
+                  size="sm"
                   variant="ghost"
                   title="预览"
                   aria-label="预览 PDF"
@@ -190,7 +190,7 @@ export function Materials({
                     setPreview("pdf");
                   }}
                 >
-                  <Eye />
+                  预览
                 </Button>
                 {download(pdf, full, "下载完整 PDF")}
               </td>

@@ -1,6 +1,6 @@
 import { type MouseEventHandler, type PropsWithChildren, useState } from "react";
 
-import { CircleStop, Eye, Pencil, Plus } from "lucide-react";
+import { CircleStop, Pencil, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -26,6 +26,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { ListTools, useTableRows } from "../organization/list-tools";
+import { RowCommand, RowMore } from "../safety/_components/row-more";
 import { Materials } from "./materials";
 import { detailPath } from "./photo-requests";
 import { usePhotos } from "./photo-upload";
@@ -150,7 +151,6 @@ export function RecordViewButton({ onClick }: { onClick: MouseEventHandler<HTMLB
     <Tooltip>
       <TooltipTrigger asChild>
         <Button variant="ghost" size="sm" className="text-(--series-primary)" onClick={onClick}>
-          <Eye />
           {label}
         </Button>
       </TooltipTrigger>
@@ -189,22 +189,23 @@ export function Records() {
     const available =
       record && canEdit(record) && canCheckTermination(record, station.id) && table.visible.includes(record);
     if (!toolbar && !available) return null;
-    return (
-      <Button
+    const action = (
+      <RowCommand
         variant={toolbar ? "outline" : "ghost"}
         size={toolbar ? "default" : "sm"}
         disabled={!available}
         aria-label={available ? `核对终止条件 · ${record.id}` : "核对终止条件 · 请单选本页处理中场次"}
-        onClick={(event) => {
+        choose={(trigger) => {
           if (!available) return;
-          terminationOpener.current = event.currentTarget;
+          terminationOpener.current = trigger;
           setTarget({ record, toolbar });
         }}
       >
-        <CircleStop />
+        {toolbar && <CircleStop />}
         核对终止条件
-      </Button>
+      </RowCommand>
     );
+    return toolbar || !record ? action : <RowMore label={`${record.title} · ${record.id}`}>{action}</RowMore>;
   }
   async function readCurrentList(signal: AbortSignal) {
     const next = await jsonRequest<TrainingReport>(role, `${path}?${query}`, signal);
@@ -284,7 +285,7 @@ export function Records() {
             <>
               {period} 培训记录
               {data && (
-                <span className="text-muted-foreground ml-2 text-xs font-normal tabular-nums">
+                <span className="text-muted-foreground ml-2 text-sm font-normal tabular-nums">
                   {data.records.length} 条记录 · 已签到{" "}
                   {data.attendedCount ?? data.records.filter((row) => row.attendees > 0).length} 场 · 签到{" "}
                   {data.attendees} 人次
@@ -334,7 +335,7 @@ export function Records() {
           }
         >
           <div className="w-full min-w-0 space-y-3">
-            <div className="grid grid-cols-2 gap-3 @4xl:grid-cols-5">
+            <div data-filters="">
               {work && exact && (
                 <FilterChoice
                   label="项目部"
@@ -408,12 +409,7 @@ export function Records() {
               {(Object.keys(searchLabels) as (keyof typeof searchLabels)[])
                 .filter((key) => !(work && exact && key === "title"))
                 .map((key) => (
-                  <div
-                    key={key}
-                    className={
-                      key === "content" ? "col-span-2 grid min-w-0 gap-2 @4xl:col-span-1" : "grid min-w-0 gap-2"
-                    }
-                  >
+                  <div key={key} className="grid min-w-0 gap-2">
                     <Label htmlFor={`training-filter-${key}`}>{searchLabels[key]}关键词</Label>
                     <Input
                       id={`training-filter-${key}`}
@@ -426,8 +422,8 @@ export function Records() {
                   </div>
                 ))}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <fieldset className="bg-muted flex gap-1 rounded-lg p-1">
+            <div data-filters="">
+              <fieldset className="bg-muted flex min-w-0 flex-wrap gap-1 rounded-lg p-1">
                 <legend className="sr-only">项目部匹配方式</legend>
                 {(Object.keys(projectModes) as ProjectMode[]).map((key) => (
                   <Button
@@ -446,48 +442,52 @@ export function Records() {
                   </Button>
                 ))}
               </fieldset>
-              {work && exact ? (
-                <Input
-                  type="search"
-                  aria-label="培训项目名称关键词"
-                  placeholder="培训项目名称关键词"
-                  maxLength={100}
-                  value={filters.title}
-                  onChange={(event) => change("title", event.target.value)}
-                  className="min-w-0 flex-1 basis-48"
-                />
-              ) : (
-                <Input
-                  type="search"
-                  aria-label={projectModes[mode]}
-                  aria-describedby="training-project-help"
-                  placeholder={exact ? "选择或输入项目部全称" : "输入部分项目部名称"}
-                  list={exact ? "training-project-options" : undefined}
-                  value={project}
-                  className="min-w-0 flex-1 basis-48"
-                  maxLength={60}
-                  onChange={(e) => change("project", e.target.value)}
-                />
-              )}
+              <div data-field="">
+                {work && exact ? "培训项目名称关键词" : projectModes[mode]}
+                {work && exact ? (
+                  <Input
+                    type="search"
+                    aria-label="培训项目名称关键词"
+                    placeholder="培训项目名称关键词"
+                    maxLength={100}
+                    value={filters.title}
+                    onChange={(event) => change("title", event.target.value)}
+                    className="min-w-0 flex-1 basis-48"
+                  />
+                ) : (
+                  <Input
+                    type="search"
+                    aria-label={projectModes[mode]}
+                    aria-describedby="training-project-help"
+                    placeholder={exact ? "选择或输入项目部全称" : "输入部分项目部名称"}
+                    list={exact ? "training-project-options" : undefined}
+                    value={project}
+                    className="min-w-0 flex-1 basis-48"
+                    maxLength={60}
+                    onChange={(e) => change("project", e.target.value)}
+                  />
+                )}
+              </div>
               <datalist id="training-project-options">
                 {projects.map((name) => (
                   <option key={name} value={name} />
                 ))}
               </datalist>
-              <Input
-                type="search"
-                aria-label="综合关键词，搜索培训项目、内容或负责人"
-                placeholder="综合关键词（项目、内容或负责人）"
-                className="min-w-0 flex-1 basis-52"
-                value={keyword}
-                maxLength={100}
-                onChange={(e) => change("keyword", e.target.value)}
-              />
+              <div data-field="" data-wide="">
+                综合关键词
+                <Input
+                  type="search"
+                  aria-label="综合关键词，搜索培训项目、内容或负责人"
+                  placeholder="项目、内容或负责人"
+                  className="min-w-0 flex-1 basis-52"
+                  value={keyword}
+                  maxLength={100}
+                  onChange={(e) => change("keyword", e.target.value)}
+                />
+              </div>
             </div>
-            <p id="training-project-help" className="text-muted-foreground text-xs leading-relaxed">
-              条件即时生效，搜索可重新读取。日期都留空时按月查询。填写任一日期即可跨月查询，含起止日。
-              {exact ? "项目部全称精确匹配。" : "项目部名称包含该关键词的记录都会计入合计。"}
-              培训项目按所选日期和项目部提供全称，多个条件须同时满足。
+            <p id="training-project-help" className="sr-only">
+              {exact ? "项目部按全称匹配。" : "项目部按关键词匹配。"}
             </p>
             {data && !titles && (
               <p role="status" className="text-muted-foreground text-xs">
@@ -515,7 +515,7 @@ export function Records() {
         {data && !data.records.length && <Empty>{filtered ? "未找到匹配的培训记录" : "该站本月暂无培训记录"}</Empty>}
         {data && data.records.length > 0 && (
           <div className="overflow-x-auto">
-            <table className="data-table" aria-label={range ? "日期范围内的培训记录" : "月度培训记录"}>
+            <table data-ledger="" className="data-table" aria-label={range ? "日期范围内的培训记录" : "月度培训记录"}>
               <thead>
                 <tr>
                   {editable && <th>{selection.header}</th>}
@@ -534,17 +534,17 @@ export function Records() {
                 {table.visible.map((item) => (
                   <tr key={item.id}>
                     {editable && <td>{canEdit(item) && selection.checkbox(item, `${item.date} ${item.title}`)}</td>}
-                    <td className="max-w-48 truncate" title={item.project}>
+                    <td className="max-w-48 min-w-16 wrap-anywhere whitespace-normal" title={item.project}>
                       {item.project}
                     </td>
                     <td>{item.date}</td>
-                    <td className="max-w-96 truncate" title={item.content}>
+                    <td className="max-w-96 min-w-16 wrap-anywhere whitespace-normal" title={item.content}>
                       {item.content}
                     </td>
-                    <td className="max-w-56 truncate" title={item.title}>
+                    <td className="max-w-56 min-w-16 wrap-anywhere whitespace-normal" title={item.title}>
                       {item.title}
                     </td>
-                    <td className="max-w-36 truncate" title={item.owner}>
+                    <td className="max-w-36 min-w-16 wrap-anywhere whitespace-normal" title={item.owner}>
                       {item.owner}
                     </td>
                     <td className="text-right">{item.attendees}</td>
@@ -563,7 +563,6 @@ export function Records() {
                       />
                       {canEdit(item) && (
                         <Button size="sm" variant="ghost" title="修改" onClick={() => setEditor({ entry: item })}>
-                          <Pencil />
                           修改
                         </Button>
                       )}
@@ -853,7 +852,7 @@ function RecordDetail({
                   ))}
                 <h3 className="border-t pt-4 font-medium">自动生成材料 · 培训进度图与 PDF</h3>
                 <p className="text-muted-foreground text-xs">
-                  下方材料由本条培训记录即时生成，上传原件请在附件列表查看。
+                  根据当前培训记录生成，上传原件另列。
                   {item.terminated && `当前为已终止的 V${item.version}，原件保留上传时的编号和版本。`}
                 </p>
                 {Array.isArray(item.attachments) && item.attachments.length === 2 ? (

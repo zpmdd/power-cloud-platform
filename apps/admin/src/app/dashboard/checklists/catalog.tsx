@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Ban, History, ListFilter, PencilLine, Plus, RotateCcw, Search } from "lucide-react";
+import { Ban, ListFilter, PencilLine, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { jsonRequest, stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
+import { RowCommand, RowMore } from "../safety/_components/row-more";
 import { Choice } from "./choice";
 import { type FilterPanel, FilterTools, useFilterPanel } from "./filter-tools";
 import type { HistoryLink } from "./history";
@@ -214,8 +215,8 @@ export function Catalog({ scope, onHistory }: { scope: string; onHistory: (link:
   const initial = categories.find((category) => category.enabled) ?? categories[0];
 
   return (
-    <div className="grid items-start gap-4 @3xl:grid-cols-[15rem_minmax(0,1fr)]">
-      <section className="panel order-last @3xl:order-first">
+    <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(16rem,26%)_minmax(0,1fr)]">
+      <section className="panel order-last @4xl:order-first">
         <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
           <h2 className="panel-title">检查类别</h2>
           {writable && (
@@ -249,29 +250,29 @@ export function Catalog({ scope, onHistory }: { scope: string; onHistory: (link:
                 onClick={() => setSelected(group.id)}
               >
                 <span className="[overflow-wrap:anywhere] whitespace-normal">{group.name}</span>
-                <span className="text-muted-foreground text-xs tabular-nums">
+                <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
                   {!group.enabled && "停用 · "}
                   {group.itemCount}
                 </span>
               </Button>
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="sm"
                 title="查看该类别的历史填报"
                 aria-label={`查看类别 ${group.name} 的历史填报`}
                 onClick={() => onHistory({ field: "categoryId", id: group.id, name: group.name })}
               >
-                <History />
+                历史
               </Button>
               {writable && (
                 <Button
                   variant="ghost"
-                  size="icon-sm"
+                  size="sm"
                   aria-label={`编辑类别 ${group.name}`}
                   title="编辑类别及启停"
                   onClick={() => setEdit({ kind: "categories", entry: group })}
                 >
-                  <PencilLine />
+                  编辑
                 </Button>
               )}
             </div>
@@ -280,46 +281,54 @@ export function Catalog({ scope, onHistory }: { scope: string; onHistory: (link:
         </div>
       </section>
 
-      <section className="panel overflow-hidden">
+      <section className="panel overflow-hidden" data-filter-scope="">
         <form
           id={panel.controls}
           hidden={!panel.open}
-          className="flex flex-wrap items-center gap-2 border-b px-4 py-3.5 @xl:px-5 [&[hidden]]:hidden"
+          data-filters=""
+          className="border-b px-4 py-3.5 @xl:px-5"
           onSubmit={(event) => {
             event.preventDefault();
             setQuery(keyword.trim());
           }}
         >
-          <Label htmlFor="checklist-search">关键字</Label>
-          <Input
-            type="search"
-            className="min-w-32 flex-1 basis-48"
-            id="checklist-search"
-            placeholder="请输入检查项目"
-            aria-describedby="checklist-search-hint"
-            maxLength={120}
-            value={keyword}
-            onChange={(event) => {
-              setKeyword(event.target.value);
-              if (!event.target.value) setQuery("");
-            }}
-          />
-          <Choice
-            label="可用状态"
-            value={enabled}
-            onChange={setEnabled}
-            options={[
-              ["all", "全部状态"],
-              ["true", "已启用"],
-              ["false", "已停用"],
-            ]}
-          />
-          <Button type="submit" size="sm">
-            <Search /> 搜索
-          </Button>
-          <Button type="button" variant="outline" size="sm" onClick={reset}>
-            <RotateCcw /> 重置
-          </Button>
+          <div data-field="" data-wide="">
+            <Label htmlFor="checklist-search">关键字</Label>
+            <Input
+              type="search"
+              className="min-w-32 flex-1 basis-48"
+              id="checklist-search"
+              placeholder="项目或类别名称"
+              aria-describedby="checklist-search-hint"
+              maxLength={120}
+              value={keyword}
+              onChange={(event) => {
+                setKeyword(event.target.value);
+                if (!event.target.value) setQuery("");
+              }}
+            />
+          </div>
+          <div data-field="">
+            可用状态
+            <Choice
+              label="可用状态"
+              value={enabled}
+              onChange={setEnabled}
+              options={[
+                ["all", "全部状态"],
+                ["true", "已启用"],
+                ["false", "已停用"],
+              ]}
+            />
+          </div>
+          <div data-actions="">
+            <Button type="submit" size="sm">
+              搜索
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={reset}>
+              重置
+            </Button>
+          </div>
         </form>
         {items ? (
           <ItemList
@@ -362,7 +371,7 @@ export function ItemStatusButton(
   const target = inline || (item?.enabled && item.available) ? item : undefined;
   const action = inline && !props.row.enabled ? "启用" : "停用";
   return (
-    <Button
+    <RowCommand
       type="button"
       variant={inline ? "ghost" : "outline"}
       size="sm"
@@ -372,11 +381,11 @@ export function ItemStatusButton(
         target ? `${action} ${target.category} · ${target.name} · V${target.version}` : "请选择一个已启用的检查项目"
       }
       disabled={!target}
-      onClick={target && (() => props.setEdit({ kind: "items", entry: target, toggle: true }))}
+      choose={target && (() => props.setEdit({ kind: "items", entry: target, toggle: true }))}
     >
       {!inline && <Ban />}
       {action}
-    </Button>
+    </RowCommand>
   );
 }
 
@@ -430,7 +439,7 @@ export function ItemList({
             )}
           </>
         )}
-        <p id="checklist-search-hint" className="text-muted-foreground text-xs">
+        <p id="checklist-search-hint" className="text-muted-foreground text-sm">
           {panel?.open && panel.pending && (
             <span role="status" className="text-foreground block text-sm wrap-anywhere">
               关键字已更改，尚未搜索。
@@ -441,15 +450,14 @@ export function ItemList({
               ) : (
                 "当前结果未按关键字筛选。"
               )}
-              请按回车或点击“搜索”。
             </span>
           )}
-          关键字匹配项目或类别名称。类别与项目都启用时，检查项才会进入新模板。
+          新模板仅含类别与项目均启用的检查项。
         </p>
         <FilterTools panel={panel} refreshLabel="刷新检查项目和类别" refresh={refresh} />
       </div>
       <div className="overflow-x-auto">
-        <table className="data-table" aria-label="其他检查项目">
+        <table data-ledger="" className="data-table" aria-label="其他检查项目">
           <thead>
             <tr>
               <th>序号</th>
@@ -517,7 +525,9 @@ export function ItemList({
                       >
                         编辑
                       </Button>
-                      <ItemStatusButton row={item} setEdit={setEdit} />
+                      <RowMore label={`${item.category} · ${item.name}`}>
+                        <ItemStatusButton row={item} setEdit={setEdit} />
+                      </RowMore>
                     </>
                   )}
                 </td>

@@ -10,6 +10,7 @@ import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { useSafetyTabs } from "../_components/workspace/safety-tabs";
+import styles from "../safety/management.module.css";
 import { Catalog } from "./catalog";
 import type { HistoryLink } from "./history";
 import { Monthly } from "./monthly";
@@ -35,13 +36,13 @@ function Checklists() {
 
   if (tabs.pending) return tabs.pending;
   return (
-    <div {...tabs.interactions} className="space-y-5">
+    <div {...tabs.interactions} className={`${styles.page} space-y-4`}>
       {tabs.destination}
       <PageHeading
         title="检查项与月度填报"
         detail={
           <>
-            {station.name} · 自定义月度检查，独立于安全生产检查与隐患治理
+            {station.name} · 虚构演示 · 月度自检
             {(role === "manager" || (role === "reviewer" && tab === "catalog")) && " · 只读"}
           </>
         }

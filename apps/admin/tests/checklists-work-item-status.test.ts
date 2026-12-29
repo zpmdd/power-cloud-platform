@@ -25,7 +25,12 @@ test("检查项目维护初始未选行，停用按钮在修改之后且保留�
   const [toolbar, rows] = html.split("<table");
   assert.match(toolbar, /新增.*修改.*停用所选检查项目/);
   assert.match(toolbar.match(/<button[^>]*停用所选检查项目[^>]*>/)?.[0] ?? "", /disabled=""/);
-  for (const item of items) assert.ok(rows.includes(`查看项目 ${item.category} · ${item.name} 的历史填报`));
+  for (const item of items) {
+    assert.ok(rows.includes(`查看项目 ${item.category} · ${item.name} 的历史填报`));
+    assert.ok(rows.includes(`更多操作 · ${item.category} · ${item.name}`));
+  }
+  assert.equal(rows.match(/aria-haspopup="menu"/g)?.length, items.length);
+  assert.doesNotMatch(rows, /<svg/);
 });
 
 test("同名检查项目按所选项和行内项分别显示所属类别及版本", () => {

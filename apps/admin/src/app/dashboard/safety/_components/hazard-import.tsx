@@ -223,21 +223,19 @@ function ImportSession({ close, reset, refresh, imported, openRecord, openReport
           <DialogTitle>{receipt ? "独立隐患登记结果" : "导入独立隐患 CSV"}</DialogTitle>
           <DialogDescription>
             {station.name}（{station.id}） ·{" "}
-            {receipt
-              ? "下表为登记时的记录。详情显示当前状态，周报和月报按发现日打开。"
-              : "仅登记为待整改，不关联检查。检查计划和不安全事件请勿使用此入口。"}
+            {receipt ? "登记快照 · 详情为当前状态 · 周月报按发现日统计" : "登记为待整改，不关联检查。预检不写入台账。"}
           </DialogDescription>
         </DialogHeader>
         {!checked && (
           <>
-            <div className="bg-muted/50 space-y-1.5 rounded-lg p-3 text-[0.8125rem] leading-relaxed">
+            <div className="space-y-2 text-sm leading-relaxed">
               <p className="font-medium">仅限虚构样例，禁止填写真实姓名、地址或现场资料。</p>
-              <p>
-                沿用本站样表的七列，全部必填。位置和责任人按“示例区A（虚构）”“示例组A（虚构）”填写，代号用 1 至 12
-                位大写字母或数字。
-              </p>
-              <p>日期格式为 YYYY-MM-DD。发现日不能晚于今天，整改期限不能早于发现日。</p>
-              <p>本站同项目部、位置、内容和发现日一致视为重复。预检不会写入台账。</p>
+              <details className="text-muted-foreground space-y-1">
+                <summary className="text-foreground cursor-pointer">样表格式与去重规则</summary>
+                <p>七列必填。位置和责任人按“示例区A（虚构）”“示例组A（虚构）”填写，代号用 1 至 12 位大写字母或数字。</p>
+                <p>日期格式为 YYYY-MM-DD。发现日不能晚于今天，整改期限不能早于发现日。</p>
+                <p>本站同项目部、位置、内容和发现日一致视为重复。</p>
+              </details>
             </div>
             <HazardTemplate disabled={busy} />
             <div className="min-w-0 space-y-2">

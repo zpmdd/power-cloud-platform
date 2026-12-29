@@ -36,8 +36,8 @@ export function DrillFilters({ ctx, filters, change, matched, total }: Props) {
       <div className="space-y-2 border-b px-4 py-3">
         <div className="flex flex-wrap items-baseline gap-2">
           <h2 className="panel-title">演练记录</h2>
-          <span className="text-muted-foreground text-xs" aria-live="polite">
-            匹配 {matched} 条 / 共 {total} 条 · 最近更新在前
+          <span className="text-muted-foreground text-sm" aria-live="polite">
+            匹配 {matched} 条 / 共 {total} 条
           </span>
         </div>
         {total > 0 && (
@@ -66,11 +66,11 @@ export function DrillFilters({ ctx, filters, change, matched, total }: Props) {
               退回待更正
             </Button>
             {(query || mine || returned) && (
-              <Button size="sm" variant="ghost" onClick={() => change(initialFilters)}>
+              <Button size="sm" variant="outline" onClick={() => change(initialFilters)}>
                 清空筛选
               </Button>
             )}
-            <span className="text-muted-foreground text-xs">仅筛选本页清单，不影响回执下载。</span>
+            <span className="text-muted-foreground text-sm">回执下载不受筛选影响</span>
           </div>
         )}
       </div>

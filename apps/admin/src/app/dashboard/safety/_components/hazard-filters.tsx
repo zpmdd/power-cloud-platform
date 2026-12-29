@@ -96,8 +96,8 @@ export function HazardConditions({ filters, owners, change }: Props) {
           </div>
         </fieldset>
       ))}
-      <p className="text-muted-foreground col-span-full text-xs leading-relaxed">
-        起止日可单填，含首尾两天。销号日按北京时间，仅匹配有销号时间的已销号隐患。“仅看本期”按发现日与以上条件取交集。
+      <p className="text-muted-foreground col-span-full text-sm leading-relaxed">
+        含起止日。销号日按北京时间，未记录销号时间的隐患不匹配。“仅看本期”按发现日取交集。
       </p>
     </div>
   );

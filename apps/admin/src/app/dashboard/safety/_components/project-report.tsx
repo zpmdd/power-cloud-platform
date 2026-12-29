@@ -1,7 +1,5 @@
 import { useState } from "react";
 
-import { RotateCcw, Search } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -10,7 +8,7 @@ import { useResource } from "@/hooks/use-resource";
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { type ProjectData, ProjectTable, ReportBasis, ReportDownload, validProjectRows } from "./project-table";
-import { reportQuery, safetyPath, weeksInMonth, weeksInYear } from "./safety";
+import { reportQuery, reportWeek, safetyPath, weeksInMonth, weeksInYear } from "./safety";
 import { ProjectSelect } from "./scope-select";
 
 type Props = {
@@ -19,7 +17,7 @@ type Props = {
   project: string;
   projects: string[];
   initialMonth: string;
-  weekly: boolean;
+  recentWeek: string;
   apply: (month: string, week: string, project: string, department: string) => void;
 };
 
@@ -29,24 +27,20 @@ export function reportSearchMonth(month: string, period: string | ReturnType<typ
   return weeksInMonth(month).some((item) => item.value === period.value) ? month : period.start.slice(0, 7);
 }
 
-export function ProjectReport({ week, department, project, projects, initialMonth, weekly, apply }: Props) {
+export function ProjectReport({ week, department, project, projects, initialMonth, recentWeek, apply }: Props) {
   const { station, role, month } = useStation();
   const [division, setDivision] = useState(department);
   const [name, setName] = useState(project);
   const [period, setPeriod] = useState(month);
-  const [type, setType] = useState(week ? "week" : "month");
-  const [year, setYear] = useState((week || month).slice(0, 4));
-  const [choice, setChoice] = useState(week);
+  const [year, setYear] = useState(recentWeek.slice(0, 4));
+  const [choice, setChoice] = useState(recentWeek);
   const weeks = weeksInYear(year);
   const selected = weeks.find((item) => item.value === choice) ?? weeks[0];
-  const isWeek = type === "week";
+  const isWeek = Boolean(week);
   const target = reportSearchMonth(month, isWeek ? selected : period);
   let searchHint = "请先选定统计周期";
-  if (target) searchHint = target === month ? "搜索保留当前月" : `搜索将同步至 ${target}`;
-  const dirty =
-    division !== department ||
-    name !== project ||
-    (isWeek ? week !== selected?.value : Boolean(week) || period !== month);
+  if (target) searchHint = target === month ? "条件已修改" : `搜索将同步工作台月份至 ${target}`;
+  const dirty = division !== department || name !== project || (isWeek ? week !== selected?.value : period !== month);
   const query = new URLSearchParams(reportQuery(month, week, ""));
   const requestedDepartment = division && department;
   if (requestedDepartment) query.set("productionDepartment", requestedDepartment);
@@ -85,19 +79,20 @@ export function ProjectReport({ week, department, project, projects, initialMont
         ];
   let error = result.error;
   if (invalid) error = "项目报表与本站、生产部或统计周期不符，请重置后重新查询。";
-  else if (result.errorStatus === 404) error = "当前服务未提供项目分项表，可展开下方原有统计与明细。";
+  else if (result.errorStatus === 404) error = "当前服务未提供项目分项表。";
 
   return (
     <section className="panel min-w-0 overflow-hidden">
       <form
-        className="flex flex-wrap items-center gap-3 border-b p-4 text-sm"
+        data-filters=""
+        className="border-b p-4 text-sm"
         onSubmit={(event) => {
           event.preventDefault();
           if (!target || (division && division !== org?.productionDepartment)) return;
           apply(target, isWeek ? selected.value : "", division && org ? org.project : name, division);
         }}
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div data-field="">
           生产部
           <Select
             disabled={!org}
@@ -120,25 +115,13 @@ export function ProjectReport({ week, department, project, projects, initialMont
             </SelectContent>
           </Select>
         </div>
-        <div className="flex min-w-0 items-center gap-2">
+        <div data-field="">
           项目部
           <ProjectSelect value={name} projects={names} change={setName} />
         </div>
-        <div className="flex items-center gap-2">
-          统计类型
-          <Select value={type} onValueChange={setType}>
-            <SelectTrigger aria-label="统计类型">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="week">周</SelectItem>
-              <SelectItem value="month">月</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
         {isWeek ? (
           <>
-            <label htmlFor="safety-report-year" className="flex items-center gap-2">
+            <label htmlFor="safety-report-year" data-field="">
               年份
               <Input
                 id="safety-report-year"
@@ -151,8 +134,8 @@ export function ProjectReport({ week, department, project, projects, initialMont
                 onChange={(event) => setYear(event.target.value)}
               />
             </label>
-            <div className="flex min-w-0 items-center gap-2">
-              周
+            <div data-field="" data-wide="">
+              统计周
               <Select disabled={!selected} value={selected?.value ?? ""} onValueChange={setChoice}>
                 <SelectTrigger className="min-w-0" aria-label="选择统计周">
                   <SelectValue placeholder="请输入年份" />
@@ -168,7 +151,7 @@ export function ProjectReport({ week, department, project, projects, initialMont
             </div>
           </>
         ) : (
-          <label htmlFor="safety-report-month" className="flex items-center gap-2">
+          <label htmlFor="safety-report-month" data-field="">
             年月
             <Input
               id="safety-report-month"
@@ -181,49 +164,49 @@ export function ProjectReport({ week, department, project, projects, initialMont
             />
           </label>
         )}
-        <Button type="submit" size="sm">
-          <Search />
-          搜索
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            const options = weeksInMonth(initialMonth);
-            apply(
-              initialMonth,
-              weekly ? (options.find((item) => item.start.startsWith(initialMonth)) ?? options[0]).value : "",
-              "",
-              "",
-            );
-          }}
-        >
-          <RotateCcw />
-          重置
-        </Button>
-        {!dirty && report && week && rows.length > 0 && (
-          <ReportDownload data={report} row={project ? rows[0] : undefined} />
-        )}
-        <p className="text-muted-foreground w-full text-xs leading-relaxed" aria-live="polite">
-          工作台当前月份 {month} · {searchHint} · 重置回本次进入时的 {initialMonth}
-        </p>
+        <div data-actions="">
+          <Button type="submit" size="sm">
+            搜索
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            title={`恢复至 ${initialMonth}`}
+            onClick={() => {
+              apply(initialMonth, isWeek ? reportWeek(initialMonth) : "", "", "");
+            }}
+          >
+            重置
+          </Button>
+          {!dirty && report && week && rows.length > 0 && (
+            <ReportDownload data={report} row={project ? rows[0] : undefined} />
+          )}
+        </div>
       </form>
-      {dirty && <Empty>条件已修改，请搜索后查看或导出。</Empty>}
+      {dirty && (
+        <p role="status" className="p-4 text-sm">
+          {searchHint}，请搜索后查看或导出。
+        </p>
+      )}
       {!dirty && !report && <Pending error={error} reload={result.reload} />}
       {!dirty && report && (
         <>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-3">
+            <h2 className="panel-title">项目分项</h2>
+            <span className="text-muted-foreground text-sm tabular-nums">
+              {report.startDate} 至 {report.endDate} · {rows.length} 条
+            </span>
+          </div>
           <ProjectTable data={report} rows={rows} />
           {!rows.length && <Empty>本期暂无符合条件的项目记录</Empty>}
-          <div className="text-muted-foreground space-y-1 border-t px-4 py-3 text-xs leading-relaxed">
-            <p>
-              {report.startDate} 至 {report.endDate} · 本站按项目部列示 · 版本{" "}
-              {(project && rows.length ? rows[0].snapshot : report.snapshot).slice(0, 12)} ·
-              下载时核对版本，变更后请重新搜索。
-            </p>
+          <details className="text-muted-foreground space-y-2 border-t px-4 py-3 text-sm leading-relaxed">
+            <summary className="cursor-pointer">
+              统计口径 · 版本 {(project && rows.length ? rows[0].snapshot : report.snapshot).slice(0, 12)}
+            </summary>
             <ReportBasis ticketColumns={report.ticketColumns} />
-            <p>生产部仅匹配站点档案的所属项目。项目部未填的记录单列，其他项目不推定生产部。</p>
-          </div>
+            <p>生产部按站点档案所属项目匹配，未填项目部的记录单列。导出核对当前版本。</p>
+          </details>
         </>
       )}
     </section>

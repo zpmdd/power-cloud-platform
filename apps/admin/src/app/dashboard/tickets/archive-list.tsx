@@ -162,11 +162,10 @@ export function ArchiveToolbar({
           清空勾选
         </Button>
       )}
-      <span className="text-muted-foreground text-xs">勾选仅限本页，翻页清空。导出仅含筛选后的来源档案。</span>
-      <p className="text-muted-foreground w-full text-xs leading-relaxed">
-        原票作废状态随来源保留，原附件随原票留存。来源档案只读，不提供删除操作。
-        {local?.writable && "仅可修改本页单选的一条本地登记。"}
-      </p>
+      <span className="text-muted-foreground text-sm">
+        勾选仅限本页，翻页清空。{local?.writable && "仅可修改单条本地登记。"}
+      </span>
+      <span className="text-muted-foreground text-sm">来源档案只读，保留原票作废状态和附件。</span>
     </div>
   );
 }
@@ -174,7 +173,10 @@ export function ArchiveToolbar({
 export function Archive({ items, stationName, open, local }: Props) {
   const { selected, marked, setChecked, header, checkbox } = useWorkSelection(items, items);
   const table = (
-    <table className="data-table daily-table [&_input]:accent-primary [&_input]:size-4 [&_input]:cursor-pointer">
+    <table
+      data-ledger=""
+      className="data-table daily-table [&_input]:accent-primary [&_input]:size-4 [&_input]:cursor-pointer"
+    >
       <caption className="sr-only">两票档案，{local && "本地登记按登记时间倒序，"}来源档案按归档日期倒序</caption>
       <thead>
         <tr>
@@ -229,7 +231,7 @@ export function Archive({ items, stationName, open, local }: Props) {
                     aria-label={`查看登记 ${item.registrationId} 历版`}
                     onClick={(event) => local?.show({ mode: "view", row: item, trigger: event.currentTarget })}
                   >
-                    <Eye /> 历版
+                    历版
                   </Button>
                 </td>
               </tr>
@@ -274,12 +276,12 @@ export function Archive({ items, stationName, open, local }: Props) {
                   <TooltipTrigger asChild>
                     <Button
                       variant="ghost"
-                      size="icon-sm"
+                      size="sm"
                       className="text-(--series-primary)"
                       aria-label={`查看 ${item.id} 详情与 PDF 预览`}
                       onClick={(event) => open(archiveView([item], event.currentTarget))}
                     >
-                      <Eye />
+                      查看
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>查看</TooltipContent>

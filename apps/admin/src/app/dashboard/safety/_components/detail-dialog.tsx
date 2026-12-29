@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Archive, ChevronRight, CornerUpLeft, History, PencilLine, Plus, Send } from "lucide-react";
+import { ChevronRight, History, PencilLine, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -395,10 +395,10 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
                     type="button"
                     key={item.id}
                     disabled={busy}
-                    className="hover:bg-muted/50 flex w-full items-center gap-2 py-2 text-left text-[0.8125rem]"
+                    className="hover:bg-muted/50 flex w-full items-center gap-2 py-2 text-left text-sm"
                     onClick={() => open({ type: "detail", kind: "hazards", id: item.id })}
                   >
-                    <span className="min-w-0 flex-1 truncate">{item.description}</span>
+                    <span className="min-w-0 flex-1 wrap-anywhere">{item.description}</span>
                     <Status row={item} />
                     <ChevronRight className="size-4" />
                   </button>
@@ -523,19 +523,16 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
           )}
           {submitFix && (
             <Button disabled={blocked || !completionValid || !note.trim()} onClick={() => perform("submit")}>
-              <Send />
               {row.status === "returned" ? "重新提交整改" : "提交整改"}
             </Button>
           )}
           {allowed.includes("return") && !confirm && (
             <Button variant="destructive" disabled={blocked || !note.trim()} onClick={() => perform("return")}>
-              <CornerUpLeft />
               退回整改
             </Button>
           )}
           {canArchive && (
             <Button disabled={blocked} onClick={() => (confirm ? perform("archive") : setConfirm(true))}>
-              <Archive />
               {confirm ? `确认${archiveText}` : archiveText}
             </Button>
           )}

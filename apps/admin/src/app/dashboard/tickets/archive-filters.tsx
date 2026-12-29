@@ -217,25 +217,27 @@ function CompletionBound({
   const [day, minute = ""] = value.split("T");
   const name = label === "起" ? "完成起始" : "完成截止";
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <span className="text-sm">{label}</span>
-      <Input
-        type="date"
-        className="w-36"
-        aria-label={`${name}日期`}
-        value={day}
-        min="0001-01-01"
-        max="9999-12-31"
-        onChange={({ target }) => change(target.value && minute ? `${target.value}T${minute}` : target.value)}
-      />
-      <Input
-        type="time"
-        className="w-28"
-        aria-label={`${name}时刻（可选）`}
-        value={minute}
-        disabled={!day}
-        onChange={({ target }) => change(target.value ? `${day}T${target.value}` : day)}
-      />
+    <div data-field="" data-wide="">
+      <span>{name}</span>
+      <div className="grid gap-2 @sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <Input
+          type="date"
+          className="w-36"
+          aria-label={`${name}日期`}
+          value={day}
+          min="0001-01-01"
+          max="9999-12-31"
+          onChange={({ target }) => change(target.value && minute ? `${target.value}T${minute}` : target.value)}
+        />
+        <Input
+          type="time"
+          className="w-28"
+          aria-label={`${name}时刻（可选）`}
+          value={minute}
+          disabled={!day}
+          onChange={({ target }) => change(target.value ? `${day}T${target.value}` : day)}
+        />
+      </div>
     </div>
   );
 }
@@ -285,110 +287,135 @@ export function ArchiveFilters({
   const numberHint = management ? "原票号或登记号，跨月回查" : "输入档案编号，跨月回查";
   const keywordHint = management ? "搜索编号或题名" : "搜索档案编号或名称";
   return (
-    <>
-      <Select
-        value={filters.project}
-        disabled={!projects?.length && filters.project === "all"}
-        onValueChange={(value) => change({ ...filters, project: value })}
-      >
-        <SelectTrigger className="max-w-full" aria-label="项目部">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">全部项目部</SelectItem>
-          {projects?.map((project) => (
-            <SelectItem key={project} value={project}>
-              {project}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {management && <StationFilter />}
-      {management && (
-        <Select value={filters.source} onValueChange={(source) => change({ ...filters, source })}>
-          <SelectTrigger aria-label="资料来源">
+    <div data-filters="">
+      <div data-field="">
+        项目部
+        <Select
+          value={filters.project}
+          disabled={!projects?.length && filters.project === "all"}
+          onValueChange={(value) => change({ ...filters, project: value })}
+        >
+          <SelectTrigger className="max-w-full" aria-label="项目部">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">全部来源</SelectItem>
-            <SelectItem value="archive">来源档案</SelectItem>
-            <SelectItem value="local">本地登记</SelectItem>
+            <SelectItem value="all">全部项目部</SelectItem>
+            {projects?.map((project) => (
+              <SelectItem key={project} value={project}>
+                {project}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
+      </div>
+      {management && (
+        <div data-field="">
+          电站名称
+          <StationFilter />
+        </div>
       )}
-      {management ? (
-        <Select
-          value={filters.subtype ? `subtype:${filters.subtype}` : type}
-          onValueChange={(value) => {
-            const subtype = value.startsWith("subtype:") ? value.slice("subtype:".length) : "";
-            change({ ...filters, type: subtype ? "all" : value, subtype });
-          }}
-        >
-          <SelectTrigger aria-label="类型" className="max-w-full">
-            <SelectValue>{filters.subtype || undefined}</SelectValue>
+      {management && (
+        <div data-field="">
+          资料来源
+          <Select value={filters.source} onValueChange={(source) => change({ ...filters, source })}>
+            <SelectTrigger aria-label="资料来源">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">全部来源</SelectItem>
+              <SelectItem value="archive">来源档案</SelectItem>
+              <SelectItem value="local">本地登记</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+      <div data-field="">
+        类型
+        {management ? (
+          <Select
+            value={filters.subtype ? `subtype:${filters.subtype}` : type}
+            onValueChange={(value) => {
+              const subtype = value.startsWith("subtype:") ? value.slice("subtype:".length) : "";
+              change({ ...filters, type: subtype ? "all" : value, subtype });
+            }}
+          >
+            <SelectTrigger aria-label="类型" className="max-w-full">
+              <SelectValue>{filters.subtype || undefined}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">全部类型</SelectItem>
+              {Object.entries(types).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+              {subtypes.length > 0 && (
+                <SelectGroup>
+                  <SelectLabel>本站细分票种</SelectLabel>
+                  {subtypes.map((name) => (
+                    <SelectItem key={name} value={`subtype:${name}`}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )}
+            </SelectContent>
+          </Select>
+        ) : (
+          <div className="bg-muted/70 inline-flex flex-wrap rounded-lg p-1">
+            {(["all", "work", "operation"] as const).map((value) => (
+              <Button
+                key={value}
+                type="button"
+                size="sm"
+                variant={type === value ? "outline" : "ghost"}
+                aria-pressed={type === value}
+                onClick={() => change({ ...filters, type: value })}
+              >
+                {value === "all" ? "全部" : types[value]}
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div data-field="">
+        档案状态
+        <Select value={status} onValueChange={(value) => change({ ...filters, status: value })}>
+          <SelectTrigger aria-label="档案状态">
+            <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">全部类型</SelectItem>
-            {Object.entries(types).map(([value, label]) => (
+            <SelectItem value="all">全部状态</SelectItem>
+            {Object.entries(statuses).map(([value, label]) => (
               <SelectItem key={value} value={value}>
                 {label}
               </SelectItem>
             ))}
-            {subtypes.length > 0 && (
-              <SelectGroup>
-                <SelectLabel>本站细分票种</SelectLabel>
-                {subtypes.map((name) => (
-                  <SelectItem key={name} value={`subtype:${name}`}>
-                    {name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            )}
           </SelectContent>
         </Select>
-      ) : (
-        <div className="bg-muted/70 inline-flex rounded-lg p-1">
-          {(["all", "work", "operation"] as const).map((value) => (
-            <Button
-              key={value}
-              type="button"
-              size="sm"
-              variant={type === value ? "outline" : "ghost"}
-              aria-pressed={type === value}
-              onClick={() => change({ ...filters, type: value })}
-            >
-              {value === "all" ? "全部" : types[value]}
-            </Button>
-          ))}
+      </div>
+      <div data-field="">
+        检索方式
+        <Select value={mode} onValueChange={(value) => change({ ...filters, mode: value })}>
+          <SelectTrigger aria-label="检索方式">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="month">归档月份</SelectItem>
+            <SelectItem value="range">归档日期范围</SelectItem>
+            <SelectItem value="completed" disabled={legacy}>
+              完成时间
+            </SelectItem>
+            <SelectItem value="number">编号回查</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      {mode === "month" && (
+        <div data-field="">
+          归档月份
+          <MonthSelect />
         </div>
       )}
-      <Select value={status} onValueChange={(value) => change({ ...filters, status: value })}>
-        <SelectTrigger aria-label="档案状态">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">全部状态</SelectItem>
-          {Object.entries(statuses).map(([value, label]) => (
-            <SelectItem key={value} value={value}>
-              {label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <Select value={mode} onValueChange={(value) => change({ ...filters, mode: value })}>
-        <SelectTrigger aria-label="检索方式">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="month">归档月份</SelectItem>
-          <SelectItem value="range">归档日期范围</SelectItem>
-          <SelectItem value="completed" disabled={legacy}>
-            完成时间
-          </SelectItem>
-          <SelectItem value="number">编号回查</SelectItem>
-        </SelectContent>
-      </Select>
-      {mode === "month" && <MonthSelect />}
       {mode === "completed" && !legacy && (
         <>
           <CompletionBound
@@ -404,9 +431,9 @@ export function ArchiveFilters({
         </>
       )}
       {mode === "range" && (
-        <div className="flex max-w-full flex-wrap items-center gap-2">
-          <label htmlFor="tickets-start-date" className="flex max-w-full items-center gap-2 text-sm">
-            <span className="shrink-0">起</span>
+        <>
+          <label htmlFor="tickets-start-date" data-field="">
+            归档开始日期
             <Input
               id="tickets-start-date"
               type="date"
@@ -417,8 +444,8 @@ export function ArchiveFilters({
               onChange={(event) => change({ ...filters, startDate: event.target.value })}
             />
           </label>
-          <label htmlFor="tickets-end-date" className="flex max-w-full items-center gap-2 text-sm">
-            <span className="shrink-0">止</span>
+          <label htmlFor="tickets-end-date" data-field="">
+            归档截止日期
             <Input
               id="tickets-end-date"
               type="date"
@@ -430,20 +457,23 @@ export function ArchiveFilters({
               onChange={(event) => change({ ...filters, endDate: event.target.value })}
             />
           </label>
-        </div>
+        </>
       )}
-      <div className="relative min-w-0 grow basis-52 @2xl:max-w-xs">
-        <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
-        <Input
-          type="search"
-          aria-label={byNumber ? "跨月回查档案编号" : "按档案编号或名称查询"}
-          placeholder={byNumber ? numberHint : keywordHint}
-          className="pl-8"
-          value={byNumber ? number : keyword}
-          maxLength={60}
-          onChange={(event) => change({ ...filters, [byNumber ? "number" : "keyword"]: event.target.value })}
-        />
+      <div data-field="">
+        {byNumber ? "档案编号" : "关键字"}
+        <div className="relative min-w-0">
+          <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
+          <Input
+            type="search"
+            aria-label={byNumber ? "跨月回查档案编号" : "按档案编号或名称查询"}
+            placeholder={byNumber ? numberHint : keywordHint}
+            className="pl-8"
+            value={byNumber ? number : keyword}
+            maxLength={60}
+            onChange={(event) => change({ ...filters, [byNumber ? "number" : "keyword"]: event.target.value })}
+          />
+        </div>
       </div>
-    </>
+    </div>
   );
 }

@@ -14,6 +14,7 @@ import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { ListTools } from "../organization/list-tools";
+import { RowCommand, RowMore } from "../safety/_components/row-more";
 import { certificateScope, organizationChoices, statuses } from "./certificate-filters";
 import { CertificateHistory, type HistoryPanel, VoidDialog } from "./certificate-history";
 import { Editor, type Entry, Field, FilterChoice, Heading, useVisibleSelection } from "./shared";
@@ -64,7 +65,7 @@ export function CertificateVoidButton(
   const inline = "row" in props;
   const item = inline ? props.row : props.selected;
   return (
-    <Button
+    <RowCommand
       type="button"
       variant={inline ? "ghost" : "outline"}
       size={inline ? "sm" : "default"}
@@ -72,11 +73,11 @@ export function CertificateVoidButton(
       aria-haspopup="dialog"
       title={item ? `核对证件并填写作废原因 · V${item.version}` : "请只勾选一份在册证件"}
       disabled={!item}
-      onClick={item && (() => props.review(item))}
+      choose={item && (() => props.review(item))}
     >
       {!inline && <Ban />}
       {inline ? "作废" : "作废选中项"}
-    </Button>
+    </RowCommand>
   );
 }
 
@@ -192,7 +193,7 @@ export function Certificates({ statistics }: { statistics: boolean }) {
             </>
           }
         >
-          <div className="grid w-full min-w-0 grid-cols-2 items-end gap-3 @2xl:grid-cols-4">
+          <div data-filters="">
             {!split && (
               <FilterChoice
                 label="部门/项目部"
@@ -284,23 +285,17 @@ export function Certificates({ statistics }: { statistics: boolean }) {
             </Button>
           )}
           {!statistics && independent && ledger && (
-            <span className="text-muted-foreground text-xs">
-              当前结果未列出该组合，保留独立筛选条件。清空一项后可合并选择。
-            </span>
-          )}
-          {(!statistics || filters.personId) && (
-            <p className="text-muted-foreground text-xs">姓名候选来自当前筛选结果。选择全部姓名可取消人员编号限定。</p>
+            <span className="text-muted-foreground text-xs">当前组合不在清单中，保留独立筛选。</span>
           )}
         </ListTools>
         {!ledger && <Pending {...request} />}
         {ledger && (
           <>
-            <p className="px-4 pb-2 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
-              筛选范围 · {certificateScope(query)}
-            </p>
-            <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed">
-              复审时间仅记录日期，复审状态按计算日提示。改期或作废会改变往月查询结果，无法据此还原当月台账或统计换证次数。
-            </p>
+            {query.size > 0 && (
+              <p className="px-4 pb-3 text-sm wrap-anywhere whitespace-pre-wrap">
+                筛选范围 · {certificateScope(query)}
+              </p>
+            )}
             {statistics ? (
               <>
                 <CertificateMatrix
@@ -322,11 +317,8 @@ export function Certificates({ statistics }: { statistics: boolean }) {
                 cancel={editable ? reviewVoid : undefined}
               />
             )}
-            <p className="text-muted-foreground border-t px-4 py-3 text-xs leading-relaxed">
-              复审日当天至提前 30 天列为即将到期，其中 7 天内单独提示。已作废证件不计入统计。
-              {statistics
-                ? "导出筛选范围、所选类别、部门或人员分组与合计，单组明细可在下钻后导出。如提示不支持该筛选条件，请升级服务后重试。"
-                : "导出当前筛选下的证件明细。"}
+            <p className="text-muted-foreground border-t px-4 py-3 text-sm">
+              即将到期含复审日及此前 30 天。往月查询按当前在册证件统计。
             </p>
           </>
         )}
@@ -450,7 +442,7 @@ function CertificateTable({
 }) {
   return (
     <div className="overflow-x-auto">
-      <table className="data-table" aria-label="证件台账">
+      <table data-ledger="" className="data-table" aria-label="证件台账">
         <thead>
           <tr>
             {selection && <th>{selection.header}</th>}
@@ -498,7 +490,11 @@ function CertificateTable({
                       修改
                     </Button>
                   )}
-                  {cancel && <CertificateVoidButton row={item} review={cancel} />}
+                  {cancel && (
+                    <RowMore label={`${item.person} · ${item.number}`}>
+                      <CertificateVoidButton row={item} review={cancel} />
+                    </RowMore>
+                  )}
                 </td>
               )}
             </tr>

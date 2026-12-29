@@ -167,6 +167,15 @@ export function weeksInMonth(month: string) {
   return weeks;
 }
 
+export function reportWeek(month: string, preferred = "") {
+  const weeks = weeksInMonth(month);
+  return (
+    weeks.find((item) => item.value === preferred) ??
+    weeks.find((item) => item.start.startsWith(month)) ??
+    weeks[0]
+  ).value;
+}
+
 export function weeksInYear(year: string) {
   if (!/^[1-9]\d{3}$/.test(year)) return [];
   // 按周四所属年去重。跨月的同一周只出现一次。

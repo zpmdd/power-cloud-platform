@@ -35,12 +35,40 @@ function reportFilename(stationId: string, title: string, period: string, projec
   return `电力云平台-${clean(stationId, 12)}-${title}-${period}-${scope}${version ? `-版本${version}` : ""}-虚构.csv`;
 }
 
+export function ReportPeriod({
+  week,
+  selectWeek,
+  changeWeek,
+}: {
+  week: string;
+  selectWeek: string;
+  changeWeek: (value: string) => void;
+}) {
+  return (
+    <div className="bg-muted flex gap-1 rounded-lg p-1">
+      <Button size="sm" variant={!week ? "default" : "ghost"} aria-pressed={!week} onClick={() => changeWeek("")}>
+        月报
+      </Button>
+      <Button
+        size="sm"
+        variant={week ? "default" : "ghost"}
+        aria-pressed={Boolean(week)}
+        onClick={() => changeWeek(week || selectWeek)}
+      >
+        周报
+      </Button>
+    </div>
+  );
+}
+
 export function SafetyReport({
+  periodInHeading = false,
   report,
   week,
   changeWeek,
   ...scope
 }: ReportScope & {
+  periodInHeading?: boolean;
   report: ReportResource;
   week: string;
   changeWeek: (value: string) => void;
@@ -60,26 +88,14 @@ export function SafetyReport({
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="panel-title">{title}</h2>
           {data && (
-            <span className="text-muted-foreground inline-flex items-center gap-1.5 text-xs tabular-nums">
+            <span className="text-muted-foreground inline-flex items-center gap-1.5 text-sm tabular-nums">
               <CalendarDays className="size-3.5" />
               {data.startDate} 至 {data.endDate}
             </span>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="bg-muted flex rounded-lg p-0.5">
-            <Button size="sm" variant={!week ? "outline" : "ghost"} aria-pressed={!week} onClick={() => changeWeek("")}>
-              月报
-            </Button>
-            <Button
-              size="sm"
-              variant={week ? "outline" : "ghost"}
-              aria-pressed={Boolean(week)}
-              onClick={() => changeWeek(week || firstWeek.value)}
-            >
-              周报
-            </Button>
-          </div>
+          {!periodInHeading && <ReportPeriod week={week} selectWeek={firstWeek.value} changeWeek={changeWeek} />}
           <MonthSelect />
           {week && (
             <Select value={week} onValueChange={changeWeek}>
@@ -106,13 +122,12 @@ export function SafetyReport({
       {data ? (
         <>
           {report.legacy ? (
-            <p role="status" className="border-b px-4 py-2 text-xs @xl:px-5">
+            <p role="status" className="border-b px-4 py-2 text-sm @xl:px-5">
               当前服务仅支持旧版查询，无法核对报表版本。仍可查阅统计和明细，升级服务后再导出报表。
             </p>
           ) : (
-            <p className="text-muted-foreground border-b px-4 py-2 text-xs @xl:px-5">
-              报表版本 <span className="font-mono">{version}</span> ·
-              导出时核对版本。若记录有变动，请先点“刷新数据”再导出。
+            <p className="text-muted-foreground border-b px-4 py-2 text-sm @xl:px-5">
+              报表版本 <span className="font-mono">{version}</span> · 导出按此版本核对
             </p>
           )}
           <ReportSummary key={query} data={data} query={query} overview={overview} {...scope} />
@@ -133,11 +148,11 @@ function MetricButton({ metric, count, onClick }: { metric: Metric; count: numbe
       onClick={onClick}
       className="group hover:bg-muted/50 flex min-w-0 flex-col gap-1.5 px-4 py-3 text-left not-last:border-r focus-visible:-outline-offset-2 @max-4xl:nth-[-n+2]:border-b @max-4xl:nth-[2]:border-r-0 @xl:px-5"
     >
-      <span className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[0.8125rem] font-medium">
+      <span className="flex w-full flex-wrap items-center justify-between gap-x-2 gap-y-1 text-sm font-medium">
         {title}
         <ChevronRight className="text-muted-foreground size-3.5 group-hover:text-(--series-primary)" />
       </span>
-      <span className="text-muted-foreground flex w-full flex-wrap items-baseline gap-1.5 text-xs">
+      <span className="text-muted-foreground flex w-full flex-wrap items-baseline gap-1.5 text-sm">
         <span className="text-foreground text-[clamp(1.125rem,2cqi,1.5rem)] leading-tight font-semibold tracking-tight tabular-nums group-hover:text-(--series-primary)">
           {number(count)}
         </span>
@@ -154,7 +169,7 @@ function StationOverview({ overview, view }: { overview: ReportOverview; view: (
     return <Pending error={overview.error && `本站概览暂不可用，${overview.error}`} reload={overview.reload} />;
   const groups = stationRows(result);
   return (
-    <div className="grid grid-cols-2 @4xl:grid-cols-4">
+    <div className="grid @sm:grid-cols-2 @4xl:grid-cols-4">
       {(["events", "work", "operation", "patrols"] as const).map((metric) => (
         <MetricButton
           key={metric}
@@ -163,7 +178,7 @@ function StationOverview({ overview, view }: { overview: ReportOverview; view: (
           onClick={() => view({ metric, rows: groups[metric] })}
         />
       ))}
-      <div className="text-muted-foreground col-span-full flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs tabular-nums @xl:px-5">
+      <div className="text-muted-foreground col-span-full flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-sm tabular-nums @xl:px-5">
         <span>巡检按首次派发日统计 · {inspectionScope({ ...result.patrolCounts, total: groups.patrols.length })}</span>
         {groups.withdrawnPatrols.length > 0 && (
           <Button
@@ -180,7 +195,7 @@ function StationOverview({ overview, view }: { overview: ReportOverview; view: (
       {overview.unverified && (
         <div
           role="alert"
-          className="text-destructive col-span-full flex flex-wrap items-center gap-2 border-t px-4 py-2 text-xs @xl:px-5"
+          className="text-destructive col-span-full flex flex-wrap items-center gap-2 border-t px-4 py-2 text-sm @xl:px-5"
         >
           部分票据的状态或完成时间无法核实，已暂停报表导出。
           <Button size="sm" variant="outline" onClick={overview.reload}>
@@ -189,12 +204,12 @@ function StationOverview({ overview, view }: { overview: ReportOverview; view: (
         </div>
       )}
       {overview.legacy && !overview.unverified && (
-        <p role="status" className="text-muted-foreground col-span-full border-t px-4 py-2 text-xs @xl:px-5">
+        <p role="status" className="text-muted-foreground col-span-full border-t px-4 py-2 text-sm @xl:px-5">
           旧版概览未完整提供票据项目部、状态和完成时间，缺失字段按未提供列示。
         </p>
       )}
       {!result.events.length && !result.tickets.length && !groups.patrols.length && !groups.withdrawnPatrols.length && (
-        <p role="status" className="text-muted-foreground col-span-full border-t px-4 py-2 text-xs @xl:px-5">
+        <p role="status" className="text-muted-foreground col-span-full border-t px-4 py-2 text-sm @xl:px-5">
           本站本期未列出事件、两票档案和有效巡检单。
         </p>
       )}
@@ -217,13 +232,13 @@ function ReportSummary({
 
   return (
     <>
-      <div className="bg-muted/30 text-muted-foreground flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-xs @xl:px-5">
+      <div className="bg-muted/30 text-muted-foreground flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-sm @xl:px-5">
         <h3 className="text-foreground font-medium [overflow-wrap:anywhere]">
           检查与隐患 · {project ? `项目部「${project}」` : "本站全部项目"}
         </h3>
         <span>按北京时间统计，点选指标查看明细</span>
       </div>
-      <div className="grid grid-cols-2 @4xl:grid-cols-4">
+      <div className="grid @sm:grid-cols-2 @4xl:grid-cols-4">
         {(["inspectionCount", "hazardCount", "submissionCount", "closedCount"] as const).map((metric) => (
           <MetricButton key={metric} metric={metric} count={data[metric]} onClick={() => view(metric)} />
         ))}
@@ -254,11 +269,11 @@ function ReportSummary({
           复查退回 {number(data.returnCount)} 次<ChevronRight />
         </Button>
       </div>
-      <p className="text-muted-foreground px-4 pb-2.5 text-xs leading-relaxed @xl:px-5">
+      <p className="text-muted-foreground px-4 pb-2.5 text-sm leading-relaxed @xl:px-5">
         退回按退回日统计，重新提交另计一次。未填项目部的检查和隐患只计入全站。
       </p>
       {project ? (
-        <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs @xl:px-5">
+        <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-sm @xl:px-5">
           <span>事件、两票档案和巡检派发仅按全站统计，已从本项目部的报表和导出中排除。</span>
           <Button variant="outline" size="sm" onClick={showStation}>
             查看全站
@@ -266,7 +281,7 @@ function ReportSummary({
         </div>
       ) : (
         <section className="border-t">
-          <div className="bg-muted/30 text-muted-foreground flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-xs @xl:px-5">
+          <div className="bg-muted/30 text-muted-foreground flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-sm @xl:px-5">
             <h3 className="text-foreground font-medium">本站概览 · 含无项目归属记录</h3>
             <span>报表和导出中的两票按归档日统计，含作废留档。无法据此判定审批结果或执行率。</span>
           </div>

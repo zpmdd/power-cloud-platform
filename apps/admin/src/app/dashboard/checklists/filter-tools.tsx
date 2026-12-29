@@ -4,6 +4,7 @@ import { RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
+import { ViewHint } from "../_components/view-hint";
 import { FilterToggle } from "../organization/list-tools";
 
 export function useFilterPanel(label: string, applied: boolean, pending: boolean) {
@@ -16,7 +17,7 @@ export type FilterPanel = ReturnType<typeof useFilterPanel>;
 
 export function FilterTools({
   panel,
-  refreshLabel,
+  refreshLabel = "刷新数据",
   refresh,
 }: {
   panel?: FilterPanel;
@@ -24,7 +25,7 @@ export function FilterTools({
   refresh?: () => void;
 }) {
   return (
-    <div className="ml-auto flex items-center gap-1.5 [&>button]:rounded-full">
+    <div className="ml-auto flex items-center gap-1.5">
       {panel && !panel.open && (panel.applied || panel.pending) && (
         <span role="status" className="text-xs text-(--series-primary)">
           {panel.applied && "已筛选"}
@@ -41,16 +42,11 @@ export function FilterTools({
         />
       )}
       {refresh && (
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="outline"
-          aria-label={refreshLabel}
-          title={refreshLabel}
-          onClick={refresh}
-        >
-          <RefreshCw />
-        </Button>
+        <ViewHint text={refreshLabel}>
+          <Button type="button" size="icon-sm" variant="outline" aria-label={refreshLabel} onClick={refresh}>
+            <RefreshCw aria-hidden />
+          </Button>
+        </ViewHint>
       )}
     </div>
   );

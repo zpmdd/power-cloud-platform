@@ -39,8 +39,8 @@ export function InspectionConditions({
     const selected = filters[field];
     const title = choiceText(field, selected);
     return (
-      <div key={field} className="flex min-w-0 items-center gap-1.5">
-        {selected && <span className="text-muted-foreground shrink-0 text-xs">{labels[field]}</span>}
+      <div key={field} data-field="">
+        {labels[field]}
         <Select
           value={selected === undefined ? "*" : `#${selected}`}
           onValueChange={(value) => change({ ...filters, [field]: value === "*" ? undefined : value.slice(1) })}

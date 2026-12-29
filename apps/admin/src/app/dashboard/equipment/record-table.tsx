@@ -1,6 +1,6 @@
 import { type ComponentProps, Fragment, type ReactNode, useId, useLayoutEffect, useState } from "react";
 
-import { Check, Eye, History, PencilLine, Trash2 } from "lucide-react";
+import { History, PencilLine } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -9,6 +9,7 @@ import { timestamp } from "@/lib/power";
 import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { useTableRows } from "../organization/list-tools";
+import { RowCommand, RowMore } from "../safety/_components/row-more";
 import {
   accidentOptions,
   eventStatuses,
@@ -145,16 +146,17 @@ export function RetireTool({ tool, row, onRetire }: { tool?: Tool; row?: boolean
   };
   if (row && tool)
     return (
-      <RecordAction
-        {...props}
-        kind="tools"
-        size="icon-sm"
+      <RowCommand
+        type="button"
+        size="sm"
         variant="ghost"
-        label={blocked ? `${tool.code} · ${blocked}` : tool.code}
-        title="报废"
+        disabled={!!blocked}
+        aria-label={`报废 ${tool.code}${blocked ? ` · ${blocked}` : ""}`}
+        title={blocked ?? "报废"}
+        choose={props.onClick}
       >
-        <Trash2 />
-      </RecordAction>
+        报废{blocked && <span className="text-xs wrap-anywhere"> · {blocked}</span>}
+      </RowCommand>
     );
   return (
     <>
@@ -165,7 +167,7 @@ export function RetireTool({ tool, row, onRetire }: { tool?: Tool; row?: boolean
         aria-label={tool ? `报废所选工器具 ${tool.code}` : "报废"}
         title={blocked}
       >
-        <Trash2 /> 报废
+        报废
       </Button>
       {tool && (
         <span className="text-muted-foreground text-xs wrap-anywhere" role="status">
@@ -194,7 +196,7 @@ export function InspectionAction({
       kind="tools"
       label={tool.code}
       title="登记检验"
-      size="icon-sm"
+      size="sm"
       variant="ghost"
       onClick={(event) => {
         const doc = event.currentTarget.ownerDocument;
@@ -209,7 +211,7 @@ export function InspectionAction({
         });
       }}
     >
-      <Check />
+      登记检验
     </RecordAction>
   );
 }
@@ -253,22 +255,17 @@ function RecordTable<T extends Tool | Incident>({
             <RetireTool tool={single && "code" in single ? single : undefined} onRetire={onRetire} />
           )}
           <span className="text-muted-foreground text-xs" aria-live="polite">
-            本页已选 {selected.length} 条 ·{" "}
-            {event ? (
+            本页已选 {selected.length} 条
+            {event && (
               <span className="wrap-anywhere">
-                事件编号 {event.id} · V{event.version}
+                · 事件编号 {event.id} · V{event.version}
               </span>
-            ) : (
-              <>选择一条{kind === "events" ? "可更正的事件" : "工器具"}后修改</>
             )}
           </span>
         </div>
       )}
       <div className="overflow-x-auto">
-        <table
-          className="data-table [&_td]:px-2.5 [&_th]:px-2.5"
-          aria-label={kind === "events" ? "不安全事件" : "安全工器具台账"}
-        >
+        <table data-ledger="" className="data-table" aria-label={kind === "events" ? "不安全事件" : "安全工器具台账"}>
           <thead>
             <tr>
               {operator && (
@@ -318,7 +315,10 @@ function RecordTable<T extends Tool | Incident>({
                       {name === "状态" && "description" in item ? (
                         <EventStatus status={item.status} />
                       ) : (
-                        <div className="max-w-60 truncate tabular-nums" title={value(item)}>
+                        <div
+                          className="max-w-60 min-w-16 wrap-anywhere whitespace-pre-wrap tabular-nums"
+                          title={value(item)}
+                        >
                           {value(item) || "—"}
                         </div>
                       )}
@@ -342,27 +342,36 @@ function RecordTable<T extends Tool | Incident>({
                         kind === "tools" ? onToolView(toolView(item.id, event.currentTarget)) : open(item.id)
                       }
                     >
-                      <Eye />
                       {tracking ? "处理跟踪" : "查看"}
                     </RecordAction>
-                    {editable(item) && (
-                      <RecordAction
-                        kind={kind}
-                        label={label}
-                        title="修改"
-                        size="icon-sm"
-                        variant="ghost"
-                        onClick={() => open(item.id, true)}
-                      >
-                        <PencilLine />
-                      </RecordAction>
-                    )}
-                    {kind === "tools" && editable(item) && "code" in item && (
-                      <>
-                        <RetireTool row tool={item} onRetire={onRetire} />
-                        <InspectionAction tool={item} tableId={tableId} open={onToolView} />
-                      </>
-                    )}
+                    {editable(item) &&
+                      (kind === "tools" && "code" in item ? (
+                        <>
+                          <InspectionAction tool={item} tableId={tableId} open={onToolView} />
+                          <RowMore label={item.code}>
+                            <RowCommand
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`修改 ${item.code}`}
+                              choose={() => open(item.id, true)}
+                            >
+                              修改
+                            </RowCommand>
+                            <RetireTool row tool={item} onRetire={onRetire} />
+                          </RowMore>
+                        </>
+                      ) : (
+                        <RecordAction
+                          kind={kind}
+                          label={label}
+                          title="修改"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => open(item.id, true)}
+                        >
+                          修改
+                        </RecordAction>
+                      ))}
                   </td>
                 </tr>
               );

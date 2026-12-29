@@ -19,6 +19,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { ListTools } from "../organization/list-tools";
+import styles from "../safety/management.module.css";
 import {
   ArchiveFilters,
   archiveExportParams,
@@ -239,8 +240,8 @@ function TicketArchive() {
         title="两票档案"
         detail={
           management
-            ? `${station.name} · 来源档案只读 · 本地登记仅供虚构资料检索，不构成作业许可`
-            : `${station.name} · 只读 · 虚构样例仅供查阅`
+            ? `${station.name} · 虚构演示 · 来源只读 · 本地登记不构成作业许可`
+            : `${station.name} · 虚构样例 · 只读`
         }
       >
         {management && (
@@ -298,12 +299,8 @@ function TicketArchive() {
             management={management}
           />
         </ListTools>
-        {management && (
-          <p className="text-muted-foreground px-4 pb-3 text-xs">
-            {sourceOnly
-              ? "档案状态、细分票种、归档及完成日期条件仅适用于来源档案，不含本地登记。"
-              : "本地登记按首次登记时间倒序，来源档案按归档日倒序。编号回查匹配各自的登记号或原票号。"}
-          </p>
+        {management && sourceOnly && (
+          <p className="text-muted-foreground px-4 pb-3 text-sm">当前条件仅适用于来源档案，不含本地登记。</p>
         )}
         {saved && (
           <div role="status" className="flex flex-wrap items-center gap-2 px-4 pb-3 text-sm wrap-anywhere">
@@ -318,20 +315,10 @@ function TicketArchive() {
           </div>
         )}
         {includeSources && filters.mode === "completed" && !legacy && (
-          <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed">
+          <p className="text-muted-foreground px-4 pb-3 text-sm leading-relaxed">
             {management && !filters.completedFrom && !filters.completedTo
-              ? "未选完成日期时不限归档月份，也可查询未记录完成时间的档案。"
-              : "按东八区完成时间查询，不限归档月份。时刻留空时包含当天全部记录，未记录完成时间的档案不参与筛选。"}
-          </p>
-        )}
-        {includeSources && includeBusiness && (
-          <p className="text-muted-foreground px-4 pb-3 text-xs">
-            业务状态和合格栏按虚构档案原值展示。导出含细分票种、业务状态、合格和备注。
-          </p>
-        )}
-        {canExport && (params.has("project") || params.has("q") || params.has("number") || params.has("subtype")) && (
-          <p className="text-muted-foreground px-3 pb-3 text-xs @xl:px-5">
-            文件名用短标识区分项目部、细分票种、编号和关键词，不显示这些筛选内容的原文。
+              ? "不限归档月份，含未记录完成时间的档案。"
+              : "按东八区完成时间跨月查询，时刻留空含全天，未记录时间的档案除外。"}
           </p>
         )}
         {legacy && (
@@ -440,7 +427,7 @@ function TicketTabs() {
   const { mayLeave } = useStation();
   const [tab, setTab] = useState("archive");
   return (
-    <Tabs value={tab} onValueChange={(next) => mayLeave() && setTab(next)} className="gap-4">
+    <Tabs value={tab} onValueChange={(next) => mayLeave() && setTab(next)} className={`${styles.page} gap-4`}>
       <TabsList aria-label="两票档案">
         <TabsTrigger value="archive">档案查询</TabsTrigger>
         <TabsTrigger value="drills">流程演练</TabsTrigger>

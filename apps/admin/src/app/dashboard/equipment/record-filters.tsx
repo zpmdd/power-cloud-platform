@@ -1,6 +1,6 @@
 import { type ReactNode, useId } from "react";
 
-import { RotateCcw, Search } from "lucide-react";
+import { Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,7 @@ import { loanStates } from "./tool-loan";
 function Field({ id, label, children }: { id: string; label?: string; children: ReactNode }) {
   if (!label) return children;
   return (
-    <div className="flex min-w-0 items-center gap-2 text-sm [&>button]:min-w-0 [&>button]:flex-1">
+    <div data-field="">
       <label htmlFor={id} className="shrink-0 font-medium">
         {label}
       </label>
@@ -118,7 +118,7 @@ export function RecordFilters({
   const primary = (
     <>
       <Filter
-        labeled={incident}
+        labeled
         label="项目部"
         userNamed
         options={projects}
@@ -126,7 +126,7 @@ export function RecordFilters({
         change={(project) => filter({ project })}
       />
       {events && (
-        <Field id={siteId} label={incident ? "电站名称" : undefined}>
+        <Field id={siteId} label="电站名称">
           <Select
             value={station.id}
             disabled={Boolean(changeNotice)}
@@ -134,12 +134,7 @@ export function RecordFilters({
               if (!changeNotice && selectable(id)) update({ stationId: id });
             }}
           >
-            <SelectTrigger
-              id={incident ? siteId : undefined}
-              aria-label="电站名称"
-              title={label(station)}
-              className="max-w-48"
-            >
+            <SelectTrigger id={siteId} aria-label="电站名称" title={label(station)} className="max-w-48">
               <SelectValue>
                 <span className="truncate">{label(station)}</span>
               </SelectValue>
@@ -155,7 +150,7 @@ export function RecordFilters({
         </Field>
       )}
       <Filter
-        labeled={incident}
+        labeled
         label={events ? "类型" : "到期情况"}
         value={current.category}
         options={events ? eventTypes : dueLabels}
@@ -163,7 +158,7 @@ export function RecordFilters({
       />
       {!incident && accident}
       <Filter
-        labeled={incident}
+        labeled
         label="状态"
         value={current.status}
         options={events ? eventStatuses : toolStatuses}
@@ -173,45 +168,43 @@ export function RecordFilters({
   );
   return (
     <>
-      {incident ? (
-        <div className="grid w-full gap-x-4 gap-y-2 @xl:grid-cols-2 @4xl:grid-cols-4">{primary}</div>
-      ) : (
-        primary
-      )}
+      {primary}
       {!events && (supportsLoans === true || current.loanStatus !== "") && (
         <Filter
+          labeled
           label="领用状态"
           options={loanStates}
           value={current.loanStatus}
           change={(loanStatus) => filter({ loanStatus })}
         />
       )}
-      {incident && (
+      <div data-field="">
         <label htmlFor={keywordId} className="text-sm font-medium">
           关键字
         </label>
-      )}
-      <div className="relative min-w-36 flex-1 @3xl:max-w-72">
-        <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
-        <Input
-          id={incident ? keywordId : undefined}
-          type="search"
-          className="pl-8"
-          maxLength={100}
-          value={current.q}
-          aria-label="关键词"
-          placeholder={events ? "搜索事件描述或项目部" : "搜索名称、编号或存放位置"}
-          onChange={(event) => filter({ q: event.target.value })}
-        />
+        <div className="relative">
+          <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
+          <Input
+            id={keywordId}
+            type="search"
+            className="pl-8"
+            maxLength={100}
+            value={current.q}
+            aria-label="关键词"
+            placeholder={events ? "搜索事件描述或项目部" : "搜索名称、编号或存放位置"}
+            onChange={(event) => filter({ q: event.target.value })}
+          />
+        </div>
       </div>
-      <Button type="submit" size="sm" disabled={invalidRange}>
-        <Search /> 搜索
-      </Button>
-      <Button type="button" variant="ghost" size="sm" onClick={reset} disabled={!filtering}>
-        <RotateCcw />
-        重置
-      </Button>
-      {incident && <div className="ml-auto">{accident}</div>}
+      <div data-actions="">
+        <Button type="submit" size="sm" disabled={invalidRange}>
+          搜索
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={reset} disabled={!filtering}>
+          重置
+        </Button>
+      </div>
+      {incident && <div>{accident}</div>}
     </>
   );
 }

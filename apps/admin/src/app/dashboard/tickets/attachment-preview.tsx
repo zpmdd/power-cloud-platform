@@ -130,7 +130,7 @@ export function AttachmentTile(props: AttachmentProps) {
         <span className="min-w-0 wrap-anywhere">
           {filename}
           <span className="text-muted-foreground block text-xs">
-            <span id={sourceId}>程序生成的虚构档案 · 只读</span> · 共 {pageCount} 页 · 点击预览
+            <span id={sourceId}>虚构档案 · 只读</span> · 共 {pageCount} 页
           </span>
         </span>
       </button>

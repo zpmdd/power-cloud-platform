@@ -100,8 +100,8 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
             事件编号 {event.id} · 登记于 {timestamp(event.history[0].at)} · 发生月 {event.occurredAt.slice(0, 7)}
             {occurredAt && occurredAt.slice(0, 7) !== event.occurredAt.slice(0, 7) && ` → ${occurredAt.slice(0, 7)}`}
           </p>
-          <p className="text-muted-foreground text-xs leading-relaxed">
-            本地演示仅允许在流转前更正。更正前后资料和原因将保留，原导入回执不变。周月报按更正后的发生日统计。
+          <p className="text-muted-foreground text-sm leading-relaxed">
+            仅限流转前更正，保留原资料、原因与导入回执。周月报按更正后的发生日统计。
           </p>
         </div>
       )}
@@ -115,8 +115,8 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
           options={accidentOptions}
           initial={event?.accidentType ?? "unrecorded"}
         />
-        <p className="text-muted-foreground self-end text-xs leading-relaxed">
-          仅供本机虚构自述，不作事故认定。请与事件类型分别填写。无资料时保留“未登记”。
+        <p className="text-muted-foreground self-end text-sm leading-relaxed">
+          虚构自述，不作事故认定。无资料时保留“未登记”。
         </p>
       </div>
       <div className="space-y-2">
@@ -148,7 +148,7 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
           </div>
         </div>
         <p id="foundAt-hint" className="text-muted-foreground text-xs">
-          发现时间也按东八区填写，不能早于发生时间或晚于当前时间。
+          发现时间须在发生时间至当前时间之间（东八区）。
           {event?.foundAt ? "清空后将标为未知。" : "未知时留空。"}
         </p>
       </div>
@@ -218,9 +218,8 @@ export function EventTracking({ event, retention = false }: { event: IncidentDet
         </div>
       </div>
       {retention && (
-        <p className="text-muted-foreground text-xs leading-relaxed">
-          发生月 {event.occurredAt.slice(0, 7)} ·
-          更正保留事件原号和状态。更正前后资料及原因可在跟踪记录中查看，原导入回执不变。
+        <p className="text-muted-foreground text-sm leading-relaxed">
+          发生月 {event.occurredAt.slice(0, 7)} · 保留原号、状态和更正前后记录，原导入回执不变。
         </p>
       )}
       {!retention && event.actions.length > 0 && (
@@ -346,7 +345,7 @@ function ToolEditor({ project, tool, retire }: { project: string; tool?: ToolDet
             defaultValue={tool?.lastCheckDate ?? ""}
           />
         </div>
-        <p className="text-muted-foreground self-end text-xs leading-relaxed">
+        <p className="text-muted-foreground self-end text-sm leading-relaxed">
           保存后按自然月计算下次日期。留空则标记为未登记，过往版本仍可查询。
         </p>
       </div>

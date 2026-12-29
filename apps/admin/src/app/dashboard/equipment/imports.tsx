@@ -263,27 +263,30 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
             <span>下载{labels[kind]} CSV 样表（含 2 条虚构记录）</span>
           </Button>
         </div>
-        <div className="text-muted-foreground space-y-1 text-xs">
+        <div className="text-muted-foreground space-y-2 text-sm">
           <p id={sampleHintId}>
             <strong className="text-foreground font-medium">{sampleWarning}</strong>
-            本机试验可直接使用原样表，确认后示例会写入本站台账。
+            确认后示例也会写入本站台账。
           </p>
-          {events ? (
-            <>
+          <details className="space-y-1">
+            <summary className="text-foreground cursor-pointer">样表格式与去重规则</summary>
+            {events ? (
+              <>
+                <p>
+                  保留样表 4 列的列名和顺序。时间按东八区 YYYY-MM-DD HH:mm 填写，类型可填
+                  {Object.values(eventTypes).join("、")}。
+                </p>
+                <p>选填第 5 列“发现时间”，不得早于发生时间，缺省记为未知。</p>
+                <p>事故类别不导入，仅可在流转前补充。</p>
+                <p>本站项目部、类型、发生时间和描述均相同的事件视为重复。整批通过后才可确认。</p>
+                <p>新事件均为“已登记”，不导入完成时间或处理记录，定位到首条事件发生月。</p>
+              </>
+            ) : (
               <p>
-                保留样表 4 列的列名和顺序。时间按东八区 YYYY-MM-DD HH:mm 填写，类型可填
-                {Object.values(eventTypes).join("、")}。
+                保留样表列名和顺序。编号在本站内忽略大小写去重，整批通过后才可确认。校验日期按 YYYY-MM-DD 填写或留空。
               </p>
-              <p>可在末尾追加第 5 列“发现时间”，不能早于发生时间。未追加或留空时记为未知。</p>
-              <p>导入不填写事故类别。如需登记虚构自述，可在事件流转前更正资料。</p>
-              <p>本站项目部、类型、发生时间和描述均相同的事件视为重复。整批通过后才可确认。</p>
-              <p>新事件均为“已登记”，不能导入完成时间或处理记录。列表将切到首条事件的发生月。</p>
-            </>
-          ) : (
-            <p>
-              保留样表列名和顺序。编号在本站内忽略大小写去重，整批通过后才可确认。校验日期按 YYYY-MM-DD 填写或留空。
-            </p>
-          )}
+            )}
+          </details>
         </div>
         {checked?.notice && (
           <p role="alert" className="text-destructive">
@@ -372,7 +375,7 @@ function ImportHistory({
                   <tr>
                     <th>入库时间</th>
                     <th>批次</th>
-                    <th>入库条数</th>
+                    <th className="text-right">入库条数</th>
                     <th className="text-right">操作</th>
                   </tr>
                 </thead>
@@ -381,10 +384,10 @@ function ImportHistory({
                     <tr key={entry.id}>
                       <td>{timestamp(entry.at)}</td>
                       <td>{entry.id.slice(0, 12)}</td>
-                      <td>{entry.imported}</td>
+                      <td className="text-right">{entry.imported}</td>
                       <td className="text-right">
                         <Button size="sm" variant="ghost" onClick={() => setId(entry.id)}>
-                          查看本批
+                          查看
                         </Button>
                       </td>
                     </tr>

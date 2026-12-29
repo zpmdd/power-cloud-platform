@@ -14,9 +14,11 @@ import { stationPath } from "@/lib/api";
 import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { ViewHint } from "../_components/view-hint";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { FilterToggle } from "../organization/list-tools";
+import styles from "../safety/management.module.css";
 import { EventExport } from "./event-export";
 import { RecordImports } from "./imports";
 import { RecordDialog } from "./record-dialog";
@@ -31,7 +33,7 @@ import {
   type Results,
   type Tool,
 } from "./records";
-import { demoRule, validLoan } from "./tool-loan";
+import { validLoan } from "./tool-loan";
 import { LoanRecords } from "./tool-loans";
 
 const blankDiscovery = { foundFrom: "", foundTo: "", allMonths: false };
@@ -173,29 +175,27 @@ export default function EquipmentPage() {
       <h2 className="panel-title">
         {events ? "事件记录" : "工器具台账"}
         {data && (
-          <span className="text-muted-foreground ml-2 text-xs font-normal" aria-live="polite">
+          <span className="text-muted-foreground ml-2 text-sm font-normal" aria-live="polite">
             共 {data.items.length} 条
           </span>
         )}
       </h2>
       {data && (
-        <span className="text-muted-foreground text-xs">
-          {events
-            ? "时间均为东八区，周月报按发生日统计"
-            : `截至 ${data.asOf} · 演示中未来 ${data.warningDays} 天到期的记录标为临期`}
+        <span className="text-muted-foreground text-sm">
+          {events ? "东八区 · 周月报按发生日统计" : `截至 ${data.asOf} · 临期范围 ${data.warningDays} 天`}
         </span>
       )}
     </>
   );
   return (
-    <div {...tabs.interactions} className="space-y-5">
+    <div {...tabs.interactions} className={`${styles.page} space-y-4`}>
       {tabs.destination}
       <PageHeading
         title="事件与工器具"
         reload={incident ? undefined : list.reload}
         detail={
           <>
-            {station.name} · {events ? eventScope : "全站台账"}
+            {station.name} · 虚构演示 · {events ? eventScope : "全站台账"}
             {readOnly && " · 只读"}
           </>
         }
@@ -218,7 +218,8 @@ export default function EquipmentPage() {
         <TabsContent key={kind} value={kind} className="panel overflow-hidden">
           <div id={filterId} hidden={!expanded[kind]}>
             <form
-              className="flex flex-wrap items-center gap-2 px-4 py-3.5 @xl:px-5"
+              data-filters=""
+              className="px-4 py-3.5 @xl:px-5"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!invalidRange) list.reload();
@@ -280,22 +281,22 @@ export default function EquipmentPage() {
                   </Button>
                 )}
                 {invalidRange ? (
-                  <p role="alert" className="text-destructive text-xs">
+                  <p role="alert" className="text-destructive text-sm">
                     发现起始日期不能晚于结束日期。
                   </p>
                 ) : (
-                  <p className="text-muted-foreground text-xs">
-                    {!byDiscovery && "填写任一日期后，可勾选跨月查询。"}
+                  <p className="text-muted-foreground text-sm">
+                    {!byDiscovery && "跨月须指定发现日期。"}
                     {byDiscovery && (allMonths ? "切换月份不影响当前结果。" : "在所选发生月内查询。")}
-                    发现日期含首尾，筛选时排除发现时间未知的事件。
+                    含起止日，发现日期不详的事件不参与日期筛选。
                   </p>
                 )}
               </div>
             )}
           </div>
           {data && !events && (
-            <p className="text-muted-foreground px-4 py-3 text-xs leading-relaxed @xl:px-5">
-              {data.supportsLoans ? demoRule : "当前服务未提供领还演练，仍可查看原台账。"}
+            <p className="text-muted-foreground px-4 py-3 text-sm leading-relaxed @xl:px-5">
+              {data.supportsLoans ? "仅在库且校验未到期的工器具可领用，已领用的仍可归还。" : "当前服务未提供领还演练。"}
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3 @xl:px-5">
@@ -319,7 +320,7 @@ export default function EquipmentPage() {
             {!events && data?.supportsLoans && <LoanRecords />}
             <div className="ml-auto flex items-center gap-2">
               {!expanded[kind] && filtering && (
-                <span role="status" className="text-xs text-(--series-primary)">
+                <span role="status" className="text-sm text-(--series-primary)">
                   {invalidRange ? "发现日期范围有误，请展开筛选调整" : filterStatus}
                 </span>
               )}
@@ -330,32 +331,23 @@ export default function EquipmentPage() {
                 onOpenChange={(open) => setExpanded((prev) => ({ ...prev, [kind]: open }))}
               />
               {incident && (
-                <Button
-                  size="icon-sm"
-                  variant="outline"
-                  className="rounded-full"
-                  aria-label="刷新数据"
-                  title="刷新数据"
-                  onClick={list.reload}
-                >
-                  <RefreshCw />
-                </Button>
+                <ViewHint text="刷新数据">
+                  <Button size="icon-sm" variant="outline" type="button" aria-label="刷新数据" onClick={list.reload}>
+                    <RefreshCw aria-hidden />
+                  </Button>
+                </ViewHint>
               )}
             </div>
           </div>
           {incident && <div className="flex flex-wrap items-center gap-2 px-4 pb-3 @xl:px-5">{summary}</div>}
-          {events && (
-            <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed @xl:px-5">
-              事件按原号留存，便于追溯更正依据和办理记录。
-              {role === "operator" && "流转前，单选一条进入「事件留存」，核对原说明后可选「更正资料」。"}
-              已流转事件可从行末查看历史。
-            </p>
+          {events && role === "operator" && (
+            <p className="text-muted-foreground px-4 pb-3 text-sm @xl:px-5">仅流转前可更正，保留原号及记录。</p>
           )}
           {!invalidRange && !data && (
             <Pending reload={list.reload} error={mismatch ? "记录与当前站点或日期不符，请重新读取。" : list.error} />
           )}
           {events && current.project && !allMonths && declarations && (
-            <p className="text-muted-foreground px-4 pb-3 text-xs wrap-anywhere @xl:px-5">
+            <p className="text-muted-foreground px-4 pb-3 text-sm wrap-anywhere @xl:px-5">
               {current.project} · {month} 发生 · 当前筛选内的虚构自述 · {declarations.join("，") || "暂无事故类别登记"}
               。未登记不代表无事故。
             </p>
@@ -372,7 +364,7 @@ export default function EquipmentPage() {
             reload={list.reload}
           >
             <Empty>
-              暂无数据 · {events ? emptyEvents : "没有符合条件的工器具"}
+              {events ? emptyEvents : "没有符合条件的工器具"}
               {events && !byDiscovery && month !== "2026-11" && (
                 <Button
                   size="sm"

@@ -49,7 +49,7 @@ test("检查项目展开待搜时区分首次输入和上次搜索，收起或�
     );
   }
   assert.match(render("", true), /role="status".*尚未搜索。当前结果未按关键字筛选。/);
-  assert.match(render("完整", true), /当前结果仍按「.*完整.*」筛选。请按回车或点击“搜索”。.*交接记录填写完整/);
+  assert.match(render("完整", true), /当前结果仍按「.*完整.*」筛选。.*交接记录填写完整/);
   const folded = render("完整", true, false);
   assert.match(folded, /已筛选 · 有待查条件/);
   assert.doesNotMatch(folded, /尚未搜索/);

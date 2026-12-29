@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { ClipboardPlus, FileUp, Plus } from "lucide-react";
+import { ClipboardPlus, FileUp, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { useResource } from "@/hooks/use-resource";
 
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
+import { ViewHint } from "../_components/view-hint";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { useSafetyTabs } from "../_components/workspace/safety-tabs";
 import { CreateDialog } from "./_components/create-dialog";
@@ -20,24 +21,19 @@ import { activePlans } from "./_components/inspection-cancellation";
 import { CancelInspectionDialog, InspectionArchive } from "./_components/inspection-dialogs";
 import { ProjectReport } from "./_components/project-report";
 import { Records } from "./_components/records";
-import { SafetyReport } from "./_components/report";
+import { ReportPeriod, SafetyReport } from "./_components/report";
 import {
   type DialogState,
   type Hazard,
   type Inspection,
   kindOf,
+  reportWeek,
   type SafetyRecord,
   safetyPath,
-  weeksInMonth,
 } from "./_components/safety";
 import { ProjectSelect } from "./_components/scope-select";
 import { useSafetyReport } from "./_components/use-safety-report";
-
-const scopeHints = {
-  operator: "安排和执行检查、登记隐患、调整责任人与期限、提交整改",
-  reviewer: "复查整改、退回补充和归档检查",
-  manager: "授权站点只读",
-};
+import styles from "./management.module.css";
 
 export default function SafetyPage() {
   const { station, role, month, update } = useStation();
@@ -62,18 +58,15 @@ export default function SafetyPage() {
       setDepartment("");
     }
   }
-  const weeks = weeksInMonth(month);
-  const [selectedWeek, setSelectedWeek] = useState(() =>
-    entry === "safety-week" ? (weeks.find((item) => item.start.startsWith(month)) ?? weeks[0]).value : "",
-  );
+  const [weekly, setWeekly] = useState(entry === "safety-week");
+  const [preferredWeek, preferWeek] = useState("");
+  const recentWeek = reportWeek(month, preferredWeek);
+  const week = weekly ? recentWeek : "";
+  function setSelectedWeek(next: string) {
+    setWeekly(Boolean(next));
+    if (next || !reportFirst) preferWeek(next);
+  }
   const [dialog, setDialog] = useState<DialogState | undefined>(undefined);
-  const week =
-    selectedWeek &&
-    (
-      weeks.find((item) => item.value === selectedWeek) ??
-      weeks.find((item) => item.start.startsWith(month)) ??
-      weeks[0]
-    ).value;
   const includeCancellation = role === "operator" && (ledgerFirst || reportFirst);
   const plans = useResource<Inspection[]>(
     role,
@@ -116,6 +109,7 @@ export default function SafetyPage() {
 
   const summary = (
     <SafetyReport
+      periodInHeading={reportFirst}
       report={report}
       week={week}
       changeWeek={setSelectedWeek}
@@ -126,47 +120,66 @@ export default function SafetyPage() {
   );
   if (tabs.pending) return tabs.pending;
   return (
-    <div {...tabs.interactions} className="space-y-5">
+    <div {...tabs.interactions} className={`${styles.page} space-y-4`}>
       {tabs.destination}
-      <PageHeading
-        title="安全隐患管理"
-        detail={
-          <>
-            {station.name} · 虚构演示 · {scopeHints[role]}
-          </>
-        }
-        reload={refresh}
-      >
-        {!ledgerFirst && !reportFirst && (
-          <ProjectSelect value={project} change={setProject} projects={projects} label="按项目部筛选台账和统计" />
-        )}
-        {!ledgerFirst &&
-          !reportFirst &&
-          (role === "operator" ? (
+      {reportFirst ? (
+        <div className="work-heading">
+          <div className="work-heading-info">
+            <h1>安全管理报表</h1>
+            <div>
+              {station.name} · 虚构演示 · {week || month}
+              {role === "manager" && " · 只读"}
+            </div>
+          </div>
+          <div className="work-heading-actions">
+            <ReportPeriod week={week} selectWeek={recentWeek} changeWeek={setSelectedWeek} />
+            <ViewHint text="刷新数据">
+              <Button type="button" size="icon-sm" variant="outline" aria-label="刷新数据" onClick={refresh}>
+                <RefreshCw aria-hidden />
+              </Button>
+            </ViewHint>
+          </div>
+        </div>
+      ) : (
+        <PageHeading
+          title="安全隐患管理"
+          detail={
             <>
-              <Button variant="outline" onClick={() => setDialog({ type: "create", kind: "inspections" })}>
-                <ClipboardPlus />
-                新建检查
-              </Button>
-              <Button variant="outline" onClick={() => setDialog({ type: "import" })}>
-                <FileUp />
-                导入隐患 CSV
-              </Button>
-              <Button onClick={() => setDialog({ type: "create", kind: "hazards" })}>
-                <Plus />
-                登记隐患
-              </Button>
+              {station.name} · 虚构演示{role === "manager" && " · 只读"}
             </>
-          ) : (
-            <HazardTemplate />
-          ))}
-      </PageHeading>
+          }
+          reload={refresh}
+        >
+          {!ledgerFirst && (
+            <ProjectSelect value={project} change={setProject} projects={projects} label="按项目部筛选台账和统计" />
+          )}
+          {!ledgerFirst &&
+            (role === "operator" ? (
+              <>
+                <Button variant="outline" onClick={() => setDialog({ type: "create", kind: "inspections" })}>
+                  <ClipboardPlus />
+                  新建检查
+                </Button>
+                <Button variant="outline" onClick={() => setDialog({ type: "import" })}>
+                  <FileUp />
+                  导入隐患 CSV
+                </Button>
+                <Button onClick={() => setDialog({ type: "create", kind: "hazards" })}>
+                  <Plus />
+                  登记隐患
+                </Button>
+              </>
+            ) : (
+              <HazardTemplate />
+            ))}
+        </PageHeading>
+      )}
 
       {reportFirst ? (
         <>
           <ProjectReport
-            key={JSON.stringify([month, week, department, project, revision])}
-            weekly={entry === "safety-week"}
+            key={JSON.stringify([month, recentWeek, department, project, revision])}
+            recentWeek={recentWeek}
             week={week}
             projects={projects}
             department={department}
@@ -182,8 +195,8 @@ export default function SafetyPage() {
             }}
           />
           <details className="min-w-0">
-            <summary className="cursor-pointer py-1 text-sm font-medium">
-              查看原有统计、明细与导出 · {week || month} · {project ? `「${project}」` : "全站"}
+            <summary className="cursor-pointer py-2 text-sm font-medium wrap-anywhere">
+              统计汇总、明细与导出 · {week || month} · {project ? `「${project}」` : "全站"}
             </summary>
             {summary}
           </details>
@@ -197,7 +210,7 @@ export default function SafetyPage() {
             <TabsTrigger value="inspections">安全生产检查</TabsTrigger>
             <TabsTrigger value="hazards">隐患排查治理</TabsTrigger>
           </TabsList>
-          <span className="text-muted-foreground px-1.5 text-xs">台账按当前状态展示</span>
+          {reportFirst && <span className="text-muted-foreground px-1.5 text-sm">当前台账</span>}
         </div>
         {(["inspections", "hazards"] as const).map((kind) => {
           const resource = kind === "inspections" ? inspections : hazards;

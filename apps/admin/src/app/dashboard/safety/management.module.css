@@ -1,0 +1,107 @@
+.page,
+.page [data-filter-scope] {
+  min-width: 0;
+  container: management / inline-size;
+}
+
+.page [data-slot="tabs-list"] {
+  flex-wrap: wrap;
+  max-width: 100%;
+  height: auto;
+}
+
+.page [data-filters]:not([hidden]) {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 16px;
+  align-items: end;
+}
+
+.page [data-filters] > * {
+  min-width: 0;
+}
+
+.page [data-field] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: end;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted-foreground);
+  font-size: var(--work-label);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.page [data-filters] :is([data-slot="select-trigger"], [data-slot="input"]) {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 36px;
+  color: var(--foreground);
+  font-size: var(--work-body);
+}
+
+.page [data-filters] [data-slot="select-value"] {
+  min-width: 0;
+}
+
+.page [data-actions] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.page :is([data-filters], form[id]) button:not([data-size^="icon"]) {
+  min-height: 36px;
+}
+
+/* 共用清单的查找和重置在本组保留文字，收展与刷新仍用原图标。 */
+.page form[id] button[type="submit"] > [class~="lucide-search"],
+.page form[id] button[type="submit"] + button > [class~="lucide-rotate-ccw"] {
+  display: none;
+}
+
+.page [data-ledger] :is(th, td) {
+  padding-inline: clamp(6px, 0.7cqi, 12px);
+}
+
+.page [data-ledger] td:not(:last-child, [class~="text-right"], [class~="whitespace-nowrap"]) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.page [data-ledger] td:last-child button[data-size="sm"] {
+  padding-inline: 6px;
+}
+
+@container management (width < 980px) {
+  .page [data-filters]:not([hidden]) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container management (width < 740px) {
+  .page [data-filters]:not([hidden]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container management (width >= 510px) {
+  .page [data-wide] {
+    grid-column: span 2;
+  }
+}
+
+@container management (width < 510px) {
+  .page [data-filters]:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .page [data-ledger] :is(th, td):last-child {
+    position: static;
+  }
+}

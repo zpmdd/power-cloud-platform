@@ -1,16 +1,6 @@
 import { type ReactNode, useState } from "react";
 
-import {
-  CircleCheck,
-  CircleDashed,
-  FileText,
-  PencilLine,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  TriangleAlert,
-} from "lucide-react";
+import { CircleCheck, CircleDashed, PencilLine, Plus, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -417,7 +407,7 @@ function Submitted({
             <span className="text-muted-foreground ml-2 text-xs font-normal">{summary.reportCount} 份</span>
           </h2>
           <p className="text-muted-foreground text-xs">
-            演示规则 · 按快照中的类别编号和名称分组，正常和异常均算已填。导出仅含匹配的已提交项目。
+            按填报时的类别分组，正常与异常均计入已填。仅导出匹配的已提交项目。
           </p>
           {history.filters.reviewStatus && (
             <p className="text-muted-foreground text-xs">已按复核阶段筛选。清单保留原填报结果，不含复核意见。</p>
@@ -553,7 +543,7 @@ export function HistoryPanel({
       <section className="panel overflow-hidden">
         <div id={panel.controls} hidden={!panel.open} className="space-y-3 px-4 py-3.5 @xl:px-5">
           <form
-            className="flex flex-wrap items-center gap-2"
+            data-filters=""
             onSubmit={(event) => {
               event.preventDefault();
               if (pendingQuery) setFilters(next);
@@ -561,8 +551,8 @@ export function HistoryPanel({
             }}
           >
             {options && (
-              <>
-                <span className="text-sm">项目部</span>
+              <div data-field="">
+                项目部
                 <Choice
                   label="项目部"
                   value={next.project ?? "all"}
@@ -573,100 +563,115 @@ export function HistoryPanel({
                   }
                   options={[["all", "全部项目部"], ...projectOptions]}
                 />
-              </>
+              </div>
             )}
             {listFirst ? (
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <label htmlFor={year === undefined ? "checklist-history-month" : "checklist-history-year"}>年月</label>
+              <>
                 {yearInput && (
-                  <Choice
-                    label="年月筛选方式"
-                    value={year === undefined ? "month" : "year"}
-                    options={[
-                      ["month", "按月"],
-                      ["year", "按年（补充）"],
-                    ]}
-                    onChange={(mode) => {
-                      setPeriod({ project: period.project });
-                      yearInput.change(mode === "year" ? "" : undefined);
-                    }}
-                  />
-                )}
-                {yearInput && year !== undefined ? (
-                  <Input
-                    id="checklist-history-year"
-                    type="text"
-                    inputMode="numeric"
-                    aria-label="记录年份"
-                    placeholder="请选择年份"
-                    title="请输入四位年份（1000 至 9999）"
-                    pattern="[1-9][0-9]{3}"
-                    required
-                    maxLength={4}
-                    className="w-32 tabular-nums"
-                    value={year}
-                    onChange={(event) => yearInput.change(event.target.value)}
-                  />
-                ) : (
-                  <>
-                    <Input
-                      id="checklist-history-month"
-                      type="month"
-                      aria-label="记录年月"
-                      aria-describedby={period.month ? undefined : `${panel.controls}-month-hint`}
-                      min="1000-01"
-                      max="9999-12"
-                      pattern="[1-9][0-9]{3}-(0[1-9]|1[0-2])"
-                      placeholder="YYYY-MM"
-                      className="w-40 tabular-nums"
-                      value={period.month ?? ""}
-                      onChange={(event) => setPeriod({ ...period, month: event.target.value })}
+                  <div data-field="">
+                    筛选方式
+                    <Choice
+                      label="年月筛选方式"
+                      value={year === undefined ? "month" : "year"}
+                      options={[
+                        ["month", "按月"],
+                        ["year", "按年（补充）"],
+                      ]}
+                      onChange={(mode) => {
+                        setPeriod({ project: period.project });
+                        yearInput.change(mode === "year" ? "" : undefined);
+                      }}
                     />
-                    {!period.month && (
-                      <span id={`${panel.controls}-month-hint`} className="text-muted-foreground text-xs">
-                        请选择年份和月份（YYYY-MM）
-                      </span>
-                    )}
-                  </>
+                  </div>
                 )}
-              </div>
+                <div data-field="">
+                  <label htmlFor={year === undefined ? "checklist-history-month" : "checklist-history-year"}>
+                    {year === undefined ? "年月" : "年份"}
+                  </label>
+                  {yearInput && year !== undefined ? (
+                    <Input
+                      id="checklist-history-year"
+                      type="text"
+                      inputMode="numeric"
+                      aria-label="记录年份"
+                      placeholder="请选择年份"
+                      title="请输入四位年份（1000 至 9999）"
+                      pattern="[1-9][0-9]{3}"
+                      required
+                      maxLength={4}
+                      className="w-32 tabular-nums"
+                      value={year}
+                      onChange={(event) => yearInput.change(event.target.value)}
+                    />
+                  ) : (
+                    <>
+                      <Input
+                        id="checklist-history-month"
+                        type="month"
+                        aria-label="记录年月"
+                        aria-describedby={period.month ? undefined : `${panel.controls}-month-hint`}
+                        min="1000-01"
+                        max="9999-12"
+                        pattern="[1-9][0-9]{3}-(0[1-9]|1[0-2])"
+                        placeholder="YYYY-MM"
+                        className="w-40 tabular-nums"
+                        value={period.month ?? ""}
+                        onChange={(event) => setPeriod({ ...period, month: event.target.value })}
+                      />
+                      {!period.month && (
+                        <span id={`${panel.controls}-month-hint`} className="sr-only">
+                          请选择年份和月份（YYYY-MM）
+                        </span>
+                      )}
+                    </>
+                  )}
+                </div>
+              </>
             ) : (
-              <Choice
-                label="记录年月"
-                value={filters.month ?? "all"}
-                onChange={pick("month")}
-                options={[["all", "全部年月"], ...monthOptions]}
-              />
+              <div data-field="">
+                记录年月
+                <Choice
+                  label="记录年月"
+                  value={filters.month ?? "all"}
+                  onChange={pick("month")}
+                  options={[["all", "全部年月"], ...monthOptions]}
+                />
+              </div>
             )}
-            <Input
-              type="search"
-              aria-label="历史项目或类别名称"
-              placeholder="输入填报当月的项目或类别名称"
-              className="w-60 max-w-full"
-              maxLength={120}
-              value={keyword}
-              onChange={(event) => {
-                setKeyword(event.target.value);
-                if (!listFirst && !event.target.value) setFilters({ ...filters, q: undefined });
-              }}
-            />
-            <Button type="submit" size="sm">
-              <Search /> 搜索
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setKeyword("");
-                setPeriod({});
-                yearInput?.change();
-                setFilters({});
-                if (!history.query) history.reload();
-              }}
-            >
-              <RotateCcw /> 重置
-            </Button>
+            <div data-field="">
+              关键字
+              <Input
+                type="search"
+                aria-label="历史项目或类别名称"
+                placeholder="当月项目或类别名称"
+                className="w-60 max-w-full"
+                maxLength={120}
+                value={keyword}
+                onChange={(event) => {
+                  setKeyword(event.target.value);
+                  if (!listFirst && !event.target.value) setFilters({ ...filters, q: undefined });
+                }}
+              />
+            </div>
+            <div data-actions="">
+              <Button type="submit" size="sm">
+                搜索
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setKeyword("");
+                  setPeriod({});
+                  yearInput?.change();
+                  setFilters({});
+                  if (!history.query) history.reload();
+                }}
+              >
+                重置
+              </Button>
+            </div>
           </form>
           {pendingQuery && (
             <p role="status" className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
@@ -675,38 +680,50 @@ export function HistoryPanel({
             </p>
           )}
           {options && choices && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Choice
-                label="填报状态"
-                value={filters.status ?? "all"}
-                onChange={pick("status")}
-                options={[
-                  ["all", "全部状态"],
-                  ["draft", "草稿"],
-                  ["withdrawn", "已撤回"],
-                  ["submitted", "已提交"],
-                ]}
-              />
-              {supportsStages(options) && (
+            <div data-filters="">
+              <div data-field="">
+                填报状态
                 <Choice
-                  label="复核阶段"
-                  value={filters.reviewStatus ?? "all"}
-                  onChange={pick("reviewStatus")}
-                  options={[["all", "全部复核阶段"], ...stages]}
+                  label="填报状态"
+                  value={filters.status ?? "all"}
+                  onChange={pick("status")}
+                  options={[
+                    ["all", "全部状态"],
+                    ["draft", "草稿"],
+                    ["withdrawn", "已撤回"],
+                    ["submitted", "已提交"],
+                  ]}
                 />
+              </div>
+              {supportsStages(options) && (
+                <div data-field="">
+                  复核阶段
+                  <Choice
+                    label="复核阶段"
+                    value={filters.reviewStatus ?? "all"}
+                    onChange={pick("reviewStatus")}
+                    options={[["all", "全部复核阶段"], ...stages]}
+                  />
+                </div>
               )}
-              <Choice
-                label="历史检查类别"
-                value={filters.categoryId ?? "all"}
-                onChange={pick("categoryId")}
-                options={choices.categories}
-              />
-              <Choice
-                label="历史检查项目"
-                value={filters.itemId ?? "all"}
-                onChange={pick("itemId")}
-                options={choices.items}
-              />
+              <div data-field="">
+                历史检查类别
+                <Choice
+                  label="历史检查类别"
+                  value={filters.categoryId ?? "all"}
+                  onChange={pick("categoryId")}
+                  options={choices.categories}
+                />
+              </div>
+              <div data-field="">
+                历史检查项目
+                <Choice
+                  label="历史检查项目"
+                  value={filters.itemId ?? "all"}
+                  onChange={pick("itemId")}
+                  options={choices.items}
+                />
+              </div>
             </div>
           )}
           {options && !supportsStages(options) && (
@@ -726,7 +743,7 @@ export function HistoryPanel({
                   已应用关键词「{filters.q}」 ·{" "}
                 </span>
               )}
-              关键词匹配当月名称。按编号可对照改名或转类前后的记录，详情展示整表并标出匹配项。
+              关键词按当月名称匹配，编号可追溯改名和转类。
             </p>
           </div>
         )}
@@ -818,7 +835,7 @@ export function ReportList({
         <FilterTools panel={panel} refreshLabel="刷新月检列表" refresh={refresh} />
       </div>
       <div className="overflow-x-auto">
-        <table className="data-table" aria-label="月度检查填报记录">
+        <table data-ledger="" className="data-table" aria-label="月度检查填报记录">
           <thead>
             <tr>
               {start && (
@@ -840,8 +857,8 @@ export function ReportList({
               <th>年月</th>
               <th>填报状态</th>
               {compare && <th>当月检查项目、结果与备注</th>}
-              <th>已填 / 应填</th>
-              <th>异常</th>
+              <th className="text-right">已填 / 应填</th>
+              <th className="text-right">异常</th>
               <th className="hidden @3xl:table-cell">模板</th>
               <th className="hidden @4xl:table-cell">更新时间</th>
               <th className="text-right">操作</th>
@@ -892,10 +909,10 @@ export function ReportList({
                     <MatchedItems items={record.matchingItems ?? []} />
                   </td>
                 )}
-                <td>
+                <td className="text-right">
                   {record.matched.filled} / {record.matched.total}
                 </td>
-                <td>{record.matched.issues}</td>
+                <td className="text-right">{record.matched.issues}</td>
                 <td className="hidden @3xl:table-cell">V{record.templateVersion}</td>
                 <td className="text-muted-foreground hidden @4xl:table-cell">{timestamp(record.updatedAt)}</td>
                 <td className="text-right">
@@ -906,7 +923,6 @@ export function ReportList({
                     aria-label={`${record.month} 填报详情`}
                     onClick={() => open(record.id)}
                   >
-                    <FileText />
                     详情
                   </Button>
                 </td>
