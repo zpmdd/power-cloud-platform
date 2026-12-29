@@ -258,11 +258,9 @@ export function CaseSearch({
               <Search />
               查询
             </Button>
-            {(filtered || search) && (
-              <Button type="button" variant="ghost" onClick={reset}>
-                重置
-              </Button>
-            )}
+            <Button type="button" variant="ghost" onClick={reset} disabled={!filtered && !search}>
+              重置
+            </Button>
           </form>
         </div>
         {!manage && <LibraryKeywordStatus search={search} keyword={keyword} />}
