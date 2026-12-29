@@ -33,12 +33,21 @@ test("站内五项顺序及年度清单使用站内记录的业务口径", () =>
 test("运维中心设备部件按行显示序号并保留部件编号和型号", () => {
   const parts = [
     { id: "虚构部件一", deviceId: "虚构设备", name: "虚构开关", model: "虚构型号", serialNumber: "虚构序列号" },
+    { id: "虚构部件二", deviceId: "虚构设备", name: "虚构仪表", model: "虚构型号乙", serialNumber: "虚构序列号乙" },
   ];
   const markup = renderToStaticMarkup(
     createElement(BusinessContext.Provider, { value: "operations" }, createElement(PartTable, { parts })),
   );
-  assert.match(markup, /<th>序号<\/th>/);
-  assert.match(markup, /<td>1<\/td>/);
-  assert.match(markup, /虚构部件一/);
-  assert.match(markup, /虚构型号/);
+  const rows = Array.from(markup.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g), ([, row], index) => {
+    const cells = [...row.matchAll(/<(th|td)\b([^>]*)>([\s\S]*?)<\/\1>/g)];
+    const [, tag, attributes] = cells[0];
+    assert.equal(tag, index === 0 ? "th" : "td");
+    const classes = /\sclass="([^"]*)"/.exec(attributes)?.[1].split(/\s+/);
+    assert.ok(classes?.includes("text-right"), `第 ${index + 1} 行序号列应右对齐`);
+    return cells.map((cell) => cell[3].replace(/<[^>]+>/g, " ").trim());
+  });
+  assert.deepEqual(rows, [
+    ["序号", "部件 / 编号", "部件型号", "序列号"],
+    ...parts.map((part, i) => [String(i + 1), `${part.name} ${part.id}`, part.model, part.serialNumber]),
+  ]);
 });
