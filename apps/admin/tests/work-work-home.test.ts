@@ -1,9 +1,12 @@
+import { renderToStaticMarkup } from "react-dom/server";
+
 import {
   equipmentTotals,
   generationMix,
   moduleSummary,
   type SiteEnergy,
 } from "../src/app/dashboard/work/home/overview";
+import { overviewLinkContent } from "../src/app/dashboard/work/home/overview-link";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -27,6 +30,23 @@ const sites: SiteEnergy[] = [
     annual: { actualKwh: 4999, dayCount: 3 },
   },
 ];
+
+test("虚构站发电卡标明上网月报和年报，多站只看本站时一并说明报表范围", () => {
+  function text({ content }: ReturnType<typeof overviewLinkContent>) {
+    return renderToStaticMarkup(content)
+      .replace(/<[^>]+>/g, " ")
+      .trim()
+      .replace(/\s+/g, " ");
+  }
+
+  const month = overviewLinkContent("generation-month", "生产电量月度统计", "月发电量");
+  assert.equal(text(month), "月发电量 查看上网月报");
+  assert.equal(month.name, "月发电量，查看上网月报，生产电量月度统计");
+
+  const year = overviewLinkContent("generation-year", "生产电量年度统计", "年发电量", true);
+  assert.equal(text(year), "年发电量 查看上网年报 报表默认全部可见电站");
+  assert.equal(year.name, "年发电量，查看上网年报，生产电量年度统计，报表默认全部可见电站");
+});
 
 test("授权站月发电量按能源类型归集实报电量与站日，保留实报零", () => {
   assert.deepEqual(generationMix(sites, "monthly"), {

@@ -9,9 +9,29 @@ import { pageFor } from "../../_components/workspace/navigation";
 import { WorkspaceLink } from "../../_components/workspace/workspace";
 import { overviewOperationsHref, requestOverviewStation } from "../../assets/overview-station";
 
-type Props = Pick<ComponentProps<"a">, "onKeyDown" | "onBlur"> & { view: BusinessView; label?: string };
+type Props = Pick<ComponentProps<"a">, "onKeyDown" | "onBlur"> & {
+  view: BusinessView;
+  label?: string;
+  showReportScope?: boolean;
+};
 
-export function OverviewLink({ view, label, ...events }: Props) {
+export function overviewLinkContent(view: BusinessView, title: string, label?: string, showReportScope = false) {
+  if (view !== "generation-month" && view !== "generation-year")
+    return { name: label ? `${label}，查看${title}` : title, content: label ?? title };
+  const action = view === "generation-month" ? "查看上网月报" : "查看上网年报";
+  const scope = showReportScope ? "报表默认全部可见电站" : undefined;
+  return {
+    name: [label, action, title, scope].filter(Boolean).join("，"),
+    content: (
+      <span>
+        {label} <small className="inline-block">{action}</small>
+        {scope && <small className="block">{scope}</small>}
+      </span>
+    ),
+  };
+}
+
+export function OverviewLink({ view, label, showReportScope, ...events }: Props) {
   const menu = useMenuApplication();
   const { hiddenPages, station, stations } = useStation();
   const entry = findBusiness(view);
@@ -23,16 +43,17 @@ export function OverviewLink({ view, label, ...events }: Props) {
     (view === "operations" ? menu.available.find((item) => item.id === "assets") : undefined);
   if (!page) return label ?? null;
   const fromCard = view === "operations" && page.url === businessHref(view);
+  const { content, name } = overviewLinkContent(view, page.title, label, showReportScope);
   return (
     <WorkspaceLink
       {...events}
       href={fromCard ? overviewOperationsHref : page.url}
       onNavigate={fromCard ? () => requestOverviewStation(stations, station.id) : undefined}
       prefetch={false}
-      aria-label={label ? `${label}，查看${page.title}` : page.title}
+      aria-label={name}
       title={page.title}
     >
-      {label ?? page.title}
+      {content}
       <ArrowUpRight />
     </WorkspaceLink>
   );

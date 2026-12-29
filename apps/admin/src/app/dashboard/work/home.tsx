@@ -71,7 +71,17 @@ function Clock() {
   return <span title="当前时间（东八区）">{time}</span>;
 }
 
-function Generation({ month, rows, error }: { month: string; rows?: SiteEnergy[]; error?: string }) {
+function Generation({
+  month,
+  rows,
+  error,
+  showReportScope,
+}: {
+  month: string;
+  rows?: SiteEnergy[];
+  error?: string;
+  showReportScope: boolean;
+}) {
   const yearly = month.length === 4;
   const days = yearly ? 365 + Number(daysInMonth(`${month}-02`) === 29) : daysInMonth(month);
   const mix = generationMix(rows ?? [], yearly ? "annual" : "monthly");
@@ -79,7 +89,11 @@ function Generation({ month, rows, error }: { month: string; rows?: SiteEnergy[]
   return (
     <section className={styles.panel}>
       <h3>
-        <OverviewLink view={yearly ? "generation-year" : "generation-month"} label={yearly ? "年发电量" : "月发电量"} />
+        <OverviewLink
+          view={yearly ? "generation-year" : "generation-month"}
+          label={yearly ? "年发电量" : "月发电量"}
+          showReportScope={showReportScope}
+        />
         <small>{yearly ? `${month} 全年` : month}</small>
       </h3>
       <div className={styles.output}>
@@ -306,6 +320,7 @@ function Overview({ sites }: { sites: Station[] }) {
   const profiles = useStationBatch(sites, readSite);
   const profile = profiles.rows?.find((item) => item.stationId === station.id);
   const power = useGeneration(all, profiles.rows, profiles.error);
+  const showReportScope = sites.length > 1 && (!all || power.legacy);
   return (
     <div className={styles.columns}>
       <div className={styles.column}>
@@ -323,8 +338,8 @@ function Overview({ sites }: { sites: Station[] }) {
           </div>
         )}
         {power.legacy && <p role="status">旧版服务仅提供本站发电量，设备仍按授权站统计。</p>}
-        <Generation month={month} rows={power.rows} error={power.error} />
-        <Generation month={year} rows={power.rows} error={power.error} />
+        <Generation month={month} rows={power.rows} error={power.error} showReportScope={showReportScope} />
+        <Generation month={year} rows={power.rows} error={power.error} showReportScope={showReportScope} />
         <Equipment
           key={all ? "all" : "station"}
           sites={selected}
