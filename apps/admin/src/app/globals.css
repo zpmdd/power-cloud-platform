@@ -124,11 +124,12 @@
     outline-offset: 2px;
   }
 
-  /* 功能搜索的图标与文字共用整组焦点框，底部留出外轮廓的空间。 */
-  [data-slot="dialog-content"] [data-slot="command-input-wrapper"] {
+  /* 功能与页签搜索共用整组焦点框，右侧留白不覆盖输入框为清除按钮预留的空间。 */
+  [data-slot="command-input-wrapper"] {
     padding-block-end: 4px;
 
     > [data-slot="input-group"] {
+      padding-inline-end: 0.5rem;
       background-color: var(--card);
       border-color: var(--input);
 
@@ -140,7 +141,7 @@
       > [data-slot="command-input"] {
         flex: 1;
         min-width: 0;
-        padding-inline: 8px 0.5rem;
+        padding-inline-start: 8px;
         color: var(--foreground);
         outline: none;
       }
