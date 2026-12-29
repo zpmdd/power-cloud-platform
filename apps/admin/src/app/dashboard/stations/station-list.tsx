@@ -1,19 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 
-import { ArrowRight, ChevronRight, Factory, FlaskConical } from "lucide-react";
+import { ArrowRight, ChevronRight, Factory, FlaskConical, Grid2X2, Info, List, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
 import { isSnapshot, localIdentity, stationPath } from "@/lib/api";
-import { type Energy, number, reconcile, roles, type Station } from "@/lib/power";
+import { type Energy, number, reconcile, type Station } from "@/lib/power";
+import { stationOptions } from "@/lib/station-options";
 
-import { ExportButton, MonthSelect, PageHeading } from "../_components/controls";
+import { ExportButton, MonthSelect } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { ScreenLink } from "../_components/screen-link";
 import { Empty, Pending } from "../_components/state";
+import { findBusiness } from "../_components/workspace/business";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { useWorkspace } from "../_components/workspace/workspace";
 import type { MonthlyReport } from "../reports/report";
@@ -30,7 +32,9 @@ import {
 } from "./profile";
 import { ProfileDialog } from "./profile-dialog";
 import { StationFilters } from "./station-filters";
+import { finishTableRefresh, initialTableQuery, rememberTableQuery } from "./station-refresh";
 import { StationTable } from "./station-table";
+import styles from "./stations.module.css";
 import { authorizedProfile, trialAccess, trialStation } from "./trial-station";
 import { TrialWorkbench } from "./trial-workbench";
 
@@ -248,48 +252,76 @@ function StationCard({
 }
 
 export function StationList() {
-  const { station, stations, role, reload, mayLeave } = useStation();
-  const business = useBusinessView() === "stations";
+  const scope = useStation();
+  const { station, stations, role, reload, mayLeave } = scope;
+  const { recent } = useWorkspace();
+  const view = useBusinessView();
+  const business = view === "stations";
   const [cards, setCards] = useState(false);
   const table = business && !cards;
+  const [query, setQuery] = useState(() => initialTableQuery(recent, scope));
+  useLayoutEffect(() => finishTableRefresh(recent), [recent]);
   const [trials, setTrials] = useState<"create" | "manage" | null>(null);
   const access = trialAccess(localIdentity, station.id, role);
-  const total = stations.reduce((sum, site) => sum + site.capacityMW, 0);
+  const options = stationOptions(stations);
+  const sites = options.sites.filter((site) => options.selectable(site.id));
+  const total = sites.reduce((sum, site) => sum + site.capacityMW, 0);
+  const incomplete = sites.length !== options.sites.length;
+
+  function refresh() {
+    if (!mayLeave()) return;
+    if (table) rememberTableQuery(recent, scope, query);
+    reload();
+  }
+
   return (
-    <div className="space-y-5">
-      <PageHeading
-        title="站点档案"
-        detail={`${roles[role].name}${role === "operator" ? "" : "（只读）"} · 已授权 ${stations.length} 站 · 总装机 ${capacity(total)} MW`}
-        reload={
-          table
-            ? undefined
-            : () => {
-                if (mayLeave()) reload();
-              }
-        }
-      >
-        {business && (
-          <Button
-            variant="outline"
-            onClick={() => {
-              setTrials(null);
-              setCards(!cards);
-            }}
-          >
-            {table ? "站点卡片" : "电站列表"}
-          </Button>
-        )}
-        {access !== "hidden" && (
-          <Button
-            variant="outline"
-            aria-expanded={trials === "manage"}
-            onClick={() => setTrials(trials === "manage" ? null : "manage")}
-          >
-            <FlaskConical /> 虚构测试站{access === "edit" ? "管理" : "（只读）"}
-          </Button>
-        )}
-        {!table && <MonthSelect />}
-      </PageHeading>
+    <div className={styles.page}>
+      <header className={styles.heading}>
+        <div className={styles.scope}>
+          <h1>{(view && findBusiness(view)?.title) ?? "站点档案"}</h1>
+          {role !== "operator" && <span className={styles.readOnly}>只读</span>}
+          <span>
+            已授权 <strong>{options.sites.length}</strong> 站
+          </span>
+          <span>
+            总装机 <strong>{incomplete ? "待核" : `${capacity(total)} MW`}</strong>
+          </span>
+          <span className={styles.range}>{table ? "列表" : "卡片"}范围为全部授权站</span>
+        </div>
+        <div className={styles.actions}>
+          {business && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (!mayLeave()) return;
+                setTrials(null);
+                setCards(!cards);
+              }}
+            >
+              {table ? <Grid2X2 /> : <List />}
+              {table ? "站点卡片" : "电站列表"}
+            </Button>
+          )}
+          {access !== "hidden" && (
+            <Button
+              variant="outline"
+              aria-expanded={trials === "manage"}
+              onClick={() => setTrials(trials === "manage" ? null : "manage")}
+            >
+              <FlaskConical /> 虚构测试站{access === "edit" ? "管理" : "（只读）"}
+            </Button>
+          )}
+          {!table && (
+            <>
+              <MonthSelect />
+              <Button variant="outline" aria-label="刷新数据" title="刷新数据" onClick={refresh}>
+                <RefreshCw />
+              </Button>
+            </>
+          )}
+        </div>
+      </header>
+      {incomplete && <Pending error="部分电站的编号或名称需核对，请刷新授权清单。" reload={refresh} />}
       {trials && access !== "hidden" && (
         <TrialWorkbench
           key={trials}
@@ -299,22 +331,30 @@ export function StationList() {
       )}
       {table ? (
         <StationTable
+          sites={sites}
+          label={options.label}
+          query={query}
+          setQuery={setQuery}
+          refresh={refresh}
           create={access === "edit" ? () => setTrials(trials === "create" ? null : "create") : undefined}
           creating={trials === "create"}
         />
       ) : (
-        <StationCards />
+        <StationCards stations={sites} />
       )}
-      <p className="text-muted-foreground text-xs leading-relaxed">
-        仅展示已授权的虚构站点。预置站档案启停不影响站点访问和月度数据。
-        {!localIdentity && "停用的测试站仅在一站试验台可查。"}
+      <p className={styles.notes}>
+        <Info aria-hidden />
+        <span>
+          {table && "容量栏的“—”表示未提供。"}
+          仅展示已授权的虚构站点。预置站档案启停不影响站点访问和月度数据。
+          {!localIdentity && "停用的测试站仅在一站试验台可查。"}
+        </span>
       </p>
     </div>
   );
 }
 
-function StationCards() {
-  const { stations } = useStation();
+function StationCards({ stations }: { stations: Station[] }) {
   const [filters, setFilters] = useState(defaultFilters);
   const [profiles, setProfiles] = useState<Record<string, SiteProfile | undefined>>({});
   const onProfile = useCallback((id: string, record?: SiteProfile) => {

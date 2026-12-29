@@ -124,6 +124,7 @@ export function ProfileDialog({
   profile,
   readOnly = false,
   manageTrial = false,
+  returnFocus,
   close,
   saved,
   refresh,
@@ -131,6 +132,7 @@ export function ProfileDialog({
   profile: SiteProfile;
   readOnly?: boolean;
   manageTrial?: boolean;
+  returnFocus?: HTMLButtonElement;
   close: () => void;
   saved: (profile: SiteProfile) => void;
   refresh: () => void;
@@ -216,7 +218,16 @@ export function ProfileDialog({
         if (!open) requestClose();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        showCloseButton={!busy}
+        onCloseAutoFocus={(event) => {
+          if (returnFocus?.isConnected && !returnFocus.disabled) {
+            event.preventDefault();
+            returnFocus.focus({ preventScroll: true });
+          }
+        }}
+      >
         <DialogHeader className="pr-6">
           <DialogTitle className="leading-snug [overflow-wrap:anywhere]">
             {profile.name} · {history ? "版本历史" : "档案详情"}

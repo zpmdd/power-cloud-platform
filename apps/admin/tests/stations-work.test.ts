@@ -14,8 +14,9 @@ import {
 import { StationFilters } from "../src/app/dashboard/stations/station-filters";
 import {
   finishTableRefresh,
-  initialTableFilters,
-  rememberTableFilters,
+  initialTableQuery,
+  rememberTableQuery,
+  tableSummary,
 } from "../src/app/dashboard/stations/station-refresh";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -65,8 +66,11 @@ test("虚构电站列表重读后仅用本次筛选匹配新档案", () => {
   const { recent } = visit(initialWorkspace, businessHref("stations"));
   const scope = { role: "operator", stationId: site.id } as const;
   const filters = { ...defaultFilters, owner: profile.owner, stationId: site.id, serviceStatus: "服务中" };
-  rememberTableFilters(recent, scope, filters);
-  const restored = initialTableFilters(recent, scope);
+  const query = { filters, open: false, more: true };
+  rememberTableQuery(recent, scope, query);
+  const restoredQuery = initialTableQuery(recent, scope);
+  assert.deepEqual(restoredQuery, query);
+  const restored = restoredQuery.filters;
   finishTableRefresh(recent);
   assert.deepEqual(restored, filters);
   const other = { ...site, id: "demo-b", name: "示例乙站（虚构）" };
@@ -79,7 +83,7 @@ test("虚构电站列表重读后仅用本次筛选匹配新档案", () => {
     rows.map((row) => row.profile.dispatchName),
     ["虚构甲调新名"],
   );
-  assert.deepEqual(initialTableFilters(recent, scope), defaultFilters);
+  assert.deepEqual(initialTableQuery(recent, scope), { filters: defaultFilters, open: true, more: false });
 });
 
 test("虚构电站档案读回期间已选下拉显示加载提示，读完沿用服务方式和关键字", () => {
@@ -93,10 +97,11 @@ test("虚构电站档案读回期间已选下拉显示加载提示，读完沿�
     serviceStatus: "服务中",
     voltageLevel: "110 kV",
   };
-  function render(loading: boolean) {
+  function render(loading: boolean, more = false) {
     return renderToStaticMarkup(
       createElement(StationFilters, {
         table: true,
+        more,
         loading,
         filters,
         stations: loading ? [] : [site],
@@ -110,6 +115,11 @@ test("虚构电站档案读回期间已选下拉显示加载提示，读完沿�
   assert.match(waiting, /aria-label="筛选服务方式"[^>]*aria-busy="true"/);
   assert.doesNotMatch(waiting, /驻站运维|示例甲站|示例业主/);
   const ready = render(false);
+  assert.match(ready, /data-fields="extra"[^>]*hidden/);
+  assert.match(ready, /更多条件 \(4\)/);
+  const expanded = render(false, true);
+  assert.doesNotMatch(expanded, /data-fields="extra"[^>]*hidden/);
+  assert.match(expanded, /收起更多 \(4\)/);
   assert.equal(ready.match(/aria-busy="false"/g)?.length, 6);
   assert.doesNotMatch(ready, /选项加载中…|data-placeholder=/);
   for (const html of [waiting, ready]) {
@@ -132,4 +142,21 @@ test("本页全选和取消只改变本页的虚构电站", () => {
   const selected = selectStations([site.id, "demo-b"], page, true);
   assert.deepEqual(selected, [site.id, ...page]);
   assert.deepEqual(selectStations(selected, page, false), [site.id]);
+});
+
+test("更多条件与整组筛选分别收起时，摘要保留同次读取的授权条件", () => {
+  const filters = { ...defaultFilters, serviceStatus: "服务中" };
+  const query = { filters, open: true, more: false };
+  assert.equal(tableSummary(query, [profile], false), "已筛选 1 项 · 服务中");
+  const collapsed = {
+    filters: { ...filters, owner: profile.owner, stationId: site.id, keyword: " 110 " },
+    open: false,
+    more: true,
+  };
+  assert.equal(tableSummary(collapsed, [], true), "已筛选 4 项");
+  assert.equal(
+    tableSummary(collapsed, [profile], false),
+    `已筛选 4 项 · ${profile.owner} / ${site.name} · ${site.id} / 110 / 服务中`,
+  );
+  assert.equal(tableSummary({ ...collapsed, filters: defaultFilters }, [profile], false), "");
 });

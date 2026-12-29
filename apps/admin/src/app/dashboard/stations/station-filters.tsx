@@ -1,4 +1,6 @@
-import { RotateCcw, Search } from "lucide-react";
+import { useId } from "react";
+
+import { ChevronDown, RotateCcw, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +20,7 @@ import {
 
 function ExactChoice({
   label,
+  all = label,
   value,
   options,
   change,
@@ -25,6 +28,7 @@ function ExactChoice({
   className = "min-w-32",
 }: {
   label: string;
+  all?: string;
   value: string;
   options: Map<string, string>;
   change: (value: string) => void;
@@ -46,11 +50,17 @@ function ExactChoice({
       }}
       disabled={value ? waiting : !options.size}
     >
-      <SelectTrigger aria-label={`筛选${label}`} aria-invalid={invalid} aria-busy={waiting} className={className}>
+      <SelectTrigger
+        aria-label={`筛选${label}`}
+        aria-invalid={invalid}
+        aria-busy={waiting}
+        title={options.get(value)}
+        className={className}
+      >
         <SelectValue placeholder={waiting ? "选项加载中…" : undefined} />
       </SelectTrigger>
       <SelectContent position="popper">
-        <SelectItem value="all">全部{label}</SelectItem>
+        <SelectItem value="all">全部{all}</SelectItem>
         {invalid && (
           <SelectItem value="unavailable" disabled>
             {label}需重选
@@ -73,6 +83,8 @@ export function StationFilters({
   change,
   error,
   table = false,
+  more = false,
+  toggleMore,
   loading,
 }: {
   filters: Filters;
@@ -81,8 +93,11 @@ export function StationFilters({
   change: (next: Filters) => void;
   error?: string;
   table?: boolean;
+  more?: boolean;
+  toggleMore?: () => void;
   loading?: boolean;
 }) {
+  const extraId = useId();
   const owners = new Map<string, string>();
   for (const { owner } of profiles) {
     if (typeof owner === "string" && owner.trim()) owners.set(owner, owner);
@@ -104,6 +119,7 @@ export function StationFilters({
       <ExactChoice
         key={key}
         label={label}
+        all={table ? label.slice(2) : label}
         value={filters[key] === "all" ? "" : filters[key]}
         options={choices}
         loading={loading}
@@ -125,6 +141,7 @@ export function StationFilters({
   const siteChoice = (
     <ExactChoice
       label={table ? "电站名称" : "电站"}
+      all="电站"
       value={filters.stationId}
       options={sites}
       loading={loading}
@@ -133,32 +150,53 @@ export function StationFilters({
     />
   );
   if (table) {
-    const fields = [
-      ["业主", ownerChoice],
-      ["电站名称", siteChoice],
-      [
-        "关键字",
-        <Input
-          key="keyword"
-          type="search"
-          aria-label="关键字"
-          placeholder="调度名称、地址、电压等级、容量"
-          title="按调度名称、地址、电压等级、核定或实际容量（MW）查找"
-          value={filters.keyword}
-          onChange={(event) => change({ ...filters, keyword: event.target.value })}
-        />,
-      ],
-      ...tableFields.map((field) => [field.label, fieldChoice(field)] as const),
-    ] as const;
-    return fields.map(([label, input]) => (
-      <div
-        key={label}
-        className="flex min-w-0 basis-full items-center gap-2 text-sm @xl:basis-[calc(50%-0.5rem)] @5xl:basis-[calc(25%-0.5rem)]"
-      >
-        <span className="w-14 shrink-0 text-right">{label}</span>
-        <div className="min-w-0 flex-1">{input}</div>
-      </div>
-    ));
+    const count = tableFields.filter(({ key }) => filters[key] !== "all").length;
+    return (
+      <>
+        <div data-fields="main">
+          <div>
+            <span>业主</span>
+            {ownerChoice}
+          </div>
+          <div>
+            <span>电站名称</span>
+            {siteChoice}
+          </div>
+          <div>
+            <span>关键字</span>
+            <Input
+              type="search"
+              aria-label="关键字"
+              placeholder="调度名称、地址、电压、容量"
+              title="按调度名称、地址、电压等级、核定或实际容量（MW）查找"
+              value={filters.keyword}
+              onChange={(event) => change({ ...filters, keyword: event.target.value })}
+            />
+          </div>
+          <div data-actions="">
+            <Button type="submit" title="按当前条件查看结果">
+              搜索
+            </Button>
+            <Button type="button" variant="outline" onClick={() => change(defaultFilters)}>
+              重置
+            </Button>
+            <Button type="button" variant="ghost" aria-expanded={more} aria-controls={extraId} onClick={toggleMore}>
+              {more ? "收起更多" : "更多条件"}
+              {count > 0 && ` (${count})`}
+              <ChevronDown className={more ? "rotate-180" : undefined} />
+            </Button>
+          </div>
+        </div>
+        <div data-fields="extra" id={extraId} hidden={!more}>
+          {tableFields.map((field) => (
+            <div key={field.key}>
+              <span>{field.label}</span>
+              {fieldChoice(field)}
+            </div>
+          ))}
+        </div>
+      </>
+    );
   }
   return (
     <section aria-label="筛选授权站点" className="panel @container space-y-3 p-4">
