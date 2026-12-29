@@ -6,7 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { chineseFontOptions } from "@/lib/fonts/options";
 import { fontOptions, fontVars } from "@/lib/fonts/registry";
 import { PREFERENCE_DEFAULTS } from "@/lib/preferences/preferences-config";
-import { DARK_THEME_PRESET, themeMode } from "@/lib/preferences/theme";
+import { themeMode } from "@/lib/preferences/theme";
 import { ThemeBootScript } from "@/scripts/theme-boot";
 import { PreferencesStoreProvider } from "@/stores/preferences/preferences-provider";
 
@@ -20,15 +20,6 @@ const fontRules = [
   ),
   ...chineseFontOptions.map(({ key, family }) => `html[data-font-zh="${key}"] body { --font-zh: ${family}; }`),
 ].join("\n");
-
-// The boot script restores valid attributes. Derive the dark palette in the same head, before paint.
-const presetMode = `(function(root) {
-  if (root.dataset.themePreset === ${JSON.stringify(DARK_THEME_PRESET)}) {
-    root.dataset.themeMode = "dark";
-    root.classList.add("dark");
-    root.style.colorScheme = "dark";
-  }
-})(document.documentElement);`;
 
 export const metadata: Metadata = {
   title: { default: "电力云平台", template: "%s · 电力云平台" },
@@ -65,8 +56,6 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
       <head>
         <style>{`@layer utilities { ${fontRules} }`}</style>
         <ThemeBootScript useGuest />
-        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: only the registered preset key enters this script */}
-        <script dangerouslySetInnerHTML={{ __html: presetMode }} />
       </head>
       <body className={`${fontVars} min-h-screen antialiased`}>
         <TooltipProvider>

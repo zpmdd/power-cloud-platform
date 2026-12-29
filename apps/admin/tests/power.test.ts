@@ -11,9 +11,11 @@ import {
   PREFERENCE_DEFAULTS,
 } from "../src/lib/preferences/preferences-config";
 import { THEME_PRESET_OPTIONS, themeMode } from "../src/lib/preferences/theme";
+import { ThemeBootScript } from "../src/scripts/theme-boot";
 import { createPreferencesStore } from "../src/stores/preferences/preferences-store";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import { runInNewContext } from "node:vm";
 
 test("报表与业务记录按固定东八区显示，历史夏令时不推到次月", () => {
   for (const value of ["1991-06-30T23:59:59+08:00", "1991-06-30T15:59:59.999Z", "1991-06-30T08:59:59-07:00"])
@@ -138,6 +140,25 @@ function preferencePages(t: TestContext) {
   b.getState().refresh();
   return { a, b, attributes, storage, localStorage, classes, style: documentElement.style };
 }
+
+test("首屏脚本按有效主题直接设置明暗，旧模式不影响字号和主题", (t) => {
+  const { attributes, storage, localStorage, classes, style } = preferencePages(t);
+  const script = ThemeBootScript({ useGuest: true }).props.dangerouslySetInnerHTML.__html;
+  for (const [theme_preset, theme_mode, expected, mode] of [
+    ["obsidian-blue", "light", "obsidian-blue", "dark"],
+    ["spruce-green", "dark", "spruce-green", "light"],
+    ["government-blue", "system", "haiyue-blue", "light"],
+  ]) {
+    attributes.set("data-theme-preset", PREFERENCE_DEFAULTS.theme_preset);
+    storage.set(GUEST_PREFERENCES_KEY, JSON.stringify({ theme_preset, theme_mode, font_size: "medium" }));
+    runInNewContext(script, { document, localStorage });
+    assert.equal(attributes.get("data-theme-preset"), expected);
+    assert.equal(attributes.get("data-theme-mode"), mode);
+    assert.equal(attributes.get("data-font-size"), "medium");
+    assert.equal(classes.has("dark"), mode === "dark");
+    assert.equal(style.colorScheme, mode);
+  }
+});
 
 test("三主题跨页切换同步明暗，恢复设置回到海岳蓝、系统黑体、大字号和全宽", (t) => {
   const { a, b, attributes, storage, classes, style } = preferencePages(t);

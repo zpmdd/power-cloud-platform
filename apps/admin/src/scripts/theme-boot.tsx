@@ -1,4 +1,5 @@
 import { GUEST_PREFERENCES_KEY, PREFERENCE_REGISTRY } from "@/lib/preferences/preferences-config";
+import { DARK_THEME_PRESET } from "@/lib/preferences/theme";
 
 // Apply the saved local layout and theme before first paint.
 export function ThemeBootScript({ useGuest }: { useGuest: boolean }) {
@@ -18,13 +19,14 @@ export function ThemeBootScript({ useGuest }: { useGuest: boolean }) {
             });
           }
         } catch {
-          // Unavailable local storage should not prevent resolving the system theme.
+          // Keep the defaults rendered by the server when local preferences are unavailable.
         }
       }
-      var mode = root.getAttribute("data-theme-mode");
-      var dark = mode === "dark" || (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      var dark = root.getAttribute("data-theme-preset") === ${JSON.stringify(DARK_THEME_PRESET)};
+      var mode = dark ? "dark" : "light";
+      root.setAttribute("data-theme-mode", mode);
       root.classList.toggle("dark", dark);
-      root.style.colorScheme = dark ? "dark" : "light";
+      root.style.colorScheme = mode;
     })();
   `;
   /* biome-ignore lint/security/noDangerouslySetInnerHtml: only build-time constants and a boolean enter this script */
