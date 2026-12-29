@@ -3,7 +3,7 @@
 import { type MouseEventHandler, type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, ChevronDown, ClipboardList, Info, RotateCw } from "lucide-react";
+import { ArrowRight, ChevronDown, ClipboardList, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,7 +19,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { WorkspaceLink } from "../_components/workspace/workspace";
-import { ListTools, RowInfo, useTableRows } from "../organization/list-tools";
+import { ListTools, useTableRows } from "../organization/list-tools";
 import { useStationBatch } from "../reports/owner-report";
 import { PlanAction, planStates } from "../standards/plan-editor";
 import { Items, Picker } from "../standards/shared";
@@ -27,7 +27,7 @@ import { TaskBoard } from "../tasks/_components/task-board";
 import { StandardTable, WorkDialog } from "../tasks/_components/work-fields";
 import { useWorkSelection } from "../tasks/_components/work-selection";
 import { Assign } from "./assign";
-import { dispatchLabel } from "./dispatch-counts";
+import { DispatchValue, ExecutionScope } from "./dispatch-value";
 import { FilterRow } from "./filter-grid";
 import { ImportTasks } from "./import-tasks";
 import {
@@ -159,6 +159,7 @@ function PlanPanel({ plan, reload, stationName }: PlanProps & { stationName?: st
         <div className="flex flex-wrap items-center gap-2">
           <ClipboardList className="size-5 text-(--series-primary)" />
           <h2 className="panel-title min-w-0 [overflow-wrap:anywhere]">{plan.name}</h2>
+          {stationName && <ExecutionScope />}
           {!("legacy" in plan) && (
             <span className="text-muted-foreground text-xs tabular-nums">方案 V{plan.version}</span>
           )}
@@ -191,9 +192,11 @@ function PlanPanel({ plan, reload, stationName }: PlanProps & { stationName?: st
             <dt className="text-muted-foreground text-xs">{"legacy" in plan ? "有效清单已执行" : "累计执行数"}</dt>
             <dd className="mt-1">{plan.executedCount ?? "待核"}</dd>
           </div>
-          <div>
-            <dt className="text-muted-foreground text-xs">本方案 · 全期</dt>
-            <dd className="mt-1">{dispatchLabel(plan)}</dd>
+          <div className="min-w-0">
+            <dt className="text-muted-foreground text-xs">累计派发</dt>
+            <dd className="mt-1">
+              <DispatchValue plan={plan} detailed />
+            </dd>
           </div>
           <div className="min-w-0">
             <dt className="text-muted-foreground text-xs">描述</dt>
@@ -301,14 +304,6 @@ function revealSelection(node: HTMLButtonElement | null) {
   else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
 }
 
-function ExecutionScope() {
-  return (
-    <RowInfo label="全期执行口径" icon={<Info aria-hidden />}>
-      计划数按周期填写，未填为 —。分站累计本方案各版本，有效任务含归档，提交计执行，退回重提不重复。
-    </RowInfo>
-  );
-}
-
 function Directory({
   rows,
   selectedId,
@@ -340,17 +335,22 @@ function Directory({
               <span className="text-sm font-medium [overflow-wrap:anywhere]">{plan.name}</span>
               <Status plan={plan} />
             </span>
-            <span className="text-muted-foreground block text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
-              工作计划　{workPlanLabel(plan.workPlan)}
-            </span>
-            <span className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+            <span className="text-muted-foreground flex flex-wrap justify-between gap-x-2 text-xs wrap-anywhere whitespace-pre-wrap">
+              <span>工作计划　{workPlanLabel(plan.workPlan)}</span>
               {!("legacy" in plan) && <span>{plan.cycle}</span>}
+            </span>
+            <span className="text-muted-foreground [&_strong]:text-foreground grid grid-cols-3 gap-x-2 text-xs wrap-anywhere tabular-nums [&_strong]:font-semibold [&>span]:row-span-2 [&>span]:grid [&>span]:grid-rows-subgrid">
               <span>
-                计划执行数 <strong className="text-foreground font-semibold">{plannedCount(plan)}</strong>
+                计划执行<strong>{plannedCount(plan)}</strong>
               </span>
-              <span>{dispatchLabel(plan)}</span>
               <span>
-                已执行 <strong className="text-foreground font-semibold">{plan.executedCount ?? "待核"}</strong>
+                累计派发
+                <strong>
+                  <DispatchValue plan={plan} />
+                </strong>
+              </span>
+              <span>
+                已执行<strong>{plan.executedCount ?? "待核"}</strong>
               </span>
             </span>
           </button>
@@ -423,11 +423,11 @@ export function DirectoryStationField({
 export function PlanIdentityCells({ plan }: { plan: PlanRow & { stationName: string } }) {
   return (
     <>
-      <td className="min-w-24 wrap-anywhere whitespace-pre-wrap">{workPlanLabel(plan.workPlan)}</td>
-      <td className="min-w-24 wrap-anywhere whitespace-normal" title={plan.stationName}>
+      <td className="min-w-[6em] wrap-anywhere whitespace-pre-wrap">{workPlanLabel(plan.workPlan)}</td>
+      <td className="min-w-[6em] wrap-anywhere whitespace-normal" title={plan.stationName}>
         {plan.stationName}
       </td>
-      <td className="min-w-28 wrap-anywhere whitespace-normal">
+      <td className="min-w-[7em] wrap-anywhere whitespace-normal">
         {plan.name}
         <div className="text-muted-foreground text-xs">{plan.id}</div>
       </td>
@@ -581,6 +581,7 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
                   <th>名称</th>
                   <th className="text-right">计划执行数</th>
                   <th>执行周期</th>
+                  <th className="text-right">累计派发</th>
                   <th className="text-right">累计执行数</th>
                   <th>状态</th>
                   <th className="text-right">操作</th>
@@ -596,12 +597,14 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
                       <td>{local(plan) ? checkbox(plan, `选择方案 ${plan.name} · ${plan.id}`) : "只读"}</td>
                     )}
                     <PlanIdentityCells plan={plan} />
-                    <td className="text-right">{plannedCount(plan)}</td>
-                    <td>{"legacy" in plan ? "未记录" : plan.cycle}</td>
-                    <td className="max-w-56 text-right whitespace-normal">
-                      {plan.executedCount ?? "待核"}
-                      <span className="text-muted-foreground mt-1 block text-xs">{dispatchLabel(plan)}</span>
+                    <td className="max-w-28 text-right wrap-anywhere whitespace-normal">{plannedCount(plan)}</td>
+                    <td className="max-w-28 wrap-anywhere whitespace-normal">
+                      {"legacy" in plan ? "未记录" : plan.cycle}
                     </td>
+                    <td className="max-w-32 text-right">
+                      <DispatchValue plan={plan} />
+                    </td>
+                    <td className="text-right">{plan.executedCount ?? "待核"}</td>
                     <td>
                       {role === "operator" && local(plan) && !("legacy" in plan) ? (
                         <PlanSwitch plan={plan} saved={saved} reload={refresh} />

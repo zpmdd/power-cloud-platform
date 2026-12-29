@@ -125,7 +125,7 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
             required
             value={planId}
             onChange={(event) => switchWork(event.target.value, "")}
-            className="bg-background h-9 w-full rounded-md border px-2 text-sm"
+            className="bg-background h-8 w-full min-w-0 rounded-lg border px-2.5 text-sm"
           >
             <option value="">请选择工作计划</option>
             {plans.map((row) => (
@@ -141,7 +141,7 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
             <select
               id="dispatch-work"
               disabled={operator && !editable}
-              className="bg-background h-9 w-full rounded-md border px-2 text-sm"
+              className="bg-background h-8 w-full min-w-0 rounded-lg border px-2.5 text-sm"
               value={workTaskId}
               onChange={(event) => switchWork(planId, event.target.value)}
             >
@@ -168,7 +168,6 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
             <Textarea
               id="dispatch-title"
               disabled={!editable || !plan}
-              placeholder="请输入工作任务"
               required
               maxLength={1000}
               value={title}

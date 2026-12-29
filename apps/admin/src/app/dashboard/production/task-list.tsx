@@ -315,7 +315,7 @@ export function TaskList({
             <select
               className="bg-background text-foreground h-9 w-full rounded-md border px-2 text-sm font-normal"
               value={station.id}
-              title={changeNotice ?? sites.label(station)}
+              title={changeNotice ? `${sites.label(station)} · ${changeNotice}` : sites.label(station)}
               disabled={!!changeNotice}
               onChange={(event) => {
                 const stationId = event.target.value;
@@ -347,18 +347,24 @@ export function TaskList({
         />
         <div className="grid min-w-0 gap-1">
           <span className="text-muted-foreground text-xs font-medium">{business ? "工作任务" : "方案或任务"}</span>
-          <SearchField
-            value={filters.q}
-            change={(q) => change({ q })}
-            placeholder={business ? "请输入工作任务" : undefined}
-          />
+          {business ? (
+            <Input
+              type="search"
+              aria-label="工作任务"
+              placeholder="关键词"
+              value={filters.q}
+              onChange={(event) => change({ q: event.target.value })}
+            />
+          ) : (
+            <SearchField value={filters.q} change={(q) => change({ q })} />
+          )}
         </div>
       </FilterRow>
       <Button
         type="button"
         variant="outline"
         size="sm"
-        className="aria-expanded:border-primary aria-expanded:bg-primary/10 aria-expanded:text-primary"
+        className="aria-expanded:border-primary aria-expanded:bg-primary/10 aria-expanded:text-primary @max-[375px]:basis-full"
         aria-expanded={more}
         aria-controls={moreId}
         onClick={() => setMore(!more)}

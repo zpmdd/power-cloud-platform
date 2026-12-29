@@ -18,7 +18,8 @@ import { Empty, Pending } from "../_components/state";
 import { ListTools, useTableRows } from "../organization/list-tools";
 import { useStationBatch } from "../reports/owner-report";
 import { Preview } from "../standards/preview";
-import { dispatchBreakdown } from "./dispatch-counts";
+import { dispatchSummary } from "./dispatch-counts";
+import { ExecutionScope } from "./dispatch-value";
 import { type RemovedPlan, readRemovedSite } from "./plan-data";
 
 type Row = RemovedPlan & { stationName: string };
@@ -30,6 +31,8 @@ export function removedMatches(rows: Row[], query: string) {
 }
 
 export function RemovedRow({ plan, view }: { plan: Row; view: () => void }) {
+  const { issued, note, detail, breakdown } = dispatchSummary(plan);
+  const extra = note ?? detail;
   return (
     <tr>
       <td className="min-w-32 wrap-anywhere whitespace-normal">{plan.stationName}</td>
@@ -42,9 +45,9 @@ export function RemovedRow({ plan, view }: { plan: Row; view: () => void }) {
         <div className="text-muted-foreground text-xs">{timestamp(plan.at)}</div>
       </td>
       <td className="min-w-40 wrap-anywhere whitespace-pre-wrap">{plan.reason}</td>
-      <td className="max-w-56 text-right whitespace-normal tabular-nums">
-        {plan.taskCount} / {plan.executedCount}
-        <span className="text-muted-foreground mt-1 block text-xs">{dispatchBreakdown(plan)}</span>
+      <td className="max-w-56 text-right whitespace-normal tabular-nums" title={breakdown}>
+        {issued} / {plan.executedCount}
+        {extra && <span className="mt-1 block">{extra}</span>}
       </td>
       <td className="text-right">
         <Button
@@ -112,13 +115,17 @@ function RemovedDirectory({ sites }: { sites: Station[] }) {
         <DialogTitle>已移出的巡检方案</DialogTitle>
         <DialogDescription className="wrap-anywhere">
           {sites.length === 1 ? sites[0].name : `所选范围共 ${sites.length} 个电站`} ·
-          仅供查阅。保留原标准绑定和各版已派任务，按全期有效单统计执行，曾提交即计一次。
+          仅供查阅，保留原标准绑定和各版已派任务。
         </DialogDescription>
       </DialogHeader>
       <section className="min-w-0 rounded-lg border">
         <ListTools
           label="已移出方案"
-          summary="已移出方案"
+          summary={
+            <>
+              已移出方案 <ExecutionScope />
+            </>
+          }
           filtering={!!query}
           reset={() => setQuery("")}
           refresh={reload}

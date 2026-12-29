@@ -22,7 +22,7 @@ import { Failure } from "../_components/state";
 import { useWorkspace } from "../_components/workspace/workspace";
 import { RowInfo } from "../organization/list-tools";
 import { taskYear } from "../tasks/_components/work-task";
-import { dispatchLabel } from "./dispatch-counts";
+import { DispatchValue } from "./dispatch-value";
 import { canAssign, createTask, type PlanRow } from "./plan-data";
 import { assignmentFields, dateProblem, matchesPeriod, periodLabel } from "./plan-dates";
 
@@ -79,7 +79,9 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
               方案 V{plan.version} · 已启用 · {plan.cycle} · 关联 {plan.bindings.length} 项标准
             </p>
           )}
-          <p className="text-muted-foreground text-xs">本次下达前的全期清单 · {dispatchLabel(plan)}</p>
+          <p className="text-sm">
+            下达前累计派发 <DispatchValue plan={plan} detailed />
+          </p>
         </div>
         <form
           id="create-inspection"

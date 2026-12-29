@@ -3,8 +3,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { dispatchLabel } from "../src/app/dashboard/plans/dispatch-counts";
+import { DispatchValue } from "../src/app/dashboard/plans/dispatch-value";
 import { ReceiptStatus } from "../src/app/dashboard/plans/import-tasks";
-import { legacyCounts } from "../src/app/dashboard/plans/plan-data";
+import { legacyCounts, type PlanRow } from "../src/app/dashboard/plans/plan-data";
 import type { PlannedTask } from "../src/app/dashboard/plans/plan-dates";
 import { receiptState } from "../src/app/dashboard/plans/receipt-status";
 import { Issued } from "../src/app/dashboard/standards/changes";
@@ -23,6 +24,19 @@ const plan = {
   bindings: [],
   standards: [],
 };
+
+test("虚构方案在清单显示派发数，详情区分未分列、有效清单和已核撤派", () => {
+  const render = (row: PlanRow, detailed = false) =>
+    renderToStaticMarkup(createElement(DispatchValue, { plan: row, detailed })).replace(/<[^>]+>/g, "");
+  const empty = { ...plan, taskCount: 0, executedCount: 0 };
+  assert.equal(render(empty), "0");
+  assert.equal(render(empty, true), "0 单 · 明细未分列");
+  const split = { ...empty, taskCount: 5, issuedCount: 5, effectiveCount: 4, withdrawnCount: 1 };
+  assert.equal(render(split), "5");
+  assert.equal(render(split, true), "5 单 · 仍有效 4 单 · 已核撤派 1 单 · 待核 0 单");
+  assert.match(render({ ...empty, taskCount: 5, unverifiedCount: 2 }), /待核.*历史留存 5 单 · 待核 2 单/);
+  assert.match(render({ ...plan, legacy: true, ...legacyCounts([]) }), /未提供.*有效清单 0 单/);
+});
 
 test("虚构方案按全期分列，历史版本使用自己的已派数，旧版与待核分开", () => {
   const impact: PlanImpact = {

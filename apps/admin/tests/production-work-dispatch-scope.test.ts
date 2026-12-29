@@ -85,6 +85,7 @@ test("展开后按站显示已选范围、方案版本和两个按日填写的�
     }),
   );
   assert.match(html, /已选 1 \/ 2 个可下达站.*虚构站A.*虚构月度计划 · V2/);
-  assert.match(html, /计划开始时间（必填）.*2031-06-03.*计划结束时间（必填）.*2031-06-04.*按日选择/);
-  assert.equal(html.match(/type="date"/g)?.length, 2);
+  assert.match(html, /计划开始时间（必填）.*2031-06-03.*计划结束时间（必填）.*2031-06-04/);
+  assert.equal(html.match(/type="date"[^>]*required/g)?.length, 2);
+  assert.match(html, /min="2031-06-03" max="9999-12-31"/);
 });

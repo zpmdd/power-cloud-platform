@@ -7,7 +7,8 @@ const layouts = {
   three: "@min-[560px]:grid-cols-[1.3fr_1fr_1.25fr]",
   four: "@min-[600px]:grid-cols-[1.25fr_1.15fr_0.8fr_1fr]",
   inspections: "@min-[710px]:grid-cols-[1.15fr_0.95fr_1.1fr_1.2fr_1fr]",
-  production: "@min-[620px]:grid-cols-[1fr_1.1fr_0.95fr_1.15fr_1.2fr]",
+  production:
+    "@min-[350px]:grid-cols-[1fr_minmax(224px,1.6fr)] @min-[510px]:grid-cols-[1fr_minmax(224px,1.6fr)_1fr] @min-[640px]:grid-cols-[1fr_minmax(224px,1.6fr)_1.1fr_1fr_1.05fr]",
 };
 
 // 字段和按钮同排，按字段实际可用宽度换行。下拉框的隐藏表单控件不占用行距。
@@ -17,6 +18,7 @@ export function FilterRow({ layout, children }: { layout: keyof typeof layouts; 
       className={cn(
         "[&~button[type=submit]]:border-primary/30 [&~button[type=submit]]:bg-primary/5 [&~button[type=submit]]:text-primary [&~button[type=submit]:hover]:bg-primary/10 @container min-w-0 [&~button]:h-[36px] [&~button]:self-end [&~button>.lucide-rotate-ccw]:hidden [&~button>.lucide-search]:hidden",
         layout === "pair" ? "flex-[1_1_360px]" : "flex-[1_1_620px]",
+        layout === "production" && "@max-[980px]:basis-full",
       )}
     >
       <div

@@ -27,12 +27,11 @@ export function ScheduleFields({
 }) {
   const prefix = useId();
   const { startDate, endDate } = value;
-  const startHint = awaitingPlan && !startDate;
-  const endHint = awaitingPlan && !endDate;
-  const error = startHint && endHint ? "" : scheduleError(value, months);
+  const error = awaitingPlan && !startDate && !endDate ? "" : scheduleError(value, months);
+  const errorId = error ? `${prefix}-error` : undefined;
   return (
-    <div className="space-y-2">
-      <div className="grid gap-3 sm:grid-cols-2">
+    <div className="@container space-y-2">
+      <div className="grid gap-3 @min-[420px]:grid-cols-2">
         <div className="min-w-0 space-y-2">
           <Label htmlFor={`${prefix}-start`}>{work ? "计划开始时间（必填）" : "计划开始日期"}</Label>
           <Input
@@ -43,14 +42,9 @@ export function ScheduleFields({
             max="9999-12-31"
             value={startDate}
             disabled={disabled}
-            aria-describedby={startHint ? `${prefix}-start-hint` : undefined}
+            aria-describedby={errorId}
             onChange={(event) => change({ startDate: event.target.value, endDate })}
           />
-          {startHint && (
-            <p id={`${prefix}-start-hint`} className="text-muted-foreground text-xs">
-              请选择计划开始时间
-            </p>
-          )}
         </div>
         <div className="min-w-0 space-y-2">
           <Label htmlFor={`${prefix}-end`}>{work ? "计划结束时间（必填）" : "计划结束日期"}</Label>
@@ -62,19 +56,13 @@ export function ScheduleFields({
             max="9999-12-31"
             value={endDate}
             disabled={disabled}
-            aria-describedby={endHint ? `${prefix}-end-hint` : undefined}
+            aria-describedby={errorId}
             onChange={(event) => change({ startDate, endDate: event.target.value })}
           />
-          {endHint && (
-            <p id={`${prefix}-end-hint`} className="text-muted-foreground text-xs">
-              请选择计划结束时间
-            </p>
-          )}
         </div>
       </div>
-      {work && <p className="text-muted-foreground text-xs">计划开始和结束时间按日选择。</p>}
       {error && (
-        <p role="alert" className="text-destructive text-xs">
+        <p id={errorId} role="alert" className="text-destructive text-sm">
           {error}
         </p>
       )}
