@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 
+import { Trash2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -54,13 +55,35 @@ export function ArchiveSwitch({ archived, change }: { archived: boolean; change:
 }
 
 export type OpenArchive = (target: ArchiveTarget) => void;
-export function ArchiveRow({ data, target, open }: { data: Directory; target: ArchiveTarget; open: OpenArchive }) {
+export function ArchiveRow({
+  data,
+  target,
+  readOnly,
+  open,
+}: {
+  data: Directory;
+  target: ArchiveTarget;
+  readOnly: boolean;
+  open: OpenArchive;
+}) {
   const status = archiveStatus(data, target);
-  if (!status) return null;
+  const item = data[target.group].find((row) => row.id === target.id);
+  if (!status || !item) return null;
+  const restricted = readOnly || data.fictional !== true || archiveReasons(data, target).length > 0;
   const action = status.archived ? "原号还原" : "留档";
-  const description = status.blockedBy.length ? "留档记录及限制" : `${action}与记录`;
+  const description = restricted ? `仅查${action}限制与记录` : `${action}与记录`;
+  const label = `${description} · ${target.group === "roles" ? "角色" : "部门"}${item.name}（${item.id}）`;
   return (
-    <Button size="sm" variant="ghost" aria-label={`${description} · ${target.id}`} onClick={() => open(target)}>
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      aria-label={label}
+      aria-haspopup="dialog"
+      title={`${label} · 打开核对窗口`}
+      onClick={() => open(target)}
+    >
+      {status.archived ? <Undo2 aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
       {description}
     </Button>
   );

@@ -95,6 +95,17 @@ export function catalogRows<G extends ArchiveGroup>(
   return rows.filter((row) => ids.has(row.id)) as Directory[G];
 }
 
+// 原位刷新可能收到旧版目录。列表标题、操作和行使用同一个实际显示范围。
+export function catalogView<G extends ArchiveGroup>(
+  data: Directory,
+  group: G,
+  requested: boolean,
+  rows: Directory[G] = data[group],
+) {
+  const archived = requested && data.catalogArchive?.supported === true;
+  return { archived, rows: catalogRows(data, group, archived, rows) };
+}
+
 export function archiveStatus(data: Directory, { group, id }: ArchiveTarget): ArchiveStatus | undefined {
   return data.catalogArchive?.[group].find((status) => status.id === id);
 }

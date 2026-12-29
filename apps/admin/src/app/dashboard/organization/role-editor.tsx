@@ -156,7 +156,6 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
             disabled={locked || review}
             required
             value={name}
-            maxLength={item ? 24 : undefined}
             onChange={(e) => setName(e.target.value)}
             aria-invalid={!validName || usedName}
           />

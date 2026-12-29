@@ -11,7 +11,7 @@ import { stationPath } from "@/lib/api";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { ArchiveRow, ArchiveSwitch, type OpenArchive } from "./catalog-archive";
-import { archiveStatus, catalogRows } from "./catalog-archive-model";
+import { archiveStatus, catalogRows, catalogView } from "./catalog-archive-model";
 import { DepartmentEditor } from "./department-editor";
 import { canEditDepartments, departmentMembers, departmentRows, namedId } from "./department-model";
 import { departmentHierarchy, localDirectoryCsv, menuCreationTime, registrationTime } from "./directory-display";
@@ -90,7 +90,9 @@ export function Departments({
   const { station, role } = useStation();
   const view = useBusinessView();
   const supported = data.departmentEditing === true;
-  const [archived, setArchived] = useState(false);
+  const [showArchived, setArchived] = useState(false);
+  const departments = departmentRows(data.departments);
+  const { archived, rows: visible } = catalogView(data, "departments", showArchived, departments);
   const maintenance = !archived && supported && role === "operator";
   const editable = canEditDepartments(data, station.id, role, readOnly);
   const [savedId, setSavedId] = useState("");
@@ -99,8 +101,6 @@ export function Departments({
     setParentId(parent);
     edit("new");
   }
-  const departments = departmentRows(data.departments);
-  const visible = catalogRows(data, "departments", archived, departments);
   const branches = new Set(visible.flatMap((d) => (d.parentId ? [d.parentId] : [])));
   const [collapsed, setCollapsed] = useState<string[]>(() => (view === "departments" ? [...branches] : []));
   const [keyword, setKeyword] = useState("");
@@ -353,12 +353,17 @@ export function Departments({
                         <Plus />
                       </Button>
                     )}
+                    {data.catalogArchive && (
+                      <ArchiveRow
+                        data={data}
+                        target={{ group: "departments", id: item.id }}
+                        readOnly={!editable || !reloadList}
+                        open={openArchive}
+                      />
+                    )}
                     <RowInfo label={`查看部门层级 · ${label.trim() || item.id}`} icon={<Link2 />}>
                       <DepartmentHierarchy departments={departments} data={data} item={item} />
                     </RowInfo>
-                    {data.catalogArchive && (
-                      <ArchiveRow data={data} target={{ group: "departments", id: item.id }} open={openArchive} />
-                    )}
                   </td>
                 </tr>
               );
@@ -402,8 +407,8 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList, open
   const { role, station } = useStation();
   const [editing, setEditing] = useState<{ item?: ProfileRole; focusAssignment?: boolean }>();
   const [createdId, setCreatedId] = useState("");
-  const [archived, setArchived] = useState(false);
-  const available = catalogRows(data, "roles", archived);
+  const [showArchived, setArchived] = useState(false);
+  const { archived, rows: available } = catalogView(data, "roles", showArchived);
   const created = !archived && available.find((item) => item.id === createdId);
   const canCreate =
     role === "operator" && data.stationId === station.id && data.fictional === true && data.roleCreation === true;
@@ -625,6 +630,14 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList, open
                       <Pencil /> 修改
                     </Button>
                   )}
+                  {data.catalogArchive && (
+                    <ArchiveRow
+                      data={data}
+                      target={{ group: "roles", id: item.id }}
+                      readOnly={!!readOnly || !reloadList || role !== "operator" || data.stationId !== station.id}
+                      open={openArchive}
+                    />
+                  )}
                   <RoleDetails item={item} data={data} />
                   {!archived && (
                     <Button
@@ -636,9 +649,6 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList, open
                     >
                       查看权限（{item.permissions.length}）
                     </Button>
-                  )}
-                  {data.catalogArchive && (
-                    <ArchiveRow data={data} target={{ group: "roles", id: item.id }} open={openArchive} />
                   )}
                 </td>
               </tr>

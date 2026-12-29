@@ -1,15 +1,23 @@
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { ArchiveRow } from "../src/app/dashboard/organization/catalog-archive";
 import {
   type ArchiveEvent,
+  type ArchiveTarget,
   archivePath,
   archivePathLabel,
   archiveReasons,
   catalogRows,
+  catalogView,
   readArchiveHistory,
   readArchiveReceipt,
   validArchiveCatalog,
   verifiedArchive,
 } from "../src/app/dashboard/organization/catalog-archive-model";
 import type { Directory, ProfileRole } from "../src/app/dashboard/organization/organization";
+import { validRoleName } from "../src/app/dashboard/organization/role-catalog";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -60,6 +68,38 @@ test("虚构目录按编号分列，停用项可在现行，留档项仍能解�
   assert.deepEqual(catalogRows(data, "departments", true), [leaf]);
   assert.equal(archivePathLabel(archivePath(data, { group: "departments", id: leaf.id })), "虚构中心（DEMO-ROOT）");
   assert.deepEqual(archiveReasons(data, { group: "departments", id: other.id }), ["已有部门电站草案（含已存为空）"]);
+});
+
+function renderRow(directory: Directory, target: ArchiveTarget) {
+  return renderToStaticMarkup(
+    createElement(ArchiveRow, { data: directory, target, readOnly: false, open: () => undefined }),
+  );
+}
+
+test("虚构目录行以桶形标明留档与只查限制，原号还原使用回转图标", () => {
+  const name = "虚构目录春季设备巡检计划编制与运行维护工作记录🌱";
+  assert.equal([...name].length, 24);
+  assert.ok(validRoleName(name));
+  const directory = { ...data, roles: [{ ...entry, name }] };
+  const role = renderRow(directory, { group: "roles", id: entry.id });
+  assert.match(role, /lucide-trash-2/);
+  assert.match(role, /<\/svg>留档与记录<\/button>/);
+  assert.ok(role.includes(`aria-label="留档与记录 · 角色${name}（${entry.id}）"`));
+  const department = renderRow(directory, { group: "departments", id: root.id });
+  assert.match(department, /lucide-trash-2/);
+  assert.match(department, /<\/svg>仅查留档限制与记录<\/button>/);
+  assert.match(department, /title="仅查留档限制与记录 · 部门虚构中心（DEMO-ROOT） · 打开核对窗口"/);
+  const archived = renderRow(directory, { group: "departments", id: leaf.id });
+  assert.match(archived, /lucide-undo-2/);
+  assert.match(archived, /<\/svg>原号还原与记录<\/button>/);
+});
+
+test("虚构目录沿用只看留档选项时，旧版部门和角色仍按完整目录显示", () => {
+  assert.deepEqual(catalogView(data, "departments", true), { archived: true, rows: [leaf] });
+  const legacy = { ...data, catalogArchive: undefined };
+  assert.deepEqual(catalogView(legacy, "departments", true), { archived: false, rows: data.departments });
+  assert.deepEqual(catalogView(legacy, "roles", true), { archived: false, rows: data.roles });
+  assert.equal(renderRow(legacy, { group: "roles", id: entry.id }), "");
 });
 
 test("虚构部门的原号历史保留当时路径及原因，当前路径另读", () => {
