@@ -202,16 +202,11 @@ div:has(> .panel) {
   font-size: max(15px, 0.825rem);
   font-weight: 630;
 }
+.index .target {
+  padding-inline: 8px 4px;
+}
 .menu > .group > .children > .target {
   padding-left: 36px;
-}
-.menu .children .heading {
-  padding-left: 24px;
-}
-.children .children {
-  border-left: 1px solid var(--nav-line, var(--border));
-  margin: 2px 0 4px 31px;
-  padding-left: 7px;
 }
 .heading svg,
 .compact svg {
@@ -220,10 +215,6 @@ div:has(> .panel) {
   flex: none;
   color: var(--nav-text, currentColor);
   stroke-width: 1.8;
-}
-.children .heading svg {
-  width: 16px;
-  height: 16px;
 }
 .heading .arrow {
   margin-left: auto;
@@ -354,21 +345,6 @@ html[data-theme-preset="obsidian-blue"] .panel {
   font-weight: 650;
   overflow-wrap: anywhere;
 }
-.menu .index .heading {
-  margin-top: 5px;
-  padding-inline: 4px;
-  gap: 4px;
-  min-height: 42px;
-}
-.index .heading svg:first-child {
-  color: var(--nav-current);
-  width: 16px;
-  height: 16px;
-}
-/* 与父级文字对齐，留足滚动条出现后八个汉字的宽度。 */
-.menu .index .children .target {
-  padding-inline: 24px 4px;
-}
 .index .target[data-selected="true"] {
   box-shadow: inset 3px 0 var(--nav-current);
 }
@@ -379,11 +355,8 @@ html[data-theme-preset="obsidian-blue"] .panel {
   .menu {
     padding-inline: 8px;
   }
-  .menu .children .heading {
-    padding-left: 16px;
-  }
-  .children .children {
-    margin-left: 22px;
+  .menu > .group > .children > .target {
+    padding-inline: 32px 4px;
   }
   .panel[data-index="true"] .brand {
     padding-left: 8px;

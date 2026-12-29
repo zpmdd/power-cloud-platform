@@ -150,7 +150,7 @@ test("标题和英文路由仍可检索，命中结果只使用已注册页面",
   for (const page of pages) {
     assert.equal(results(page.title)[0].page, page);
     assert.equal(results(page.id)[0].page, page);
-    assert.equal(pageFor(page.url), page);
+    assert.equal(pageFor(page.url, pages), page);
   }
   const group = "安全管理";
   const inGroup = pages.filter((page) => page.group === group);

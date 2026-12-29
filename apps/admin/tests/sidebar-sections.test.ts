@@ -1,8 +1,4 @@
-import {
-  type Directory,
-  indexedRoot,
-  sidebarSections,
-} from "../src/app/dashboard/_components/sidebar/sidebar-sections";
+import { indexedRoot, sidebarSections } from "../src/app/dashboard/_components/sidebar/sidebar-sections";
 import { businessHref } from "../src/app/dashboard/_components/workspace/business";
 import { accountGroups, visibleWorkspace } from "../src/app/dashboard/_components/workspace/menu-apply";
 import {
@@ -10,9 +6,8 @@ import {
   defaultGroups,
   homeGroup,
   initialWorkspace,
-  type Page,
   pageFor,
-  pageLabel,
+  pages,
   searchGroups,
   tabGroups,
   workspaceDefaults,
@@ -23,52 +18,122 @@ import { PREFERENCE_DEFAULTS } from "../src/lib/preferences/preferences-config";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-function leaves(node: Directory | Page): Page[] {
-  return "url" in node ? [node] : node.children.flatMap(leaves);
-}
-
-test("首页独立，默认三根完整保留授权顺序、生产直达入口和无人机占位", () => {
+test("首页独立，九组二级目录的名称、次序和直达入口固定", () => {
   const { home, roots, parents } = sidebarSections(workspaceDefaults, homeGroup.items[0]);
+  assert.equal(home?.title, "首页");
   assert.deepEqual(parents, []);
   assert.deepEqual(
-    roots.map(({ label }) => label),
-    ["系统功能管理", "生产管理", "扩展功能"],
-  );
-  assert.deepEqual([home, ...roots.flatMap(leaves)], workspacePages);
-  assert.deepEqual(
-    roots.map((root) => leaves(root).length),
-    [4, 46, 24],
-  );
-  assert.deepEqual(
-    roots[1].children.map((child) => ("url" in child ? child.title : child.label)),
+    roots.map(({ label, children }) => [label, children.map(({ title }) => title).join("、")]),
     [
-      "设备运维中心",
-      "缺陷知识中心",
-      "电站模型管理",
-      "电量管理",
-      "生产方案管理",
-      "生产计划管理",
-      "缺陷故障管理",
-      "统计报表",
-      "安全管理",
+      ["运维中心", "设备运维、缺陷知识库、站内记录、采集与共享"],
+      ["电站模型管理", "电站管理、设备模型分类、设备型号、设备台账、设备位置标注、PAD 终端"],
+      ["电量管理", "发电计划与计量、生产日报、月度对账、两个细则考核"],
+      [
+        "生产任务管理",
+        "生产计划方案、方案任务清单、生产任务新建、工作任务下达、生产任务审核、生产任务执行、生产任务维护",
+      ],
+      ["巡检管理", "巡检标准、巡检方案、巡检任务新建、巡检任务执行、巡检任务审核、巡检任务维护、无人机管理（预留）"],
+      ["缺陷管理", "缺陷登记与消缺、消缺审核、缺陷故障类别、缺陷共享管理"],
+      [
+        "安全管理",
+        "安全生产检查、隐患排查治理、不安全事件、两票管理、安全工器具管理、月度检查填报、其他检查项维护、培训工作填报、安全持证管理",
+      ],
+      [
+        "统计报表",
+        "发电量统计、上网电量统计、月度电量分析、业主电量对照、设备台账统计、任务执行统计、巡检统计与追溯、缺陷统计、安全管理报表、持证情况统计",
+      ],
+      ["系统功能", "用户管理、部门管理、角色管理、菜单管理、电站授权"],
     ],
   );
-  assert.equal(roots[2].children.at(-1), pageFor("/dashboard/aerial"));
+  const leaves = roots.flatMap(({ children }) => children);
+  assert.equal(leaves.length, 56);
+  assert.deepEqual(
+    leaves.filter(({ id }) => !id.startsWith("work-")).map(({ id }) => id),
+    ["records", "energy", "tasks", "aerial", "inspections"],
+  );
+  for (const leaf of leaves) {
+    assert.deepEqual(
+      searchGroups(leaf.title, [], workspacePages)[0].links.map(({ page }) => page.url),
+      [leaf.url],
+    );
+  }
 });
 
-test("搜索回跳用完整入口区分同名业务，路径与扩展后缀一致", () => {
-  for (const name of ["设备运维中心", "设备台账", "PAD终端", "生产日报", "巡检标准", "巡检方案"]) {
-    const matches = searchGroups(name, [], workspacePages)[0].links.filter(({ page }) => page.title === name);
-    assert.equal(matches.length, 2);
-    for (const { page } of matches) {
-      const section = sidebarSections(workspaceDefaults, page);
-      const extra = !page.id.startsWith("work-");
-      assert.equal(section.current, page);
-      assert.equal(section.parents[0].label, extra ? "扩展功能" : "生产管理");
-      assert.equal(pageLabel(page, workspacePages), extra ? `${name}（扩展）` : name);
-      assert.equal(section.contextFor(page), section.parents.map(({ label }) => label).join(" › "));
+test("每个旧地址的侧栏、面包屑和分栏都定位到唯一的可见主入口", () => {
+  for (const page of workspacePages) {
+    const section = sidebarSections(workspaceDefaults, page);
+    assert.equal(section.current?.id, page.alternateOf ?? page.id);
+    if (page.id === "work-home") continue;
+    assert.equal(section.parents.length, 1);
+    assert.equal(section.contextFor(page), page.group);
+    assert.equal(indexedRoot(section.roots, section.parents)?.label, page.group);
+  }
+  const destinations = {
+    assets: "operations",
+    knowledge: "knowledge",
+    stations: "stations",
+    devices: "devices",
+    terminals: "terminals",
+    metering: "generation-plan",
+    daily: "daily",
+    assessments: "assessments",
+    production: "production-plans",
+    standards: "standards",
+    plans: "inspection-plans",
+    defects: "defects",
+    safety: "safety-checks",
+    equipment: "incidents",
+    tickets: "tickets",
+    checklists: "monthly-checks",
+    training: "training",
+    reports: "generation-month",
+    organization: "users",
+    "work/generation-year": "generation-month",
+    "work/safety-month": "safety-week",
+  } as const;
+  for (const [route, target] of Object.entries(destinations)) {
+    const page = pageFor(`/dashboard/${route}`);
+    assert.ok(page);
+    assert.equal(sidebarSections(workspaceDefaults, page).current?.url, businessHref(target));
+  }
+});
+
+test("旧名可检索，合并入口只占一个键盘选项，最近访问保留实际地址", () => {
+  const recent = ["/dashboard/daily", businessHref("daily"), "/dashboard/assets", "/dashboard/energy"];
+  const groups = searchGroups("", recent, workspacePages);
+  assert.deepEqual(
+    groups[0].links.map(({ page }) => page.url),
+    [recent[0], recent[2], recent[3]],
+  );
+  const results = groups.flatMap(({ links }) => links);
+  assert.equal(results.length, 57);
+  assert.equal(new Set(results.map(({ page }) => page.alternateOf ?? page.id)).size, 57);
+  for (const original of pages) {
+    const matches = searchGroups(original.title, [], workspacePages)[0].links;
+    assert.equal(matches.length, 1, original.title);
+    assert.equal(
+      sidebarSections(workspaceDefaults, matches[0].page).current?.id,
+      pageFor(original.url)?.alternateOf ?? original.id,
+    );
+    if (!workspacePages.some((page) => !page.alternateOf && [page.title, page.formerTitle].includes(original.title))) {
+      assert.equal(matches[0].page.url, original.url);
     }
   }
+  for (const [name, url] of [
+    ["设备运维中心", businessHref("operations")],
+    ["生产日报（扩展）", "/dashboard/daily"],
+    ["生产电量年度统计", businessHref("generation-year")],
+    ["安全管理月报", businessHref("safety-month")],
+    ["缺陷知识中心", businessHref("knowledge")],
+    ["生产方案", businessHref("production-items")],
+    ["电站与设备 位置标注", "/dashboard/assets"],
+    ["生产与巡检 结果审核", "/dashboard/production"],
+    ["电站 终端", "/dashboard/terminals"],
+    ["模型 终端", businessHref("terminals")],
+    ["ＰＡＤ终端", businessHref("terminals")],
+    ["逐日核对", "/dashboard/reports"],
+  ])
+    assert.equal(searchGroups(name, [], workspacePages)[0].links[0].page.url, url, name);
 });
 
 test("打开设备详情时定位台账，返回恢复运维中心，隐藏入口不进入树或路径", () => {
@@ -78,7 +143,7 @@ test("打开设备详情时定位台账，返回恢复运维中心，隐藏入�
   assert.equal(detail.current?.url, target);
   assert.deepEqual(
     detail.parents.map(({ label }) => label),
-    ["生产管理", "电站模型管理"],
+    ["电站模型管理"],
   );
   assert.equal(sidebarSections(workspaceDefaults, source).current, source);
 
@@ -86,7 +151,9 @@ test("打开设备详情时定位台账，返回恢复运维中心，隐藏入�
   const blocked = sidebarSections(filtered, source, target);
   assert.equal(blocked.current, undefined);
   assert.deepEqual(blocked.parents, []);
-  assert.ok(!blocked.roots.flatMap(leaves).some(({ url }) => url === target || url === "/dashboard/aerial"));
+  assert.ok(
+    !blocked.roots.flatMap(({ children }) => children).some(({ url }) => url === target || url === "/dashboard/aerial"),
+  );
   assert.deepEqual(sidebarSections([homeGroup], source).roots, []);
 });
 
@@ -149,20 +216,22 @@ test("拖动或方向键经过原宽度默认值时不会退回当前主题的�
 
 test("云杉青分栏允许浏览其他分组，路径与授权归属不随浏览改变", () => {
   const { roots, parents, current } = sidebarSections(workspaceDefaults, pageFor(businessHref("stations")));
-  const [system, production, extra] = roots;
-  assert.equal(indexedRoot(roots, []), production);
+  const [operations, models, power] = roots;
+  const system = roots.at(-1);
+  assert.ok(system);
+  assert.equal(indexedRoot(roots, []), operations);
   assert.equal(indexedRoot(roots, parents, system.id), system);
-  assert.equal(indexedRoot(roots, parents, extra.id), extra);
+  assert.equal(indexedRoot(roots, parents, power.id), power);
   assert.deepEqual(
     roots.flatMap(({ id }) => {
       const root = indexedRoot(roots, parents, id);
       assert.ok(root);
-      return leaves(root);
+      return root.children;
     }),
-    workspacePages.slice(1),
+    workspacePages.slice(1).filter((page) => !page.alternateOf),
   );
-  assert.equal(parents[0], production);
+  assert.equal(parents[0], models);
   assert.equal(current?.url, businessHref("stations"));
-  assert.equal(indexedRoot([system], parents, extra.id), system);
+  assert.equal(indexedRoot([system], parents, power.id), system);
   assert.equal(indexedRoot([], parents), undefined);
 });

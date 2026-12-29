@@ -18,12 +18,12 @@ test("持证情况统计定位到报表组，手动浏览安全管理不再联�
   const reports = "work-production-reports";
   const safety = "work-production-safety";
   const active = expandPath([], parents);
-  assert.deepEqual(active, ["root-production", reports]);
+  assert.deepEqual(active, [reports]);
   const opened = [...active, safety];
   const closed = opened.filter((id) => id !== reports);
   assert.deepEqual(expandPath(opened, parents), opened);
-  assert.deepEqual(expandPath(closed, parents), ["root-production", safety, reports]);
-  assert.deepEqual(closed, ["root-production", safety]);
+  assert.deepEqual(expandPath(closed, parents), [safety, reports]);
+  assert.deepEqual(closed, [safety]);
   assert.deepEqual(view.tabs, [homeHref, path]);
   assert.equal(view.current?.url, path);
 });

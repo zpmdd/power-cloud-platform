@@ -37,6 +37,7 @@ import {
   workspaceGroups,
 } from "./menu-apply";
 import {
+  availablePages,
   dashboardGroups,
   defaultGroups,
   homeGroup,
@@ -200,10 +201,7 @@ export function MenuApplicationProvider({ children }: { children: ReactNode }) {
     const filtered = accountGroups(base, hiddenPages);
     return filtered === defaultGroups ? workspaceDefaults : dashboardGroups(filtered, !!layout);
   }, [layout, loading, key, hiddenPages]);
-  const available = useMemo(
-    () => (groups === workspaceDefaults ? workspacePages : groups.flatMap((group) => group.items)),
-    [groups],
-  );
+  const available = useMemo(() => (groups === workspaceDefaults ? workspacePages : availablePages(groups)), [groups]);
   const select = (path: string, href: string) => setSelections((previous) => ({ ...previous, [path]: href }));
   // 旧服务无稳定身份时只在当前登录实例内按站点和岗位核对，不保存本机方案。
   const searchScope = () => (layout && key && menuMarker(key, layout)) ?? key ?? JSON.stringify([stationId, role]);

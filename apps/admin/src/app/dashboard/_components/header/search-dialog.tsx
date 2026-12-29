@@ -10,7 +10,7 @@ import { useScope } from "../scope";
 import { useSidebarSections } from "../sidebar/section-navigation";
 import { useMenuWorkspace } from "../workspace/menu-application";
 import { deviceSearch, namedTabSearch, productionSearch, recordSearch, reportSearch } from "../workspace/menu-apply";
-import { pageLabel, searchGroups } from "../workspace/navigation";
+import { searchGroups } from "../workspace/navigation";
 import { useWorkspace } from "../workspace/workspace";
 
 function SearchMenu() {
@@ -46,7 +46,7 @@ function SearchMenu() {
                 }}
               >
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span>{pageLabel(page, available)}</span>
+                  <span>{page.title}</span>
                   {contextFor(page) && <span className="text-muted-foreground text-xs">{contextFor(page)}</span>}
                   {topic !== page.title && topic !== page.group && (
                     <span className="text-muted-foreground text-xs">{topic}</span>

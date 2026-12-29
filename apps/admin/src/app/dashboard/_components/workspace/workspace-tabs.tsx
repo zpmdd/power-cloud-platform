@@ -11,7 +11,7 @@ import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useScope } from "../scope";
 import { useSidebarSections } from "../sidebar/section-navigation";
 import { useMenuWorkspace } from "./menu-application";
-import { pageFor, pageLabel, pathOf } from "./navigation";
+import { pageFor, pathOf } from "./navigation";
 import { TabManager } from "./tab-manager";
 import { useWorkspace, WorkspaceLink } from "./workspace";
 
@@ -201,7 +201,7 @@ export function WorkspaceTabs() {
           const route = pathOf(page.url);
           const active = route === path;
           const fixed = pinned.includes(route);
-          const label = pageLabel(page, available);
+          const label = page.title;
           return (
             <Fragment key={page.url}>
               <div data-active={active} className="workbench-tab flex h-full max-w-full shrink-0 items-center">

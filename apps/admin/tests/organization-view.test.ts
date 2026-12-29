@@ -32,7 +32,7 @@ test("目录保留原序号，示例配置不挤占导航入口", () => {
   assert.equal(groupOrder.系统管理, 2);
   assert.deepEqual(order("系统管理"), [1, 2, 3, 4]);
   assert.deepEqual(order("生产方案管理"), [0, 1, 2, 3, 4]);
-  assert.deepEqual(order("统计报表"), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(order("统计报表"), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   assert.deepEqual(sampleActions.users?.slice(4, 6), ["用户导出", "用户导入"]);
-  assert.equal(businessEntries.length, 51);
+  assert.equal(businessEntries.length, 54);
 });

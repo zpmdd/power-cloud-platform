@@ -5,7 +5,6 @@ import { createContext, type ReactNode, useContext, useMemo, useState } from "re
 import { ChevronRight } from "lucide-react";
 
 import { useMenuWorkspace } from "../workspace/menu-application";
-import { pageLabel } from "../workspace/navigation";
 import { sidebarSections } from "./sidebar-sections";
 
 type Navigation = ReturnType<typeof sidebarSections> & {
@@ -28,9 +27,8 @@ export function useSidebarSections() {
 
 export function Breadcrumbs() {
   const { current, parents } = useSidebarSections();
-  const { available } = useMenuWorkspace();
   if (!current) return null;
-  const label = pageLabel(current, available);
+  const label = current.title;
   const path = [...parents.map((parent) => parent.label), label].join(" › ");
   return (
     <nav className="workbench-path" aria-label="当前路径" title={path}>

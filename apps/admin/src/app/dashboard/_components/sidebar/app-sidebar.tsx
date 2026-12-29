@@ -36,7 +36,7 @@ export function AppSidebar() {
             <WorkspaceLink
               prefetch={false}
               href={homeHref}
-              aria-label="电力云平台"
+              aria-label="电力云平台首页"
               className={styles.brand}
               onNavigate={() => setOpenMobile(false)}
             >

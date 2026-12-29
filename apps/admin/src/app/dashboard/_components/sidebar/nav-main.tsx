@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import {
   CalendarDays,
@@ -10,10 +10,7 @@ import {
   Factory,
   FolderTree,
   Gauge,
-  Layers,
-  LayoutGrid,
   type LucideIcon,
-  Settings,
   ShieldCheck,
   TriangleAlert,
   UsersRound,
@@ -33,9 +30,7 @@ import { resizeOffset } from "./sidebar-scroll";
 import { type Directory, expandPath, indexedRoot } from "./sidebar-sections";
 
 const icons: Record<string, LucideIcon> = {
-  "root-system": Settings,
-  "root-production": Layers,
-  "root-extra": LayoutGrid,
+  "work-operations": Wrench,
   "work-system": UsersRound,
   "work-production-models": Factory,
   "work-production-power": Gauge,
@@ -63,16 +58,17 @@ function revealHeading(scroller: HTMLElement, heading: HTMLButtonElement) {
 
 export function NavMain({ split }: { split: boolean }) {
   const indexId = useId();
-  const { folded, toggleGroup } = useMenuWorkspace();
+  const { path, folded, toggleGroup } = useMenuWorkspace();
   const { home, current, roots, parents } = useSidebarSections();
   const { open, setOpenMobile, isMobile } = useSidebar();
   const compact = !open && !isMobile;
   const menu = useRef<HTMLElement>(null);
+  const rail = useRef<HTMLElement>(null);
   const focusIndex = useRef<boolean>(false);
   const toggled = useRef<HTMLButtonElement | null>(null);
   const previous = useRef<{ location: string; compact: boolean; index?: string } | null>(null);
   const [popup, setPopup] = useState<string>();
-  const location = JSON.stringify([current?.url, ...parents.map(({ id }) => id)]);
+  const location = JSON.stringify([path, current?.url, ...parents.map(({ id }) => id)]);
   const [tree, setTree] = useState(() => ({
     location,
     compact,
@@ -97,7 +93,16 @@ export function NavMain({ split }: { split: boolean }) {
     const changed =
       switched || previous.current?.location !== tree.location || previous.current.compact !== tree.compact;
     previous.current = { location: tree.location, compact: tree.compact, index: index?.id };
-    if (switched) scroller.scrollTop = 0;
+    if (switched) {
+      scroller.scrollTop = 0;
+      const strip = rail.current;
+      const selected = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
+      if (strip && selected) {
+        const { top, bottom } = strip.getBoundingClientRect();
+        const box = selected.getBoundingClientRect();
+        strip.scrollTop += Math.min(0, box.top - top) + Math.max(0, box.bottom - bottom);
+      }
+    }
     if (focusIndex.current) {
       focusIndex.current = false;
       nav.querySelector<HTMLElement>("[data-index-content] :is(a, button)")?.focus();
@@ -122,32 +127,33 @@ export function NavMain({ split }: { split: boolean }) {
     return () => observer.disconnect();
   }, [tree, index?.id]);
 
-  function entry(node: Directory | Page, root = false): ReactNode {
+  function entry(node: Page) {
+    const selected = node.url === current?.url;
+    return (
+      <WorkspaceLink
+        key={node.id}
+        href={node.url}
+        className={styles.target}
+        aria-current={selected ? "page" : undefined}
+        data-selected={selected}
+        title={node.title}
+        onNavigate={() => {
+          setPopup(undefined);
+          setOpenMobile(false);
+        }}
+      >
+        {node.title}
+      </WorkspaceLink>
+    );
+  }
+
+  function directory(node: Directory) {
     const { id } = node;
-    if ("url" in node) {
-      const selected = node.url === current?.url;
-      return (
-        <WorkspaceLink
-          key={id}
-          href={node.url}
-          className={styles.target}
-          aria-current={selected ? "page" : undefined}
-          data-selected={selected}
-          title={node.title}
-          onNavigate={() => {
-            setPopup(undefined);
-            setOpenMobile(false);
-          }}
-        >
-          {node.title}
-        </WorkspaceLink>
-      );
-    }
     const Icon = icons[id] ?? FolderTree;
     const active = parents.some((parent) => parent.id === id);
-    const expanded = tree.expanded.includes(id) || (id === "work-system" && !folded.includes(id));
-    const children = () => <div className={styles.children}>{node.children.map((child) => entry(child))}</div>;
-    if (compact && root) {
+    const expanded = tree.expanded.includes(id) || (id === "work-operations" && !folded.includes(id));
+    const children = () => <div className={styles.children}>{node.children.map(entry)}</div>;
+    if (compact) {
       return (
         <Popover key={id} open={popup === id} onOpenChange={(show) => setPopup(show ? id : undefined)}>
           <PopoverTrigger asChild>
@@ -206,7 +212,7 @@ export function NavMain({ split }: { split: boolean }) {
   return (
     <>
       {index && (
-        <nav className={styles.rail} aria-label="功能分组">
+        <nav ref={rail} className={styles.rail} aria-label="功能分组">
           {roots.map(({ id, label }) => {
             const Icon = icons[id] ?? FolderTree;
             return (
@@ -248,10 +254,10 @@ export function NavMain({ split }: { split: boolean }) {
           {index ? (
             <div className={styles.index} data-index-content>
               <h2>{index.label}</h2>
-              {index.children.map((child) => entry(child))}
+              {index.children.map(entry)}
             </div>
           ) : (
-            roots.map((root) => entry(root, true))
+            roots.map(directory)
           )}
           {!compact && !roots.length && (
             <span role="status" className="text-muted-foreground block p-2 text-xs [overflow-wrap:anywhere]">

@@ -346,8 +346,8 @@ export const defaultGroups = sidebarItems.map((group) => ({
   items: group.items.map((item) => ({ ...item, url: `/dashboard/${item.id}`, group: group.label })),
 }));
 export const pages = defaultGroups.flatMap((group) => group.items);
-export type Page = (typeof pages)[number];
-export type PageGroup = (typeof defaultGroups)[number];
+export type Page = (typeof pages)[number] & { alternateOf?: string; formerTitle?: string; formerGroup?: string };
+export type PageGroup = { id: string; label: string; items: Page[]; alternates?: Page[] };
 
 const homeTitle = businessEntries[0].title;
 export const homeGroup: PageGroup = {
@@ -356,18 +356,6 @@ export const homeGroup: PageGroup = {
   items: [
     { id: "work-home", url: homeHref, title: homeTitle, short: homeTitle, group: homeTitle, icon: House, ...topics() },
   ],
-};
-
-const workGroupIds = {
-  "": "work-operations",
-  系统管理: "work-system",
-  电站模型管理: "work-production-models",
-  电量管理: "work-production-power",
-  生产方案管理: "work-production-plans",
-  生产计划管理: "work-production-tasks",
-  缺陷故障管理: "work-production-defects",
-  统计报表: "work-production-reports",
-  安全管理: "work-production-safety",
 };
 
 const shortNames: Partial<Record<BusinessView, string>> = {
@@ -408,55 +396,192 @@ const shortNames: Partial<Record<BusinessView, string>> = {
   certificates: "持证",
 };
 
-// 新入口只从已经过账号筛选的模块生成。已应用的菜单保留自己的入口和顺序。
+// 只有主入口参加目录排序。共用模块的旧地址和周期视图仍各自保留权限、页签与检索词。
+type Direct = "records" | "energy" | "tasks" | "inspections" | "aerial";
+type Item = [key: BusinessView | Direct, title: string, moduleLabel?: string, period?: BusinessView];
+const directories: { id: string; label: string; items: Item[] }[] = [
+  {
+    id: "work-operations",
+    label: "运维中心",
+    items: [
+      ["operations", "设备运维", "设备清单与部件"],
+      ["knowledge", "缺陷知识库", "故障类别与案例"],
+      ["records", "站内记录"],
+      ["exchange", "采集与共享"],
+    ],
+  },
+  {
+    id: "work-production-models",
+    label: "电站模型管理",
+    items: [
+      ["stations", "电站管理", "站点档案"],
+      ["classifications", "设备模型分类"],
+      ["models", "设备型号"],
+      ["devices", "设备台账", "设备登记资料"],
+      ["positions", "设备位置标注"],
+      ["terminals", "PAD 终端", "终端台账"],
+    ],
+  },
+  {
+    id: "work-production-power",
+    label: "电量管理",
+    items: [
+      ["generation-plan", "发电计划与计量", "月度计量"],
+      ["daily", "生产日报", "发电日报"],
+      ["energy", "月度对账"],
+      ["assessments", "两个细则考核", "本站考核明细"],
+    ],
+  },
+  {
+    id: "work-production-plans",
+    label: "生产任务管理",
+    items: [
+      ["production-plans", "生产计划方案", "生产任务总览"],
+      ["production-items", "方案任务清单"],
+      ["production-create", "生产任务新建"],
+      ["dispatch", "工作任务下达"],
+      ["production-review", "生产任务审核"],
+      ["production-execute", "生产任务执行"],
+      ["production-maintain", "生产任务维护"],
+    ],
+  },
+  {
+    id: "work-production-tasks",
+    label: "巡检管理",
+    items: [
+      ["standards", "巡检标准", "标准库与方案"],
+      ["inspection-plans", "巡检方案", "本站巡检方案"],
+      ["inspection-create", "巡检任务新建"],
+      ["tasks", "巡检任务执行"],
+      ["inspection-review", "巡检任务审核"],
+      ["inspection-maintain", "巡检任务维护"],
+      ["aerial", "无人机管理（预留）"],
+    ],
+  },
+  {
+    id: "work-production-defects",
+    label: "缺陷管理",
+    items: [
+      ["defects", "缺陷登记与消缺", "缺陷工单与统计"],
+      ["resolution-review", "消缺审核"],
+      ["defect-categories", "缺陷故障类别"],
+      ["shared-cases", "缺陷共享管理"],
+    ],
+  },
+  {
+    id: "work-production-safety",
+    label: "安全管理",
+    items: [
+      ["safety-checks", "安全生产检查", "检查与隐患"],
+      ["hazards", "隐患排查治理"],
+      ["incidents", "不安全事件", "事件与工器具"],
+      ["tickets", "两票管理", "两票档案"],
+      ["tools", "安全工器具管理"],
+      ["monthly-checks", "月度检查填报", "月度检查表"],
+      ["check-items", "其他检查项维护"],
+      ["training", "培训工作填报", "培训与持证"],
+      ["certificates", "安全持证管理"],
+    ],
+  },
+  {
+    id: "work-production-reports",
+    label: "统计报表",
+    items: [
+      ["generation-month", "发电量统计", "电量综合报表", "generation-year"],
+      ["grid-statistics", "上网电量统计"],
+      ["monthly-analysis", "月度电量分析"],
+      ["owner-comparison", "业主电量对照"],
+      ["asset-statistics", "设备台账统计"],
+      ["execution", "任务执行统计"],
+      ["inspections", "巡检统计与追溯"],
+      ["defect-statistics", "缺陷统计"],
+      ["safety-week", "安全管理报表", undefined, "safety-month"],
+      ["certificate-statistics", "持证情况统计"],
+    ],
+  },
+  {
+    id: "work-system",
+    label: "系统功能",
+    items: [
+      ["users", "用户管理", "组织与授权"],
+      ["departments", "部门管理"],
+      ["roles", "角色管理"],
+      ["menus", "菜单管理"],
+      ["grants", "电站授权"],
+    ],
+  },
+];
+
+function rename(page: Page, group: string, title: string, alternateOf?: string): Page {
+  const aliases = [page.title, page.group].filter((name) => name !== title && name !== group);
+  if (alternateOf) aliases.push(`${page.title}（扩展）`);
+  return {
+    ...page,
+    title,
+    group,
+    alternateOf,
+    formerTitle: page.title,
+    formerGroup: page.group,
+    keywords: [page.keywords, ...aliases].join(" "),
+    topics: [...aliases.map((name) => [name]), ...page.topics],
+  };
+}
+
 export function dashboardGroups(base: PageGroup[], custom = false): PageGroup[] {
   if (custom) return [homeGroup, ...base];
   const modules = new Map(base.flatMap(({ items }) => items.map((page) => [page.id, page] as const)));
-  const work = new Map<string, PageGroup>();
-  for (const { key, title, section, group } of businessEntries) {
-    if (key === "home") continue;
-    const source = modules.get(section);
-    if (!source) continue;
-    const id = workGroupIds[group];
-    const label = group || "生产管理";
-    let directory = work.get(id);
-    if (!directory) {
-      directory = { id, label, items: [] };
-      work.set(id, directory);
-    }
-    directory.items.push({
-      id: `work-${key}`,
-      url: businessHref(key),
-      title,
-      short: shortNames[key] ?? title.slice(0, 2),
-      group: label,
-      icon: source.icon,
-      ...topics(),
+  if (modules.has("devices")) {
+    modules.set("aerial", {
+      id: "aerial",
+      url: "/dashboard/aerial",
+      title: "无人机管理",
+      short: "预留",
+      group: "扩展功能",
+      icon: Drone,
+      ...topics("无人机"),
     });
   }
-  const groups = [homeGroup, ...work.values(), ...base];
-  if (modules.has("devices")) {
-    groups.push({
-      id: "aerial",
-      label: "扩展功能",
-      items: [
-        {
-          id: "aerial",
-          url: "/dashboard/aerial",
-          title: "无人机管理",
-          short: "预留",
-          group: "扩展功能",
-          icon: Drone,
-          ...topics("无人机"),
-        },
-      ],
+  const work = new Map<string, { page: Page; source: Page }>();
+  for (const { key, title, section, group } of businessEntries) {
+    const source = modules.get(section);
+    if (!source) continue;
+    work.set(key, {
+      source,
+      page: {
+        id: `work-${key}`,
+        url: businessHref(key),
+        title,
+        short: shortNames[key] ?? title.slice(0, 2),
+        group: group || "生产管理",
+        icon: source.icon,
+        ...topics(),
+      },
     });
+  }
+  const groups = [homeGroup];
+  for (const { id, label, items } of directories) {
+    const visible: Page[] = [];
+    const alternates: Page[] = [];
+    for (const [key, title, moduleLabel, period] of items) {
+      const entry = work.get(key);
+      const page = entry?.page ?? modules.get(key);
+      if (!page) continue;
+      visible.push(rename(page, label, title));
+      if (moduleLabel && entry) alternates.push(rename(entry.source, label, moduleLabel, page.id));
+      const variant = period && work.get(period)?.page;
+      if (variant) alternates.push({ ...variant, alternateOf: page.id });
+    }
+    if (visible.length) groups.push({ id, label, items: visible, alternates });
   }
   return groups;
 }
 
+export function availablePages(groups: PageGroup[]) {
+  return groups.flatMap(({ items, alternates = [] }) => [...items, ...alternates]);
+}
+
 export const workspaceDefaults = dashboardGroups(defaultGroups);
-export const workspacePages = workspaceDefaults.flatMap((group) => group.items);
+export const workspacePages = availablePages(workspaceDefaults);
 
 const groupNames = new Map([
   ["生产计划任务", "计划"],
@@ -472,12 +597,6 @@ export function pageFor(href: string, available = workspacePages) {
   return available.find((page) => page.url === url);
 }
 
-export function pageLabel(page: Page, available: Page[]) {
-  const duplicate =
-    pages.includes(page) && available.some((item) => item.id.startsWith("work-") && item.title === page.title);
-  return duplicate ? `${page.title}（扩展）` : page.title;
-}
-
 type SearchLink = { page: Page; topic: string };
 
 // 仅完整输入命中，避免“核”改变原有顺序，或把“发电量 报表”误标成直达页签。
@@ -490,13 +609,12 @@ const normalize = (text: string) => text.normalize("NFKC").trim().toLowerCase();
 function catalogFor(available: Page[]) {
   return available.map((page) => ({
     page,
-    context: [page.title, page.group, page.id].map(normalize),
-    entries: [[page.title, page.short, page.id, pageLabel(page, available)], ...page.topics, [page.group]].map(
-      (terms) => ({
-        topic: terms[0],
-        words: terms.map(normalize),
-      }),
-    ),
+    context: [page.title, page.group, page.id, page.formerTitle ?? "", page.formerGroup ?? ""].map(normalize),
+    groups: [page.group, page.formerGroup ?? ""].flatMap((name) => [normalize(name), normalize(shortGroupLabel(name))]),
+    entries: [[page.title, page.short, page.id], ...page.topics, [page.group]].map((terms) => ({
+      topic: terms[0],
+      words: terms.map(normalize),
+    })),
   }));
 }
 const catalog = catalogFor(workspacePages);
@@ -513,42 +631,62 @@ function relevance(words: string[], query: string, parts: string[]) {
 export function searchGroups(
   input: string,
   recent: string[],
-  available = pages,
+  available: Page[] = pages,
 ): { title: string; links: SearchLink[] }[] {
   const parts = normalize(input).split(/\s+/);
   const query = parts.join("");
+  const merged = available.some((page) => page.alternateOf);
+  const seen = new Set<string>();
+  function first({ page }: SearchLink) {
+    if (!merged) return true;
+    const key = page.alternateOf ?? page.id;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }
   if (!query) {
     const visited = recent
       .flatMap((href) => {
         const page = pageFor(href, available);
         return page ? [{ page, topic: page.title }] : [];
       })
+      .filter(first)
       .slice(0, 3);
+    const all = available.filter(
+      (page) =>
+        !page.alternateOf && (!merged || !visited.some((link) => (link.page.alternateOf ?? link.page.id) === page.id)),
+    );
     return [
       { title: "最近访问", links: visited },
-      { title: "全部功能", links: available.map((page) => ({ page, topic: page.title })) },
+      { title: "全部功能", links: all.map((page) => ({ page, topic: page.title })) },
     ].filter((group) => group.links.length);
   }
 
-  // Each route has a single keyboard target. Keep sidebar order for equal matches.
+  // 完整名称优先于其他模块的同名主题。旧名与当前名称相同时，先到主入口。
+  if (merged) {
+    const exact = available.filter((page) =>
+      [page.title, page.formerTitle].some((name) => name && normalize(name).replace(/\s/g, "") === query),
+    );
+    if (exact.length)
+      return [{ title: "搜索结果", links: exact.map((page) => ({ page, topic: page.title })).filter(first) }];
+  }
   const matches: (SearchLink & { rank: number })[] = [];
   const alias = parts.length === 1 ? exactAliases.get(query) : undefined;
-  for (const { page, context, entries } of available === workspacePages ? catalog : catalogFor(available)) {
-    const shortGroup = normalize(shortGroupLabel(page.group));
+  for (const { page, context, entries, groups } of available === workspacePages ? catalog : catalogFor(available)) {
     // 只把组名与入口名的两词组合当作精确命中，单独输入短名仍按原主题匹配。
     if (
       parts.length === 2 &&
-      parts.some(
-        (part, index) =>
-          (part === normalize(page.group) || part === shortGroup) && entries[0].words.includes(parts[1 - index]),
-      )
+      parts.some((part, index) => groups.includes(part) && entries[0].words.includes(parts[1 - index]))
     ) {
       matches.push({ page, topic: page.title, rank: 0 });
       continue;
     }
     const terms = parts.length > 1 ? parts.filter((part) => !context.includes(part)) : [];
     // 紧凑组名也能限定主题，如「计划 结果审核」。保留仅剩的关键词。
-    if (terms.length === 2 && terms.includes(shortGroup)) terms.splice(terms.indexOf(shortGroup), 1);
+    if (terms.length === 2) {
+      const group = terms.findIndex((term) => groups.includes(term));
+      if (group >= 0) terms.splice(group, 1);
+    }
     let rank = Infinity;
     let topic = "";
     const candidates = alias?.id === page.id ? [...entries, { topic: alias.topic, words: [query] }] : entries;
@@ -562,7 +700,7 @@ export function searchGroups(
     if (topic) matches.push({ page, topic, rank });
   }
   if (!matches.length) return [];
-  return [{ title: "搜索结果", links: matches.sort((a, b) => a.rank - b.rank) }];
+  return [{ title: "搜索结果", links: matches.sort((a, b) => a.rank - b.rank).filter(first) }];
 }
 
 export type WorkspaceState = {

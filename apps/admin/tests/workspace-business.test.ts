@@ -1,11 +1,12 @@
 import { businessEntries, businessHref, homeHref } from "../src/app/dashboard/_components/workspace/business";
 import { accountGroups, visibleWorkspace } from "../src/app/dashboard/_components/workspace/menu-apply";
 import {
+  availablePages,
   dashboardGroups,
   defaultGroups,
   initialWorkspace,
   pageFor,
-  pageLabel,
+  pages,
   searchGroups,
   visit,
   workspaceDefaults,
@@ -14,29 +15,44 @@ import {
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("默认工作台依次列出首页、系统和生产目录，原功能保留在后面", () => {
-  const groups = workspaceDefaults.filter(({ id }) => id.startsWith("work-"));
-  assert.deepEqual(
-    groups.slice(0, 3).map(({ id }) => id),
-    ["work-home", "work-system", "work-operations"],
-  );
-  assert.deepEqual(
-    groups[2].items.map(({ title }) => title),
-    ["设备运维中心", "缺陷知识中心"],
-  );
-  assert.ok(groups.slice(3).every(({ id }) => id.startsWith("work-production-")));
-  assert.deepEqual(
-    groups.flatMap(({ items }) => items.map(({ title, url }) => [title, url])),
-    businessEntries.map(({ title, key }) => [title, businessHref(key)]),
-  );
-  assert.deepEqual(workspaceDefaults.slice(groups.length, -1), defaultGroups);
-  assert.equal(pageFor("/dashboard/aerial")?.title, "无人机管理");
-  const matches = searchGroups("生产日报", [], workspacePages)[0].links;
-  assert.deepEqual(
-    matches.slice(0, 2).map(({ page }) => pageLabel(page, workspacePages)),
-    ["生产日报", "生产日报（扩展）"],
-  );
-  assert.equal(searchGroups("生产日报（扩展）", [], workspacePages)[0].links[0].page.url, "/dashboard/daily");
+test("菜单合并后，所有业务入口和原模块地址仍可独立打开、固定与恢复", () => {
+  const registered = [
+    ...businessEntries.map(({ key }) => businessHref(key)),
+    ...pages.map(({ url }) => url),
+    "/dashboard/aerial",
+  ];
+  assert.equal(registered.length, 78);
+  assert.deepEqual(workspacePages.map(({ url }) => url).sort(), registered.sort());
+  for (const path of registered) {
+    const state = visit(initialWorkspace, path);
+    const view = visibleWorkspace({ ...state, path, pinned: [path] }, workspacePages, {});
+    assert.equal(view.current?.url, path);
+    assert.ok(view.tabs.includes(path));
+    assert.deepEqual(view.pinned, [path]);
+    assert.equal(view.recent[0], path);
+  }
+  assert.equal(pageFor("/dashboard/aerial")?.title, "无人机管理（预留）");
+});
+
+test("各工作台原名和每个关联模块可精确检索，月年及周月视图保留各自地址", () => {
+  for (const { key, title } of businessEntries) {
+    const hits = searchGroups(title, [], workspacePages)[0].links;
+    assert.deepEqual(
+      hits.map(({ page }) => page.url),
+      [businessHref(key)],
+      title,
+    );
+  }
+  const linked = workspacePages.filter((page) => page.alternateOf && !page.id.startsWith("work-"));
+  assert.equal(linked.length, 19);
+  for (const { url, formerTitle, alternateOf } of linked) {
+    const hits = searchGroups(`${formerTitle}（扩展）`, [], workspacePages)[0].links;
+    assert.deepEqual(
+      hits.map(({ page }) => page.url),
+      [url],
+    );
+    assert.ok(workspacePages.some((page) => page.id === alternateOf && page.url.startsWith("/dashboard/work/")));
+  }
 });
 
 test("同模块的方案和审核可独立搜索、访问和恢复，首页始终在首位", () => {
@@ -55,15 +71,21 @@ test("同模块的方案和审核可独立搜索、访问和恢复，首页始�
 });
 
 test("虚构工作台沿用已有模块范围，定制导航只补首页", () => {
-  const filtered = accountGroups(defaultGroups, ["production", "devices"]);
+  const hidden = ["production", "devices", "reports", "records"];
+  const filtered = accountGroups(defaultGroups, hidden);
   const groups = dashboardGroups(filtered);
+  const visible = availablePages(groups);
   assert.deepEqual(
-    groups.filter(({ id }) => id.startsWith("work-")).flatMap(({ items }) => items.map(({ url }) => url)),
-    businessEntries
-      .filter(({ section }) => section !== "production" && section !== "devices")
-      .map(({ key }) => businessHref(key)),
+    visible.map(({ url }) => url).sort(),
+    [
+      ...businessEntries.filter(({ section }) => !hidden.includes(section)).map(({ key }) => businessHref(key)),
+      ...filtered.flatMap(({ items }) => items.map(({ url }) => url)),
+    ].sort(),
   );
-  assert.deepEqual(groups.slice(-filtered.length), filtered);
+  assert.ok(!visible.some(({ id }) => id === "aerial"));
+  for (const name of ["采集与共享", "业主电量对照", "上网电量统计", "执行前预审", "设备台账（扩展）"]) {
+    assert.deepEqual(searchGroups(name, [], visible), [], name);
+  }
   const custom = [{ id: "demo", label: "虚构常用功能", items: filtered[0].items.slice(0, 2) }];
   assert.deepEqual(dashboardGroups(custom, true), [workspaceDefaults[0], ...custom]);
 });

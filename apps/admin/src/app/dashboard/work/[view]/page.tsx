@@ -20,6 +20,7 @@ const modules = {
   tasks: () => import("../../tasks/page"),
   defects: () => import("../../defects/page"),
   reports: () => import("../../reports/page"),
+  records: () => import("../../records/page"),
   inspections: () => import("../../inspections/page"),
   safety: () => import("../../safety/page"),
   training: () => import("../../training/page"),

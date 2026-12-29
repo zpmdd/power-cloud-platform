@@ -12,7 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useSidebarSections } from "../sidebar/section-navigation";
 import { homeHref } from "./business";
 import { useMenuWorkspace } from "./menu-application";
-import { pageFor, pageLabel, pathOf, tabGroups } from "./navigation";
+import { pageFor, pathOf, tabGroups } from "./navigation";
 
 function normalize(text: string) {
   return text.toLowerCase().replace(/\s+/g, "");
@@ -45,7 +45,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
           const page = pageFor(href, available);
           if (!page) return [];
           const detail = contextFor(page);
-          const title = pageLabel(page, available);
+          const title = page.title;
           const text = [title, page.short, page.id, page.keywords, detail].join(" ");
           return !term || normalize(text).includes(term) ? [{ page, href, detail, title }] : [];
         }),
@@ -259,7 +259,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
                 variant="ghost"
                 className="gap-1 px-1.5 text-xs"
                 aria-label="重新打开已关闭的标签"
-                title={restore ? `恢复 ${pageLabel(restore, available)}` : "没有可恢复的标签"}
+                title={restore ? `恢复 ${restore.title}` : "没有可恢复的标签"}
                 disabled={!restore}
                 onClick={() => navigate(closed[0])}
               >
