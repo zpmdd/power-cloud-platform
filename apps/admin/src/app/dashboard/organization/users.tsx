@@ -107,11 +107,18 @@ export function ProfileOverview({ data, user }: OverviewProps) {
   );
 }
 
-function ProfileHint({ text, children }: { text: string; children: ReactElement }) {
+function ProfileHint({ text, children, endInset = 0 }: { text: string; children: ReactElement; endInset?: number }) {
   return (
     <Tooltip disableHoverableContent>
       <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="top" sideOffset={4} className="pointer-events-none data-closed:hidden">
+      <TooltipContent
+        side="top"
+        sideOffset={4}
+        align={endInset ? "end" : "center"}
+        alignOffset={endInset}
+        collisionPadding={8}
+        className="pointer-events-none max-w-[min(20rem,var(--radix-tooltip-content-available-width))] data-closed:hidden"
+      >
         {text}
       </TooltipContent>
     </Tooltip>
@@ -122,7 +129,14 @@ function ProfileInfo({ children, hint, ...props }: OverviewProps & { children: R
   const trigger = <PopoverTrigger asChild>{children}</PopoverTrigger>;
   return (
     <Popover>
-      {hint ? <ProfileHint text={hint}>{trigger}</ProfileHint> : trigger}
+      {/* 末个按钮与“操作”表头右对齐，给两字表头及间距留位。 */}
+      {hint ? (
+        <ProfileHint text={hint} endInset={36}>
+          {trigger}
+        </ProfileHint>
+      ) : (
+        trigger
+      )}
       <PopoverContent
         align="end"
         aria-label="档案与角色总览"
