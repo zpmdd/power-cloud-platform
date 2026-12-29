@@ -8,6 +8,15 @@ import { TooltipProvider } from "../src/components/ui/tooltip";
 import assert from "node:assert/strict";
 import test from "node:test";
 
+test("虚构工器具编号为短号预留宽度，长号可折行并保留全文", () => {
+  for (const value of ["DEMO-01", `DEMO-${"ABC123".repeat(5)}`]) {
+    const html = renderToStaticMarkup(createElement(RecordCell, { name: "编号", value }));
+    assert.match(html, /min-w-\[7em\]/);
+    assert.match(html, /wrap-anywhere whitespace-pre-wrap/);
+    assert.ok(html.includes(`title="${value}">${value}</div>`));
+  }
+});
+
 test("虚构事件与工器具清单保留完整日期和短状态，描述可换行", () => {
   const cell = (name: string, value: string | ReactElement) =>
     renderToStaticMarkup(createElement(RecordCell, { name, value }));

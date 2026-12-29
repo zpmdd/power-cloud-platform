@@ -77,7 +77,7 @@ export function RecordCell({ name, value }: { name: string; value: string | Reac
       <div
         className={cn(
           "max-w-60 wrap-anywhere whitespace-pre-wrap",
-          name === "事件描述" ? "min-w-[7em]" : "min-w-[4em]",
+          name === "事件描述" || name === "编号" ? "min-w-[7em]" : "min-w-[4em]",
         )}
         title={value}
       >
