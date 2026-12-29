@@ -19,6 +19,7 @@ import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
 import type { SiteProfile } from "../stations/profile";
 import { authorizedProfile } from "../stations/trial-station";
+import { catalogRows } from "./catalog-archive-model";
 import { Branch, SearchBox } from "./filters";
 import { ancestry, choiceName, type Directory, toggle } from "./organization";
 import { departmentTree } from "./organization-view";
@@ -44,24 +45,25 @@ export function StationTrial({
 }) {
   const { station, stations } = useStation();
   const group = useId();
+  const departments = catalogRows(data, "departments");
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState(() => {
-    const active = data.departments.find((item) => item.id === id);
+    const active = departments.find((item) => item.id === id);
     const ancestors = active ? ancestry(data.departments, active) : [];
-    return data.departments.map((item) => item.id).filter((key) => !ancestors.includes(key));
+    return departments.map((item) => item.id).filter((key) => !ancestors.includes(key));
   });
   const [aliases, setAliases] = useState(new Map<string, string | null>());
   const record = useCallback((id: string, alias: string | null) => {
     setAliases((old) => (old.get(id) === alias ? old : new Map(old).set(id, alias)));
   }, []);
-  const { term, visibleTree } = departmentTree(data.departments, query, collapsed);
-  const department = data.departments.find((item) => item.id === id && item.enabled);
+  const { term, visibleTree } = departmentTree(departments, query, collapsed);
+  const department = departments.find((item) => item.id === id && item.enabled);
   const options = stationOptions(stations);
   const sites = department ? options.sites.filter((site) => options.selectable(site.id)) : [];
   if (data.stationId !== station.id) {
     return <p role="alert">组织档案与当前电站不一致，请刷新后重试。</p>;
   }
-  if (!data.departments.some((item) => item.enabled)) return <Empty>本站暂无启用的部门，无法试选电站</Empty>;
+  if (!departments.some((item) => item.enabled)) return <Empty>本站暂无启用的部门，无法试选电站</Empty>;
 
   return (
     <div className="grid items-start gap-4 @4xl:grid-cols-[17rem_minmax(0,1fr)]">
@@ -77,6 +79,11 @@ export function StationTrial({
             </Button>
           </div>
           <SearchBox label="搜索部门名称或编号" value={query} change={setQuery} />
+          {id && !department && (
+            <p role="status" className="text-xs">
+              原选部门已不在现行启用目录，请重新选择。
+            </p>
+          )}
           <p className="text-muted-foreground text-xs leading-5">
             角色和用户入口前往本站授权草案，不带入部门选站。个人提议不计入预览。
           </p>
@@ -89,7 +96,7 @@ export function StationTrial({
               style={{ paddingLeft: parents.length * 14 }}
               className="has-checked:bg-muted/70 flex items-center gap-1 rounded-lg"
             >
-              {!term && data.departments.some((d) => d.parentId === item.id) ? (
+              {!term && departments.some((d) => d.parentId === item.id) ? (
                 <Branch
                   name={choiceName(data.departments, item)}
                   open={!collapsed.includes(item.id)}

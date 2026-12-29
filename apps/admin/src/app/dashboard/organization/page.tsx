@@ -14,6 +14,8 @@ import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { MenuDestination } from "../_components/workspace/menu-application";
 import { Departments, Roles } from "./catalog";
+import { CatalogArchive } from "./catalog-archive";
+import { type ArchiveTarget, validArchiveCatalog } from "./catalog-archive-model";
 import { validTree } from "./department-model";
 import { type DraftState, Grants } from "./grants";
 import { History } from "./history";
@@ -86,6 +88,7 @@ export default function Page() {
   const [kind, setKind] = useState<keyof Plan>("departmentIds");
   const [department, setDepartment] = useState("");
   const [departmentEditor, setDepartmentEditor] = useState<Department | "new">();
+  const [archive, setArchive] = useState<{ data: Directory; target: ArchiveTarget }>();
   const [menuRole, setMenuRole] = useState("all");
   const [menuView, setMenuView] = useState(view === "menus" ? "workspace" : "settings");
   const [menuState, setMenuState] = useState<MenuState>("clean");
@@ -125,7 +128,7 @@ export default function Page() {
     if (!stationLocked) stationDiscard.confirmDiscard(proceed);
   }
   function changeTab(value: string) {
-    if (value !== tab && !departmentEditor && !menuBusy) leaveStation(() => setTab(value));
+    if (value !== tab && !departmentEditor && !menuBusy && !archive) leaveStation(() => setTab(value));
   }
   useScopeChangeNotice(
     [drafting && notice, menuDirty && menuNotice, stationDirty && stationNotice].filter(Boolean).join(""),
@@ -136,7 +139,7 @@ export default function Page() {
     [drafting && grantWarning, menuDirty && menuWarning, stationDirty && stationWarning].filter(Boolean).join(""),
   );
   function refresh() {
-    if (saving || menuBusy || stationLocked) return;
+    if (saving || menuBusy || stationLocked || archive) return;
     confirmDiscard(() => {
       setDraftState("clean");
       setMenuState("clean");
@@ -145,7 +148,14 @@ export default function Page() {
       reload();
     });
   }
-  const reloadList = drafting || menuDirty || departmentEditor || stationDirty ? undefined : list.refresh;
+  const reloadList = drafting || menuDirty || departmentEditor || stationDirty || archive ? undefined : list.refresh;
+  function openArchive(target: ArchiveTarget) {
+    if (data?.catalogArchive && !archive && !list.busy && !departmentEditor && !saving && !menuBusy && !stationDirty)
+      setArchive({ data, target });
+  }
+  if (archive && archive.data !== data) setArchive(undefined);
+  if (data && !validArchiveCatalog(data))
+    return <Pending error="目录留档状态待核对，请重读本站目录。" reload={refresh} />;
   if (
     data &&
     (data.stationId !== station.id ||
@@ -167,7 +177,7 @@ export default function Page() {
       </Suspense>
       <PageHeading
         title="组织与授权"
-        reload={list.busy || saving || departmentEditor || menuBusy || stationLocked ? undefined : refresh}
+        reload={list.busy || saving || departmentEditor || menuBusy || stationLocked || archive ? undefined : refresh}
         detail={
           <>
             {station.name} · 当前角色为{roles[role].name}
@@ -188,6 +198,16 @@ export default function Page() {
       )}
       {discardDialog}
       {stationDiscard.discardDialog}
+      {archive && archive.data === data && (
+        <CatalogArchive
+          data={archive.data}
+          target={archive.target}
+          readOnly={drafting || menuDirty || stationDirty}
+          close={() => setArchive(undefined)}
+          replace={replace}
+          refresh={reload}
+        />
+      )}
       {list.busy && (
         <p role="status" className="text-muted-foreground text-sm">
           正在刷新列表…
@@ -197,7 +217,7 @@ export default function Page() {
       {!data && <Pending {...resource} />}
       {data && !data.departments.length && <Empty>本站暂无组织档案</Empty>}
       {data && data.departments.length > 0 && (
-        <Tabs inert={list.busy} value={tab} onValueChange={changeTab} className="min-w-0 gap-4">
+        <Tabs inert={list.busy || !!archive} value={tab} onValueChange={changeTab} className="min-w-0 gap-4">
           <div className="overflow-x-auto border-b">
             <TabsList variant="line" aria-label="组织与授权" className="mb-0.5 gap-3">
               <TabsTrigger value="users">用户管理</TabsTrigger>
@@ -240,6 +260,7 @@ export default function Page() {
           <TabsContent value="roles" className="min-w-0">
             <Roles
               data={data}
+              openArchive={openArchive}
               reloadList={reloadList}
               readOnly={readOnly}
               save={replace}
@@ -269,6 +290,7 @@ export default function Page() {
           <TabsContent value="departments" className="min-w-0">
             <Departments
               data={data}
+              openArchive={openArchive}
               reloadList={reloadList}
               editing={departmentEditor}
               edit={setDepartmentEditor}

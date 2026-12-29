@@ -49,6 +49,8 @@ export type Preview = {
   users: Impact[];
   departmentSources: Record<string, string[]>;
 };
+export type ArchiveGroup = "departments" | "roles";
+export type ArchiveStatus = { id: string; archived: boolean; lastVersion: number | null; blockedBy: string[] };
 export type Directory = {
   version: number;
   stationId: string;
@@ -60,6 +62,7 @@ export type Directory = {
   profileCreatedAt?: Record<string, string>;
   menuLayoutEditing?: boolean;
   stationDrafts?: boolean;
+  catalogArchive?: { supported: true } & Record<ArchiveGroup, ArchiveStatus[]>;
   ownerDepartmentId: string;
   departments: Department[];
   users: Profile[];

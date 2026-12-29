@@ -10,6 +10,8 @@ import { stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { ArchiveRow, ArchiveSwitch, type OpenArchive } from "./catalog-archive";
+import { archiveStatus, catalogRows } from "./catalog-archive-model";
 import { DepartmentEditor } from "./department-editor";
 import { canEditDepartments, departmentMembers, departmentRows, namedId } from "./department-model";
 import { departmentHierarchy, localDirectoryCsv, menuCreationTime, registrationTime } from "./directory-display";
@@ -34,7 +36,7 @@ import {
 import { roleScope } from "./role-catalog";
 import { RoleEditor } from "./role-editor";
 
-type ListProps = { data: Directory; inspect: (id: string) => void; reloadList?: () => void };
+type ListProps = { data: Directory; inspect: (id: string) => void; reloadList?: () => void; openArchive: OpenArchive };
 
 type DepartmentsProps = ListProps &
   EditorProps & {
@@ -42,7 +44,15 @@ type DepartmentsProps = ListProps &
     edit: (item?: Department | "new") => void;
   };
 
-function DepartmentHierarchy({ departments, item }: { departments: Department[]; item: Department }) {
+function DepartmentHierarchy({
+  departments,
+  item,
+  data,
+}: {
+  departments: Department[];
+  item: Department;
+  data: Directory;
+}) {
   const { path, incomplete, children } = departmentHierarchy(departments, item);
   return (
     <>
@@ -53,7 +63,10 @@ function DepartmentHierarchy({ departments, item }: { departments: Department[];
       {children.length ? (
         <ul className="space-y-1">
           {children.map((child) => (
-            <li key={child.id}>{child.name}</li>
+            <li key={child.id}>
+              {child.name}
+              {archiveStatus(data, { group: "departments", id: child.id })?.archived && " · 已留档"}
+            </li>
           ))}
         </ul>
       ) : (
@@ -63,11 +76,22 @@ function DepartmentHierarchy({ departments, item }: { departments: Department[];
   );
 }
 
-export function Departments({ data, inspect, save, refresh, readOnly, editing, edit, reloadList }: DepartmentsProps) {
+export function Departments({
+  data,
+  inspect,
+  save,
+  refresh,
+  readOnly,
+  editing,
+  edit,
+  reloadList,
+  openArchive,
+}: DepartmentsProps) {
   const { station, role } = useStation();
   const view = useBusinessView();
   const supported = data.departmentEditing === true;
-  const maintenance = supported && role === "operator";
+  const [archived, setArchived] = useState(false);
+  const maintenance = !archived && supported && role === "operator";
   const editable = canEditDepartments(data, station.id, role, readOnly);
   const [savedId, setSavedId] = useState("");
   const [parentId, setParentId] = useState("");
@@ -75,7 +99,9 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
     setParentId(parent);
     edit("new");
   }
-  const branches = new Set(data.departments.flatMap((d) => (d.parentId ? [d.parentId] : [])));
+  const departments = departmentRows(data.departments);
+  const visible = catalogRows(data, "departments", archived, departments);
+  const branches = new Set(visible.flatMap((d) => (d.parentId ? [d.parentId] : [])));
   const [collapsed, setCollapsed] = useState<string[]>(() => (view === "departments" ? [...branches] : []));
   const [keyword, setKeyword] = useState("");
   const [code, setCode] = useState("");
@@ -94,7 +120,7 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
   const kinds = [...new Set(data.departments.map((item) => item.kind))].map((name) => ({ id: name, name }));
   const q = keyword.trim().toLowerCase();
   const filtering = Boolean(q || code.trim() || kind !== "all" || status !== "all");
-  const saved = data.departments.find((d) => d.id === savedId);
+  const saved = visible.find((d) => d.id === savedId);
   const membership = departmentMembers(data);
   const depths = new Map<string, number>();
   const hidden = new Set<string>();
@@ -105,9 +131,8 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
     setCode("");
     setStatus("all");
   }
-  const departments = departmentRows(data.departments);
-  const rows = departments.filter((item) => {
-    if (!filtering) {
+  const rows = visible.filter((item) => {
+    if (!filtering && !archived) {
       if (item.parentId && (hidden.has(item.parentId) || folded.has(item.parentId))) {
         hidden.add(item.id);
         return false;
@@ -127,33 +152,38 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
       <ListTools
         label="部门列表"
         columns={picker}
-        summary={`部门层级 · ${rows.length} 项`}
+        summary={`${archived ? "留档部门" : "部门层级"} · ${rows.length} 项`}
         refresh={reloadList}
         filtering={filtering}
         reset={reset}
         actions={
           <>
+            {data.catalogArchive && <ArchiveSwitch archived={archived} change={setArchived} />}
             {maintenance && (
               <Button size="sm" disabled={!editable} onClick={() => create()}>
                 <Plus /> 新增部门
               </Button>
             )}
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={filtering || !collapsed.length}
-              onClick={() => setCollapsed([])}
-            >
-              全部展开
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={filtering || [...branches].every((id) => collapsed.includes(id))}
-              onClick={() => setCollapsed([...branches])}
-            >
-              全部收起
-            </Button>
+            {!archived && (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={filtering || !collapsed.length}
+                  onClick={() => setCollapsed([])}
+                >
+                  全部展开
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={filtering || [...branches].every((id) => collapsed.includes(id))}
+                  onClick={() => setCollapsed([...branches])}
+                >
+                  全部收起
+                </Button>
+              </>
+            )}
           </>
         }
       >
@@ -174,7 +204,8 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
         {maintenance && readOnly && (
           <p>授权草案尚未处理完毕。请先在电站授权中保存、撤销修改或核对保存结果，再维护部门。</p>
         )}
-        {filtering && <p>筛选时显示所有匹配部门，重置后恢复原展开状态。</p>}
+        {archived && <p>留档部门按原树顺序列出，保留原号和停用状态。下方路径取自当前完整目录。</p>}
+        {filtering && !archived && <p>筛选时显示所有匹配部门，重置后恢复原展开状态。</p>}
         <p>同级按排序值从小到大排列，未设置的排在最后。没有首次登记记录的部门，创建时间留空。</p>
         {saved && filtering && !rows.includes(saved) && (
           <p role="status">
@@ -202,7 +233,7 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
           </thead>
           <tbody>
             {rows.map((item) => {
-              const branch = !filtering && branches.has(item.id);
+              const branch = !archived && !filtering && branches.has(item.id);
               const label = choiceName(data.departments, item);
               const createdAt = registrationTime(data.departmentCreatedAt?.[item.id]);
               return (
@@ -224,6 +255,14 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
                       <span className="max-w-60 min-w-24 wrap-anywhere whitespace-pre-wrap">
                         {item.name}
                         <span className="text-muted-foreground block text-xs font-normal">{item.id}</span>
+                        {archived && (
+                          <span className="text-muted-foreground block text-xs font-normal">
+                            上级路径 ·{" "}
+                            {ancestry(departments, item)
+                              .map((id) => names(departments, [id]))
+                              .join(" / ")}
+                          </span>
+                        )}
                       </span>
                       {item.id === data.ownerDepartmentId && (
                         <span className="ml-1 text-xs text-(--series-primary)">本站管理部门</span>
@@ -246,15 +285,19 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
                   )}
                   {shown("成员（含下级）") && (
                     <td className="text-right">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-(--series-primary)"
-                        onClick={() => inspect(item.id)}
-                        aria-label={`查看${label}成员`}
-                      >
-                        {membership.get(item.id)?.size} 人 · 查看成员
-                      </Button>
+                      {archived ? (
+                        `${membership.get(item.id)?.size} 人`
+                      ) : (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="text-(--series-primary)"
+                          onClick={() => inspect(item.id)}
+                          aria-label={`查看${label}成员`}
+                        >
+                          {membership.get(item.id)?.size} 人 · 查看成员
+                        </Button>
+                      )}
                     </td>
                   )}
                   <td className="text-right">
@@ -311,8 +354,11 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
                       </Button>
                     )}
                     <RowInfo label={`查看部门层级 · ${label.trim() || item.id}`} icon={<Link2 />}>
-                      <DepartmentHierarchy departments={departments} item={item} />
+                      <DepartmentHierarchy departments={departments} data={data} item={item} />
                     </RowInfo>
+                    {data.catalogArchive && (
+                      <ArchiveRow data={data} target={{ group: "departments", id: item.id }} open={openArchive} />
+                    )}
                   </td>
                 </tr>
               );
@@ -320,7 +366,7 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
           </tbody>
         </table>
       </div>
-      {!rows.length && <Empty>没有匹配的部门</Empty>}
+      {!rows.length && <Empty>{archived ? "没有匹配的留档部门" : "没有匹配的部门"}</Empty>}
       {editing && (
         <DepartmentEditor
           data={data}
@@ -352,11 +398,13 @@ function assignmentLabel(item: ProfileRole) {
   return (item.assignable ? allowAssignment : stopAssignment).name;
 }
 
-export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: ListProps & EditorProps) {
+export function Roles({ data, inspect, save, refresh, readOnly, reloadList, openArchive }: ListProps & EditorProps) {
   const { role, station } = useStation();
   const [editing, setEditing] = useState<{ item?: ProfileRole; focusAssignment?: boolean }>();
   const [createdId, setCreatedId] = useState("");
-  const created = data.roles.find((item) => item.id === createdId);
+  const [archived, setArchived] = useState(false);
+  const available = catalogRows(data, "roles", archived);
+  const created = !archived && available.find((item) => item.id === createdId);
   const canCreate =
     role === "operator" && data.stationId === station.id && data.fictional === true && data.roleCreation === true;
   const [name, setName] = useState("");
@@ -367,7 +415,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
   const [end, setEnd] = useState("");
   const q = keyword.trim().toLowerCase();
   const exact = q && data.roles.find((item) => item.id.toLowerCase() === q);
-  const rows = data.roles.filter((item) => {
+  const rows = available.filter((item) => {
     const date = item.createdAt.slice(0, 10);
     return (
       (state === "all" || item.assignable === (state === "enabled")) &&
@@ -394,9 +442,9 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
     "创建时间",
     "数据范围",
   ]);
-  const selection = useDirectorySelection(table.visible, (item) => setEditing({ item }), !!readOnly);
+  const selection = useDirectorySelection(archived ? [] : table.visible, (item) => setEditing({ item }), !!readOnly);
   const sheet =
-    data.fictional === true
+    !archived && data.fictional === true
       ? localDirectoryCsv(
           table.visible.filter((item) => !item.catalogOnly),
           shown("分配状态"),
@@ -418,12 +466,21 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
         columns={picker}
         actions={
           <>
-            {canCreate && (
+            {data.catalogArchive && (
+              <ArchiveSwitch
+                archived={archived}
+                change={(value) => {
+                  setArchived(value);
+                  table.first();
+                }}
+              />
+            )}
+            {!archived && canCreate && (
               <Button size="sm" disabled={readOnly} onClick={() => setEditing({})}>
                 <Plus /> 新增虚构目录角色
               </Button>
             )}
-            {role === "operator" && selection.modify}
+            {!archived && role === "operator" && selection.modify}
             {sheet &&
               (sheet.count ? (
                 <Button asChild variant="outline" size="sm">
@@ -441,7 +498,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
               ))}
           </>
         }
-        summary={`角色管理 · ${rows.length} 个`}
+        summary={`${archived ? "留档角色" : "角色管理"} · ${rows.length} 个`}
         refresh={reloadList}
         filtering={Boolean(start || end || code || keyword || name || state !== "all")}
         onSearch={table.first}
@@ -508,7 +565,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
         <table aria-label="虚构角色档案" className="data-table [&_input]:accent-primary [&_input]:size-4">
           <thead>
             <tr>
-              {selection.header}
+              {!archived && selection.header}
               {table.heading("角色名称")}
               {shown("权限字符") && table.heading("权限字符")}
               {shown("显示顺序") && table.heading("显示顺序")}
@@ -521,7 +578,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
           <tbody>
             {table.visible.map((item) => (
               <tr key={item.id} className="has-checked:bg-(--series-primary)/8">
-                {selection.cell(item)}
+                {!archived && selection.cell(item)}
                 <td className="font-medium">
                   {item.name}
                   {item.catalogOnly && (
@@ -532,7 +589,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
                 {shown("显示顺序") && <td className="tabular-nums">{item.displayOrder ?? "—"}</td>}
                 {shown("分配状态") && (
                   <td>
-                    {role === "operator" && !readOnly ? (
+                    {!archived && role === "operator" && !readOnly ? (
                       <Button
                         size="sm"
                         variant="link"
@@ -557,7 +614,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
                   </td>
                 )}
                 <td className="text-right">
-                  {role === "operator" && (
+                  {!archived && role === "operator" && (
                     <Button
                       size="sm"
                       variant="ghost"
@@ -569,22 +626,31 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
                     </Button>
                   )}
                   <RoleDetails item={item} data={data} />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-(--series-primary)"
-                    aria-label={`查看${item.name}权限`}
-                    onClick={() => inspect(item.id)}
-                  >
-                    查看权限（{item.permissions.length}）
-                  </Button>
+                  {!archived && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-(--series-primary)"
+                      aria-label={`查看${item.name}权限`}
+                      onClick={() => inspect(item.id)}
+                    >
+                      查看权限（{item.permissions.length}）
+                    </Button>
+                  )}
+                  {data.catalogArchive && (
+                    <ArchiveRow data={data} target={{ group: "roles", id: item.id }} open={openArchive} />
+                  )}
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {!rows.length && <Empty>{start && end && start > end ? "结束日期不能早于起始日期" : "没有匹配的角色"}</Empty>}
+      {!rows.length && (
+        <Empty>
+          {start && end && start > end ? "结束日期不能早于起始日期" : `没有匹配的${archived ? "留档" : ""}角色`}
+        </Empty>
+      )}
       {table.pager}
       <p className="text-muted-foreground border-t px-4 py-3 text-xs">
         虚构岗位仅用于草案预览。停止新分配后，已有分配保留至手动撤销。
@@ -649,13 +715,12 @@ export function Menus({
   const [moving, setMoving] = useState<LayoutNode>();
   const { picker, shown } = useDirectoryColumns("菜单", ["菜单名称", "创建时间"]);
   const [status, setStatus] = useState("all");
+  const options = catalogRows(data, "roles");
+  const profile = options.find((r) => r.id === selected);
   const query =
-    nodes || selected === "all"
-      ? null
-      : stationPath(station.id, `organization/menus?roleId=${encodeURIComponent(selected)}`);
+    nodes || !profile ? null : stationPath(station.id, `organization/menus?roleId=${encodeURIComponent(selected)}`);
   const [descending, setDescending] = useState(false);
   const filtered = useResource<Menu[]>(role, query);
-  const profile = data.roles.find((r) => r.id === selected);
   const legacy = selected === "all" ? data.menus : filtered.data;
   const menus = nodes ? menuCatalog(nodes, profile) : legacy;
   const byId = new Map(nodes?.map((node) => [node.id, node]));
@@ -664,7 +729,14 @@ export function Menus({
   const groups = menus?.filter((m) => !m.parentId).map((m) => m.id) ?? [];
   const rows = menus && menuRows(menus, byId, { keyword, status: scope, collapsed, descending });
   if (selected !== "all" && !profile) {
-    return <Pending error="岗位已不在本站目录中，请重新选择。" reload={() => select("all")} />;
+    return (
+      <p role="status" className="text-sm">
+        所选岗位已不在现行目录，未扩大查询范围。
+        <Button variant="link" onClick={() => select("all")}>
+          查看全部现行角色
+        </Button>
+      </p>
+    );
   }
   return (
     <section className="panel overflow-hidden">
@@ -692,7 +764,7 @@ export function Menus({
         {nodes && <Filter label="全部菜单状态" value={status} change={setStatus} />}
         <Filter
           label="全部角色"
-          options={data.roles}
+          options={options}
           quoteNames
           value={selected}
           change={(id) => {

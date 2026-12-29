@@ -10,6 +10,7 @@ import { timestamp } from "@/lib/power";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
+import { catalogRows } from "./catalog-archive-model";
 import {
   actionNames,
   ancestry,
@@ -57,11 +58,17 @@ export function Grants({
   const [changeset, setChangeset] = useState<{ plan: Plan; version: number } | undefined>(undefined);
   const stored = data.draft ?? data.baseline;
   const plan = changeset?.plan ?? stored;
+  const departments = catalogRows(data, "departments");
+  const roles = catalogRows(data, "roles");
+  const unavailable =
+    !!data.catalogArchive &&
+    (plan.departmentIds.some((id) => !departments.some((item) => item.id === id)) ||
+      plan.roleIds.some((id) => !roles.some((item) => item.id === id)));
   const stale = changeset && changeset.version !== data.version;
   const editable = role === "operator";
   const trial = usePreview<Preview & { stationId: string; applied: boolean }>(
     "organization/preview",
-    changeset && !stale ? { ...plan, version: changeset.version } : null,
+    changeset && !stale && !unavailable ? { ...plan, version: changeset.version } : null,
   );
   const invalid =
     trial.data &&
@@ -75,14 +82,14 @@ export function Grants({
   useLayoutEffect(() => {
     if (busy) onEdit("saving");
     else if (unverified) onEdit("unverified");
-    else onEdit(changeset ? "editing" : "clean");
+    else onEdit(changeset !== undefined ? "editing" : "clean");
   }, [busy, changeset, onEdit, unverified]);
   function edit(next: Plan) {
     const changed = !identical(stored, next);
     setChangeset(changed ? { plan: next, version: data.version } : undefined);
   }
   function persist() {
-    if (!result || !changeset || stale || locked) return;
+    if (!result || !changeset || stale || locked || unavailable) return;
     write(
       "draft",
       plan,
@@ -96,7 +103,7 @@ export function Grants({
   }
   function choices() {
     if (kind === "departmentIds")
-      return data.departments.map((item) => {
+      return departments.map((item) => {
         const sources = result?.departmentSources[item.id]?.filter((id) => id !== item.id) ?? [];
         const inherited = sources.length > 0 ? ` · 继承自${names(data.departments, sources)}` : "";
         return {
@@ -108,7 +115,7 @@ export function Grants({
         };
       });
     if (kind === "roleIds")
-      return data.roles
+      return roles
         .filter((r) => r.permissions.includes("station.read"))
         .map((item) => ({
           id: item.id,
@@ -154,7 +161,7 @@ export function Grants({
             >
               撤销修改
             </Button>
-            <Button disabled={locked || stale || !changeset || !result} onClick={persist}>
+            <Button disabled={locked || stale || unavailable || !changeset || !result} onClick={persist}>
               <Save />
               保存草案
             </Button>
@@ -162,7 +169,8 @@ export function Grants({
         )}
       </div>
       <Failure failure={failure} onRefresh={refresh} />
-      {stale && (
+      {unavailable && <p role="alert">原选部门或角色已不在现行目录，已保留原号。请先撤销修改或重新核对目录。</p>}
+      {stale && !unavailable && (
         <div role="alert" className="bg-muted flex flex-wrap items-center justify-between gap-2 rounded-lg p-3 text-sm">
           <p>
             这份草案基于 V{changeset.version}，本站目录已更新至 V{data.version}
@@ -207,7 +215,7 @@ export function Grants({
             </ToggleGroup>
             <p className="text-muted-foreground text-xs leading-5">{hints[kind]}</p>
           </div>
-          <fieldset disabled={locked || stale} className="min-w-0 space-y-1 p-2">
+          <fieldset disabled={locked || stale || unavailable} className="min-w-0 space-y-1 p-2">
             <legend className="sr-only">{station.name}授权对象</legend>
             {choices().map((item) => (
               <label

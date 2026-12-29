@@ -16,6 +16,7 @@ import { timestamp } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import type { MenuProps } from "./catalog";
+import { catalogRows } from "./catalog-archive-model";
 import { Filter } from "./filters";
 import { layoutChanges } from "./menu-layout";
 import {
@@ -111,7 +112,8 @@ export function MenuPreview({
       setConfirming(false);
     });
   }
-  const profile = data.roles.find((r) => r.id === selected);
+  const roles = catalogRows(data, "roles");
+  const profile = roles.find((r) => r.id === selected);
   const query = profile ? `?roleId=${encodeURIComponent(profile.id)}` : "";
   const unknown = selected !== "all" && !profile;
   const result = useResource<unknown>(
@@ -125,9 +127,9 @@ export function MenuPreview({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <Filter label="全部角色" options={data.roles} quoteNames value={selected} change={select} />
+        <Filter label="全部角色" options={roles} quoteNames value={selected} change={select} />
         <p className="text-muted-foreground flex-1 basis-52 text-xs leading-5">
-          {profile ? `${profile.name}（${profile.id}）` : "全部岗位动作"}
+          {profile ? `${profile.name}（${profile.id}）` : !unknown && "全部岗位动作"}
           {profile && !profile.assignable && " · 已停止新分配"}
           {" · 预览排除停用节点、停用组下的入口和空组，保留方案序号。"}
         </p>
@@ -137,7 +139,7 @@ export function MenuPreview({
           </Button>
         )}
       </div>
-      {unknown && <Pending error="岗位已不在本站目录中，请重新选择。" reload={() => select("all")} />}
+      {unknown && <p role="status">原选岗位已不在现行目录，未扩大查询范围，请重新选择。</p>}
       {!unknown && !current && <Pending error={error} reload={result.reload} />}
       {current && !unknown && (
         <div className={draft ? "grid items-start gap-3 @3xl:grid-cols-2" : undefined}>

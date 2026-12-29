@@ -20,6 +20,7 @@ import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import { AccountTrial, useAccountTrial } from "./account-trial";
+import { catalogRows } from "./catalog-archive-model";
 import { registrationTime } from "./directory-display";
 import { useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
@@ -142,20 +143,25 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
   );
   const [state, setState] = useState("all");
   const [assignedRole, setAssignedRole] = useState("all");
+  const departments = catalogRows(data, "departments");
+  const roleOptions = catalogRows(data, "roles");
   const [departmentQuery, setDepartmentQuery] = useState("");
   const [collapsed, setCollapsed] = useState<string[]>(() =>
-    directoryFirst && !department ? data.departments.map((item) => item.id) : [],
+    directoryFirst && !department ? departments.map((item) => item.id) : [],
   );
   const [current, setCurrent] = useState<ProfileTarget>();
   const [createdId, setCreatedId] = useState<string>();
   const created = data.users.find((item) => item.id === createdId);
-  const { term, tree, matches, ancestors, visibleTree } = departmentTree(data.departments, departmentQuery, collapsed);
+  const { term, tree, matches, ancestors, visibleTree } = departmentTree(departments, departmentQuery, collapsed);
   const selected = tree.find(({ item }) => item.id === department);
+  const unavailable =
+    (!!department && !selected) || (assignedRole !== "all" && !roleOptions.some((item) => item.id === assignedRole));
   const path = selected
     ? [...selected.parents, department].map((id) => names(data.departments, [id])).join(" / ")
     : "用户档案";
   const q = keyword.trim().toLowerCase();
-  const rows = (department ? members(data, department) : data.users).filter(
+  const source = department ? members(data, department) : data.users;
+  const rows = (unavailable ? [] : source).filter(
     (item) =>
       (!actorFilter || actors.get(item.id) === actorFilter) &&
       item.name.toLowerCase().includes(name.trim().toLowerCase()) &&
@@ -230,7 +236,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
             全部成员<span className="ml-auto text-xs tabular-nums">{data.users.length}</span>
           </Button>
           {visibleTree.map(({ item, parents, match }) => {
-            const branch = !term && data.departments.some((d) => d.parentId === item.id);
+            const branch = !term && departments.some((d) => d.parentId === item.id);
             return (
               <div key={item.id} style={{ paddingLeft: parents.length * 14 }} className="flex items-center">
                 {branch ? (
@@ -297,8 +303,13 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
           {list && <SearchBox value={actorQuery} change={setActorQuery} label="演练账号编号（精确匹配）" />}
           <SearchBox value={keyword} change={setKeyword} label="搜索姓名、档案号或角色" />
           <Filter label="全部档案状态" value={state} change={setState} />
-          <Filter label="全部角色" value={assignedRole} change={setAssignedRole} options={data.roles} quoteNames />
+          <Filter label="全部角色" value={assignedRole} change={setAssignedRole} options={roleOptions} quoteNames />
         </ListTools>
+        {unavailable && (
+          <p role="status" className="px-4 pb-3 text-sm">
+            原选部门或角色已不在现行目录，请重新选择或重置筛选。
+          </p>
+        )}
         {shown("创建时间") && (
           <p className="text-muted-foreground px-4 pb-3 text-xs">创建时间取自首次建档记录，无法核实的留空。</p>
         )}
@@ -462,6 +473,8 @@ const newProfile: Omit<Profile, "id"> = {
 
 function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean }) {
   const { data, user } = props;
+  const departments = catalogRows(data, "departments");
+  const available = catalogRows(data, "roles");
   const { station, role } = useStation();
   const status = useRef<HTMLInputElement>(null);
   const roles = useRef<HTMLLegendElement>(null);
@@ -559,7 +572,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
                   <SelectValue placeholder="请选择主部门" />
                 </SelectTrigger>
                 <SelectContent position="popper">
-                  {data.departments.map((item) => (
+                  {departments.map((item) => (
                     <SelectItem key={item.id} value={item.id} disabled={!item.enabled}>
                       {choiceName(data.departments, item)}
                       {!item.enabled && "（停用）"}
@@ -571,7 +584,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
           </div>
           <fieldset className="flex flex-wrap gap-x-4 gap-y-2" disabled={locked}>
             <legend className="mb-2 font-medium">兼职部门</legend>
-            {data.departments
+            {departments
               .filter((item) => item.id !== primaryDepartmentId && item.enabled)
               .map((item) => (
                 <label className="inline-flex items-center gap-1.5" key={item.id}>
@@ -601,7 +614,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
             <legend ref={roles} tabIndex={-1} className="focus-visible:ring-ring mb-2 font-medium focus-visible:ring-2">
               分配角色（{roleIds.length}）· 档案角色仅供试算
             </legend>
-            {data.roles.map((item) => (
+            {available.map((item) => (
               <label
                 key={item.id}
                 className="has-checked:border-primary/40 has-checked:bg-muted/40 flex items-center gap-2 rounded-lg border p-2.5"
