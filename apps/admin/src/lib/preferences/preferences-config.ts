@@ -53,13 +53,13 @@ export const PREFERENCE_REGISTRY = {
 
   font_size: definePreference({
     values: ["small", "medium", "large"],
-    defaultValue: "small",
+    defaultValue: "large",
     attribute: "data-font-size",
   }),
 
   content_layout: definePreference({
     values: CONTENT_LAYOUT_VALUES,
-    defaultValue: "centered",
+    defaultValue: "full-width",
     attribute: "data-content-layout",
   }),
 

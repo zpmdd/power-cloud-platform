@@ -1,4 +1,8 @@
 .board {
+  /* 共用的月份、底图和输入控件也从看板取色，弹出层仍沿用外部主题。 */
+  --card: #093863;
+  --input: #86b6d6;
+  --ring: #ffda88;
   --ice: color-mix(in srgb, #69efff 84%, var(--series-primary));
   --line: #438db581;
   --muted: #b2d3e7;
@@ -36,7 +40,7 @@
   opacity: 0.5;
 }
 .board :is(button, a, input, select, summary):focus-visible {
-  outline: 2px solid #ffda88;
+  outline: 2px solid var(--ring);
   outline-offset: 1px;
 }
 .board button:where(:not([data-slot])),
@@ -51,14 +55,15 @@
   min-height: 32px;
   color: #edfaff;
   border-radius: min(var(--radius), 6px);
-  background: #093863;
-  border: 1px solid #4385a6;
+  background: var(--card);
+  border: 1px solid var(--input);
 }
 .board button:where(:not(:disabled):hover),
 .caption a:where(:hover),
-.board button:where([aria-pressed="true"]) {
+.board button:where([aria-pressed="true"], [aria-expanded="true"]) {
+  --input: var(--ice);
   background: #116895;
-  border-color: var(--ice);
+  border-color: var(--input);
 }
 .bar,
 .bar > div,
@@ -449,13 +454,12 @@
   background: #041f3fe6;
 }
 .layers [data-slot="button"] {
-  background: #093863;
+  background: var(--card);
   color: #edfaff;
-  border-color: #4385a6;
+  border-color: var(--input);
 }
 .layers [data-slot="button"]:hover {
   background: #116895;
-  border-color: var(--ice);
 }
 .landscape,
 .scene::before {
@@ -532,6 +536,7 @@
   font-weight: 600;
 }
 .card {
+  --ring: #075ca8;
   position: absolute;
   left: 50%;
   bottom: 100%;

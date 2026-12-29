@@ -5,6 +5,8 @@
     --font-sans: var(--font-latin, var(--font-geist-sans)), var(--font-zh, system-ui);
     --font-mono: var(--font-sans);
     font-family: var(--font-sans);
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
   }
 
   html[data-font-latin-mode="follow"] body:has([data-dashboard]) {
@@ -104,8 +106,8 @@ html[data-content-layout="centered"] .workspace-frame {
 
   .panel-title {
     font-size: 0.9375rem;
-    font-weight: 610;
-    letter-spacing: -0.01em;
+    line-height: 1.4;
+    font-weight: 600;
   }
 
   .data-table {
@@ -117,7 +119,7 @@ html[data-content-layout="centered"] .workspace-frame {
   }
 
   .data-table :is(th, td) {
-    padding: 0.625rem 1rem;
+    padding: 0.5rem 0.75rem;
     border-block-end: 1px solid var(--border);
   }
 
@@ -125,7 +127,8 @@ html[data-content-layout="centered"] .workspace-frame {
     background: color-mix(in srgb, var(--muted) 65%, transparent);
     color: var(--muted-foreground);
     font-size: 0.75rem;
-    font-weight: 500;
+    line-height: 1.4;
+    font-weight: 600;
   }
 
   .data-table tbody tr:last-child td {

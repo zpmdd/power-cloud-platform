@@ -135,7 +135,8 @@ export function TypographyControls() {
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium">字体大小</span>
           <span className="text-xs text-(--axis-ink) tabular-nums">
-            {{ small: "默认 · 100%", medium: "112.5%", large: "125%" }[size]}
+            {size === PREFERENCE_DEFAULTS.font_size && "默认 · "}
+            {{ small: "100%", medium: "112.5%", large: "125%" }[size]}
           </span>
         </div>
         <ToggleGroup

@@ -135,15 +135,26 @@ function preferencePages(t: TestContext) {
   return { a, b, attributes, storage, localStorage };
 }
 
-test("读取旧预设不覆盖，切换后可刷新，恢复默认设置写回政务蓝", (t) => {
+test("读取旧预设不覆盖，恢复默认设置使用政务蓝、系统黑体、大字号和全宽", (t) => {
   const { a, attributes, storage } = preferencePages(t);
   const { refresh, setPreference, resetPreferences } = a.getState();
   assert.equal(attributes.get("data-theme-preset"), "default");
+  assert.equal(attributes.get("data-font-size"), "large");
+  assert.equal(attributes.get("data-content-layout"), "full-width");
+  setPreference("font_size", "small");
+  setPreference("content_layout", "centered");
+  setPreference("font_zh", "notoSansSC");
   setPreference("theme_preset", "energy-green");
   refresh();
   assert.equal(a.getState().values.theme_preset, "energy-green");
+  assert.equal(attributes.get("data-font-size"), "small");
+  assert.equal(attributes.get("data-content-layout"), "centered");
+  assert.equal(attributes.get("data-font-zh"), "notoSansSC");
   resetPreferences();
   assert.equal(attributes.get("data-theme-preset"), "government-blue");
+  assert.equal(attributes.get("data-font-size"), "large");
+  assert.equal(attributes.get("data-content-layout"), "full-width");
+  assert.equal(attributes.get("data-font-zh"), "system");
   assert.equal(storage.get(GUEST_PREFERENCES_KEY), JSON.stringify(PREFERENCE_DEFAULTS));
 });
 
@@ -161,6 +172,7 @@ test("跨页通知迟到时保留其他页的配色、宽度和字号，局部�
   assert.equal(a.getState().values.font_size, "medium");
   second.resetPreferences(["font_size"]);
   first.refresh();
+  assert.equal(a.getState().values.font_size, "large");
   assert.deepEqual(a.getState().values, { ...PREFERENCE_DEFAULTS, theme_preset: "tangerine", sidebar_width: 207 });
   first.setPreference("theme_preset", "soft-pop");
   second.setPreference("theme_preset", "default");
@@ -181,7 +193,7 @@ test("禁写时保留本页改动，通知和重试分别合并其他页的最�
   assert.equal(a.getState().failed, true);
   assert.equal(a.getState().values.theme_preset, "energy-green");
   assert.equal(a.getState().values.sidebar_width, 320);
-  b.getState().setPreference("font_size", "large");
+  b.getState().setPreference("font_size", "small");
   a.getState().flush();
   assert.equal(a.getState().failed, false);
   b.getState().refresh();
@@ -189,7 +201,7 @@ test("禁写时保留本页改动，通知和重试分别合并其他页的最�
     ...PREFERENCE_DEFAULTS,
     theme_preset: "energy-green",
     font_zh: "wenkai",
-    font_size: "large",
+    font_size: "small",
     sidebar_width: 320,
   });
 });

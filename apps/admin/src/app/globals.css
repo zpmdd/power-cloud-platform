@@ -183,7 +183,7 @@
   }
 
   .data-table th:not(.bg-muted) {
-    background-color: var(--accent);
+    background-color: var(--table-header, var(--accent));
   }
 
   .data-table tr[class~="bg-muted/35"]:not(:hover) {
@@ -206,7 +206,7 @@
 
   :is([data-slot="sidebar-header"], [data-slot="sidebar-content"], [data-slot="sidebar-footer"]) {
     --background: var(--sidebar-field);
-    --foreground: var(--sidebar-accent-foreground);
+    --foreground: var(--sidebar-heading, var(--sidebar-accent-foreground));
     --muted: var(--sidebar-accent);
     --muted-foreground: var(--sidebar-quiet);
     --border: var(--sidebar-border);
@@ -221,8 +221,8 @@
   }
 
   [data-slot="sidebar-header"] a,
-  [data-slot="sidebar-content"] nav button[aria-expanded] {
-    color: var(--sidebar-accent-foreground);
+  [data-slot="sidebar-content"] nav :where(button[aria-expanded]) {
+    color: var(--sidebar-heading, var(--sidebar-accent-foreground));
   }
 
   [data-slot="sidebar-header"] a > span:first-child {
