@@ -13,6 +13,7 @@ import { roles } from "@/lib/power";
 import { useDiscardChanges } from "../../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../../_components/scope";
 import { Failure, Pending } from "../../_components/state";
+import { ViewHint } from "../../_components/view-hint";
 import {
   type Draft,
   draftFor,
@@ -29,6 +30,7 @@ import { type Message, type Overview, validOverview } from "./protocol";
 
 type View = {
   tab: string;
+  inbox?: string;
   draft: Draft;
   initialTime?: string;
   selection: Selection;
@@ -113,22 +115,24 @@ function Workspace({
   const writer = editable ? { disabled, send } : undefined;
   const open = data.alerts.filter((a) => a.status === "open").length;
   return (
-    <div ref={panel} className="@container min-w-0 space-y-4 text-sm [overflow-wrap:anywhere]">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h2 className="font-semibold">
-            本站虚构演练 · {roles[scope.role].name}
-            {editable ? "可操作" : "只读"}
-          </h2>
-          <p className="text-muted-foreground">仅手动演练，不连接设备、不向外投递。所有原业务只读。</p>
-          <p className="text-muted-foreground">
-            超过 {data.delayThresholdSeconds} 秒为延迟。同来源、同类别下一条及时接收的消息会恢复延迟告警。
-          </p>
-        </div>
-        <Button variant="outline" size="sm" disabled={busy} onClick={refresh}>
-          <RefreshCw />
-          刷新演练
-        </Button>
+    <div ref={panel} className="@container min-w-0 space-y-4 wrap-anywhere text-[length:var(--work-body)]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h2 className="font-semibold">
+          {roles[scope.role].name} · {editable ? "本机演练" : "只读"}
+        </h2>
+        <span className="text-muted-foreground">原业务只读，不连接设备或外发</span>
+        <ViewHint text="刷新演练">
+          <Button
+            className="ml-auto"
+            variant="outline"
+            size="icon-sm"
+            disabled={busy}
+            onClick={refresh}
+            aria-label="刷新演练"
+          >
+            <RefreshCw />
+          </Button>
+        </ViewHint>
       </div>
       {busy ? <p role="status">正在提交，请勿重复操作…</p> : draftNotice}
       {view.notice && (
@@ -141,7 +145,7 @@ function Workspace({
         <div className="min-w-0 overflow-x-auto">
           <TabsList
             aria-label="采集与共享演练"
-            className="@max-2xl:grid @max-2xl:h-auto @max-2xl:w-full @max-2xl:grid-cols-2 @max-2xl:[&_button]:whitespace-normal"
+            className="max-w-full gap-1 group-data-horizontal/tabs:h-auto @max-3xl:grid @max-3xl:w-full @max-3xl:grid-cols-2 [&_button]:h-auto [&_button]:min-h-[32px] [&_button]:whitespace-normal [&_button]:text-[length:var(--work-body)]"
           >
             <TabsTrigger value="messages" disabled={busy}>
               采集消息（{data.messages.length}）
@@ -174,9 +178,12 @@ function Workspace({
           <Publications data={data} writer={writer} />
         </TabsContent>
         <TabsContent value="inbox" className="min-w-0 space-y-4">
-          <Inbox data={data} refresh={refresh} />
+          <Inbox data={data} refresh={refresh} box={view.inbox ?? ""} setBox={(inbox) => change({ inbox })} />
         </TabsContent>
-        <TabsContent value="alerts" className="min-w-0">
+        <TabsContent value="alerts" className="min-w-0 space-y-3">
+          <p className="text-muted-foreground">
+            超过 {data.delayThresholdSeconds} 秒为延迟，同来源、同类的下一条及时消息可恢复告警。
+          </p>
           <Alerts data={data} writer={writer} openMessage={openMessage} />
         </TabsContent>
       </Tabs>

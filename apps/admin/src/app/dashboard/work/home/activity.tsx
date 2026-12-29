@@ -71,7 +71,7 @@ export function Tasks() {
                 side="top"
                 sideOffset={6}
                 collisionPadding={8}
-                className="bg-popover text-popover-foreground ring-foreground/10 z-50 w-56 max-w-[calc(100vw-1rem)] rounded-lg p-3 text-xs shadow-md ring-1"
+                className="bg-popover text-popover-foreground ring-foreground/10 z-50 max-h-(--radix-popover-content-available-height) w-64 max-w-[calc(100vw-1rem)] overflow-auto rounded-lg p-3 text-[length:var(--work-body)] shadow-md ring-1"
               >
                 <div className="mb-2 font-medium">
                   {period} · 本站{title}
@@ -102,7 +102,7 @@ export function Tasks() {
           </div>
         );
       })}
-      <p>选择圆环查看明细。本版按归档计已完成，待填报和已退回计执行中。待审核单列，巡检占比按有效任务总数计算。</p>
+      <p>已完成按归档计 · 巡检仅计有效任务</p>
     </section>
   );
 }
@@ -123,13 +123,13 @@ export function Contribution({ month, row, error }: { month: string; row?: Energ
         二氧化碳（万吨）
       </h4>
       <p>
-        本站 {month} · {row ? `已报 ${row.dayCount}/${daysInMonth(month)} 天` : (error ?? "正在读取月发电量…")}
+        本站 {month} · {row ? `仅计已报 ${row.dayCount}/${daysInMonth(month)} 天` : (error ?? "正在读取月发电量…")}
       </p>
       {kwh == null ? (
         row && <p>当月尚未上报电量，暂不能试算。</p>
       ) : (
         <>
-          <label htmlFor={id}>手填系数（kg CO₂/kWh）</label>
+          <label htmlFor={id}>试算系数（kg CO₂/kWh）</label>
           <div className={styles.factor}>
             <Input
               id={id}
@@ -156,7 +156,6 @@ export function Contribution({ month, row, error }: { month: string; row?: Energ
               </>
             )}
           </div>
-          <p>仅按已报电量试算，不补算未报天数。</p>
         </>
       )}
     </section>

@@ -31,11 +31,15 @@ function validPhoto(photo: PhotoRef | null) {
 
 function SubmissionPhotos({ taskId, round, photos }: { taskId: string; round: number; photos?: PhotoRef[] }) {
   const [open, setOpen] = useState(false);
-  if (photos === undefined) return <p className="text-muted-foreground text-xs">第 {round} 次填报 · 无照片记录</p>;
+  if (photos === undefined)
+    return <p className="text-muted-foreground text-[length:var(--work-label)]">第 {round} 次填报 · 无照片记录</p>;
   if (!Array.isArray(photos) || photos.length > maxPhotos || !photos.every(validPhoto)) {
-    return <p className="text-destructive text-xs">第 {round} 次填报 · 照片信息异常，无法预览</p>;
+    return (
+      <p className="text-destructive text-[length:var(--work-label)]">第 {round} 次填报 · 照片信息异常，无法预览</p>
+    );
   }
-  if (!photos.length) return <p className="text-muted-foreground text-xs">第 {round} 次填报 · 未附照片</p>;
+  if (!photos.length)
+    return <p className="text-muted-foreground text-[length:var(--work-label)]">第 {round} 次填报 · 未附照片</p>;
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-(--series-primary)">
@@ -84,7 +88,7 @@ function InspectionItems({
           </dt>
           <dd>
             {showStandard && (
-              <p className="text-muted-foreground mb-1 text-xs leading-relaxed">
+              <p className="text-muted-foreground mb-1 leading-relaxed text-[length:var(--work-label)]">
                 {item.standardName} V{item.standardVersion} · {item.standard}
                 <br />
                 检查方法 · {item.method}
@@ -196,9 +200,9 @@ export function RecordBody({ record }: { record: RecordDetail }) {
   if (inspection && !hasTaskHistory(inspection)) return <p role="alert">巡检流转记录不完整，请核实后刷新。</p>;
   let round = 0;
   return (
-    <div className="space-y-4 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere] tabular-nums">
+    <div className="space-y-4 leading-relaxed [overflow-wrap:anywhere] text-[length:var(--work-body)] tabular-nums">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="bg-muted rounded-md px-2 py-0.5 font-medium">
+        <span className="text-primary rounded-md bg-(--row-selected) px-2 py-0.5 font-medium">
           {Object.hasOwn(names, status) ? names[status] : "状态不明"}
         </span>
         <span className="text-muted-foreground">V{record.version}</span>
@@ -226,16 +230,17 @@ export function RecordBody({ record }: { record: RecordDetail }) {
           const taskTime = inspection ? inspectionTime : timestamp;
           const label = productionEvent?.action === "withdraw" ? "原号已撤派" : actions[event.action];
           return (
-            <li key={step} className="space-y-1.5 border-l-2 pl-3">
+            <li
+              key={step}
+              className="border-primary/30 before:bg-primary relative space-y-1.5 border-l-2 pl-3 before:absolute before:top-2 before:-left-[5px] before:size-[8px] before:rounded-full"
+            >
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span
-                  className={event.action === "return" ? "font-medium text-red-700 dark:text-red-300" : "font-medium"}
-                >
+                <span className={event.action === "return" ? "text-destructive font-medium" : "font-medium"}>
                   {resubmitted ? "重新提交" : label}
                 </span>
-                {production && <span className="text-muted-foreground text-xs">V{step}</span>}
-                <span className="text-muted-foreground text-xs">{roles[event.role].name}</span>
-                <time className="text-muted-foreground text-xs" dateTime={event.at}>
+                {production && <span className="text-muted-foreground text-[length:var(--work-label)]">V{step}</span>}
+                <span className="text-muted-foreground text-[length:var(--work-label)]">{roles[event.role].name}</span>
+                <time className="text-muted-foreground text-[length:var(--work-label)]" dateTime={event.at}>
                   {defect ? timeText(event.at) : taskTime(event.at) || event.at}
                 </time>
               </div>
@@ -268,10 +273,12 @@ export function RecordBody({ record }: { record: RecordDetail }) {
                 <CorrectionValues {...defectEvent.correction} />
               )}
               {defectEvent?.action === "report" && (
-                <p className="text-muted-foreground text-xs">发现时间 {timeText(defectEvent.discoveredAt)}</p>
+                <p className="text-muted-foreground text-[length:var(--work-label)]">
+                  发现时间 {timeText(defectEvent.discoveredAt)}
+                </p>
               )}
               {defectEvent?.action === "submit" && (
-                <p className="text-muted-foreground text-xs">
+                <p className="text-muted-foreground text-[length:var(--work-label)]">
                   本次恢复时刻 {timeText(defectEvent.recoveredAt)} · 发现至记录恢复{" "}
                   {elapsedText(defectEvent.recoverySeconds)}
                 </p>

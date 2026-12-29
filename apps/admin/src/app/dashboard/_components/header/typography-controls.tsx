@@ -40,7 +40,7 @@ function FontPicker<Key extends string>({
         if (option) onChange(option.key);
       }}
     >
-      <SelectTrigger id={id} aria-label={label} className="w-full">
+      <SelectTrigger id={id} aria-label={label} className="w-full min-w-0 text-[length:var(--work-body)]">
         <SelectValue>
           <span style={{ fontFamily: selected?.family }}>{selected?.label}</span>
         </SelectValue>
@@ -57,9 +57,9 @@ function FontPicker<Key extends string>({
               key={option.key}
               value={option.key}
               textValue={option.label}
-              className="py-1.5 *:last:min-w-0 *:last:flex-1 *:last:flex-wrap *:last:justify-between *:last:gap-y-0.5"
+              className="py-1.5 wrap-anywhere *:last:min-w-0 *:last:flex-1 *:last:flex-wrap *:last:justify-between *:last:gap-y-0.5"
             >
-              <span className="text-xs font-medium">{option.label}</span>
+              <span className="font-medium text-[length:var(--work-label)]">{option.label}</span>
               <span aria-hidden="true" className="text-base whitespace-nowrap" style={{ fontFamily: option.family }}>
                 {sample}
               </span>
@@ -115,7 +115,7 @@ export function TypographyControls() {
           <ToggleGroupItem value="follow">跟随中文</ToggleGroupItem>
           <ToggleGroupItem value="independent">单独设置</ToggleGroupItem>
         </ToggleGroup>
-        {mode === "independent" ? (
+        {mode === "independent" && (
           <FontPicker
             label="英文字体"
             value={font}
@@ -127,13 +127,11 @@ export function TypographyControls() {
             }
             onChange={(key) => setPreference("font", key)}
           />
-        ) : (
-          <p className="text-muted-foreground flex min-h-8 items-center text-xs">英文和数字使用所选中文字体。</p>
         )}
       </div>
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium">字体大小</span>
+          <span className="font-medium text-[length:var(--work-label)]">字体大小</span>
           <span className="text-xs text-(--axis-ink) tabular-nums">
             {size === PREFERENCE_DEFAULTS.font_size && "默认 · "}
             {{ small: "100%", medium: "112.5%", large: "125%" }[size]}
@@ -163,7 +161,7 @@ export function TypographyControls() {
       </div>
       <div className="flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center justify-between gap-1">
-          <span className="text-xs font-medium">实时预览</span>
+          <span className="font-medium text-[length:var(--work-label)]">实时预览</span>
           <Button
             type="button"
             size="xs"

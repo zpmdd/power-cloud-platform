@@ -31,7 +31,7 @@ export function ThemeSwitcher({ inSettings = false }: { inSettings?: boolean }) 
         size="sm"
         aria-label={`切换主题，当前${current.label}`}
         title={`切换主题，当前${current.label}`}
-        className={inSettings ? "w-full text-xs" : "theme-switcher"}
+        className={inSettings ? "w-full text-[length:var(--work-body)]" : "theme-switcher"}
       >
         <SelectValue>
           <Swatch color="var(--primary)" />
@@ -44,7 +44,7 @@ export function ThemeSwitcher({ inSettings = false }: { inSettings?: boolean }) 
             key={preset.value}
             value={preset.value}
             textValue={preset.label}
-            className="min-h-10 cursor-pointer text-[0.8125rem] data-[state=checked]:font-semibold"
+            className="min-h-10 cursor-pointer text-[length:var(--work-body)] data-[state=checked]:bg-(--row-selected) data-[state=checked]:font-semibold"
           >
             <Swatch color={preset.primary} />
             {preset.label}

@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { Children, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
@@ -7,6 +7,7 @@ import { timestamp } from "@/lib/power";
 
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
+import { useTableRows } from "../../organization/list-tools";
 import { canRetry, replaySample } from "./actions";
 import { inboxName, Picker, sourceName, type Writer } from "./forms";
 import {
@@ -21,12 +22,14 @@ import {
 } from "./protocol";
 
 function Table({ label, headers, children }: { label: string; headers: string[]; children: ReactNode }) {
+  const rows = Children.toArray(children);
+  const { visible, pager } = useTableRows(rows, {});
   return (
-    <div className="panel min-w-0 overflow-hidden">
-      <h3 className="p-4 font-medium">{label}</h3>
+    <div className="panel min-w-0">
+      <h3 className="panel-title border-b px-4 py-3">{label}</h3>
       <table
         aria-label={label}
-        className="data-table table-fixed whitespace-normal @max-3xl:block @max-3xl:[&_tbody]:block @max-3xl:[&_tbody_tr]:grid @max-3xl:[&_tbody_tr]:grid-cols-1 @max-3xl:[&_tbody_tr]:border-b @max-3xl:[&_tbody_tr]:py-2 @max-3xl:[&_td]:border-0 @max-3xl:[&_td]:py-1"
+        className="data-table [&_summary]:text-primary [&_td_button]:text-primary table-fixed whitespace-normal @max-3xl:block [&_summary]:cursor-pointer [&_summary]:font-medium @max-3xl:[&_tbody]:block @max-3xl:[&_tbody_tr]:grid @max-3xl:[&_tbody_tr]:h-auto @max-3xl:[&_tbody_tr]:grid-cols-1 @max-3xl:[&_tbody_tr]:border-b @max-3xl:[&_tbody_tr]:py-2 [&_td]:space-y-1 [&_td]:py-3 [&_td]:align-top @max-3xl:[&_td]:border-0 @max-3xl:[&_td]:py-1 [&_td_button]:h-auto [&_td_button]:text-left [&_td_button]:whitespace-normal"
       >
         <thead className="@max-3xl:sr-only">
           <tr>
@@ -37,15 +40,16 @@ function Table({ label, headers, children }: { label: string; headers: string[];
             ))}
           </tr>
         </thead>
-        <tbody>{children}</tbody>
+        <tbody>{visible}</tbody>
       </table>
+      {rows.length > 10 && pager}
     </div>
   );
 }
 
 function Time({ value }: { value: string }) {
   return (
-    <time dateTime={value} className="text-muted-foreground text-xs tabular-nums">
+    <time dateTime={value} className="text-muted-foreground text-[length:var(--work-label)] tabular-nums">
       {timestamp(value)}
     </time>
   );
@@ -75,9 +79,9 @@ function Links({ data, message: m }: { data: Overview; message: Message }) {
             序号 {m.sequence} · {m.delayed ? "延迟" : "及时"}（{m.delaySeconds} 秒）
           </p>
         ) : (
-          <p className="text-muted-foreground text-xs">旧版电量 · 发生时间与延迟未记录</p>
+          <p className="text-muted-foreground text-[length:var(--work-label)]">旧版电量 · 发生时间与延迟未记录</p>
         )}
-        <details className="mt-1 text-xs">
+        <details className="mt-1 text-[length:var(--work-label)]">
           <summary className="cursor-pointer">消息编号与关联</summary>
           <p>消息 {m.id}</p>
           {"deviceId" in m && (
@@ -100,9 +104,13 @@ function Links({ data, message: m }: { data: Overview; message: Message }) {
               接收快照 V{m.recordVersion} · {m.expectedValue}
             </p>
             <p>推送值 {m.value ?? "已拒收，不留原值"}</p>
-            {withdrawn && <p className="text-muted-foreground text-xs">工单已撤派，仅展示引用时的版本和状态。</p>}
+            {withdrawn && (
+              <p className="text-muted-foreground text-[length:var(--work-label)]">
+                工单已撤派，仅展示引用时的版本和状态。
+              </p>
+            )}
             {current && (
-              <p className="text-muted-foreground text-xs">
+              <p className="text-muted-foreground text-[length:var(--work-label)]">
                 当前业务原值 V{current.recordVersion} · {current.value}
               </p>
             )}
@@ -118,7 +126,7 @@ function Links({ data, message: m }: { data: Overview; message: Message }) {
             </p>
             <p>接收时站点电量 {m.dailyKwh} kWh</p>
             {day && (
-              <p className="text-muted-foreground text-xs">
+              <p className="text-muted-foreground text-[length:var(--work-label)]">
                 当前日报 V{day.version} · {day.kwh} kWh
               </p>
             )}
@@ -139,7 +147,7 @@ function Delivery({ p, writer }: { p: Publication; writer?: Writer }) {
         {p.reason ?? "已送达"} · V{p.version}
       </p>
       {p.status === "failed" && <p>{canRetry(p) ? `可重试 ${p.retriesLeft} 次` : "重试已用完，告警保留"}</p>}
-      <details className="my-1 text-xs">
+      <details className="my-1 text-[length:var(--work-label)]">
         <summary className="cursor-pointer">投递历史（{p.history.length}）</summary>
         <p>发布 {p.id}</p>
         <p>订阅 {p.subscriptionId}</p>
@@ -156,10 +164,10 @@ function Delivery({ p, writer }: { p: Publication; writer?: Writer }) {
       </details>
       {writer && canRetry(p) && (
         <div className="mt-2 flex flex-wrap gap-2">
-          <Button size="sm" disabled={writer.disabled} onClick={() => retry(false)}>
+          <Button size="sm" variant="ghost" disabled={writer.disabled} onClick={() => retry(false)}>
             重试投递
           </Button>
-          <Button size="sm" variant="outline" disabled={writer.disabled} onClick={() => retry(true)}>
+          <Button size="sm" variant="ghost" disabled={writer.disabled} onClick={() => retry(true)}>
             模拟重试失败
           </Button>
         </div>
@@ -176,7 +184,7 @@ function Correction({ data, writer, openMessage, m }: Props & { m: Message }) {
     <>
       <p>待纠正</p>
       {writer && (
-        <Button size="sm" variant="outline" disabled={writer.disabled} onClick={() => openMessage(m)}>
+        <Button size="sm" variant="ghost" disabled={writer.disabled} onClick={() => openMessage(m)}>
           {"recordId" in m ? "纠正推送" : "纠正读数"}
         </Button>
       )}
@@ -205,12 +213,12 @@ export function Messages({ data, writer, openMessage }: Props) {
               )}
               {replay && writer && (
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" disabled={writer.disabled} onClick={() => openMessage(m)}>
+                  <Button size="sm" variant="ghost" disabled={writer.disabled} onClick={() => openMessage(m)}>
                     去发布
                   </Button>
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="ghost"
                     disabled={writer.disabled}
                     onClick={() => writer.send({ kind: "messages", body: replay })}
                   >
@@ -238,7 +246,7 @@ export function Subscriptions({ data }: { data: Overview }) {
           <td>
             <Time value={s.at} />
           </td>
-          <td className="text-xs">{s.id}</td>
+          <td className="text-[length:var(--work-label)]">{s.id}</td>
         </tr>
       ))}
     </Table>
@@ -311,7 +319,7 @@ function Recovery({ a, data }: { a: Alert; data: Overview }) {
                 : `${correction.deviceId} · ${correction.date} · 日报 V${correction.dailyVersion} · 设备读数 ${correction.kwh} kWh`}
             </p>
           )}
-          <p className="text-muted-foreground text-xs">恢复编号 {a.recoveryId}</p>
+          <p className="text-muted-foreground text-[length:var(--work-label)]">恢复编号 {a.recoveryId}</p>
         </>
       )}
     </>
@@ -340,12 +348,7 @@ export function Alerts({ data, writer, openMessage }: Props) {
                   <>
                     <p>待同来源、同类的及时消息。重放不会恢复。</p>
                     {writer && !referencesWithdrawnTask(data, m) && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={writer.disabled}
-                        onClick={() => openMessage(m, true)}
-                      >
+                      <Button size="sm" variant="ghost" disabled={writer.disabled} onClick={() => openMessage(m, true)}>
                         准备及时样例
                       </Button>
                     )}
@@ -365,10 +368,19 @@ export function Alerts({ data, writer, openMessage }: Props) {
   );
 }
 
-export function Inbox({ data, refresh }: { data: Overview; refresh: () => void }) {
+export function Inbox({
+  data,
+  refresh,
+  box,
+  setBox,
+}: {
+  data: Overview;
+  refresh: () => void;
+  box: string;
+  setBox: (next: string) => void;
+}) {
   const { role } = useStation();
   const query = useResource<unknown>(role, stationPath(data.stationId, "exchange/overview/inbox"));
-  const [box, setBox] = useState("");
   if (query.data === undefined) return <Pending error={query.error} reload={query.reload} />;
   if (!matchingInbox(data, query.data))
     return <Pending error="收件箱与本站投递记录不一致，请重新读取总览。" reload={refresh} />;
@@ -387,7 +399,7 @@ export function Inbox({ data, refresh }: { data: Overview; refresh: () => void }
           查询收件箱
         </Button>
       </div>
-      <Publications data={data} inbox={rows} />
+      <Publications key={box} data={data} inbox={rows} />
     </>
   );
 }

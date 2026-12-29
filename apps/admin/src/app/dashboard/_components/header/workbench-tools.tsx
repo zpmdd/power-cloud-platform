@@ -77,13 +77,30 @@ export function WorkbenchTools({ children }: { children: ReactNode }) {
           className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] gap-2 overflow-y-auto p-4 leading-relaxed"
         >
           <PopoverTitle>操作帮助</PopoverTitle>
-          <p>
-            按 <kbd>⌘ K</kbd> 或 <kbd>Ctrl K</kbd> 搜索功能。用上下方向键选择，回车打开。
-          </p>
-          <p>点击左上角的电力云平台返回首页。在工作台标签上，用左右方向键移动焦点，按回车打开所选页面。</p>
-          <p>站点名称旁可切换电站。存在未处理的编辑时，请先按工作台提醒完成当前操作。</p>
-          <p>
-            从字体与布局设置调整字号和主题。进入全屏后按 <kbd>Esc</kbd> 退出。
+          <dl className="[&_kbd]:bg-muted grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 border-y py-3 text-[length:var(--work-body)] [&_dd]:text-right [&_kbd]:rounded [&_kbd]:px-1.5 [&_kbd]:py-0.5">
+            <dt>搜索功能</dt>
+            <dd>
+              <kbd>Ctrl K</kbd> / <kbd>⌘ K</kbd>
+            </dd>
+            <dt>选择搜索结果</dt>
+            <dd>
+              <kbd>↑</kbd> <kbd>↓</kbd>
+            </dd>
+            <dt>切换标签焦点</dt>
+            <dd>
+              <kbd>←</kbd> <kbd>→</kbd>
+            </dd>
+            <dt>打开选中项</dt>
+            <dd>
+              <kbd>Enter</kbd>
+            </dd>
+            <dt>退出全屏</dt>
+            <dd>
+              <kbd>Esc</kbd>
+            </dd>
+          </dl>
+          <p className="text-muted-foreground text-[length:var(--work-label)]">
+            左上角平台名称返回首页。切站前请先处理工作台提醒中的未保存内容。
           </p>
         </PopoverContent>
       </Popover>
@@ -111,7 +128,7 @@ export function WorkbenchTools({ children }: { children: ReactNode }) {
             type="button"
             size="icon"
             variant="ghost"
-            className="relative"
+            className="aria-expanded:bg-muted relative"
             title="工作台提醒"
             aria-label={`工作台提醒，${messages.length} 条`}
           >
@@ -125,19 +142,18 @@ export function WorkbenchTools({ children }: { children: ReactNode }) {
           align="end"
           collisionPadding={8}
           aria-label="工作台提醒"
-          className="max-w-[calc(100vw-1rem)] gap-2 p-4"
+          className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] gap-3 overflow-y-auto overscroll-contain p-4"
         >
           <PopoverTitle>工作台提醒</PopoverTitle>
           {messages.length ? (
-            <ul className="space-y-2 break-words">
+            <ul className="divide-y wrap-anywhere text-[length:var(--work-body)] [&_li]:py-2">
               {messages.map((message) => (
                 <li key={message}>{message}</li>
               ))}
             </ul>
           ) : (
-            <p className="text-muted-foreground">当前没有待处理的工作台提醒。</p>
+            <p className="text-muted-foreground">暂无待处理提醒</p>
           )}
-          <p className="text-muted-foreground border-t pt-2 text-xs">仅显示本页的编辑、站点、菜单与偏好设置提醒。</p>
         </PopoverContent>
       </Popover>
       <div className="workbench-secondary">{tools}</div>
@@ -146,7 +162,7 @@ export function WorkbenchTools({ children }: { children: ReactNode }) {
           <Button
             type="button"
             size="icon"
-            className="workbench-more"
+            className="workbench-more aria-expanded:bg-muted"
             variant="ghost"
             title="更多工具"
             aria-label="更多工具"
@@ -158,7 +174,7 @@ export function WorkbenchTools({ children }: { children: ReactNode }) {
           align="end"
           collisionPadding={8}
           aria-label="工作台工具"
-          className="w-auto max-w-[calc(100vw-1rem)] flex-row flex-wrap gap-1 p-1.5"
+          className="w-auto max-w-[calc(100vw-1rem)] flex-row flex-wrap items-center gap-1 p-1.5"
         >
           {tools}
         </PopoverContent>

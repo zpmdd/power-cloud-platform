@@ -56,17 +56,17 @@ export function Picker({
   const fallback = empty ? "none" : "";
   const title = options.find(([key]) => key === value)?.[1] ?? (value || empty);
   return (
-    <div className="min-w-0 space-y-2">
+    <div className="min-w-0 space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
       <Select
         value={value ? `id:${value}` : fallback}
         onValueChange={(v) => change(v === "none" ? "" : v.slice(3))}
         disabled={disabled || !options.length}
       >
-        <SelectTrigger id={id} title={title} className="w-full min-w-0">
+        <SelectTrigger id={id} title={title} className="w-full min-w-0 text-left *:data-[slot=select-value]:min-w-0">
           <SelectValue placeholder={options.length ? "请选择" : "暂无可选记录"}>{title}</SelectValue>
         </SelectTrigger>
-        <SelectContent position="popper" collisionPadding={8} className="max-w-[min(32rem,94vw)]">
+        <SelectContent position="popper" collisionPadding={8} className="max-w-[min(32rem,calc(100vw-1rem))]">
           {empty && <SelectItem value="none">{empty}</SelectItem>}
           {options.map(([key, name]) => (
             <SelectItem key={key} textValue={name} value={`id:${key}`}>
@@ -91,7 +91,7 @@ function EnergyFields({ data, draft, change, disabled, locked }: Fields<EnergyDr
     return <Empty>采集电量需要本站已有的日报和设备，请补齐后刷新，或选择其他类别。</Empty>;
   return (
     <>
-      <div className="grid min-w-0 gap-4 @lg:grid-cols-2 @4xl:grid-cols-3">
+      <div className="grid min-w-0 items-end gap-3 @min-[580px]:grid-cols-2 @min-[920px]:grid-cols-3">
         <Picker
           label="关联设备"
           value={draft.deviceId}
@@ -154,9 +154,9 @@ function EnergyFields({ data, draft, change, disabled, locked }: Fields<EnergyDr
         </div>
       )}
 
-      <div className="min-w-0 space-y-2">
+      <div className="min-w-0 space-y-1.5">
         <Label htmlFor="exchange-kwh">设备读数（kWh）</Label>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2 [&_input]:min-w-0 [&_input]:flex-[1_1_7rem]">
           <Input
             id="exchange-kwh"
             disabled={disabled}
@@ -174,7 +174,9 @@ function EnergyFields({ data, draft, change, disabled, locked }: Fields<EnergyDr
         </div>
       </div>
 
-      <p className="text-muted-foreground text-xs">有效读数为 0 至 1,000,000,000 的整数，坏读数将被拒收并触发告警。</p>
+      <p className="text-muted-foreground text-[length:var(--work-label)]">
+        有效范围 0–1,000,000,000 kWh（整数），异常读数将触发拒收告警。
+      </p>
     </>
   );
 }
@@ -188,8 +190,7 @@ function RecordFields({ data, draft, change, disabled, locked }: Fields<Business
     const row = rows.find((c) => c.recordId === id);
     if (row) change({ ...draft, recordId: row.recordId, recordVersion: row.recordVersion, value: row.value });
   };
-  if (!rows.length && !missingTask)
-    return <Empty>本站暂无可关联的{categories[draft.kind]}，可切换类别或刷新演练。</Empty>;
+  if (!rows.length && !missingTask) return <Empty>本站暂无可关联的{categories[draft.kind]}。</Empty>;
   return (
     <>
       <Picker
@@ -277,9 +278,8 @@ function Occurrence({
           延迟样例
         </Button>
       </div>
-      <p className="text-muted-foreground text-xs">
-        样例以总览服务时间 {data.serverTime.slice(0, 19).replace("T", " ")}{" "}
-        为准。停留较久请刷新演练后重新选择，实际延迟按接收时刻计算。
+      <p className="text-muted-foreground text-[length:var(--work-label)]">
+        样例基准 {data.serverTime.slice(0, 19).replace("T", " ")} · 延迟按实际接收时间计算
       </p>
     </div>
   );
@@ -308,14 +308,14 @@ export function ReceiveForm({
   if (!data.sources.length) return <Empty>本站暂无采集来源，请刷新演练。</Empty>;
   return (
     <form
-      className="panel min-w-0 space-y-4 p-4"
+      className="panel min-w-0 space-y-3 p-4 [&_button]:h-[36px] [&_button]:text-[length:var(--work-body)] [&_input]:h-[36px] [&_label]:text-[length:var(--work-label)]"
       onSubmit={(event) => {
         event.preventDefault();
         if (!disabled && "body" in result) send({ kind: "messages", body: result.body }, true);
       }}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-medium">
+        <h3 className="panel-title">
           {draft.correctsId ? `纠正拒收消息 · ${original?.messageNo ?? draft.correctsId}` : "接收虚构样例"}
         </h3>
         {draft.correctsId && (
@@ -330,8 +330,8 @@ export function ReceiveForm({
           </Button>
         )}
       </div>
-      {draft.correctsId && <p>已锁定原来源、类别与关联。请核对当前版本，使用新消息号提交有效值。</p>}
-      <div className="grid min-w-0 gap-4 @lg:grid-cols-2 @4xl:grid-cols-3">
+      {draft.correctsId && <p>原来源、类别和关联已锁定，纠正需新消息号。</p>}
+      <div className="grid min-w-0 items-end gap-3 @min-[580px]:grid-cols-2 @min-[920px]:grid-cols-3">
         <Picker
           label="推送类别"
           value={kind}
@@ -346,9 +346,9 @@ export function ReceiveForm({
           disabled={locked}
           change={(source) => change({ ...draft, source })}
         />
-        <div className="min-w-0 space-y-2">
+        <div className="min-w-0 space-y-1.5">
           <Label htmlFor="exchange-no">{draft.correctsId ? "新消息号" : "消息号"}</Label>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2 [&_input]:min-w-0 [&_input]:flex-[1_1_7rem]">
             <Input
               id="exchange-no"
               autoComplete="off"
@@ -378,10 +378,8 @@ export function ReceiveForm({
         />
       )}
       {data.serverTime && !("occurredAt" in draft) && <p>旧版电量纠正不补发生时间，不参与延迟监控。</p>}
-      <p className="text-muted-foreground text-xs">
-        同一来源五类共用消息号。仅填写虚构编号，不匹配的值会触发拒收告警。
-      </p>
-      <div className="flex flex-wrap items-center gap-3">
+      <p className="text-muted-foreground text-[length:var(--work-label)]">仅限虚构编号，同一来源各类共用消息号。</p>
+      <div className="flex flex-wrap items-center gap-3 border-t pt-3">
         <Button type="submit" disabled={disabled || "error" in result}>
           {draft.correctsId ? "提交纠正" : action}
         </Button>
@@ -421,8 +419,8 @@ export function ShareForm({
   const publish = (simulateFailure: boolean) =>
     pair && send({ kind: "publications", body: { ...pair, simulateFailure } });
   return (
-    <div className="panel space-y-4 p-4">
-      <h3 id="exchange-share" tabIndex={-1} className="font-medium">
+    <div className="panel min-w-0 space-y-3 p-4 [&_button]:h-[36px] [&_button]:text-[length:var(--work-body)] [&_label]:text-[length:var(--work-label)]">
+      <h3 id="exchange-share" tabIndex={-1} className="panel-title">
         订阅与本地发布
       </h3>
       <div className="grid items-end gap-3 @lg:grid-cols-2 @3xl:grid-cols-[1fr_1fr_auto]">
@@ -470,7 +468,7 @@ export function ShareForm({
             </Button>
           </>
         )}
-        <span className="text-muted-foreground text-xs">{hint}</span>
+        <span className="text-muted-foreground text-[length:var(--work-label)]">{hint}</span>
       </div>
     </div>
   );

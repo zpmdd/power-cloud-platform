@@ -52,7 +52,7 @@ export function useLocalMap() {
   }, [file, reset]);
 
   const picker = (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+    <div className="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere text-[length:var(--work-label)]">
       <input
         ref={input}
         hidden
@@ -76,8 +76,12 @@ export function useLocalMap() {
           恢复默认图层
         </Button>
       )}
-      <span id={hint}>仅限虚构 PNG / JPEG，最多 {limitMiB} MiB。本机预览，不上传、不保存。</span>
-      <span role="status">{error || (file && !url && "正在读取底图…")}</span>
+      <span id={hint}>虚构 PNG / JPEG ≤ {limitMiB} MiB · 仅本机预览，不上传或保存</span>
+      {(error || (file && !url)) && (
+        <span role="status" className="text-destructive">
+          {error || "正在读取底图…"}
+        </span>
+      )}
     </div>
   );
   return { url, picker, reset, active: Boolean(file) };

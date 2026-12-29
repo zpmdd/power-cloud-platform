@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 
-import { ArrowUpRight, RotateCcw, Search } from "lucide-react";
+import { ArrowUpRight, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,13 +18,16 @@ import { statusNames } from "@/lib/power";
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { useBusinessView } from "../_components/workspace/business-view";
 import { useMenuApplication } from "../_components/workspace/menu-application";
 import { useSearchTabs } from "../_components/workspace/safety-tabs";
 import { statuses as defectStatuses } from "../defects/defects";
 import { inspectionScope } from "../inspections/inspection";
+import { useTableRows } from "../organization/list-tools";
 import { productionStatusNames } from "../production/production";
 import { StationActivity } from "./activity";
 import { DefectAttributes, DefectTimes } from "./defect-summary";
+import { RecordMonths } from "./record-months";
 import { RecordSheet } from "./record-sheet";
 import {
   allPlans,
@@ -66,8 +69,18 @@ function Rows({
   const tasks = section !== "defects";
   const view = sections[section];
   const { choiceLabel, searchLabel } = view;
+  const items = data && annualList(data, station.id, section, year, withdrawals);
+  const { counts, archived, inMonth, byStatus, selected, planYears, planNames, deviceTypes, planError } = summarize(
+    items ?? [],
+    bucket,
+    status,
+    query,
+    plan,
+    tasks ? choice : "",
+    tasks ? "" : choice,
+  );
+  const { visible, first, pager } = useTableRows(selected, {});
   if (!data) return <Pending error={error} reload={reload} />;
-  const items = annualList(data, station.id, section, year, withdrawals);
   if (!items) return <Pending error="记录与本站或所选范围不符，请核对原件后重新加载。" reload={reload} />;
   if (withdrawals && !Array.isArray(data) && data.summary.issuedCount === undefined)
     return <Empty>本年度未单列巡检撤派留存，可在巡检任务页按原号核对。</Empty>;
@@ -80,24 +93,15 @@ function Rows({
             withdrawalUnverified: productionStatusNames.withdrawalUnverified,
           }),
         };
-  const { counts, archived, inMonth, byStatus, selected, planYears, planNames, deviceTypes, planError } = summarize(
-    items,
-    bucket,
-    status,
-    query,
-    plan,
-    tasks ? choice : "",
-    tasks ? "" : choice,
-  );
   const choices = tasks ? planNames : deviceTypes;
   const retentionLabel = section === "inspections" ? "年度巡检撤派留存" : "年度生产撤派留存";
   const emptyLabel = section === "inspections" ? "有效巡检任务" : "相关记录";
   const resultLabel = section === "defects" ? "最新消缺结果" : "最近填报";
-  const peak = Math.max(1, ...counts);
   const planFiltered = plan.year !== "all" || Boolean(plan.from || plan.to);
   const filtered = bucket > 0 || status !== "all" || Boolean(query || choice) || planFiltered;
 
   function reset() {
+    first();
     setBucket(0);
     setStatus("all");
     setQuery("");
@@ -106,113 +110,86 @@ function Rows({
   }
 
   return (
-    <section className="panel overflow-hidden">
-      <header className="flex flex-wrap items-center justify-between gap-3 p-4 @xl:px-5">
-        <div>
-          <h2 className="panel-title">
-            {year} 年
-            {withdrawals ? `撤派留存 ${items.length} 条 · 只读` : `共 ${items.length} 条，已归档 ${archived} 条`}
-          </h2>
-          <p className="text-muted-foreground mt-1 text-xs">
-            {withdrawals && section === "production"
-              ? "按撤派前的计划开始日归年、归月，不计入任务清单。"
-              : `按${view.date}统计。`}
-            {!Array.isArray(data) && `${inspectionScope(data.summary)}。跨日巡检只计一单。`}
-            点击月份查看明细，筛选仅影响下方列表。
-            {section === "defects" && "搜索时加 # 只查编号。"}
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => setBucket(0)} disabled={!bucket}>
-          查看全年
-        </Button>
+    <section className="panel @container min-w-0">
+      <header className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
+        <h2 className="panel-title">
+          {year} 年 · {withdrawals ? "撤派留存" : view.label} {items.length} 条
+        </h2>
+        <span className="text-muted-foreground text-[length:var(--work-label)]">
+          {withdrawals && section === "production" ? "按撤派前计划开始日" : `按${view.date}`}
+          {withdrawals ? " · 只读，不计入有效任务" : ` · 已归档 ${archived} 条`}
+          {!Array.isArray(data) && ` · ${inspectionScope(data.summary)}`}
+        </span>
       </header>
-      <div className="overflow-x-auto border-y">
-        <fieldset className="grid min-w-[30rem] grid-cols-12 gap-1 p-3" aria-label="按月筛选记录">
-          {counts.map((count, i) => {
-            const month = i + 1;
-            return (
-              <button
-                key={month}
-                type="button"
-                aria-pressed={bucket === month}
-                aria-label={`${month} 月，${count} 条`}
-                onClick={() => setBucket(bucket === month ? 0 : month)}
-                className="text-muted-foreground hover:bg-muted flex flex-col items-center gap-1 rounded-md py-2 text-xs tabular-nums transition-colors aria-pressed:bg-blue-500/10 aria-pressed:text-(--series-primary)"
+      {items.length > 0 && (
+        <RecordMonths
+          counts={counts}
+          selected={bucket}
+          select={(month) => {
+            first();
+            setBucket(month);
+          }}
+        />
+      )}
+      <div className="[&_label]:text-muted-foreground mt-3 grid grid-cols-1 items-end gap-3 border-t p-4 @min-[500px]:grid-cols-2 @min-[820px]:grid-cols-3 [&_button[role=combobox]]:h-[36px] [&_button[role=combobox]]:w-full [&_input]:h-[36px] [&_label]:text-[length:var(--work-label)]">
+        {section === "inspections" && (
+          <>
+            <div className="grid min-w-0 gap-1">
+              <label htmlFor="records-plan-year">计划开始年度</label>
+              <Select
+                value={plan.year}
+                onValueChange={(year) => {
+                  first();
+                  setPlan({ ...plan, year });
+                }}
               >
-                <span className="font-medium">{count}</span>
-                <span className="flex h-16 w-3/5 max-w-12 items-end border-b">
-                  <span
-                    className="w-full rounded-t-sm bg-(--series-primary)"
-                    style={{ height: `${(count / peak) * 100}%` }}
-                  />
-                </span>
-                {month} 月
-              </button>
-            );
-          })}
-        </fieldset>
-      </div>
-      {section === "inspections" && (
-        <fieldset aria-label="在当前派单年度内筛选巡检计划" className="min-w-0 space-y-2 px-4 pt-3 text-xs @xl:px-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Select value={plan.year} onValueChange={(year) => setPlan({ ...plan, year })}>
-              <SelectTrigger size="sm" aria-label="按计划开始年度筛选">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="all">全部计划年度</SelectItem>
-                {planYears.map((value) => (
-                  <SelectItem key={value} value={value}>
-                    计划年度 {value} 年
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+                <SelectTrigger id="records-plan-year" aria-label="按计划开始年度筛选">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="all">全部计划年度</SelectItem>
+                  {planYears.map((value) => (
+                    <SelectItem key={value} value={value}>
+                      {value} 年
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             {(["from", "to"] as const).map((key) => (
-              <label key={key} htmlFor={`records-plan-${key}`} className="flex items-center gap-2">
+              <label key={key} htmlFor={`records-plan-${key}`} className="grid min-w-0 gap-1">
                 {key === "from" ? "计划查询起始日" : "计划查询结束日"}
                 <Input
                   id={`records-plan-${key}`}
                   type="date"
                   max="9999-12-31"
-                  className="h-8 w-auto text-xs tabular-nums"
+                  className="text-foreground w-full min-w-0 tabular-nums"
                   value={plan[key]}
                   aria-invalid={Boolean(planError)}
-                  onChange={(event) => setPlan({ ...plan, [key]: event.target.value })}
+                  onChange={(event) => {
+                    first();
+                    setPlan({ ...plan, [key]: event.target.value });
+                  }}
                 />
               </label>
             ))}
-          </div>
-          <p className="text-muted-foreground">
-            仅查 {year} 年派单。计划年度按开始日归属，日期范围按交集筛选，含首尾两日。
-            {planFiltered && "未记录计划日期或日期异常的任务不参与本次筛选。"}
-          </p>
-        </fieldset>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 @xl:px-5">
-        {planError ? (
-          <p role="alert" className="text-destructive text-sm">
-            {planError}
-          </p>
-        ) : (
-          <h3 className="text-sm font-medium tabular-nums" aria-live="polite">
-            {bucket ? `${bucket} 月` : "全年"}明细 · {selected.length} 条
-            <span className="text-muted-foreground ml-2 text-xs font-normal">
-              {withdrawals ? "只读" : `已归档 ${selected.filter((item) => item.status === "archived").length} 条`}
-            </span>
-          </h3>
+          </>
         )}
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {(choices.length > 0 || choice) && (
+        {(choices.length > 0 || choice) && (
+          <div className="grid min-w-0 gap-1">
+            <label htmlFor="records-choice">{choiceLabel}</label>
             <Select
               value={choice ? `name:${choice}` : "all"}
-              onValueChange={(value) => setChoice(value === "all" ? "" : value.slice(5))}
+              onValueChange={(value) => {
+                first();
+                setChoice(value === "all" ? "" : value.slice(5));
+              }}
             >
               <SelectTrigger
-                size="sm"
+                id="records-choice"
                 aria-label={tasks ? `按${choiceLabel}名称筛选` : "按设备类型筛选"}
                 title={choice ? nameChoice(choice) : undefined}
-                className="max-w-full min-w-0 sm:max-w-56"
+                className="min-w-0 *:data-[slot=select-value]:min-w-0"
               >
                 <SelectValue>
                   <span className="truncate whitespace-pre">
@@ -233,29 +210,45 @@ function Rows({
                     key={name}
                     value={`name:${name}`}
                     textValue={name}
-                    className="[overflow-wrap:anywhere] whitespace-pre-wrap"
+                    className="wrap-anywhere whitespace-pre-wrap"
                   >
                     {nameChoice(name)}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          )}
-          <div className="relative min-w-0 flex-[1_1_14rem]">
-            <Search className="text-muted-foreground pointer-events-none absolute top-1.5 left-2 size-4" />
+          </div>
+        )}
+        <div className="grid min-w-0 gap-1">
+          <label htmlFor="records-keyword">关键词（# 仅查编号）</label>
+          <div className="relative">
+            <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-[16px] -translate-y-1/2" />
             <Input
+              id="records-keyword"
               type="search"
-              className="h-7 pl-7 text-xs"
+              className="pl-[32px]"
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                first();
+                setQuery(event.target.value);
+              }}
               aria-label={`按${searchLabel}筛选`}
               placeholder={searchLabel}
-              title={tasks ? "输入关键词查找任务，加 # 只查编号" : "输入关键词查找缺陷，加 # 只查编号"}
+              title={searchLabel}
             />
           </div>
-          {!withdrawals && (
-            <Select value={status} onValueChange={setStatus}>
-              <SelectTrigger size="sm" aria-label="筛选当前状态">
+        </div>
+        {!withdrawals && (
+          <div className="grid min-w-0 gap-1">
+            <label htmlFor="records-status">当前状态</label>
+            <Select
+              value={status}
+              onValueChange={(value) => {
+                first();
+                setStatus(value);
+              }}
+            >
+              <SelectTrigger id="records-status" aria-label="筛选当前状态">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper">
@@ -267,121 +260,152 @@ function Rows({
                 ))}
               </SelectContent>
             </Select>
-          )}
-          <Button size="sm" variant="outline" disabled={!filtered} onClick={reset}>
-            <RotateCcw />
+          </div>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pb-3">
+        {planError ? (
+          <p role="alert" className="text-destructive text-sm">
+            {planError}
+          </p>
+        ) : (
+          <h3 className="flex flex-wrap items-baseline gap-x-2 font-medium tabular-nums" aria-live="polite">
+            {bucket ? `${bucket} 月` : "全年"}明细 · {selected.length} 条
+            {!withdrawals && (
+              <span className="text-muted-foreground font-normal">
+                已归档 {selected.filter((item) => item.status === "archived").length} 条
+              </span>
+            )}
+          </h3>
+        )}
+        {section === "inspections" && (
+          <span className="text-muted-foreground mr-auto text-[length:var(--work-label)]">
+            {year} 年派单 · 计划日期取交集，含首尾{planFiltered && " · 排除日期缺失或异常"}
+          </span>
+        )}
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-[36px]"
+            disabled={!bucket}
+            onClick={() => {
+              first();
+              setBucket(0);
+            }}
+          >
+            查看全年
+          </Button>
+          <Button size="sm" variant="outline" className="h-[36px]" disabled={!filtered} onClick={reset}>
             重置
           </Button>
         </div>
       </div>
       {selected.length ? (
-        <div className="overflow-x-auto">
-          <table
-            className={
-              tasks
-                ? "data-table @max-2xl:[&_td]:px-2 @max-2xl:[&_th]:px-2"
-                : "data-table @max-3xl:block @max-3xl:[&_tbody]:block @max-3xl:[&_td]:border-0 @max-3xl:[&_td]:py-1"
-            }
-            aria-label={withdrawals ? retentionLabel : view.label}
-          >
-            <thead className={tasks ? undefined : "@max-3xl:sr-only"}>
-              <tr>
-                {tasks && (
-                  <th className="hidden @2xl:table-cell">{section === "production" ? "计划起止日期" : view.date}</th>
-                )}
-                <th>{section === "defects" ? "设备与缺陷 / 编号" : "任务 / 单号"}</th>
-                {!tasks && <th>发现与恢复（东八区）</th>}
-                <th>当前状态</th>
-                <th className="hidden @3xl:table-cell">{withdrawals ? "撤派原因" : resultLabel}</th>
-                <th className="text-right">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {selected.map((item) => (
-                <tr
-                  key={item.id}
-                  className={
-                    item.defect &&
-                    "@max-3xl:grid @max-3xl:grid-cols-[minmax(0,1fr)_auto] @max-3xl:items-center @max-3xl:border-b @max-3xl:py-2 @max-3xl:last:border-0"
-                  }
-                >
+        <>
+          <div className="overflow-x-auto">
+            <table
+              className="data-table @max-3xl:block @max-3xl:[&_tbody]:block @max-3xl:[&_td]:border-0 @max-3xl:[&_td]:py-1"
+              aria-label={withdrawals ? retentionLabel : view.label}
+            >
+              <thead className="@max-3xl:sr-only">
+                <tr>
                   {tasks && (
-                    <td className="hidden @2xl:table-cell">
-                      <time dateTime={item.day}>{item.day}</time>
-                      {item.endDate && (
-                        <p className="text-muted-foreground mt-1 text-xs">
-                          截止 <time dateTime={item.endDate}>{item.endDate}</time>
-                        </p>
-                      )}
-                    </td>
+                    <th className="hidden @3xl:table-cell">{section === "production" ? "计划起止日期" : view.date}</th>
                   )}
-                  <td
-                    className={
-                      item.defect
-                        ? "col-span-full min-w-28 [overflow-wrap:anywhere] whitespace-normal @3xl:max-w-80"
-                        : "max-w-80 min-w-28 [overflow-wrap:anywhere] whitespace-normal"
-                    }
+                  <th>{section === "defects" ? "设备与缺陷 / 编号" : "任务 / 单号"}</th>
+                  {!tasks && <th>发现与恢复（东八区）</th>}
+                  <th>当前状态</th>
+                  <th>{withdrawals ? "撤派原因" : resultLabel}</th>
+                  <th className="w-[84px] text-center">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((item) => (
+                  <tr
+                    key={item.id}
+                    className="@max-3xl:grid @max-3xl:h-auto @max-3xl:grid-cols-[minmax(0,1fr)_auto] @max-3xl:items-center @max-3xl:border-b @max-3xl:py-2 @max-3xl:last:border-0"
                   >
-                    <p className="line-clamp-2 font-medium">{item.title}</p>
-                    <p className="text-muted-foreground mt-1 text-xs tabular-nums select-all">
-                      #{item.id}
-                      {withdrawals && ` · V${item.version}`}
-                    </p>
-                    {item.defect && (
-                      <div className="mt-1 space-y-1">
-                        <p className="text-muted-foreground text-xs leading-5 whitespace-pre-wrap">
-                          设备类型 {item.defect.deviceType ?? "未记录"}
-                        </p>
-                        <DefectAttributes item={item.defect.record} />
-                      </div>
-                    )}
-                    {item.category && <p className="text-muted-foreground mt-1 text-xs">任务类别 {item.category}</p>}
-                    {section === "production" && item.planName && (
-                      <p className="text-muted-foreground mt-1 text-xs">生产方案 {item.planName}</p>
-                    )}
                     {tasks && (
-                      <p className="text-muted-foreground mt-1 text-xs tabular-nums @2xl:hidden">
-                        {item.inspectionPlan && "派单日 "}
+                      <td className="hidden @3xl:table-cell">
                         <time dateTime={item.day}>{item.day}</time>
                         {item.endDate && (
-                          <span className="block">
+                          <p className="text-muted-foreground mt-1 text-[length:var(--work-label)]">
                             截止 <time dateTime={item.endDate}>{item.endDate}</time>
-                          </span>
+                          </p>
                         )}
+                      </td>
+                    )}
+                    <td className="col-span-full min-w-0 wrap-anywhere whitespace-normal @3xl:max-w-80">
+                      <p className="font-medium">{item.title}</p>
+                      <p className="text-muted-foreground mt-1 text-[length:var(--work-label)] tabular-nums select-all">
+                        #{item.id}
+                        {withdrawals && ` · V${item.version}`}
                       </p>
-                    )}
-                    {item.inspectionPlan && (
-                      <div className="text-muted-foreground mt-1 text-xs leading-relaxed">
-                        <p>
-                          计划日期 {item.inspectionPlan.period.label} · 周期 {item.inspectionPlan.cycle}
+                      {item.defect && (
+                        <div className="mt-1 space-y-1">
+                          <p className="text-muted-foreground leading-5 whitespace-pre-wrap text-[length:var(--work-label)]">
+                            设备类型 {item.defect.deviceType ?? "未记录"}
+                          </p>
+                          <DefectAttributes item={item.defect.record} />
+                        </div>
+                      )}
+                      {item.category && (
+                        <p className="text-muted-foreground mt-1 text-[length:var(--work-label)]">
+                          任务类别 {item.category}
                         </p>
-                        <p>工作计划 {item.inspectionPlan.workPlan}</p>
-                      </div>
-                    )}
-                  </td>
-                  {item.defect && (
-                    <td className="col-span-full @3xl:w-72">
-                      <DefectTimes item={item.defect.record} />
+                      )}
+                      {section === "production" && item.planName && (
+                        <p className="text-muted-foreground mt-1 text-[length:var(--work-label)]">
+                          生产方案 {item.planName}
+                        </p>
+                      )}
+                      {tasks && (
+                        <p className="text-muted-foreground mt-1 text-[length:var(--work-label)] tabular-nums @3xl:hidden">
+                          {item.inspectionPlan && "派单日 "}
+                          <time dateTime={item.day}>{item.day}</time>
+                          {item.endDate && (
+                            <span className="block">
+                              截止 <time dateTime={item.endDate}>{item.endDate}</time>
+                            </span>
+                          )}
+                        </p>
+                      )}
+                      {item.inspectionPlan && (
+                        <div className="text-muted-foreground mt-1 leading-relaxed text-[length:var(--work-label)]">
+                          <p>
+                            计划日期 {item.inspectionPlan.period.label} · 周期 {item.inspectionPlan.cycle}
+                          </p>
+                          <p>工作计划 {item.inspectionPlan.workPlan}</p>
+                        </div>
+                      )}
                     </td>
-                  )}
-                  <td className={item.status === "archived" ? "text-(--series-secondary)" : "font-medium"}>
-                    {Object.hasOwn(names, item.status) ? names[item.status] : "状态不明"}
-                  </td>
-                  <td className="hidden max-w-80 min-w-40 [overflow-wrap:anywhere] whitespace-pre-wrap @3xl:table-cell">
-                    <p className="line-clamp-2">
-                      {item.retainedInspection
-                        ? "查看详情核对撤派原因"
-                        : (item.withdrawalReason ?? (item.result || "—"))}
-                    </p>
-                  </td>
-                  <td className="text-right">
-                    <RecordSheet item={item} section={section} reload={reload} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                    {item.defect && (
+                      <td className="col-span-full @3xl:w-72">
+                        <DefectTimes item={item.defect.record} />
+                      </td>
+                    )}
+                    <td className={item.status === "archived" ? "text-(--series-secondary)" : "font-medium"}>
+                      {Object.hasOwn(names, item.status) ? names[item.status] : "状态不明"}
+                    </td>
+                    <td className="wrap-anywhere whitespace-pre-wrap @max-3xl:order-last @max-3xl:col-span-full @3xl:max-w-80 @3xl:min-w-40">
+                      <p>
+                        <span className="text-muted-foreground @3xl:hidden">
+                          {withdrawals ? "撤派原因" : resultLabel} ·{" "}
+                        </span>
+                        {item.retainedInspection ? "见原单详情" : (item.withdrawalReason ?? (item.result || "—"))}
+                      </p>
+                    </td>
+                    <td className="text-center">
+                      <RecordSheet item={item} section={section} reload={reload} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {pager}
+        </>
       ) : (
         !planError && (
           <Empty>
@@ -401,6 +425,18 @@ function Rows({
 }
 
 export default function Page() {
+  const view = useBusinessView();
+  const { station, role, actorId, username } = useStation();
+  if (view !== "exchange") return <Records />;
+  return (
+    <div className="min-w-0 space-y-4">
+      <PageHeading title="采集与共享" detail={`${station.name} · 虚构演练 · 东八区`} />
+      <Exchange key={JSON.stringify([station.id, role, actorId, username])} />
+    </div>
+  );
+}
+
+function Records() {
   const { station, role, month, actorId, username } = useStation();
   const [tab, setTab] = useState<Section | "activity" | "exchange" | null>(null);
   const checking = useMenuApplication()?.status?.checking;
@@ -428,10 +464,10 @@ export default function Page() {
   const response = useResource<Source>(role, tab && url ? stationPath(station.id, url) : null);
   if (tabs.pending) return tabs.pending;
   return (
-    <div className="space-y-5">
+    <div className="@container min-w-0 space-y-4">
       <PageHeading
         title="站内记录"
-        detail={`${station.name} · 虚构演示 · ${section === "activity" ? "东八区时间，管理者只读" : "东八区日期，状态以查询时为准"}`}
+        detail={`${station.name} · 虚构演示 · ${section === "activity" ? "东八区时间，管理者只读" : "东八区"}`}
         reload={view ? response.reload : undefined}
       >
         {view && (
@@ -446,8 +482,11 @@ export default function Page() {
       <Tabs {...tabs.interactions} value={section} onValueChange={tabs.onValueChange} className="min-w-0 gap-4">
         {tabs.destination}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 overflow-x-auto">
-            <TabsList aria-label="站内记录类型">
+          <div className="max-w-full min-w-0">
+            <TabsList
+              aria-label="站内记录类型"
+              className="max-w-full flex-wrap gap-1 group-data-horizontal/tabs:h-auto [&_button]:h-auto [&_button]:min-h-[32px] [&_button]:text-[length:var(--work-body)]"
+            >
               {(Object.keys(sections) as Section[]).map((k) => (
                 <TabsTrigger key={k} value={k}>
                   {sections[k].label}
@@ -458,7 +497,7 @@ export default function Page() {
             </TabsList>
           </div>
           {view && (
-            <div className="flex items-center gap-2 text-sm">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
               <Button
                 size="sm"
                 variant="outline"

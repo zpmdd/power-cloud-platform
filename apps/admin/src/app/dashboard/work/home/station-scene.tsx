@@ -263,6 +263,7 @@ export function StationScene({
       <div className={styles.pick}>
         <select
           aria-label="定位授权站点"
+          title={changeNotice ?? stationName}
           value={station.id}
           disabled={Boolean(changeNotice)}
           onChange={(event) => {
@@ -280,15 +281,22 @@ export function StationScene({
           <button
             type="button"
             aria-label="放大场景"
+            title="放大场景"
             disabled={level === scales.length - 1}
             onClick={() => setLevel(level + 1)}
           >
             <Plus />
           </button>
-          <button type="button" aria-label="恢复场景比例" onClick={() => setLevel(url ? 0 : 1)}>
+          <button type="button" aria-label="恢复场景比例" title="恢复场景比例" onClick={() => setLevel(url ? 0 : 1)}>
             <Crosshair />
           </button>
-          <button type="button" aria-label="缩小场景" disabled={!level} onClick={() => setLevel(level - 1)}>
+          <button
+            type="button"
+            aria-label="缩小场景"
+            title="缩小场景"
+            disabled={!level}
+            onClick={() => setLevel(level - 1)}
+          >
             <Minus />
           </button>
         </div>
@@ -302,11 +310,10 @@ export function StationScene({
       )}
       <div className={styles.caption}>
         <span>
-          {map && "本机虚构三维演示 · 无地理配准"}
-          {url && "本机临时底图 · 无地理配准"}
+          {map && "虚构图 · 未配准"}
+          {url && "本机临时底图 · 未配准"}
           {!background && "虚构示意 · 非实景"}　{scales[level]}×
         </span>
-        {background && zoom > 1 && <span>拖动平移</span>}
         <ScreenLink role={role} site={station} month={month} />
         <div className={styles.layers}>{picker}</div>
       </div>

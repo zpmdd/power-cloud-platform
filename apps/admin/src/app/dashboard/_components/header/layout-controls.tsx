@@ -102,7 +102,13 @@ export function LayoutControls() {
       }}
     >
       <PopoverTrigger asChild>
-        <Button size="icon" variant="ghost" aria-label="布局设置" title="字体、主题与布局">
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label="布局设置"
+          title="字体、主题与布局"
+          className="aria-expanded:bg-muted"
+        >
           <CaseSensitive className="size-5" />
         </Button>
       </PopoverTrigger>
@@ -124,16 +130,20 @@ export function LayoutControls() {
           if (box.top < bounds.top + 4) panel.scrollTop += box.top - bounds.top - 4;
           else if (box.bottom > bounds.bottom - 4) panel.scrollTop += box.bottom - bounds.bottom + 4;
         }}
-        className="dashboard-preferences max-h-(--radix-popover-content-available-height) w-84 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain p-3.5"
+        className="dashboard-preferences max-h-(--radix-popover-content-available-height) w-84 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain p-3.5 wrap-anywhere"
       >
         <PreferenceStatus />
         <Tabs
           value={tab}
           onValueChange={setTab}
-          className="min-w-0 gap-3.5 **:data-[slot=toggle-group]:w-full **:data-[slot=toggle-group-item]:flex-1 **:data-[slot=toggle-group-item]:text-xs"
+          className="min-w-0 gap-3.5 **:data-[slot=toggle-group]:w-full **:data-[slot=toggle-group-item]:h-auto **:data-[slot=toggle-group-item]:min-h-[36px] **:data-[slot=toggle-group-item]:flex-1 **:data-[slot=toggle-group-item]:whitespace-normal **:data-[slot=toggle-group-item]:text-[length:var(--work-label)]"
         >
           {/* 首次打开和鼠标切换后都只让当前标签参与 Tab 循环，跳过无轮廓的外层。 */}
-          <TabsList aria-label="设置分类" tabIndex={-1} className="w-full">
+          <TabsList
+            aria-label="设置分类"
+            tabIndex={-1}
+            className="w-full group-data-horizontal/tabs:h-auto [&_button]:min-h-[34px] [&_button]:min-w-0 [&_button]:whitespace-normal [&_button]:text-[length:var(--work-label)]"
+          >
             <TabsTrigger value="typography" tabIndex={tab === "typography" ? 0 : -1} className="text-xs">
               <Type data-icon="inline-start" />
               字体与字号

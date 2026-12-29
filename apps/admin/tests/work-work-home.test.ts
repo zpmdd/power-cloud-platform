@@ -40,7 +40,7 @@ function text({ content }: ReturnType<typeof overviewLinkContent>) {
 
 test("虚构站任务概况链接说明统计页初始显示全年生产任务并可切换至巡检", () => {
   const tasks = overviewLinkContent("execution", "任务执行情况统计", "任务概况");
-  assert.equal(text(tasks), "任务概况 统计页初始显示全年生产任务，可切换至巡检");
+  assert.equal(text(tasks), "任务概况 默认全年生产 · 可切巡检");
   assert.equal(tasks.name, "任务概况，查看任务执行情况统计。统计页初始显示全年生产任务，可切换至巡检");
 });
 

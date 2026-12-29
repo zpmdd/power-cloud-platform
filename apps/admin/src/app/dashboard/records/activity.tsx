@@ -10,6 +10,7 @@ import { type Role, roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { ViewHint } from "../_components/view-hint";
 
 const resources = {
   task: "巡检任务",
@@ -144,7 +145,7 @@ function ActorNumber({ id }: { id: Activity["actorId"] }) {
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" aria-label="操作人完整业务编号">
-        <p className="text-muted-foreground text-xs">操作人业务编号</p>
+        <p className="text-muted-foreground text-[length:var(--work-label)]">操作人业务编号</p>
         <code className="text-sm break-all select-all">{id}</code>
       </PopoverContent>
     </Popover>
@@ -154,25 +155,33 @@ function ActorNumber({ id }: { id: Activity["actorId"] }) {
 function ActivityTable({ items }: { items: Activity[] }) {
   return (
     <div className="max-h-[60vh] overflow-auto">
-      <table className="data-table @max-4xl:[&_td]:px-2 @max-4xl:[&_th]:px-2" aria-label="本站操作记录">
-        <thead className="bg-card sticky top-0 z-10">
+      <table
+        className="data-table @max-3xl:block @max-3xl:[&_tbody]:block @max-4xl:[&_td]:px-2 @max-3xl:[&_td]:border-0 @max-3xl:[&_td]:py-1 @max-4xl:[&_th]:px-2"
+        aria-label="本站操作记录"
+      >
+        <thead className="bg-card sticky top-0 z-10 @max-3xl:sr-only">
           <tr>
             <th>操作时间</th>
             <th>业务</th>
             <th>操作</th>
             <th>对象编号或日期</th>
-            <th>变更后版本</th>
+            <th className="text-right">变更后版本</th>
             <th>角色</th>
             <th>操作人业务编号</th>
           </tr>
         </thead>
         <tbody>
           {items.map((item) => (
-            <tr key={item.id}>
-              <td>
-                <time dateTime={item.at}>{timestamp(item.at)}</time>
+            <tr
+              key={item.id}
+              className="@max-3xl:grid @max-3xl:h-auto @max-3xl:grid-cols-2 @max-3xl:items-center @max-3xl:border-b @max-3xl:py-2 @max-3xl:last:border-0"
+            >
+              <td className="col-span-full">
+                <time className="block whitespace-normal @3xl:w-[11ch]" dateTime={item.at}>
+                  {timestamp(item.at)}
+                </time>
               </td>
-              <td>
+              <td className="whitespace-normal @3xl:max-w-[145px]">
                 {item.resource === null ? (
                   <span className="text-muted-foreground" title="当前版本尚未识别此分类">
                     其他业务
@@ -181,13 +190,18 @@ function ActivityTable({ items }: { items: Activity[] }) {
                   resources[item.resource]
                 )}
               </td>
-              <td className="max-w-48 min-w-24 font-medium whitespace-normal">{item.action}</td>
-              <td className="max-w-64 min-w-32 [overflow-wrap:anywhere] whitespace-normal select-all">
+              <td className="font-medium wrap-anywhere whitespace-normal @3xl:max-w-48 @3xl:min-w-24">{item.action}</td>
+              <td className="col-span-full wrap-anywhere whitespace-normal select-all @3xl:max-w-64 @3xl:min-w-32">
+                <span className="text-muted-foreground @3xl:hidden">对象 </span>
                 {item.subjectId}
               </td>
-              <td>{item.version ?? "—"}</td>
-              <td>{roles[item.role].name}</td>
-              <td>
+              <td className="whitespace-normal @3xl:text-right">
+                <span className="@3xl:hidden">变更后版本 </span>
+                {item.version ?? "—"}
+              </td>
+              <td className="whitespace-normal">{roles[item.role].name}</td>
+              <td className="col-span-full whitespace-normal">
+                <span className="@3xl:hidden">操作人编号 </span>
                 <ActorNumber id={item.actorId} />
               </td>
             </tr>
@@ -239,13 +253,13 @@ export function StationActivity() {
       <header className="flex flex-wrap items-center justify-between gap-3 border-b p-4 @xl:px-5">
         <div>
           <h2 className="panel-title">本站业务变更</h2>
-          <p className="text-muted-foreground mt-1 text-xs">
-            仅展示启用记录后的成功变更，最新在前。操作人业务编号仅区分虚构账号，点击可查看全号。
+          <p className="text-muted-foreground mt-1 text-[length:var(--work-label)]">
+            仅含启用记录后的成功变更 · 最新在前
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Select value={resource} onValueChange={selectResource}>
-            <SelectTrigger size="sm" aria-label="按业务分类筛选">
+            <SelectTrigger className="max-w-full" aria-label="按业务分类筛选">
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper">
@@ -257,10 +271,11 @@ export function StationActivity() {
               ))}
             </SelectContent>
           </Select>
-          <Button size="sm" variant="outline" onClick={() => selectResource(resource)}>
-            <RefreshCw />
-            刷新到最新
-          </Button>
+          <ViewHint text="刷新到最新">
+            <Button size="icon-sm" variant="outline" aria-label="刷新到最新" onClick={() => selectResource(resource)}>
+              <RefreshCw />
+            </Button>
+          </ViewHint>
         </div>
       </header>
       {!data && <Pending error={current?.error} reload={() => setQuery({ ...query })} />}
@@ -279,7 +294,7 @@ export function StationActivity() {
         ))}
       {(data !== undefined || cursors.length > 0) && (
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 @xl:px-5">
-          <span className="text-muted-foreground text-xs tabular-nums" aria-live="polite">
+          <span className="text-muted-foreground text-[length:var(--work-label)] tabular-nums" aria-live="polite">
             第 {cursors.length + 1} 页{data && ` · 本页 ${data.items.length} 条`}
           </span>
           <div className="flex gap-2">

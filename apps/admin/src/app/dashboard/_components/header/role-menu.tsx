@@ -34,27 +34,26 @@ export function RoleMenu() {
       <PopoverContent
         align="end"
         collisionPadding={8}
-        className="w-72 max-w-[calc(100vw-1rem)] gap-1 p-1.5"
+        className="max-h-(--radix-popover-content-available-height) w-72 max-w-[calc(100vw-1rem)] gap-1 overflow-y-auto overscroll-contain p-1.5 wrap-anywhere"
         aria-label={username ? "当前账号" : "切换演示角色"}
       >
         {username ? (
           <>
             <div className="border-b px-2 py-2">
               <p className="text-sm font-medium break-all">{username}</p>
-              <p className="text-muted-foreground mt-1 text-xs">
+              <p className="text-muted-foreground mt-1 text-[length:var(--work-label)]">
                 本机账号 · {roles[role].name} · 已授权 {stationCount} 站
               </p>
               {actorId && (
-                <details className="group mt-2 text-xs">
+                <details className="group mt-2 text-[length:var(--work-label)]">
                   <summary className="focus-visible:ring-ring flex cursor-pointer list-none items-center gap-1 rounded py-1 focus-visible:ring-2">
-                    <span>操作人编号</span>
+                    <span>操作人业务编号</span>
                     <span className="ml-auto font-mono">
                       {actorId.slice(0, 6)}…{actorId.slice(-4)}
                     </span>
                     <ChevronDown className="text-muted-foreground size-3.5 group-open:rotate-180" />
                   </summary>
                   <code className="bg-muted mt-1 block rounded px-2 py-1.5 break-all select-all">{actorId}</code>
-                  <p className="text-muted-foreground mt-1">用于核对站内操作记录。</p>
                 </details>
               )}
             </div>
@@ -73,8 +72,8 @@ export function RoleMenu() {
           </>
         ) : (
           <>
-            <div className="text-muted-foreground px-2 py-1.5 text-xs font-medium">
-              演示角色 · 已授权 {stationCount} 站 · 仅限本机模拟
+            <div className="text-muted-foreground px-2 py-1.5 font-medium text-[length:var(--work-label)]">
+              本机演示角色 · 已授权 {stationCount} 站
             </div>
             {(Object.keys(roles) as Role[]).map((key) => {
               const Icon = icons[key];
@@ -82,7 +81,7 @@ export function RoleMenu() {
                 <button
                   type="button"
                   key={key}
-                  className="hover:bg-muted aria-pressed:text-primary flex items-center gap-3 rounded-lg p-2 text-left text-sm aria-pressed:bg-(--row-selected)"
+                  className="hover:bg-muted focus-visible:outline-ring aria-pressed:text-primary flex items-center gap-3 rounded-lg p-2 text-left text-sm focus-visible:outline-2 aria-pressed:bg-(--row-selected)"
                   aria-pressed={role === key}
                   onClick={() => {
                     setOpen(false);
@@ -95,7 +94,7 @@ export function RoleMenu() {
                   <Icon className="size-5 shrink-0" />
                   <span className="flex-1 font-medium">
                     {roles[key].name}
-                    <span className="text-muted-foreground mt-0.5 block text-xs font-normal">
+                    <span className="text-muted-foreground mt-0.5 block font-normal text-[length:var(--work-label)]">
                       {roles[key].description}
                     </span>
                   </span>

@@ -44,7 +44,6 @@ function BusinessLink({ section, id }: { section: Section; id: string }) {
           <ArrowUpRight />
         </Link>
       </Button>
-      {section === "defects" && <span className="text-muted-foreground text-xs">在当前标签页按本站完整单号定位</span>}
     </div>
   );
 }
@@ -103,13 +102,16 @@ export function RecordSheet({ section, item, reload }: Props) {
           className="text-(--series-primary)"
           aria-label={`查看${sections[section].label} ${item.id} 详情`}
         >
-          查看详情
+          查看
         </Button>
       </SheetTrigger>
-      <SheetContent showCloseButton={false} className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
+      <SheetContent
+        showCloseButton={false}
+        className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[min(92vw,680px)]"
+      >
         <SheetHeader className="shrink-0 gap-1 border-b pr-12">
           <SheetTitle>{sections[section].label}详情</SheetTitle>
-          <SheetDescription className="text-xs leading-relaxed [overflow-wrap:anywhere]">
+          <SheetDescription className="leading-relaxed [overflow-wrap:anywhere] text-[length:var(--work-label)]">
             {station.name} · 只读 · 东八区
             <br />
             <span className="select-all">#{item.id}</span>
@@ -120,7 +122,7 @@ export function RecordSheet({ section, item, reload }: Props) {
             </Button>
           </SheetClose>
         </SheetHeader>
-        <div className="min-h-0 overflow-y-auto p-4">
+        <div className="min-h-0 overflow-y-auto overscroll-contain p-4 wrap-anywhere">
           <Detail section={section} item={item} reload={reload} />
         </div>
       </SheetContent>

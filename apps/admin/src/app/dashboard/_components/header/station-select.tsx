@@ -21,25 +21,34 @@ export function StationSelect() {
       <SelectTrigger
         aria-label="切换站点"
         title={changeNotice ?? (station && label(station))}
-        className="workbench-station hover:bg-muted min-w-0 gap-1 border-none px-1.5 text-[0.8125rem] font-medium shadow-none"
+        className="workbench-station hover:bg-muted aria-expanded:bg-muted min-w-0 gap-1.5 border-transparent px-1.5 font-medium text-[length:var(--work-body)] shadow-none"
       >
         <Factory className="text-(--series-primary)" />
-        <span className="workbench-site-label text-muted-foreground">当前站</span>
         <SelectValue placeholder="站点">
           <span className="truncate">{station && label(station)}</span>
         </SelectValue>
       </SelectTrigger>
-      <SelectContent position="popper" collisionPadding={8} className="max-w-[min(26rem,90vw)]">
-        <div className="text-muted-foreground px-2 py-1.5 text-xs">授权站点 · {sites.length}</div>
+      <SelectContent
+        position="popper"
+        collisionPadding={8}
+        className="w-[min(24rem,calc(100vw-1rem))] max-w-[calc(100vw-1rem)]"
+      >
+        <div className="text-muted-foreground border-b px-2 py-2 font-medium text-[length:var(--work-label)]">
+          授权站点 · {sites.length}
+        </div>
         {sites.map((site) => (
           <SelectItem
             key={site.id}
             value={site.id}
             disabled={!selectable(site.id)}
             title={label(site)}
-            className="[overflow-wrap:anywhere]"
+            textValue={label(site)}
+            className="data-[state=checked]:text-primary min-h-[40px] text-[length:var(--work-body)] *:last:min-w-0 *:last:flex-1 *:last:flex-wrap *:last:justify-between data-[state=checked]:bg-(--row-selected)"
           >
-            {label(site)} <span className="text-muted-foreground text-xs">{site.capacityMW} MW</span>
+            <span className="min-w-0 flex-[1_1_8rem] wrap-anywhere whitespace-normal">{label(site)}</span>
+            <span className="text-muted-foreground text-[length:var(--work-label)] tabular-nums">
+              {site.capacityMW} MW
+            </span>
           </SelectItem>
         ))}
       </SelectContent>

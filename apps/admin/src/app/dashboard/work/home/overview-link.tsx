@@ -23,7 +23,7 @@ export function overviewLinkContent(view: BusinessView, title: string, label?: s
       content: (
         <span>
           {label}
-          <small className="block text-balance">{hint}</small>
+          <small className="block text-balance">默认全年生产 · 可切巡检</small>
         </span>
       ),
     };

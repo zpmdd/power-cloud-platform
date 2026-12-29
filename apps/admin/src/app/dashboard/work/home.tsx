@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
+import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { number, type Role, type Station, timestamp } from "@/lib/power";
@@ -26,6 +27,7 @@ import { stationOptions } from "@/lib/station-options";
 
 import { MonthSelect } from "../_components/controls";
 import { useStation } from "../_components/scope";
+import { chartModel } from "../_components/statistics-chart-model";
 import type { Stats as AssetStats } from "../assets/assets";
 import type { Stats as DefectStats } from "../defects/defects";
 import { amount } from "../metering/metering";
@@ -86,6 +88,10 @@ function Generation({
   const days = yearly ? 365 + Number(daysInMonth(`${month}-02`) === 29) : daysInMonth(month);
   const mix = generationMix(rows ?? [], yearly ? "annual" : "monthly");
   const count = rows?.length ?? 0;
+  const scale = chartModel(
+    mix.sources.map(({ name, actualKwh }) => ({ label: name, values: [actualKwh] })),
+    ["发电量"],
+  );
   return (
     <section className={styles.panel}>
       <h3>
@@ -103,13 +109,18 @@ function Generation({
         {mix.sources.map(({ name, actualKwh, count }) => {
           const Icon = icons[name];
           return (
-            <div key={name}>
+            <div key={name} title={actualKwh == null ? undefined : `${name} · ${number(actualKwh)} kWh`}>
               <span>
                 <Icon />
                 {name}
               </span>
-              <b>{amount(actualKwh, "万 kWh")}</b>
               {rows && rows.length > 1 && <small>{count} 站</small>}
+              <b>{amount(actualKwh, "万 kWh")}</b>
+              <span className={styles.track} aria-hidden>
+                {scale && actualKwh !== null && (
+                  <i data-zero={actualKwh === 0} style={{ width: `${scale.percent(actualKwh)}%` }} />
+                )}
+              </span>
             </div>
           );
         })}
@@ -166,7 +177,7 @@ function Equipment({ sites, profiles }: { sites: Station[]; profiles?: SiteProfi
         {stats ? (
           <>
             {modules != null && `组件接入台账 ${number(modules)} 条 · `}
-            {profiles ? `组件块数已登记 ${blocks.reported}/${sites.length} 站，仅计已登记值。` : "组件块数未提供。"}
+            {profiles ? `块数仅计已登记 ${blocks.reported}/${sites.length} 站` : "组件块数未提供。"}
           </>
         ) : (
           (error ?? "正在读取设备…")
@@ -182,7 +193,7 @@ function Defects() {
   const valid = data?.stationId === station.id && Number.isSafeInteger(data.total) && data.total >= 0;
   const result = valid ? monthQualification(data, month) : undefined;
   const coverage = result
-    ? `同月完成 ${number(result.completed)} 条，合格结果已登记 ${number(result.recorded)} 条。仅计虚构资料明确的合格项。`
+    ? `同月完成 ${number(result.completed)} 条 · 已判定 ${number(result.recorded)} 条`
     : "未提供合格记录";
   return (
     <section className={styles.panel}>
@@ -256,7 +267,7 @@ function StationReadings({ rows }: { rows: SiteEnergy[] }) {
           </tbody>
         </table>
       </div>
-      <p>仅合计实报电量，未报显示“—”。选择电站可定位到该站。</p>
+      <p>仅计实报 · — 未报</p>
     </details>
   );
 }
@@ -340,19 +351,19 @@ function Overview({ sites }: { sites: Station[] }) {
         {power.legacy && <p role="status">旧版服务仅提供本站发电量，设备仍按授权站统计。</p>}
         <Generation month={month} rows={power.rows} error={power.error} showReportScope={showReportScope} />
         <Generation month={year} rows={power.rows} error={power.error} showReportScope={showReportScope} />
+      </div>
+      <div className={styles.center}>
+        <Capacity sites={sites} profiles={profiles.rows} error={profiles.error} rows={power.rows} />
+        <StationScene profile={profile} energy={power.current} error={power.error} />
+      </div>
+      <Tasks />
+      <div className={styles.secondary}>
         <Equipment
           key={all ? "all" : "station"}
           sites={selected}
           profiles={all ? profiles.rows : profiles.rows?.filter((item) => item.stationId === station.id)}
         />
         <Defects />
-      </div>
-      <div className={styles.center}>
-        <Capacity sites={sites} profiles={profiles.rows} error={profiles.error} rows={power.rows} />
-        <StationScene profile={profile} energy={power.current} error={power.error} />
-      </div>
-      <div className={styles.column}>
-        <Tasks />
         <Contribution key={month} month={month} row={power.current?.monthly} error={power.error} />
       </div>
     </div>
@@ -389,16 +400,31 @@ export default function Home() {
       <header className={styles.bar}>
         <div>
           {full ? <span>{month}</span> : <MonthSelect />}
-          <button type="button" aria-label="刷新总览" title="刷新总览" onClick={reload}>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            aria-label="刷新总览"
+            title="刷新总览"
+            onClick={reload}
+          >
             <RefreshCw />
-          </button>
+          </Button>
         </div>
-        <h2>{options.label(station)}</h2>
+        <h1>{options.label(station)}</h1>
         <div>
           <Clock />
-          <button type="button" title={label} aria-label={label} onClick={() => void toggle()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-sm"
+            title={label}
+            aria-label={label}
+            aria-pressed={full}
+            onClick={() => void toggle()}
+          >
             {full ? <Minimize /> : <Maximize />}
-          </button>
+          </Button>
         </div>
       </header>
       {notice && <p role="status">{notice}</p>}
