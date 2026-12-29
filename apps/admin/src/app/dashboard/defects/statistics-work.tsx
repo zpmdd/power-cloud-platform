@@ -373,7 +373,14 @@ function GroupTable({
           </tbody>
         </table>
       </div>
-      {visible.length > 0 && pager}
+      {visible.length > 0 && (
+        <>
+          <p className="text-muted-foreground px-4 py-2 text-xs leading-relaxed">
+            两个分项统计同一批报缺工单，无需相加，页脚按分组行计数。
+          </p>
+          {pager}
+        </>
+      )}
     </>
   );
 }
