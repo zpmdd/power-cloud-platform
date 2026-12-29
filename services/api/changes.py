@@ -314,6 +314,11 @@ def _changes(sid, resource, tail, result):
             yield "organization", "保存菜单方案", sid + "-menu", result["version"]
         elif tail[:1] == ["station-drafts"]:
             yield "organization", "保存部门电站草案", result["departmentId"], result["version"]
+        elif tail[:1] == ["catalog-archive"]:
+            event = result["archiveEvent"]
+            name = {"departments": "部门", "roles": "目录角色"}[event["group"]]
+            action = {"archive": "留档", "restore": "还原"}[event["action"]]
+            yield "organization", name + action, event["id"], event["version"]
         elif tail == ["users"]:
             yield "organization", "新增人员档案", result["createdUserId"], result["version"]
         elif tail == ["roles"]:

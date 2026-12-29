@@ -1,4 +1,4 @@
-"""仅在内存中保存虚构本站的空目录定义和创建原件。"""
+"""仅使用虚构本站的内存目录和记录。"""
 import json
 import unittest
 from datetime import datetime, timedelta
@@ -20,6 +20,9 @@ class DirectoryRows:
             return SimpleNamespace(fetchone=lambda: self.state)
         if sql.startswith("SELECT * FROM organization_role_settings "):
             return self.settings
+        if sql.startswith(("SELECT kind,subject,version,at,detail FROM organization_catalog_events ",
+                           "SELECT DISTINCT department_id FROM organization_station_drafts ")):
+            return []
         if sql.startswith(("SELECT version,tree FROM organization_departments", "SELECT 1 FROM organization_history")):
             return SimpleNamespace(fetchone=lambda: None)
         if sql.startswith("SELECT version,subject,at,detail FROM organization_history"):
@@ -70,3 +73,26 @@ class RoleCreationTest(unittest.TestCase):
         self.assertEqual(entry["after"], role)
         self.assertEqual(entry["before"], dict(id=key, name="未创建", exists=False, code="", assignable=False))
         self.assertIsNone(json.loads(rows.events[0]["detail"])["before"])
+
+
+class CatalogArchiveDisplayTest(unittest.TestCase):
+    def test_current_and_retained_rows_keep_original_order_and_versions(self):
+        root = dict(id="DEMO-HQ", name="虚构中心", code="HQ", parentId=None, enabled=True, kind="中心")
+        leaf = dict(id="DEMO-A", name="虚构甲组", code="A", parentId=root["id"], enabled=False, kind="班组")
+        other = dict(leaf, id="DEMO-B", name="虚构乙组", code="B")
+        role = dict(organization.history.blank_role("DEMO", 2, "2026-01-03T09:00:00+08:00"),
+                    name="虚构整理岗", code="DEMO_INDEX")
+        data = dict(departments=[root, leaf, other], roles=[role], users=[], ownerDepartmentId=root["id"],
+                    baseline=dict(departmentIds=[], roleIds=[]), draft=None)
+        latest = {("departments", leaf["id"]): dict(version=6, action="restore", item=dict(leaf)),
+                  ("roles", role["id"]): dict(version=7, action="archive", item=dict(role))}
+
+        view = organization.catalog_archive.statuses(data, latest, {other["id"]})
+        self.assertIs(view["supported"], True)
+        self.assertEqual([s["id"] for s in view["departments"]], [root["id"], leaf["id"], other["id"]])
+        self.assertEqual(view["departments"][1], dict(id=leaf["id"], archived=False, lastVersion=6, blockedBy=[]))
+        self.assertEqual(view["departments"][2], dict(id=other["id"], archived=False, lastVersion=None,
+                                                    blockedBy=["已有部门电站草案（含已存为空）"]))
+        self.assertEqual(view["roles"], [dict(id=role["id"], archived=True, lastVersion=7, blockedBy=[])])
+        self.assertIs(leaf["enabled"], False)
+        self.assertIs(role["assignable"], False)

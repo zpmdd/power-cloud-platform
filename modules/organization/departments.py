@@ -135,14 +135,22 @@ def prior_trees(db, sid, departments, since):
         yield _ordered(list(nodes.values()), sid, 409)
 
 
-def _check_disable(data, key):
-    check(all(d["parentId"] != key for d in data["departments"]), 400, "有下级部门，不能停用")
-    check(all(key not in memberships(person) for person in data["users"]),
-          400, "仍有主部门或兼职档案引用，不能停用")
-    check(key != data["ownerDepartmentId"], 400, "本站管理部门不能停用")
-    check(all(key not in role["departmentIds"] for role in data["roles"]), 400, "角色范围仍在引用，不能停用")
-    check(key not in data["baseline"]["departmentIds"], 400, "样例基准仍在引用，不能停用")
-    check(not data["draft"] or key not in data["draft"]["departmentIds"], 400, "已存草案仍在引用，不能停用")
+def references(data):
+    """停用和留档共用完整目录的引用，包括停用档案和已留档的下级。"""
+    reasons = defaultdict(list)
+    for key in {d["parentId"] for d in data["departments"] if d["parentId"]}:
+        reasons[key].append("有下级部门")
+    for key in {key for person in data["users"] for key in memberships(person)}:
+        reasons[key].append("仍有主部门或兼职档案引用")
+    reasons[data["ownerDepartmentId"]].append("本站管理部门")
+    for key in {key for role in data["roles"] for key in role["departmentIds"]}:
+        reasons[key].append("角色范围仍在引用")
+    for key in data["baseline"]["departmentIds"]:
+        reasons[key].append("样例基准仍在引用")
+    if data["draft"]:
+        for key in data["draft"]["departmentIds"]:
+            reasons[key].append("已存草案仍在引用")
+    return reasons
 
 
 def propose(db, data, before, body):
@@ -177,7 +185,9 @@ def propose(db, data, before, body):
         for station, version in db.execute("SELECT station,version FROM organization_state WHERE station<>?", (sid,)):
             check(all(d["code"].upper() != code for d in read(db, station, version)), 400, "类别编码已占用")
     if not body["enabled"]:
-        _check_disable(data, key)
+        reasons = references(data)[key]
+        if reasons:
+            raise Problem(400, reasons[0] + "，不能停用")
     after = dict(id=key, parentId=parent, name=name, code=code, kind=body["kind"], enabled=body["enabled"])
     if sort is not None:
         after["sort"] = sort

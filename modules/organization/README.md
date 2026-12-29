@@ -8,10 +8,12 @@
 
 | 方法和后缀 | 请求与响应 |
 | --- | --- |
-| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、departmentEditing、departmentSorting、departmentCreatedAt、profileCreatedAt、roleCreation、menuLayoutEditing、stationDrafts、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
+| GET 无后缀 | 本站快照，包含 stationId、fictional、applied、version、departmentEditing、departmentSorting、departmentCreatedAt、profileCreatedAt、roleCreation、menuLayoutEditing、stationDrafts、catalogArchive、ownerDepartmentId、departments、users、roles、menus、baseline、draft、savedAt、preview、loginActions、loginGuide |
+| GET /catalog-archive/{group}/{id} | 按本站部门或角色原号查询留档和还原事件，按组织版号倒序 |
+| PUT /catalog-archive/{group}/{id} | 仅运行员。单项提交 version、action、reason，返回完整新目录和本次 archiveEvent |
 | GET /station-drafts/{departmentId} | 按当前站和本站部门稳定编号读取最新虚构选站草案及可核对范围 |
 | PUT /station-drafts/{departmentId} | 仅运行员。提交 organizationVersion、version、coveredStationIds、stationIds，返回与 GET 同结构的新版本 |
-| GET /departments | 部门数组。id、parentId、name、code、kind、enabled。按父子顺序排列，根的 parentId 为 null。可传 name、code、kind、enabled |
+| GET /departments | 部门数组。id、parentId、name、code、kind、enabled。按父子顺序排列，根的 parentId 为 null。可传 name、code、kind、enabled、archived |
 | POST /departments/preview 或 /departments/{id}/preview | 试算新增或调整部门。返回当前组织版本和拟调整后的人员影响，不保存 |
 | POST /departments | 确认新增，返回新目录和仅本次回执携带的 createdDepartmentId |
 | PUT /departments/{id} | 确认调名、改码、调整类型、换上级或启停。返回新目录，原编号不变 |
@@ -19,7 +21,7 @@
 | POST /users/preview | 试算新建虚构档案。返回与档案修改试算相同的字段，另有 `created: true`。userId 是预计编号，version 为当前站内版本 |
 | POST /users | 确认新建，返回保存后的本站完整快照及 `createdUserId`。该编号仅随本次创建回执返回 |
 | GET /users/{id} | id、name、enabled、primaryDepartmentId、otherDepartmentIds、roleIds |
-| GET /roles 或 /roles/{id} | 角色数组或单项。id、code、name、scope、departmentIds、assignable、createdAt、displayOrder、permissions。displayOrder 是虚构档案独立设置的只读显示顺序，仅用于目录展示和排序。列表可传 name、code、assignable、createdFrom、createdTo |
+| GET /roles 或 /roles/{id} | 角色数组或单项。id、code、name、scope、departmentIds、assignable、createdAt、displayOrder、permissions。displayOrder 是虚构档案独立设置的只读显示顺序，仅用于目录展示和排序。列表可传 name、code、assignable、createdFrom、createdTo、archived |
 | POST /roles | 只收 version、name、code。新增本站虚构目录角色，返回完整新目录及仅本次回执携带的 createdRoleId |
 | GET /menus | 树形目录的有序节点数组。id、parentId、name、sort、component、actions。actions 为动作标识到中文名称的映射。可传 roleId，仅保留角色的动作和上级目录。页面同级排序不改变目录 |
 | GET /menu-layout | 本站虚构菜单方案，包含 stationId、fictional、applied、version、savedAt、nodes |
@@ -170,6 +172,21 @@ PUT 只接受接口表所列四项。两个版本均取自本次 GET。覆盖数
 
 创建记录使用 `kind: "role"`、`created: true` 和同号 `subjectId`，历史原件 `before` 为 `null`，`after` 保留含 `catalogOnly: true` 的完整首版。为兼容原界面，读取时将创建前一栏显示为同号 `exists: false` 的“未创建”占位。修订历史仍保留实际前后值。当前目录按本站创建原件还原自建定义，再按稳定编号套用当前名称、字符和新分配开关。旧记录缺少明确来源标识时不推断为自建。沿用原表，无需迁改或补写内置角色。
 
+## 虚构目录单项留档与原号还原
+
+完整目录和目录写回执保留所有部门、角色、人员及预览。顶层 `catalogArchive` 含 `supported: true` 和 `departments`、`roles` 两个状态数组，分别与完整数组同序同号。每行有 `id`、`archived`、`lastVersion`、`blockedBy`。无事件时版号为 `null`。只有末次事件为留档时 `archived` 才为真。限制原因以中文数组列出，空数组仍须遵循原维护条件。旧服务未提供标志时不推算状态。
+
+部门和角色列表默认或 `archived=false` 返回现行项，包含未留档的停用项。`archived=true` 仅列留档项。完整目录用于原号查询、历史、层级和查重。留档项不能普通修改、启用、新分配、用作上级或新引用。留档下级仍计入父级的下级关系。
+
+- `group=departments` 仅限已停用的非根叶部门。直接上级须在现行目录且启用。主兼职档案（含停用）、本站管理部门、角色范围、样例基准、已存授权草案均不能有引用。独立部门电站草案只核有无记录，即使存为空也不能留档。
+- `group=roles` 仅限创建原件明确的本站 `catalogOnly: true` 目录角色，须已停止新分配、动作和自定义部门范围均为空，且没有人员、基准或已存草案引用。内置角色、来源未确认的角色和人员档案不支持此操作。
+
+PUT 仅收当前组织 `version`、`action`（`archive` 或 `restore`）及 `reason`（去首尾空白后 1 至 200 字）。两种方向都复核依赖，还原须与最近留档的全部原值一致，沿用原号、原父和最后修订值，仍停用或停止新分配。字段无效返回 400，本站无该对象返回 404，版本、方向、原件或依赖冲突返回 409。
+
+事件 GET 返回 `stationId, fictional: true, applied: false, version, group, id, events`，外层版本为当前组织版，未留档过的原号返回空数组。每个事件含 `group, id, version, action, at, reason, item, parentPath`，记录当次新组织版、东八区时间、当时的完整原行及从根至直接上级的 `{id,name}` 路径，角色路径为空。PUT 回执的 `archiveEvent` 只随本次返回。应按原号重读完整目录和事件，核对同版、方向和原值。结果待核对时不自动重发。
+
+同一事务推进组织版本并向 `organization_catalog_events` 追加一条记录。普通调整历史仍只返回原有类型，版号可能间隔。原件、岗位设置和各类草案均保留。首次初始化不补历史。开始使用留档后，写端须同步升级。
+
 ## 如何解读影响
 
 - 预览用同一批当前档案分别计算基准与拟定方案。管理部门取运行一组。生产项目部的直接授权由其下级继承，主部门和兼职部门的有效授权来源取并集。停用部门不参与。
@@ -178,6 +195,12 @@ PUT 只接受接口表所列四项。两个版本均取自本次 GET。覆盖数
 - 预览含 stationId、version、applied、departmentSources（各部门的直接和继承来源编号）、counts（added、removed、changed、unchanged 人数）、users。每人含 userId、pending、change、addedPermissions、removedPermissions、before 和 after。前后两项各含 sourceIds、roleIds、permissions 与未命中的 reason。
 
 ## 复验
+
+目录状态展示可单独用内存虚构记录核对，不连接数据库，也不调用办理接口。
+
+```sh
+PYTHONPATH=services/api:. python3 -B -m unittest -v modules.organization.test_role_creation.CatalogArchiveDisplayTest.test_current_and_retained_rows_keep_original_order_and_versions
+```
 
 虚构自测请使用独立数据库，默认使用 MySQL，使用达梦时设置 `POWER_DB_DRIVER=dm`。操作见[验证说明](../../scripts/verify/README.md)。
 
