@@ -57,6 +57,7 @@ export type Directory = {
   departmentCreatedAt?: Record<string, string>;
   profileCreatedAt?: Record<string, string>;
   menuLayoutEditing?: boolean;
+  stationDrafts?: boolean;
   ownerDepartmentId: string;
   departments: Department[];
   users: Profile[];

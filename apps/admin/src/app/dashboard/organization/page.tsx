@@ -22,6 +22,7 @@ import { MenuPanel } from "./menu-panel";
 import type { MenuState } from "./menu-save";
 import { actionNames, type Department, type Directory, type Plan } from "./organization";
 import { organizationView } from "./organization-view";
+import type { StationEditState } from "./station-draft-editor";
 import { StationTrial } from "./station-trial";
 import { Users } from "./users";
 
@@ -80,6 +81,8 @@ export default function Page() {
   const initial = organizationView(view);
   const [tab, setTab] = useState<string>(initial.tab);
   const [stationTab, setStationTab] = useState(initial.stationTab);
+  const [stationDepartment, setStationDepartment] = useState("");
+  const [stationState, setStationState] = useState<StationEditState>("clean");
   const [kind, setKind] = useState<keyof Plan>("departmentIds");
   const [department, setDepartment] = useState("");
   const [departmentEditor, setDepartmentEditor] = useState<Department | "new">();
@@ -108,21 +111,41 @@ export default function Page() {
     menuState === "unverified"
       ? "菜单保存结果未确认。继续将清除菜单输入，请核对方案历史，勿重复提交。"
       : "重新加载将放弃未保存的菜单修改。";
-  useScopeChangeNotice([drafting && notice, menuDirty && menuNotice].filter(Boolean).join(""), { navigation: true });
+  const stationDirty = stationState !== "clean";
+  const stationReview = stationState === "unverified" || stationState === "review";
+  const stationLocked = stationState === "saving" || stationState === "unverified";
+  let stationNotice = data?.stationDrafts ? "请先保存或撤销部门电站拟选。" : "请先清空临时试选或撤销修改。";
+  if (stationState === "saving") stationNotice = "正在核对部门电站草案，请稍候。";
+  if (stationReview) stationNotice = "部门电站草案待核对，请先重读存档，勿重复提交。";
+  const stationWarning = stationReview
+    ? "继续将放弃部门电站的本次拟选和核对信息，不会撤回可能已保存的草案。"
+    : "继续将放弃当前部门尚未保存的电站拟选。";
+  const stationDiscard = useDiscardChanges(stationDirty, stationWarning);
+  function leaveStation(proceed: () => void) {
+    if (!stationLocked) stationDiscard.confirmDiscard(proceed);
+  }
+  function changeTab(value: string) {
+    if (value !== tab && !departmentEditor && !menuBusy) leaveStation(() => setTab(value));
+  }
+  useScopeChangeNotice(
+    [drafting && notice, menuDirty && menuNotice, stationDirty && stationNotice].filter(Boolean).join(""),
+    { navigation: true },
+  );
   const { confirmDiscard, discardDialog } = useDiscardChanges(
-    drafting || menuDirty,
-    [drafting && grantWarning, menuDirty && menuWarning].filter(Boolean).join(""),
+    drafting || menuDirty || stationDirty,
+    [drafting && grantWarning, menuDirty && menuWarning, stationDirty && stationWarning].filter(Boolean).join(""),
   );
   function refresh() {
-    if (saving || menuBusy) return;
+    if (saving || menuBusy || stationLocked) return;
     confirmDiscard(() => {
       setDraftState("clean");
       setMenuState("clean");
+      setStationState("clean");
       setDepartmentEditor(undefined);
       reload();
     });
   }
-  const reloadList = drafting || menuDirty || departmentEditor ? undefined : list.refresh;
+  const reloadList = drafting || menuDirty || departmentEditor || stationDirty ? undefined : list.refresh;
   if (
     data &&
     (data.stationId !== station.id ||
@@ -140,15 +163,11 @@ export default function Page() {
   return (
     <div className="space-y-5" aria-busy={list.busy}>
       <Suspense fallback={null}>
-        <MenuDestination
-          section="organization"
-          current={tab}
-          onSelect={(entry) => !departmentEditor && !menuBusy && setTab(entry)}
-        />
+        <MenuDestination section="organization" current={tab} onSelect={changeTab} />
       </Suspense>
       <PageHeading
         title="组织与授权"
-        reload={list.busy || saving || departmentEditor || menuBusy ? undefined : refresh}
+        reload={list.busy || saving || departmentEditor || menuBusy || stationLocked ? undefined : refresh}
         detail={
           <>
             {station.name} · 当前角色为{roles[role].name}
@@ -168,6 +187,7 @@ export default function Page() {
         </p>
       )}
       {discardDialog}
+      {stationDiscard.discardDialog}
       {list.busy && (
         <p role="status" className="text-muted-foreground text-sm">
           正在刷新列表…
@@ -177,12 +197,7 @@ export default function Page() {
       {!data && <Pending {...resource} />}
       {data && !data.departments.length && <Empty>本站暂无组织档案</Empty>}
       {data && data.departments.length > 0 && (
-        <Tabs
-          inert={list.busy}
-          value={tab}
-          onValueChange={(value) => !departmentEditor && !menuBusy && setTab(value)}
-          className="min-w-0 gap-4"
-        >
+        <Tabs inert={list.busy} value={tab} onValueChange={changeTab} className="min-w-0 gap-4">
           <div className="overflow-x-auto border-b">
             <TabsList variant="line" aria-label="组织与授权" className="mb-0.5 gap-3">
               <TabsTrigger value="users">用户管理</TabsTrigger>
@@ -267,10 +282,19 @@ export default function Page() {
             />
           </TabsContent>
           <TabsContent value="grants" forceMount className="min-w-0 data-[state=inactive]:hidden">
-            <Tabs value={stationTab} onValueChange={setStationTab} className="min-w-0 gap-4">
+            <Tabs
+              value={stationTab}
+              onValueChange={(next) => leaveStation(() => setStationTab(next))}
+              className="min-w-0 gap-4"
+            >
               <TabsList aria-label="电站授权视图">
-                <TabsTrigger value="draft">本站授权草案{drafting && " · 未保存"}</TabsTrigger>
-                <TabsTrigger value="trial">按部门试选电站</TabsTrigger>
+                <TabsTrigger value="draft" disabled={stationLocked}>
+                  本站授权草案{drafting && " · 未保存"}
+                </TabsTrigger>
+                <TabsTrigger value="trial" disabled={saving}>
+                  {data.stationDrafts === true ? "按部门选站" : "按部门试选电站"}
+                  {stationReview ? " · 待核对" : stationDirty && " · 未保存"}
+                </TabsTrigger>
               </TabsList>
               <TabsContent value="draft" forceMount className="min-w-0 data-[state=inactive]:hidden">
                 <Grants
@@ -283,14 +307,21 @@ export default function Page() {
                 />
               </TabsContent>
               <TabsContent value="trial" className="min-w-0">
-                {tab === "grants" && (
+                {tab === "grants" && stationTab === "trial" && (
                   <StationTrial
                     key={JSON.stringify([role, station.id, stations.map((s) => s.id)])}
                     data={data}
-                    showDraft={(target) => {
-                      setKind(target);
-                      setStationTab("draft");
-                    }}
+                    id={stationDepartment}
+                    select={setStationDepartment}
+                    guard={{ report: setStationState, leave: leaveStation }}
+                    locked={stationLocked}
+                    readOnly={readOnly}
+                    showDraft={(target) =>
+                      leaveStation(() => {
+                        setKind(target);
+                        setStationTab("draft");
+                      })
+                    }
                   />
                 )}
               </TabsContent>

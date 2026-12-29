@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import type { Station } from "@/lib/power";
+import { type Station, timestamp } from "@/lib/power";
 import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../_components/scope";
@@ -11,21 +20,36 @@ import { Empty } from "../_components/state";
 import type { SiteProfile } from "../stations/profile";
 import { authorizedProfile } from "../stations/trial-station";
 import { Branch, SearchBox } from "./filters";
-import { choiceName, type Directory, toggle } from "./organization";
+import { ancestry, choiceName, type Directory, toggle } from "./organization";
 import { departmentTree } from "./organization-view";
+import { matchesSelection, type StationDraftInput, savedChoice, savedRange, toggleMatches } from "./station-draft";
+import { type StationGuard, useStationDraft } from "./station-draft-editor";
 
 export function StationTrial({
   data,
+  id,
+  select,
+  guard,
+  locked,
+  readOnly,
   showDraft,
 }: {
   data: Directory;
+  id: string;
+  select: (id: string) => void;
+  guard: StationGuard;
+  locked: boolean;
+  readOnly: boolean;
   showDraft: (kind: "roleIds" | "userIds") => void;
 }) {
   const { station, stations } = useStation();
   const group = useId();
-  const [id, select] = useState("");
   const [query, setQuery] = useState("");
-  const [collapsed, setCollapsed] = useState(() => data.departments.map((item) => item.id));
+  const [collapsed, setCollapsed] = useState(() => {
+    const active = data.departments.find((item) => item.id === id);
+    const ancestors = active ? ancestry(data.departments, active) : [];
+    return data.departments.map((item) => item.id).filter((key) => !ancestors.includes(key));
+  });
   const [aliases, setAliases] = useState(new Map<string, string | null>());
   const record = useCallback((id: string, alias: string | null) => {
     setAliases((old) => (old.get(id) === alias ? old : new Map(old).set(id, alias)));
@@ -45,16 +69,16 @@ export function StationTrial({
         <div className="space-y-2 border-b p-3">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="panel-title bg-muted rounded-md px-3 py-1.5">部门</h2>
-            <Button variant="ghost" size="sm" title="前往本站授权草案中的角色" onClick={() => showDraft("roleIds")}>
-              角色
+            <Button variant="ghost" size="sm" disabled={locked} onClick={() => showDraft("roleIds")}>
+              角色 · 本站草案
             </Button>
-            <Button variant="ghost" size="sm" title="前往本站授权草案中的用户" onClick={() => showDraft("userIds")}>
-              用户
+            <Button variant="ghost" size="sm" disabled={locked} onClick={() => showDraft("userIds")}>
+              用户 · 本站提议
             </Button>
           </div>
           <SearchBox label="搜索部门名称或编号" value={query} change={setQuery} />
           <p className="text-muted-foreground text-xs leading-5">
-            切换部门或离开会清空试选。角色和用户在本站授权草案中查看。
+            角色和用户入口前往本站授权草案，不带入部门选站。个人提议不计入预览。
           </p>
         </div>
         <fieldset className="min-w-0 space-y-1 p-2">
@@ -79,9 +103,9 @@ export function StationTrial({
                   type="radio"
                   name={group}
                   className="accent-primary size-4 shrink-0"
-                  disabled={!item.enabled}
+                  disabled={!item.enabled || locked}
                   checked={department?.id === item.id}
-                  onChange={() => select(item.id)}
+                  onChange={() => guard.leave(() => select(item.id))}
                 />
                 <span className={term && !match ? "text-muted-foreground wrap-anywhere" : "wrap-anywhere"}>
                   {choiceName(data.departments, item)}
@@ -99,11 +123,14 @@ export function StationTrial({
         <StationAlias key={site.id} site={site} record={record} />
       ))}
       <StationChoices
-        key={department?.id}
+        key={JSON.stringify([department?.id, data.version])}
+        guard={guard}
+        data={data}
+        departmentId={department?.id ?? ""}
+        readOnly={readOnly}
         sites={sites}
         aliases={aliases}
         label={department && choiceName(data.departments, department)}
-        owner={department?.id === data.ownerDepartmentId}
       />
     </div>
   );
@@ -122,26 +149,123 @@ function StationAlias({ site, record }: { site: Station; record: (id: string, al
   return null;
 }
 
+function StationSave({
+  input,
+  station,
+  sites,
+  label,
+  previous,
+  save,
+}: {
+  input?: StationDraftInput;
+  station: Station;
+  sites: Station[];
+  label: string;
+  previous?: string[];
+  save: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" disabled={!input}>
+          保存部门电站草案
+        </Button>
+      </DialogTrigger>
+      {input && (
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{input.stationIds.length ? "确认保存部门电站草案？" : "确认保存为空草案？"}</DialogTitle>
+            <DialogDescription className="wrap-anywhere">
+              {station.name}（{station.id}） · {label} · 目录 V{input.organizationVersion} ·
+              {input.version ? ` 修订草案 V${input.version}` : " 首次保存"}
+              。仅保存虚构核对记录，不改变所属部门或实际访问范围。
+            </DialogDescription>
+          </DialogHeader>
+          <p>
+            覆盖全部 {sites.length} 站，含筛选外电站。拟选 {input.stationIds.length} 站，未勾选的站也将记为未选。
+          </p>
+          <ul className="max-h-56 divide-y overflow-y-auto">
+            {sites.map((site) => (
+              <li key={site.id} className="flex flex-wrap justify-between gap-2 py-2">
+                <span className="min-w-0 wrap-anywhere">
+                  {site.name}（{site.id}）
+                </span>
+                <span>
+                  {previous && !previous.includes(site.id) && "上版未提供 · "}
+                  {input.stationIds.includes(site.id) ? "选中" : "未选"}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>
+              继续编辑
+            </Button>
+            <Button
+              onClick={() => {
+                setOpen(false);
+                save();
+              }}
+            >
+              {input.stationIds.length ? "确认保存草案" : "确认保存为空草案"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      )}
+    </Dialog>
+  );
+}
+
 function StationChoices({
   label,
-  owner,
+  data,
+  departmentId,
+  guard,
+  readOnly,
   sites,
   aliases,
 }: {
   label?: string;
-  owner: boolean;
+  data: Directory;
+  departmentId: string;
+  guard: StationGuard;
+  readOnly: boolean;
   sites: Station[];
   aliases: ReadonlyMap<string, string | null>;
 }) {
-  const { station, stations } = useStation();
+  const { station, stations, role } = useStation();
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
+  const owner = data.departments.find((item) => item.id === data.ownerDepartmentId);
+  const supported = data.stationDrafts === true;
+  const complete =
+    Boolean(departmentId) &&
+    data.fictional === true &&
+    sites.length === stations.length &&
+    sites.some((site) => site.id === station.id);
+  const editor = useStationDraft(
+    {
+      stationId: station.id,
+      departmentId,
+      organizationVersion: data.version,
+      candidateStationIds: sites.map((site) => site.id),
+    },
+    supported,
+    complete,
+    readOnly,
+    guard,
+  );
+  const { current, selected, editable, review } = editor;
+  const ready = !!departmentId && (!supported || !!current);
   const term = query.trim().toLowerCase();
   const region = (site: Station) => [site.region?.province?.name, site.region?.city?.name].filter(Boolean).join(" / ");
   const matches = sites.filter((site) =>
     [site.name, site.id, aliases.get(site.id), region(site)].some((text) => text?.toLowerCase().includes(term)),
   );
   const chosen = sites.filter((site) => selected.includes(site.id));
+  const selectionLabel = current?.partial ? "可见已选" : "当前选择";
+  const added = selected.filter((id) => !editor.stored.includes(id)).length;
+  const removed = editor.stored.filter((id) => !selected.includes(id)).length;
   const all = matches.length > 0 && matches.every((site) => selected.includes(site.id));
   const pending = sites.some((site) => !aliases.has(site.id));
   if (!stations.length) return <Empty>当前登录暂无可见电站</Empty>;
@@ -151,84 +275,148 @@ function StationChoices({
       <div className="space-y-2 border-b p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="panel-title wrap-anywhere">部门{label && ` · ${label}`}</h2>
-          <SearchBox label="电站名称、编号、业主简称或地区" value={query} change={setQuery} />
+          {supported && departmentId && (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={editor.loading || editor.busy || !complete}
+                onClick={editor.reload}
+              >
+                {review ? "重读核对" : "重读草案"}
+              </Button>
+              {role === "operator" && label && (
+                <StationSave
+                  input={editor.input}
+                  label={label}
+                  sites={sites}
+                  station={station}
+                  previous={current?.draft?.coveredStationIds}
+                  save={editor.save}
+                />
+              )}
+            </div>
+          )}
         </div>
+        <SearchBox label="电站名称、编号、业主简称或地区" value={query} change={setQuery} />
         <p className="text-muted-foreground text-xs leading-5">
-          {label
-            ? `当前登录可见电站 · ${sites.length} 站。所属部门仅核对本站管理部门，其他站点未提供。`
-            : "请先选择本站部门，再勾选电站。"}
-          试选仅供核对，不写入草案，不关联其他站的同名部门。离开试选页后清空。
+          {supported
+            ? "按本站和部门独立保存虚构草案，仅供核对，不改变所属部门或实际访问范围。"
+            : "当前服务未提供部门电站草案。仅可临时试选，切换或离开后清空，不改变实际访问范围。"}
+          {supported && (role !== "operator" || readOnly) && " 当前只读。"}
         </p>
+        <div role="status" className="text-sm leading-6">
+          {departmentId && editor.pending}
+          {current && (
+            <p>
+              {review && !review.latest && "上次读取 · "}
+              {current.savedAt && `草案 V${current.version} · ${timestamp(current.savedAt)} · `}
+              {savedRange(current)}
+              {current.partial && "，不能覆盖存档。"}
+            </p>
+          )}
+          {editor.busy ? "正在核对部门电站草案，请稍候…" : editor.message}
+          {review && !editor.busy && (
+            <div className="bg-muted space-y-1 rounded-md p-3">
+              <p>
+                本次拟选基于 V{review.input.version}，已保留 {selected.length} 站。
+                {review.receipt && `本次回执 V${review.receipt.version}。`}
+              </p>
+              {review.latest ? (
+                <>
+                  <p>
+                    {matchesSelection(review.latest, review.input)
+                      ? "当前存档与拟选一致。"
+                      : "当前存档与拟选未能确认一致。"}
+                    未核实本次保存，请对照各行的存档和拟选。
+                  </p>
+                  <Button variant="outline" size="sm" onClick={editor.adopt}>
+                    放弃本次拟选，采用重读结果
+                  </Button>
+                </>
+              ) : (
+                <p>{review.message}</p>
+              )}
+            </div>
+          )}
+        </div>
       </div>
       <div className="max-h-80 overflow-auto">
-        <table className="data-table" aria-label="试选当前登录可见的电站">
+        <table className="data-table" aria-label="部门电站核对表">
           <thead className="bg-background sticky top-0 z-10">
             <tr>
               <th>电站名称</th>
               <th title="取自电站档案的业主别名">业主简称</th>
               <th>所在地区</th>
-              <th>所属部门</th>
+              <th>所属部门（本站只读）</th>
               <th>
                 <label className="flex items-center gap-1">
                   <input
                     type="checkbox"
-                    aria-label="试选全部筛选结果"
+                    aria-label="全选筛选结果"
                     className="accent-primary size-4"
-                    disabled={!matches.length || pending}
+                    disabled={!editable || !matches.length || pending}
                     checked={all}
-                    onChange={() => {
-                      const ids = matches.map((site) => site.id);
-                      setSelected(
-                        all ? selected.filter((id) => !ids.includes(id)) : [...new Set([...selected, ...ids])],
-                      );
-                    }}
+                    onChange={() =>
+                      editor.change(
+                        toggleMatches(
+                          selected,
+                          matches.map((site) => site.id),
+                        ),
+                      )
+                    }
                   />
-                  试选
+                  全选筛选结果
                 </label>
               </th>
             </tr>
           </thead>
           <tbody>
-            {matches.map((site) => (
-              <tr key={site.id}>
-                <td>
-                  {site.name}
-                  <p className="text-muted-foreground text-xs">
-                    {site.id}
-                    {site.id === station.id && " · 本站"}
-                  </p>
-                </td>
-                <td>{aliases.has(site.id) ? (aliases.get(site.id) ?? "未提供") : "读取中…"}</td>
-                <td>{region(site) || "未提供"}</td>
-                <td>
-                  {site.id === station.id ? (
-                    <input
-                      className="size-4"
-                      type="checkbox"
-                      disabled
-                      checked={owner}
-                      aria-label="所选部门为本站管理部门"
-                    />
-                  ) : (
-                    "—"
-                  )}
-                </td>
-                <td>
-                  <input
-                    type="checkbox"
-                    aria-label={`试选${site.name} · ${site.id}`}
-                    className="accent-primary size-4"
-                    checked={selected.includes(site.id)}
-                    onChange={() => setSelected((ids) => toggle(ids, site.id))}
-                  />
-                </td>
-              </tr>
-            ))}
+            {ready &&
+              matches.map((site) => (
+                <tr key={site.id}>
+                  <td>
+                    {site.name}
+                    <p className="text-muted-foreground text-xs">
+                      {site.id}
+                      {site.id === station.id && " · 本站"}
+                    </p>
+                  </td>
+                  <td>{aliases.has(site.id) ? (aliases.get(site.id) ?? "未提供") : "读取中…"}</td>
+                  <td>{region(site) || "未提供"}</td>
+                  <td>
+                    {site.id === station.id && owner ? (
+                      <input
+                        className="size-4"
+                        type="checkbox"
+                        disabled
+                        checked={departmentId === owner.id}
+                        aria-label="所选部门为本站管理部门"
+                      />
+                    ) : (
+                      "未提供"
+                    )}
+                  </td>
+                  <td>
+                    <label className="flex items-center gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        aria-label={`本次拟选${site.name} · ${site.id}`}
+                        className="accent-primary size-4"
+                        disabled={!editable}
+                        checked={selected.includes(site.id)}
+                        onChange={() => editor.change(toggle(selected, site.id))}
+                      />
+                      {current ? savedChoice(current, site.id) : "临时试选"}
+                    </label>
+                  </td>
+                </tr>
+              ))}
           </tbody>
         </table>
       </div>
-      {!label && <Empty>暂无数据，请先选择部门</Empty>}
-      {label &&
+      {!departmentId && <Empty>请先选择本站部门，尚未读取电站范围</Empty>}
+      {ready &&
         !matches.length &&
         (pending ? (
           <Empty>正在读取业主简称…</Empty>
@@ -240,30 +428,45 @@ function StationChoices({
             </Button>
           </Empty>
         ))}
-      <div className="space-y-2 border-t p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-medium" aria-live="polite">
-            拟定范围 · 只读核对{label && ` · ${label}（${chosen.length} 站）`}
-          </h3>
-          <Button variant="ghost" size="sm" disabled={!chosen.length} onClick={() => setSelected([])}>
-            清空试选
-          </Button>
+      {ready && (
+        <div className="space-y-2 border-t p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-medium" aria-live="polite">
+              {review || editor.dirty ? "本次拟选" : selectionLabel} · {chosen.length} 站
+              {editor.dirty && !review && ` · 未保存（新增 ${added}，移除 ${removed}）`}
+              {chosen.some((site) => !matches.includes(site)) && " · 含筛选外电站"}
+            </h3>
+            {editable && (
+              <div className="flex gap-2">
+                <Button variant="ghost" size="sm" disabled={!chosen.length} onClick={() => editor.change([])}>
+                  清空全部拟选
+                </Button>
+                <Button variant="outline" size="sm" disabled={!editor.dirty} onClick={editor.adopt}>
+                  撤销修改
+                </Button>
+              </div>
+            )}
+          </div>
+          {chosen.length ? (
+            <ul className="divide-y">
+              {chosen.map((site) => (
+                <li key={site.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+                  <span className="wrap-anywhere">
+                    {site.name}（{site.id}）
+                  </span>
+                  <span className="text-muted-foreground text-xs">
+                    {current ? savedChoice(current, site.id) : "仅本次预览 · 未保存"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-muted-foreground text-xs">
+              {current?.partial ? "仅显示可核对的站点，未提供部分未知。" : "当前未勾选电站"}
+            </p>
+          )}
         </div>
-        {chosen.length ? (
-          <ul className="divide-y">
-            {chosen.map((site) => (
-              <li key={site.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
-                <span className="wrap-anywhere">
-                  {site.name}（{site.id}）
-                </span>
-                <span className="text-muted-foreground text-xs">界面试选 · 仅本次预览 · 未保存，正式权限不变</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-muted-foreground text-xs">尚未试选电站</p>
-        )}
-      </div>
+      )}
     </section>
   );
 }
