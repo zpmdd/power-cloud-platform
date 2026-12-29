@@ -3,7 +3,6 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
@@ -48,31 +47,23 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps & View) {
   const refresh = draft || locked ? editor.refresh : list.refresh;
   return (
     <div className="flex min-w-0 flex-col gap-3" inert={list.busy} aria-busy={list.busy}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h2 className="panel-title">虚构菜单方案 V{layout.version}</h2>
-          <p className="text-muted-foreground text-sm">
-            {layout.savedAt ? timestamp(layout.savedAt) : "初始方案"}
-            {role !== "operator" && " · 方案只读"} · 保存不自动应用
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {draft && !locked && (
-            <Button size="sm" variant="outline" disabled={busy} onClick={editor.discard}>
-              放弃菜单修改
-            </Button>
-          )}
-          <Button size="sm" variant="outline" disabled={busy} onClick={editor.refresh}>
-            重读菜单方案
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <h2 className="panel-title">菜单方案{role !== "operator" && " · 只读"}</h2>
+        {draft && !locked && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={editor.discard}>
+            放弃菜单修改
           </Button>
-          {draft && editable && view !== "preview" && (
-            <Button size="sm" onClick={preview}>
-              预览调整
-            </Button>
-          )}
-        </div>
+        )}
+        <Button size="sm" variant="outline" disabled={busy} onClick={editor.refresh}>
+          重读菜单方案
+        </Button>
+        {draft && editable && view !== "preview" && (
+          <Button size="sm" onClick={preview}>
+            预览调整
+          </Button>
+        )}
+        <LocalMenu key={layout.version} layout={layout} blocked={!!draft || busy || !!locked} />
       </div>
-      <LocalMenu key={layout.version} layout={layout} blocked={!!draft || busy || !!locked} />
       {unconfirmed && (
         <div role="alert" className="bg-muted flex flex-wrap items-center justify-between gap-2 rounded-lg p-3 text-sm">
           <span>

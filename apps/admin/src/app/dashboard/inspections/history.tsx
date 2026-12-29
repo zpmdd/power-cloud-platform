@@ -228,8 +228,8 @@ export function InspectionTimeline({ task }: { task: InspectionReading & Partial
           );
         })}
       </ol>
-      <p className="text-muted-foreground border-t pt-3 leading-relaxed text-(length:--work-note)">
-        虚构记录 · 未接入现场照片、巡检轨迹和实际作业时间。
+      <p className="text-muted-foreground border-t pt-3 text-(length:--work-body)">
+        不含现场照片、巡检轨迹和实际作业时间。
       </p>
     </div>
   );

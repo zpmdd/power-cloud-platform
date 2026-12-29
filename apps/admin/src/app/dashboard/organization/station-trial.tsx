@@ -279,7 +279,11 @@ function StationChoices({
     <section className="panel min-w-0">
       <div className="space-y-2 border-b p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="panel-title wrap-anywhere">部门{label && ` · ${label}`}</h2>
+          <h2 className="panel-title wrap-anywhere">
+            {supported ? "选站草案" : "临时试选"}
+            {label && ` · ${label}`}
+            {supported && (role !== "operator" || readOnly) && " · 只读"}
+          </h2>
           {supported && departmentId && (
             <div className="flex flex-wrap gap-2">
               <Button
@@ -313,10 +317,7 @@ function StationChoices({
             />
           </DirectoryField>
         </div>
-        <p className="text-muted-foreground text-sm">
-          {supported ? "本站虚构草案按部门保存，不改变实际授权。" : "仅供试选，切换或离开后清空，不改变实际授权。"}
-          {supported && (role !== "operator" || readOnly) && " 当前只读。"}
-        </p>
+        {!supported && <p className="text-muted-foreground text-sm">切换或离开后清空，不改变实际授权。</p>}
         <div role="status" className="text-sm leading-6">
           {departmentId && editor.pending}
           {current && (

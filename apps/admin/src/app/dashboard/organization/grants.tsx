@@ -33,12 +33,6 @@ function identical(a: Plan, b: Plan) {
   return same(a.departmentIds, b.departmentIds) && same(a.roleIds, b.roleIds) && same(a.userIds, b.userIds);
 }
 
-const hints = {
-  departmentIds: "下级继承上级，主职与兼职范围合并。",
-  roleIds: "角色需同时匹配部门与数据范围。",
-  userIds: "个人直授规则待确认，提议不计入试算。",
-};
-
 export type DraftState = "clean" | "editing" | "saving" | "unverified";
 
 export function Grants({
@@ -138,12 +132,11 @@ export function Grants({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <h2 className="panel-title">虚构授权草案</h2>
-          <p className="text-muted-foreground text-sm">
-            管理部门 · {names(data.departments, [data.ownerDepartmentId])} ·{" "}
-            {data.savedAt ? `上次保存于 ${timestamp(data.savedAt)}` : "未保存 · 样例基准"}
-          </p>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 wrap-anywhere">
+          <h2 className="panel-title">管理部门 · {names(data.departments, [data.ownerDepartmentId])}</h2>
+          <span className="text-muted-foreground text-sm">
+            {data.savedAt ? `上次保存 ${timestamp(data.savedAt)}` : "未保存 · 样例基准"}
+          </span>
         </div>
         {editable && (
           <div className="flex flex-wrap gap-2">
@@ -213,7 +206,9 @@ export function Grants({
                 用户
               </ToggleGroupItem>
             </ToggleGroup>
-            <p className="text-muted-foreground text-sm">{hints[kind]}</p>
+            {kind === "userIds" && (
+              <p className="text-muted-foreground text-sm">个人直授规则待确认，提议不计入试算。</p>
+            )}
           </div>
           <fieldset
             disabled={locked || stale || unavailable}

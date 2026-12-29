@@ -334,8 +334,7 @@ export function Departments({
                           aria-label={`查看部门详情 · ${label}`}
                           className="max-h-[65dvh] w-[min(22rem,88vw)] overflow-y-auto p-4 text-sm wrap-anywhere"
                         >
-                          <h3 className="font-medium">查看部门详情 · {label}</h3>
-                          <p className="text-muted-foreground text-xs">本站虚构部门 · 只读</p>
+                          <h3 className="font-medium">{label} · 只读</h3>
                           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
                             <dt>部门名称</dt>
                             <dd>{item.name}</dd>
@@ -547,7 +546,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList, open
             )}
           </>
         }
-        summary={`${archived ? "留档角色" : "虚构角色"} · ${rows.length} 个`}
+        summary={`${archived ? "留档角色" : "现行角色"} · ${rows.length} 个`}
         refresh={reloadList}
         filtering={Boolean(start || end || code || keyword || name || state !== "all")}
         onSearch={table.first}
@@ -754,7 +753,7 @@ function RoleDetails({
             <>
               <p>档案数据范围 · {roleScope(item)}</p>
               {item.departmentIds.length > 0 && <p>指定部门 · {names(data.departments, item.departmentIds)}</p>}
-              <p className="text-muted-foreground text-xs">仅展示虚构角色的范围设置，实际登录权限不变。</p>
+              <p className="text-muted-foreground text-sm">不改变实际登录权限。</p>
             </>
           ),
         },
@@ -763,7 +762,7 @@ function RoleDetails({
           label: `查看已分配用户 · ${label}`,
           content: (
             <>
-              <p className="text-muted-foreground text-xs">本站虚构档案 · 只读 · 共 {people.length} 人</p>
+              <p className="text-muted-foreground text-sm">只读 · 共 {people.length} 人</p>
               {!people.length && <p>暂无分配此角色的用户档案</p>}
               <ul className="space-y-1">
                 {people.map((person) => (
@@ -849,7 +848,9 @@ export function Menus({
             )}
             <RowInfo label="目录范围" icon={<Info aria-hidden />}>
               <p>虚构岗位动作不代表实际访问范围。创建时间仅取节点建档记录。</p>
-              {nodes && <p>含停用入口，筛选保留上级路径。表头排序仅改变显示。</p>}
+              {nodes && (
+                <p>目录含停用入口，筛选保留上级路径。表头排序仅改变显示。导航预览只列启用入口，保留方案序号。</p>
+              )}
               {change && <p>启停与位置调整作用于本站完整方案，预览确认后才保存。</p>}
             </RowInfo>
           </>

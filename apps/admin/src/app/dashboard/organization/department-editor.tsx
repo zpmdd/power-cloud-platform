@@ -133,15 +133,20 @@ export function DepartmentEditor(props: DepartmentProps) {
                 />
                 启用部门
               </label>
-              <div className="bg-muted/40 text-muted-foreground space-y-1 rounded-lg p-3 text-sm">
-                {blocked.length > 0 ? (
-                  <p>暂不能停用，涉及{blocked.join("、")}。</p>
-                ) : (
-                  <p>停用后保留编号与编码，不能再选作上级或分配给人员。</p>
-                )}
-                {item && <p>更换上级将一并移动下级。</p>}
-                <p>编码自动转大写，新增或改码时核对全库重码。试算不保存。</p>
-              </div>
+              {blocked.length > 0 && (
+                <p className="text-muted-foreground text-sm">暂不能停用，涉及{blocked.join("、")}。</p>
+              )}
+              {!blocked.length && !form.enabled && (
+                <p className="text-muted-foreground text-sm">停用后保留编号与编码，不能再选作上级或分配给人员。</p>
+              )}
+              {item && item.parentId !== form.parentId && (
+                <p className="text-muted-foreground text-sm">更换上级将一并移动下级。</p>
+              )}
+              {error === "" && check.body.code !== item?.code && (
+                <p className="text-muted-foreground text-sm wrap-anywhere">
+                  按 {check.body.code} 核对全库重码，试算不保存。
+                </p>
+              )}
               {editor.dirty && error && !editor.failure && (
                 <p role="status" className="text-destructive text-sm">
                   {error}

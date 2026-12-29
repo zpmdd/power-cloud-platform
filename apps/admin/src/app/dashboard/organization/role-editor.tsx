@@ -173,9 +173,12 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
             onChange={(e) => setCode(e.target.value)}
             aria-invalid={!validCode || usedCode}
           />
-          <span className={validCode ? "text-muted-foreground text-sm" : "text-destructive text-sm"}>
-            英文字母开头，最多 32 位，可含数字、下划线和短横线，自动转大写。
-          </span>
+          {!validCode && (
+            <span className="text-destructive text-sm">英文字母开头，最多 32 位，可含数字、下划线和短横线。</span>
+          )}
+          {validCode && code !== normalized && (
+            <span className="text-muted-foreground block text-sm wrap-anywhere">将保存为 {normalized}</span>
+          )}
           {usedCode && <span className="text-destructive block text-sm">本站权限字符已存在。</span>}
         </label>
         {item ? (

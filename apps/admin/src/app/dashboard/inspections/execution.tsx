@@ -66,7 +66,7 @@ export function MonthlyTable({ group }: { group: Group }) {
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2.5">
         <h2 className="panel-title">{title}</h2>
         <span className="text-muted-foreground text-(length:--work-label)">
-          按{basis} · {inspection ? inspectionScope(group.summary) : `共 ${number(group.summary.total)} 项`}
+          {inspection ? inspectionScope(group.summary) : `共 ${number(group.summary.total)} 项`}
         </span>
       </div>
       {group.summary.total || split ? (
@@ -361,10 +361,12 @@ export function MonthlyExecution({ station }: { station: Station }) {
             起始月不能晚于截止月。
           </p>
         )}
-        <p className="text-muted-foreground text-(length:--work-label) tabular-nums" role="status">
-          {changed && <span className="text-(--series-primary)">条件已改，仍显示上次查询。 </span>}
-          {executionRange(selection)}
-        </p>
+        {changed && (
+          <p className="text-muted-foreground text-(length:--work-label) tabular-nums" role="status">
+            <span className="text-(--series-primary)">条件已改，仍显示上次查询。 </span>
+            {executionRange(selection)}
+          </p>
+        )}
       </div>
       {!data && <Pending {...result} />}
       {data && <ExecutionChart rows={stationRows(data.groups)} />}

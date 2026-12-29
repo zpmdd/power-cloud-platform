@@ -128,10 +128,7 @@ export function MenuPreview({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
         <Filter label="全部角色" options={roles} quoteNames value={selected} change={select} />
-        <p className="text-muted-foreground flex-1 basis-52 text-sm">
-          仅预览已启用入口，保留方案序号
-          {profile && !profile.assignable && " · 已停止新分配"}
-        </p>
+        {profile && !profile.assignable && <span className="text-muted-foreground text-sm">已停止新分配</span>}
         {draft && save && (
           <Button disabled={busy || !current || unknown} onClick={() => setConfirming(true)}>
             保存菜单方案
@@ -161,7 +158,7 @@ export function MenuPreview({
               <DialogTitle>确认保存菜单方案？</DialogTitle>
               <DialogDescription>
                 {station.name} · 菜单 V{layout.version} → V{layout.version + 1}
-                。保存本站完整方案，含其它岗位和自动顺移的节点。不会自动应用。已应用的旧版本在核对后将恢复为默认导航。
+                。另存本站完整方案，保留原记录，包含其他岗位和自动顺移的节点。不会自动应用。已应用的旧版本在核对后将恢复为默认导航。
               </DialogDescription>
             </DialogHeader>
             <MenuChanges before={layout.nodes} after={draft} />
@@ -204,7 +201,6 @@ export function MenuHistory({
   const versions = [...history, { version: 1, before: null, after: first.before, at: null }];
   return (
     <div className="panel divide-y">
-      {restore && <p className="text-muted-foreground px-4 py-3 text-sm">恢复至草稿，确认后另存新版，保留原记录。</p>}
       {versions.map(({ version, before, after, at }) => (
         <div key={version} className="flex flex-wrap items-start gap-2 p-4">
           <details className="min-w-0 flex-1 basis-56">
@@ -224,7 +220,7 @@ export function MenuHistory({
               disabled={sameLayout(layout.nodes, after)}
               onClick={() => restore(after, version)}
             >
-              {sameLayout(layout.nodes, after) ? "与当前一致" : `按 V${version} 恢复`}
+              {sameLayout(layout.nodes, after) ? "与当前一致" : `按 V${version} 恢复至草稿`}
             </Button>
           )}
         </div>

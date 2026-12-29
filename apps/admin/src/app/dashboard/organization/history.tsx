@@ -92,7 +92,7 @@ export function History({ data }: { data: Directory }) {
   return (
     <section className="panel @container overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 p-4">
-        <h2 className="panel-title mr-auto">本站虚构目录与草案 · {rows.length} 条</h2>
+        <h2 className="panel-title mr-auto">目录与草案 · {rows.length} 条</h2>
         <div data-directory-fields="" className="flex-1 basis-[480px]">
           <DirectoryField label="关键词">
             <SearchBox label="搜索名称或编号" value={keyword} change={setKeyword} />
@@ -200,7 +200,6 @@ export function History({ data }: { data: Directory }) {
           );
         })}
       </div>
-      <p className="text-muted-foreground border-t px-4 py-3 text-sm">仅含保存记录，早期历史未补录。</p>
     </section>
   );
 }

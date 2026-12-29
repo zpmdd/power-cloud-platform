@@ -71,25 +71,7 @@ export default function InspectionsPage() {
       <BusinessContext.Provider value={undefined}>
         <PageHeading
           title={entry === "execution" ? "任务执行统计" : "巡检统计与追溯"}
-          detail={
-            <div className="flex items-center gap-1">
-              <span>{monthly ? "生产按计划开始月 · 巡检按派单月" : `${station.name} · 只读`} · 虚构演示</span>
-              <RowInfo label="统计口径" icon={<Info />}>
-                <p>巡检按东八区首次派单日期统计，已撤派单单独留存。</p>
-                {monthly ? (
-                  <>
-                    <p>已完成指审核归档，未审核指提交待审，执行中含待填报和已退回。</p>
-                    {entry === "execution" && (
-                      <p>组织按当前站档分组。无有效任务时月表前四格留空，撤派分列以原记录为准。</p>
-                    )}
-                  </>
-                ) : (
-                  <p>日期含首尾，可只填一端。计划期有重叠即匹配，须同时满足派单条件。工作计划按全名匹配。</p>
-                )}
-                <p>已执行按提交过的任务计，重提不重复计数。状态和退回次数以本次查询为准。</p>
-              </RowInfo>
-            </div>
-          }
+          detail={null}
           reload={monthly ? undefined : refresh}
         >
           <TabsList
@@ -100,6 +82,21 @@ export default function InspectionsPage() {
             <TabsTrigger value="report">执行报表</TabsTrigger>
             <TabsTrigger value="execution">任务执行统计</TabsTrigger>
           </TabsList>
+          <RowInfo label="统计口径" icon={<Info aria-hidden />}>
+            <p>本页只读，数据为虚构演示。已撤派单单独留存。</p>
+            {monthly ? (
+              <>
+                <p>生产按计划开始月统计，巡检按东八区首次派单月统计。</p>
+                <p>已完成指审核归档，未审核指提交待审，执行中含待填报和已退回。</p>
+                {entry === "execution" && <p>组织按当前站档分组。无有效任务时月表前四格留空，撤派分列以原记录为准。</p>}
+              </>
+            ) : (
+              <p>
+                派单日取东八区首次派单日期。日期含首尾，可只填一端。计划期有重叠即匹配，须同时满足派单条件。工作计划按全名匹配。
+              </p>
+            )}
+            <p>已执行按提交过的任务计，重提不重复计数。状态和退回次数以本次查询为准。</p>
+          </RowInfo>
         </PageHeading>
       </BusinessContext.Provider>
       <TabsContent

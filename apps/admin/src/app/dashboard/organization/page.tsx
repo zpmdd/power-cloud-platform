@@ -2,7 +2,7 @@
 
 import { Suspense, useId, useRef, useState } from "react";
 
-import { ArrowLeft, ChevronDown } from "lucide-react";
+import { ArrowLeft, ChevronDown, Info } from "lucide-react";
 
 import { BusinessContext, useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
@@ -23,7 +23,7 @@ import { type ArchiveTarget, catalogRows, validArchiveCatalog } from "./catalog-
 import { validTree } from "./department-model";
 import { type DraftState, Grants } from "./grants";
 import { History } from "./history";
-import { useListRefresh } from "./list-tools";
+import { RowInfo, useListRefresh } from "./list-tools";
 import { MenuPanel } from "./menu-panel";
 import type { MenuState } from "./menu-save";
 import { actionNames, type Department, type Directory, type Plan } from "./organization";
@@ -51,15 +51,13 @@ function LoginActions({ data }: { data: Directory }) {
     guide?.dispatchImportAction === "production.assign" && actions?.includes(guide.dispatchImportAction);
   const describe = (prefix: string) => actionNames(data, actions?.filter((code) => code.startsWith(prefix)) ?? []);
   return (
-    <section className="bg-muted/40 mt-2 space-y-2 rounded-lg border px-4 py-3 text-sm">
-      <div className="flex flex-wrap items-center gap-x-3">
-        <span className="text-muted-foreground">
-          {localIdentity ? "本机账号" : "演示角色"} · 可访问 {stations.map((site) => site.id).join("、")}
-        </span>
-      </div>
+    <section className="space-y-3 border-t pt-3">
+      <p>
+        {localIdentity ? "本机账号" : "演示角色"} · 可访问 {stations.map((site) => site.id).join("、")}
+      </p>
       {actions ? (
         <>
-          <dl className="grid gap-x-5 gap-y-2 @3xl:grid-cols-[1fr_1fr_1.5fr]">
+          <dl className="space-y-2">
             <div>
               <dt className="font-medium">设备登记</dt>
               <dd>{describe("device.")}</dd>
@@ -74,9 +72,8 @@ function LoginActions({ data }: { data: Directory }) {
               {canImport && <dd>可下载工单 CSV 样表、预检和导入。确认后直接下达，不走可选执行前预审。</dd>}
             </div>
           </dl>
-          <p className="text-muted-foreground border-t pt-2">
-            {guide ? "第 2 版 · 本站设备、生产方案及工单。" : "基础版 · 本站设备及工单。"}
-            具体操作还取决于单据状态，保存草案不改变登录权限。
+          <p className="text-muted-foreground">
+            {guide ? "权限说明第 2 版" : "权限说明基础版"} · 可用操作取决于单据状态。保存草案不改变登录权限。
           </p>
         </>
       ) : (
@@ -200,6 +197,7 @@ export default function Page() {
   const roleTitle = menuView === "preview" ? "菜单管理 · 导航预览" : "菜单管理 · 角色权限";
   const userTitle = tab === "users" && target ? "用户管理 · 部门成员" : panels[tab];
   const panelTitle = viewingRole ? roleTitle : userTitle;
+  const showLogin = !!data?.departments.length && (tab === "grants" || tab === "menus");
   const locked = list.busy || !!departmentEditor || menuBusy || stationLocked || !!archive;
   return (
     <div className={styles.directory} aria-busy={list.busy}>
@@ -213,17 +211,27 @@ export default function Page() {
           reload={locked || saving ? undefined : refresh}
           detail={
             <>
-              {target ? (
+              {target && (
                 <strong className="text-foreground">
-                  {target.name}（{target.id}） ·{" "}
+                  {target.name}（{target.id}）
                 </strong>
-              ) : null}
-              {station.name}
-              {role !== "operator" && " · 组织目录只读"}
-              {data && ` · 组织 V${data.version}`}
+              )}
+              {role !== "operator" && (target ? " · 组织目录只读" : "组织目录只读")}
             </>
           }
         >
+          {data && (
+            <RowInfo label={showLogin ? `当前登录权限 · ${roles[role].name}` : "组织版本"} icon={<Info aria-hidden />}>
+              <p>
+                {station.name} · 组织 V{data.version}
+              </p>
+              {tab === "history" && <p>仅含保存记录，早期历史未补录。</p>}
+              {showLogin && tab === "grants" && stationTab === "draft" && (
+                <p>草案试算时，下级继承上级，主职与兼职范围合并。角色需同时匹配部门与数据范围。</p>
+              )}
+              {showLogin && <LoginActions data={data} />}
+            </RowInfo>
+          )}
           {returnTo && (
             <Button
               type="button"
@@ -304,14 +312,6 @@ export default function Page() {
               <TabsTrigger value="history">调整历史</TabsTrigger>
             </TabsList>
           </div>
-          {(tab === "grants" || tab === "menus") && (
-            <details className="text-sm">
-              <summary className="text-muted-foreground w-fit cursor-pointer">
-                当前登录权限 · {roles[role].name}
-              </summary>
-              <LoginActions data={data} />
-            </details>
-          )}
           <TabsContent value="users" className="min-w-0">
             <Users
               data={data}

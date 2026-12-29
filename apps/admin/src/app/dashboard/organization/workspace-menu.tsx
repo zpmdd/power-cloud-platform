@@ -153,7 +153,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
         }
       >
         <div data-directory-fields="">
-          <DirectoryField label="菜单或权限">
+          <DirectoryField label="关键词">
             <SearchBox label="搜索菜单、地址或权限" placeholder="名称、地址或权限" value={name} change={setName} />
           </DirectoryField>
           <DirectoryField label="方案状态">

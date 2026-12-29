@@ -35,15 +35,13 @@ export function LocalMenu({ layout, blocked }: { layout: MenuLayout; blocked: bo
   const disabled = blocked || !layout.savedAt || !status || !!status.checking || active;
   const scope = `${station.name}（${station.id}） · ${localIdentity ? "本机账号" : "演示角色"} · ${roles[role].name}`;
   return (
-    <div className="bg-muted/40 flex min-w-0 flex-wrap items-center gap-3 rounded-lg border px-3 py-2">
-      <div className="min-w-0 flex-1 basis-60 space-y-1 text-sm [overflow-wrap:anywhere]">
-        <p className="font-medium" role="status">
-          {scope} · {applied ? `本机菜单 V${applied.version}` : "默认导航"}
+    <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
+      <div className="min-w-0 text-sm wrap-anywhere">
+        <p className="text-muted-foreground" role="status">
+          {applied ? `本机菜单 V${applied.version}` : "默认导航"}
           {status?.checking && " · 正在核对方案…"}
+          {!layout.savedAt ? " · 保存后可应用" : blocked && " · 待核对菜单修改"}
         </p>
-        {(!layout.savedAt || blocked) && (
-          <p className="text-muted-foreground">{layout.savedAt ? "请先核对菜单修改。" : "方案保存后可应用。"}</p>
-        )}
         {status?.error && (
           <p role="alert" className="text-destructive">
             {status.error}

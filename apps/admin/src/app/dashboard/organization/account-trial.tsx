@@ -65,11 +65,11 @@ export function AccountTrial({ data, trial, refresh, readOnly }: Props) {
       <summary className="flex cursor-pointer items-center gap-3 p-4">
         <ChevronRight className="size-4 shrink-0 group-open:rotate-90" />
         <span className="min-w-0 space-y-1">
-          <span className="panel-title block">本机账号演练 · {list.accounts.length} 个虚构账号</span>
+          <span className="panel-title block">本机账号演练 · {list.accounts.length} 个</span>
         </span>
       </summary>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-sm">
-        <span className="text-muted-foreground">仅演练库 · 不含本人 · 一站组织 V{data.version} · 保存后需重新登录</span>
+        <span className="text-muted-foreground">虚构账号 · 不含本人 · 保存后需重新登录</span>
         <Button
           variant="outline"
           size="icon"

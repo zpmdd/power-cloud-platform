@@ -665,7 +665,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
             />
             启用档案
           </label>
-          <p className="text-muted-foreground text-sm">停用保留角色分配，站点预览排除此人。</p>
+          {!enabled && <p className="text-muted-foreground text-sm">停用保留角色分配，站点预览排除此人。</p>}
           <fieldset className="grid gap-2 sm:grid-cols-2">
             <legend ref={roles} tabIndex={-1} className="focus-visible:ring-ring mb-2 font-medium focus-visible:ring-2">
               分配角色（{roleIds.length}）· 档案角色仅供试算

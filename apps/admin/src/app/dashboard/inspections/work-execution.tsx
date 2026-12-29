@@ -202,10 +202,14 @@ function WorkResults({
             起始月不能晚于截止月。
           </p>
         )}
-        <p className="text-muted-foreground wrap-anywhere text-(length:--work-label) tabular-nums" role="status">
-          {changed && <span className="text-(--series-primary)">条件已改，仍显示上次统计。 </span>}
-          {executionRange(criteria)} · {selected.length === 1 ? selected[0].name : `所选 ${selected.length} 座电站`}
-        </p>
+        {(changed || (scope.station === "*" && selected.length > 0)) && (
+          <p className="text-muted-foreground wrap-anywhere text-(length:--work-label) tabular-nums" role="status">
+            {changed && (
+              <span className="text-(--series-primary)">条件已改，仍显示上次统计。 {executionRange(criteria)} · </span>
+            )}
+            {selected.length === 1 ? selected[0].name : `所选 ${selected.length} 座电站`}
+          </p>
+        )}
       </div>
       {!selected.length && <Empty>当前范围内没有可统计的授权电站。</Empty>}
       {selected.length > 0 && !reports && <Pending error={error} reload={() => apply(selection)} />}
