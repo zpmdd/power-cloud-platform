@@ -264,8 +264,8 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
         <Failure failure={displayFailure} onRefresh={report ? undefined : reselect} />
         {needsReview && (
           <div className="space-y-1 text-sm">
-            <p>资料相符时，关闭记录并点“取消”。未找到对应批次时，先核对最新台账。</p>
-            <p>仍需修改时，点“重选文件”，选择“放弃并继续”，再下载最新样表。</p>
+            <p>未找到对应批次时，请先核对最新台账，勿重复导入。</p>
+            <p>后续修改须使用最新样表。</p>
           </div>
         )}
         {report ? (
@@ -274,23 +274,26 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
           <div className="space-y-3">
             <div className="bg-muted/50 flex flex-wrap items-center gap-3 rounded-lg p-3">
               <p id="import-scope" className="min-w-0 flex-1 basis-56 text-sm leading-relaxed">
-                样表仅含本站已接入设备的当前登记值，不含手工台账。请只填写虚构资料。
+                仅限本站已接入设备的虚构资料，不含手工台账。
               </p>
               <TemplateButton disabled={disabled || busy} describedBy="import-scope" />
             </div>
-            <ol className="list-decimal space-y-1.5 pl-5 leading-relaxed">
-              <li>每台设备只留一行。可删除无需修改的行，保留 7 列表头、设备编号和版本。</li>
-              <li>
-                资产编号按文本填写，最多 64 字，在本站已接入设备中唯一，忽略大小写。运维单位最多 80 字，备注最多 300
-                字。
-              </li>
-              <li>投运日期和登记日期用 YYYY-MM-DD。日期、运维单位和备注留空会清除原值。</li>
-            </ol>
+            <p className="font-medium">日期、运维单位和备注留空会清除原值。</p>
+            <details>
+              <summary className="cursor-pointer text-(--series-primary)">样表填写规则</summary>
+              <ol className="mt-2 list-decimal space-y-1.5 pl-5 leading-relaxed">
+                <li>每台设备只留一行。可删除无需修改的行，保留 7 列表头、设备编号和版本。</li>
+                <li>
+                  资产编号按文本填写，最多 64 字，在本站已接入设备中唯一，忽略大小写。运维单位最多 80 字，备注最多 300
+                  字。
+                </li>
+                <li>投运日期和登记日期用 YYYY-MM-DD。</li>
+              </ol>
+            </details>
             <div className="space-y-1">
               <Label htmlFor="register-sample">选择 Excel 或 CSV 样表</Label>
-              <p className="text-muted-foreground text-xs leading-relaxed" id="sample-format">
-                Excel（.xlsx）限 256 KiB，只留一张工作表，使用纯值，去掉公式和合并单元格。CSV 请用 UTF-8
-                编码。两种格式均限 100 行数据，七列按 CSV 计不超过 24 KiB。
+              <p className="text-muted-foreground leading-relaxed text-(length:--work-note)" id="sample-format">
+                Excel 限 256 KiB、单表纯值、无合并单元格。CSV 用 UTF-8。最多 100 行，七列按 CSV 计不超过 24 KiB。
               </p>
             </div>
             <Input

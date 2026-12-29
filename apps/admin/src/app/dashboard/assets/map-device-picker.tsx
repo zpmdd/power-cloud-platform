@@ -96,7 +96,7 @@ export function MapDevicePicker({
         >
           <DialogHeader>
             <DialogTitle>{label}</DialogTitle>
-            <DialogDescription>在当前筛选范围内查找，只有一条结果时可按回车选择。</DialogDescription>
+            <DialogDescription>仅列当前筛选范围内的设备</DialogDescription>
           </DialogHeader>
           <Input
             type="search"
@@ -122,7 +122,7 @@ export function MapDevicePicker({
                 全部设备
               </Button>
             )}
-            <span role="status">{results.total ? `匹配 ${results.total} 台` : "没有匹配设备，请修改查询。"}</span>
+            <span role="status">{results.total ? `匹配 ${results.total} 台` : "没有匹配的设备"}</span>
             {results.pages > 1 && (
               <select
                 aria-label="匹配设备页码"

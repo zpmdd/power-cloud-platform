@@ -117,8 +117,8 @@ function Entry({ business }: { business?: BusinessView }) {
   }
   if (title && !entered)
     return (
-      <div className="@container/assets space-y-5">
-        <PageHeading title={title} detail="从授权目录选择电站，展开箭头仅切换下级目录。" />
+      <div className="@container/assets space-y-4">
+        <PageHeading title={title} detail={null} />
         <div className={directoryGrid}>
           <PlantDirectory title={title} pick={pick} />
           <div className="panel min-h-48">
@@ -419,7 +419,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               const active = activeTab === id;
               const label = target.kind === "device" ? target.id : `送出线路 · ${target.line.lineName}`;
               return (
-                <div key={id} className="bg-background flex h-8 items-center rounded-lg border pr-1">
+                <div key={id} className="bg-background flex h-8 shrink-0 items-center rounded-lg border pr-1">
                   <Button
                     size="sm"
                     variant={active ? "secondary" : "ghost"}
@@ -543,7 +543,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               <h2 className="panel-title px-4 pt-3 [overflow-wrap:anywhere]">{areaName}</h2>
             )}
             {node?.note && view === deviceView && (
-              <p className="text-muted-foreground px-4 py-2 text-xs">{node.note}</p>
+              <p className="text-muted-foreground px-4 py-2 text-(length:--work-note)">{node.note}</p>
             )}
             {lineView && (
               <TabsContent value="line">
@@ -565,7 +565,9 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               </TabsContent>
             )}
             {node?.members && !lineView && view !== deviceView && (
-              <p className="text-muted-foreground px-4 py-2 text-xs">分组仅筛选节点清单。当前视图按原站内区域显示。</p>
+              <p className="text-muted-foreground px-4 py-2 text-(length:--work-note)">
+                分组仅筛选节点清单。当前视图按原站内区域显示。
+              </p>
             )}
             {view === "basics" && (
               <TabsContent value="basics">
@@ -578,18 +580,17 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               </TabsContent>
             )}
             {located && (
-              <p className="text-muted-foreground px-4 py-2 text-xs">
+              <p className="text-muted-foreground px-4 py-2 text-(length:--work-note)">
                 {operations && fromInventory
                   ? "正在定位设备，范围为全站已标注点位。"
                   : "正在定位设备并显示同区域点位。"}
-                返回清单后保留原筛选。
               </p>
             )}
             {business === "classifications" && view === deviceView && ledger && node?.preset?.kind === "outgoing" && (
               <>
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2">
                   <h3 className="panel-title">线路本体</h3>
-                  <span className="text-muted-foreground text-xs">只读档案 · 下方筛选和设备统计仅针对线路成员</span>
+                  <span className="text-muted-foreground text-xs">只读档案 · 仅统计线路成员</span>
                 </div>
                 <PlantLinePanel key={node.key} node={node} refresh={inventory.reload} readOnly />
                 <h3 className="panel-title border-t px-4 pt-3">线路成员</h3>
@@ -622,7 +623,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                     当前成员 {node.members?.length} 台
                     {node.children.length > 0 && `（含 ${node.children.length} 个方阵）`}
                     {!fromInventory && tableRows && ` · 筛选结果 ${tableRows.length} 台`}
-                    {" · "}厂站归属按单台设备核对，移出全部成员后该分支不再显示。
+                    {" · "}无成员时分支隐藏。
                   </span>
                 </h3>
               )}
@@ -684,7 +685,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
                       binding={(id) => setDialog({ kind: "binding", id })}
                     />
                   )}
-                  <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs tabular-nums">
+                  <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 border-t px-4 py-2.5 text-(length:--work-note) tabular-nums">
                     <span>共 {tableRows.length} 台设备</span>
                     <span>告警 {tableRows.filter((item) => item.status === "warning").length} 台</span>
                     <span>未标注 {tableRows.filter((item) => !item.marked).length} 台</span>

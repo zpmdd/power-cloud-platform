@@ -1,6 +1,6 @@
 import { type ReactNode, useId, useRef, useState } from "react";
 
-import { RefreshCw, RotateCcw, Search, Trash2 } from "lucide-react";
+import { RefreshCw, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../_components/scope";
+import { FilterField, filterGrid } from "../assets/filter-field";
 import { useTableRows } from "../organization/list-tools";
 
 // 两份清单只勾选当前页。换页、数据重读或筛选改动后，旧勾选不参与工具栏操作。
@@ -94,16 +95,15 @@ export function RegisterTools({
       <form
         id={form}
         hidden={!open}
-        className="border-b p-4"
+        className="@container border-b p-4"
         onSubmit={(event) => {
           event.preventDefault();
           search();
           result.current?.focus();
         }}
       >
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0">电站名称</span>
+        <div className={filterGrid}>
+          <FilterField label="电站名称">
             <Select
               value={station.id}
               disabled={!!changeNotice}
@@ -114,7 +114,7 @@ export function RegisterTools({
               <SelectTrigger
                 aria-label="电站名称"
                 title={changeNotice || "同步切换工作台站点"}
-                className="max-w-52 min-w-0"
+                className="w-full min-w-0"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -126,17 +126,23 @@ export function RegisterTools({
                 ))}
               </SelectContent>
             </Select>
-          </div>
+          </FilterField>
           {children}
-          <Button type="submit" size="sm">
-            <Search /> 搜索
-          </Button>
-          <Button type="button" variant="outline" size="sm" onClick={reset}>
-            <RotateCcw /> 重置
-          </Button>
+          <div className="[grid-column:-2/-1] flex justify-end gap-2">
+            <Button type="submit" size="sm" className="min-w-[76px]">
+              搜索
+            </Button>
+            <Button type="button" variant="outline" size="sm" className="min-w-[76px]" onClick={reset}>
+              重置
+            </Button>
+          </div>
         </div>
       </form>
-      <div ref={result} tabIndex={-1} className="flex flex-wrap items-center gap-2 px-4 py-3">
+      <div
+        ref={result}
+        tabIndex={-1}
+        className="flex flex-wrap items-center gap-2 px-4 py-3 [&_button:not([data-size^=icon])]:min-h-[36px] [&_button:not([data-size^=icon])]:text-(length:--work-body)"
+      >
         {actions}
         {selected.length ? (
           <Popover>
@@ -159,7 +165,7 @@ export function RegisterTools({
             </PopoverContent>
           </Popover>
         ) : (
-          <span className="text-muted-foreground text-xs">本页已选 0 项</span>
+          <span className="text-muted-foreground text-(length:--work-note)">本页已选 0 项</span>
         )}
         <div className="ml-auto flex gap-1.5">
           <Button
@@ -179,8 +185,8 @@ export function RegisterTools({
         </div>
       </div>
       {pending && (
-        <p className="text-muted-foreground px-4 pb-2 text-xs" role="status">
-          条件已改，点击“搜索”更新下方结果。
+        <p className="text-muted-foreground px-4 pb-2 text-(length:--work-body)" role="status">
+          条件已改，当前结果尚未更新。
         </p>
       )}
     </>
@@ -191,9 +197,8 @@ export function UnavailableDelete({ target, count }: { target?: string; count?: 
   const label = `删除${target ?? `本页已选 ${count} 项`}（未开放）`;
   return (
     <span title={label}>
-      <Button disabled size={target ? "icon-sm" : "sm"} variant={target ? "ghost" : "destructive"} aria-label={label}>
-        <Trash2 />
-        {!target && "删除"}
+      <Button disabled size="sm" variant={target ? "ghost" : "outline"} aria-label={label}>
+        删除
       </Button>
     </span>
   );

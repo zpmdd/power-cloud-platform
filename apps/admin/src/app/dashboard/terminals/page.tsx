@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { Download, Eye, LoaderCircle, PencilLine, Plus } from "lucide-react";
+import { Download, LoaderCircle, PencilLine, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,8 @@ import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
+import { FilterField } from "../assets/filter-field";
+import { RowAction, RowMore } from "../assets/row-actions";
 import { RegisterTools, useRegisterRows } from "../devices/register-list";
 import { initial, type Panel, queryFor, statusNames, type TerminalRow, taskNames } from "./terminal";
 import { TerminalDialog } from "./terminal-dialog";
@@ -96,13 +98,13 @@ export default function Page() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="@container space-y-4">
       <PageHeading
-        title="终端台账"
+        title={work ? "PAD 终端" : "终端台账"}
         detail={
           <>
             {station.name} · {station.id}
-            {!writable && " · 只读"}　绑定人员仅用于本机演示。台账状态不代表设备在线，不影响现场 PAD 作业。
+            {!writable && " · 只读"} · 虚构演示台账，状态不代表在线情况，不影响现场作业。
           </>
         }
       />
@@ -118,7 +120,7 @@ export default function Page() {
             <>
               {writable && (
                 <>
-                  <Button variant="outline" size="sm" onClick={() => setPanel({ view: "create" })}>
+                  <Button size="sm" onClick={() => setPanel({ view: "create" })}>
                     <Plus />
                     新增
                   </Button>
@@ -138,8 +140,7 @@ export default function Page() {
             </>
           }
         >
-          <label htmlFor="filter-code" className="flex min-w-0 flex-1 basis-40 items-center gap-2">
-            <span className="shrink-0">编号</span>
+          <FilterField label="终端编号" htmlFor="filter-code">
             <Input
               id="filter-code"
               aria-label="终端编号"
@@ -148,9 +149,8 @@ export default function Page() {
               value={filters.code}
               onChange={(event) => change({ ...filters, code: event.target.value })}
             />
-          </label>
-          <label htmlFor="filter-name" className="flex min-w-0 flex-1 basis-40 items-center gap-2">
-            <span className="shrink-0">名称</span>
+          </FilterField>
+          <FilterField label="终端名称" htmlFor="filter-name">
             <Input
               id="filter-name"
               aria-label="终端名称"
@@ -159,10 +159,9 @@ export default function Page() {
               value={filters.name}
               onChange={(event) => change({ ...filters, name: event.target.value })}
             />
-          </label>
+          </FilterField>
           {(["status", "taskType"] as const).map((key) => (
-            <div key={key} className="flex items-center gap-2">
-              {key === "status" ? "状态" : "任务类型"}
+            <FilterField key={key} label={key === "status" ? "台账状态" : "任务类型"}>
               <Select value={filters[key]} onValueChange={(value) => change({ ...filters, [key]: value })}>
                 <SelectTrigger aria-label={key === "status" ? "台账状态" : "任务类型"}>
                   <SelectValue />
@@ -176,20 +175,14 @@ export default function Page() {
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </FilterField>
           ))}
         </RegisterTools>
-        <p className="text-muted-foreground px-4 pb-3 text-xs wrap-anywhere" aria-live="polite">
-          {rows && `匹配 ${rows.length} 台 · 启用 ${enabled} 台。`}
-          导出包含全部匹配结果，不限本页或勾选项。
-          {writable && (
-            <>
-              {one
-                ? `已选 ${one.name} · ${one.code}（${statusNames[one.status]}）。`
-                : "请在本页只勾选一台已启用的终端后再停用。"}
-              停用时会解除已有绑定，保留台账和历史记录。
-            </>
-          )}
+        <p className="text-muted-foreground px-4 pb-3 wrap-anywhere text-(length:--work-body)" aria-live="polite">
+          {rows && `匹配 ${rows.length} 台 · 启用 ${enabled} 台`}
+          {list.data?.exportPath && " · 导出全部匹配项"}
+          {writable && one && ` · 已选 ${one.name}（${one.code}，${statusNames[one.status]}）`}
+          {writable && one?.status === "enabled" && " · 停用会解除绑定，保留历史"}
         </p>
         {list.data && !list.data.exportPath && (
           <p role="status" className="text-muted-foreground px-4 pb-3 text-sm @xl:px-5">
@@ -209,24 +202,24 @@ export default function Page() {
         )}
         {rows && rows.length > 0 && (
           <div className="overflow-x-auto">
-            <table className="data-table [&_td]:px-2.5 [&_th]:px-2.5">
+            <table aria-label="终端清单" className="data-table min-w-[880px] table-fixed [&_td]:px-2 [&_th]:px-2">
               <thead>
                 <tr>
-                  <th>{table.all}</th>
-                  <th>名称</th>
+                  <th className="w-10">{table.all}</th>
+                  <th className="w-[15%]">名称</th>
                   <th>任务类型</th>
                   <th>电站名称/项目部</th>
                   <th>编号</th>
-                  <th>SIM卡</th>
-                  <th>状态</th>
+                  <th className="w-[76px]">SIM 卡</th>
+                  <th className="w-[72px]">状态</th>
                   <th>绑定人员</th>
-                  <th>更新时间</th>
-                  <th className="text-right">操作</th>
+                  <th className="w-[114px]">更新时间</th>
+                  <th className={writable ? "w-[156px] text-right" : "w-[72px] text-right"}>操作</th>
                 </tr>
               </thead>
               <tbody>
                 {table.visible.map((row) => (
-                  <tr key={row.id} className={table.selected.includes(row) ? "bg-blue-500/7" : undefined}>
+                  <tr key={row.id} aria-selected={table.selected.includes(row)}>
                     <td>{table.check(row)}</td>
                     <td className="font-medium">{row.name}</td>
                     <td>{taskNames[row.taskType]}</td>
@@ -256,39 +249,38 @@ export default function Page() {
                     </td>
                     <td className="text-muted-foreground">{timestamp(row.updatedAt)}</td>
                     <td className="text-right">
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
+                      <RowAction
+                        dialog
+                        label={`查看 ${row.code} 详情`}
                         title="查看详情"
-                        aria-label={`${row.code} 详情`}
-                        onClick={() => setPanel({ view: "detail", id: row.id })}
+                        choose={() => setPanel({ view: "detail", id: row.id })}
                       >
-                        <Eye />
-                      </Button>
+                        查看
+                      </RowAction>
                       {writable && (
                         <>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
+                          <RowAction
+                            dialog
+                            label={`${row.code} 修改`}
                             title="修改终端档案"
-                            className="text-(--series-primary)"
-                            aria-label={`${row.code} 修改`}
-                            onClick={() => setPanel({ view: "edit", id: row.id })}
+                            choose={() => setPanel({ view: "edit", id: row.id })}
                           >
-                            <PencilLine />
-                          </Button>
-                          {row.boundPerson !== undefined && row.status === "enabled" && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={row.codeConflict && !row.boundPerson}
-                              aria-label={`${row.code} ${row.boundPerson ? "换绑或解绑" : "绑定人员"}`}
-                              onClick={() => setPanel({ view: "binding", row })}
-                            >
-                              {row.boundPerson ? "换绑 / 解绑" : "绑定"}
-                            </Button>
-                          )}
-                          <TerminalStatusButton row={row} blocked={!!panel} review={reviewStatus} />
+                            修改
+                          </RowAction>
+                          <RowMore label={`${row.name} · ${row.code}`}>
+                            {row.boundPerson !== undefined && row.status === "enabled" && (
+                              <RowAction
+                                dialog
+                                disabled={row.codeConflict && !row.boundPerson}
+                                title={row.codeConflict && !row.boundPerson ? "请先维护重复编号" : undefined}
+                                label={`${row.code} ${row.boundPerson ? "换绑或解绑" : "绑定人员"}`}
+                                choose={() => setPanel({ view: "binding", row })}
+                              >
+                                {row.boundPerson ? "换绑或解绑" : "绑定人员"}
+                              </RowAction>
+                            )}
+                            <TerminalStatusButton row={row} blocked={!!panel} review={reviewStatus} />
+                          </RowMore>
                         </>
                       )}
                     </td>

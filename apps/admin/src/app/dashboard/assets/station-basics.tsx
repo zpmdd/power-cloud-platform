@@ -23,13 +23,19 @@ export function StationBasics() {
     return <Pending error="档案与当前站点不符，请重新读取。" reload={resource.reload} />;
   }
   return (
-    <section className="space-y-4 p-4 text-sm" aria-label="本站基础数据">
-      <div className="flex flex-wrap items-center gap-2">
+    <section className="min-w-0 space-y-4 p-4 wrap-anywhere text-(length:--work-body)" aria-label="本站基础数据">
+      <div className="flex flex-wrap items-center gap-2 border-b pb-3">
         <h2 className="panel-title mr-auto [overflow-wrap:anywhere]">{profile.name} · 基础数据</h2>
-        <span className="text-muted-foreground text-xs">
+        <span className="text-muted-foreground text-(length:--work-note)">
           虚构档案 · {statusNames[profile.status]} · V{profile.version}
         </span>
-        <Button size="icon-sm" variant="outline" aria-label="刷新本站档案" onClick={resource.reload}>
+        <Button
+          size="icon-sm"
+          variant="outline"
+          title="刷新本站档案"
+          aria-label="刷新本站档案"
+          onClick={resource.reload}
+        >
           <RefreshCw />
         </Button>
       </div>

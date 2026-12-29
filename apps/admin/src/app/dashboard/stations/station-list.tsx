@@ -305,7 +305,7 @@ export function StationList() {
           {!table && (
             <>
               <MonthSelect />
-              <Button variant="outline" aria-label="刷新数据" title="刷新数据" onClick={refresh}>
+              <Button variant="outline" size="icon-sm" aria-label="刷新数据" title="刷新数据" onClick={refresh}>
                 <RefreshCw />
               </Button>
             </>
@@ -336,8 +336,7 @@ export function StationList() {
       <p className={styles.notes}>
         <Info aria-hidden />
         <span>
-          {table && "容量栏的“—”表示未提供。"}
-          仅展示已授权的虚构站点。预置站档案启停不影响站点访问和月度数据。
+          仅列已授权虚构站点。预置站启停不影响访问和月度数据。
           {!localIdentity && "停用的测试站仅在一站试验台可查。"}
         </span>
       </p>

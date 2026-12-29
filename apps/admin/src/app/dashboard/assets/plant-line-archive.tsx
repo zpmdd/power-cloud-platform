@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Archive, ArrowLeft, History } from "lucide-react";
+import { Archive, ArrowLeft } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -123,10 +123,10 @@ export function LineArchive(props: { line: LineRecord } | { nodes: PlantNode[]; 
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant="ghost"
             aria-label={`查看${kinds[props.line.kind]} ${props.line.lineName} 的历版档案`}
           >
-            <History /> 历版
+            历版
           </Button>
         ) : (
           <Button
@@ -143,9 +143,7 @@ export function LineArchive(props: { line: LineRecord } | { nodes: PlantNode[]; 
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{history ? "线路档案历版" : "无成员线路档案"}</DialogTitle>
-          <DialogDescription>
-            本站虚构档案只读。按线路种类和原线路名查阅，同一集电线路下的方阵共用一份档案。登记时间不代表成员变动时间。
-          </DialogDescription>
+          <DialogDescription>虚构只读档案 · 同一集电线路共用一份档案。登记时间不代表成员变动时间。</DialogDescription>
         </DialogHeader>
         {history ? <LineHistory line={props.line} /> : <MemberlessLines nodes={props.nodes} />}
       </DialogContent>

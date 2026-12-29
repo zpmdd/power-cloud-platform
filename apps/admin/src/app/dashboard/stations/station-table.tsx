@@ -271,23 +271,25 @@ export function StationTable({
             <div className={styles.tools}>
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
+                size="icon-sm"
                 aria-expanded={open}
                 aria-controls={filterId}
                 title={toggleLabel}
                 aria-label={toggleLabel}
                 onClick={() => setQuery({ ...query, open: !open })}
               >
-                <Search /> {open ? "收起筛选" : "展开筛选"}
+                <Search />
               </Button>
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
+                size="icon-sm"
                 title="按当前条件刷新电站列表"
                 aria-label="刷新电站列表"
                 onClick={refresh}
               >
-                <RefreshCw /> 刷新
+                <RefreshCw />
               </Button>
             </div>
           </div>

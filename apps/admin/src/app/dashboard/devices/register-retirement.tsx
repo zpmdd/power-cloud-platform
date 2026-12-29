@@ -20,6 +20,7 @@ import { trimFormText } from "@/lib/service-text";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { RowAction } from "../assets/row-actions";
 import {
   type ManualRow,
   retirementReceived,
@@ -39,19 +40,31 @@ export function RetireButton(props: Source & { blocked: boolean; review: (row: M
   if (inline && row?.source !== "manual") return null;
   const target = row?.source === "manual" && !row.retirement && !props.blocked ? row : undefined;
   const label = target ? `退役留档 ${target.name} · ${target.id} · V${target.version}` : "退役留档";
+  if (inline)
+    return (
+      <RowAction
+        label={label}
+        title={target ? label : "当前档案暂不能退役，请核对登记和筛选状态"}
+        dialog
+        disabled={!target}
+        choose={() => target && props.review(target)}
+      >
+        退役留档
+      </RowAction>
+    );
   return (
     <Button
       type="button"
-      variant={inline ? "ghost" : "outline"}
-      size={inline ? "icon-sm" : "sm"}
+      variant="outline"
+      size="sm"
       aria-haspopup="dialog"
-      aria-label={inline ? label : "退役留档所选手工档案"}
+      aria-label="退役留档所选手工档案"
       title={label}
       disabled={!target}
       onClick={target && (() => props.review(target))}
     >
       <Archive />
-      {!inline && "退役留档"}
+      退役留档
     </Button>
   );
 }

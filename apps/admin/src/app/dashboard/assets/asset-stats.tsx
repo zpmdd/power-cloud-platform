@@ -21,7 +21,7 @@ function Distribution({
   return (
     <section className="min-w-0 space-y-3 p-4">
       <h3 className="panel-title">{label}</h3>
-      <dl className="space-y-3 text-[0.8125rem] tabular-nums">
+      <dl className="space-y-3 text-(length:--work-body) tabular-nums">
         {Object.entries(counts)
           .sort((a, b) => b[1] - a[1])
           .map(([key, count]) => {
@@ -30,7 +30,7 @@ function Distribution({
               <div key={key} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-1">
                 <dt className="[overflow-wrap:anywhere]">{labels?.find((item) => item.id === key)?.name ?? key}</dt>
                 <dd>
-                  {count} 台 <span className="text-muted-foreground ml-1 text-xs">{share}</span>
+                  {count} 台 <span className="text-muted-foreground ml-1 text-(length:--work-note)">{share}</span>
                 </dd>
                 <dd aria-hidden className="bg-muted col-span-full h-1.5 overflow-hidden rounded-full">
                   <div className="h-full rounded-full bg-(--series-primary)" style={{ width: share }} />
@@ -64,8 +64,8 @@ export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area;
   ];
   return (
     <>
-      <div className="flex flex-wrap gap-x-5 gap-y-1 border-t px-4 py-3 text-[0.8125rem]">
-        <span>{station.name}</span>
+      <div className="flex flex-wrap gap-x-5 gap-y-1 border-t px-4 py-3 text-(length:--work-body)">
+        <span className="min-w-0 font-medium wrap-anywhere">{station.name}</span>
         <span>能源类型　{stats.energyType ?? "—"}</span>
         <span>业主　{stats.owner ?? "—"}</span>
         <span>全站装机　{number(stats.capacityMW)} MW</span>
@@ -74,14 +74,14 @@ export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area;
         {metrics.map(({ label, count, detail, icon: Icon }) => (
           <div
             key={label}
-            className="space-y-1 p-4 not-last:border-r @max-3xl:nth-[-n+2]:border-b @max-3xl:nth-[2]:border-r-0"
+            className="min-w-0 space-y-1 p-4 wrap-anywhere not-last:border-r @max-3xl:nth-[-n+2]:border-b @max-3xl:nth-[2]:border-r-0"
           >
-            <dt className="text-muted-foreground flex items-center gap-2 text-xs">
+            <dt className="text-muted-foreground flex items-center gap-2 text-(length:--work-note)">
               <Icon className="size-4" />
               {label}
             </dt>
             <dd className="text-2xl font-semibold tracking-tight tabular-nums">{count}</dd>
-            <dd className="text-muted-foreground text-xs">{detail}</dd>
+            <dd className="text-muted-foreground text-(length:--work-note)">{detail}</dd>
           </div>
         ))}
       </dl>
@@ -111,8 +111,8 @@ export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area;
       ) : (
         <Empty>没有符合条件的设备</Empty>
       )}
-      <p className="text-muted-foreground border-t px-4 py-3 text-xs">
-        数量按本站当前筛选统计，装机容量始终取全站值。每台设备仅计入直属区域{stats.byModelClass && "和直属模型分类"}。
+      <p className="text-muted-foreground border-t px-4 py-3 text-(length:--work-note)">
+        仅计筛选内设备，按直属区域{stats.byModelClass && "和直属模型分类"}归类。
       </p>
     </>
   );

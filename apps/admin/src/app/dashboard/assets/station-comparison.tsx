@@ -1,6 +1,6 @@
 import { type ComponentProps, useCallback, useEffect, useState } from "react";
 
-import { ArrowLeft, Download, Search } from "lucide-react";
+import { ArrowLeft, Download } from "lucide-react";
 import { toast } from "sonner";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
@@ -27,6 +27,7 @@ import {
   type StationStats,
   verifyStations,
 } from "./comparison";
+import { FilterField, filterGrid } from "./filter-field";
 
 type Load<T> = (signal: AbortSignal) => Promise<T>;
 
@@ -86,13 +87,13 @@ export function ModuleCounts({
     <>
       {registration && (
         <td className="text-right whitespace-nowrap tabular-nums">
-          <div className="font-medium text-blue-700 dark:text-blue-300">
+          <div className="font-medium text-(--series-primary)">
             {registration.blocks === null ? "—" : number(registration.blocks)}
           </div>
           <div className="text-muted-foreground text-xs">{registration.label}</div>
         </td>
       )}
-      <td className="text-right whitespace-nowrap text-blue-700 tabular-nums dark:text-blue-300">
+      <td className="text-right whitespace-nowrap text-(--series-primary) tabular-nums">
         {manual && connected ? `接入 ${connected} 行` : connected}
       </td>
       {manual && (
@@ -133,16 +134,14 @@ function RowCells({
         const deviceCount = index >= 2 && index < 2 + typeCount;
         const capacity = typeCount > 0 && index === 1;
         let text = typeof cell === "number" ? number(cell) : cell;
-        if (capacity && !cell) text = "—";
+        if (capacity && cell === "") text = "—";
         if (headers[index + 1] === "组件") {
           return <ModuleCounts key="组件" connected={text} registration={registration} manual={manual} />;
         }
-        const alignment = typeof cell === "number" || capacity ? "text-right" : "";
+        const alignment =
+          typeof cell === "number" || capacity ? "text-right" : "min-w-28 max-w-52 wrap-anywhere whitespace-normal";
         return (
-          <td
-            key={headers[index + 1]}
-            className={deviceCount ? "text-right text-blue-700 dark:text-blue-300" : alignment}
-          >
+          <td key={headers[index + 1]} className={deviceCount ? "text-right text-(--series-primary)" : alignment}>
             {text}
           </td>
         );
@@ -197,15 +196,13 @@ function Report({
         </Button>
       </div>
       {table.typeCount > 0 && (
-        <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed">
-          {registrations
-            ? "组件块数取自整站档案，每站只计一次。仅合计已登记值，未填报或未返回不计为零。"
-            : "已限定设备范围，组件仅列符合条件的接入行数，不列整站档案块数和手工登记数量。"}
-          {manual && "各站均有在册手工组件记录且数量填齐时，才合计手工登记数量。"}
-          各来源与设备台数、部件数分别统计，不相加。
+        <p className="text-muted-foreground px-4 pb-3 leading-relaxed text-(length:--work-note)">
+          {registrations ? "组件块数仅合计各站档案已登记值。" : "组件仅计匹配的接入行。"}
+          {manual && "手工数量须各站填齐才合计。"}
+          不同来源分列，不相加。
         </p>
       )}
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto overscroll-x-contain">
         <table className="data-table">
           <caption className="sr-only">授权站点设备数量与全站装机对照</caption>
           <thead>
@@ -214,7 +211,11 @@ function Report({
                 <th
                   key={header}
                   scope="col"
-                  className={index >= 3 ? "text-right" : "first:bg-muted first:sticky first:left-0 first:z-10"}
+                  className={
+                    index === 0 || ["电站名称", "业主", "能源类型", "站点编号"].includes(header)
+                      ? "first:bg-muted first:sticky first:left-0 first:z-10"
+                      : "text-right"
+                  }
                 >
                   {header}
                 </th>
@@ -263,8 +264,7 @@ export function StatisticsChoice({ label, value, options, change }: ComponentPro
   const selected = options.find(([id]) => id === value)?.[1] ?? value;
   return (
     <Select value={`v${value}`} onValueChange={(next) => change(next.slice(1))}>
-      <div className="flex max-w-full min-w-0 items-center gap-2 text-sm">
-        <span className="shrink-0">{label}</span>
+      <FilterField label={label}>
         <SelectTrigger
           aria-label={label}
           title={selected || `全部${label}`}
@@ -274,7 +274,7 @@ export function StatisticsChoice({ label, value, options, change }: ComponentPro
             <span className={value ? "truncate" : "text-muted-foreground truncate"}>{selected || prompt}</span>
           </SelectValue>
         </SelectTrigger>
-      </div>
+      </FilterField>
       <SelectContent position="popper" collisionPadding={8}>
         <SelectItem value="v">全部{label}</SelectItem>
         {options.map(([id, name]) => (
@@ -357,9 +357,9 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
       {!sites.length && <Empty>当前没有授权站点</Empty>}
       {sites.length > 0 && (
         <section className="panel @container overflow-hidden" aria-label="多站对照">
-          <div className="space-y-2 border-b p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="panel-title mr-2">统计范围</h2>
+          <div className="@container space-y-3 border-b p-4">
+            <h2 className="panel-title">统计范围</h2>
+            <div className={filterGrid}>
               {all && (
                 <>
                   {report ? energyFilter : siteFilter}
@@ -370,23 +370,26 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
                     options={choices(all.map((site) => site.owner))}
                   />
                   {report ? siteFilter : energyFilter}
-                  {report && (
-                    <Button type="button" size="sm" onClick={retry}>
-                      <Search />
-                      统计
+                  <div className="flex flex-wrap gap-2 [&_button]:h-[36px]">
+                    {report && (
+                      <Button type="button" size="sm" onClick={retry}>
+                        统计
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={!stationId && !owner && !energy}
+                      onClick={clearStations}
+                    >
+                      清除站点筛选
                     </Button>
-                  )}
-                  <Button size="sm" variant="ghost" disabled={!stationId && !owner && !energy} onClick={clearStations}>
-                    清除站点筛选
-                  </Button>
+                  </div>
                 </>
               )}
             </div>
-            <p className="text-muted-foreground text-xs leading-relaxed">
-              {report && "未选择的条件不限范围。"}
-              表格和 CSV
-              仅包含同时符合电站、业主和能源类型筛选的站点。全站装机按站点计一次，设备筛选只影响数量。站内区域和模型分类仅用于单站视图。
-              {report && "未返回的类型留空，明确填报的零值显示为 0。核定容量未维护时显示破折号，并保留合计空值。"}
+            <p className="text-muted-foreground text-(length:--work-note)">
+              全站装机按站计一次，设备筛选仅影响数量。{report && "空白或 — 表示未提供，0 表示已报零值。"}
             </p>
           </div>
           {!blocked && types?.data && (

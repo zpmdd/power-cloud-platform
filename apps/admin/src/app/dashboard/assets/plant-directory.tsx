@@ -307,11 +307,12 @@ export function PlantDirectory({
     >
       <Button
         size="icon-sm"
-        variant="ghost"
+        variant="outline"
+        title={`${collapsed ? "展开" : "收起"}${title}栏`}
         aria-expanded={!collapsed}
         aria-controls={id}
         aria-label={`${collapsed ? "展开" : "收起"}${title}栏`}
-        className={collapsed ? "" : "absolute top-3 right-1"}
+        className={`${collapsed ? "" : "absolute top-3 right-1"} size-[32px] [&_svg]:size-[16px]`}
         onClick={() => setCollapsed(!collapsed)}
       >
         {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
@@ -321,10 +322,10 @@ export function PlantDirectory({
           <Button
             type="button"
             size="icon-sm"
-            variant="ghost"
+            variant="outline"
             title="恢复目录默认宽度"
             aria-label="恢复目录默认宽度"
-            className="absolute top-3 right-9 hidden @5xl/assets:inline-flex"
+            className="absolute top-3 right-[calc(0.25rem+38px)] hidden size-[32px] @5xl/assets:inline-flex [&_svg]:size-[16px]"
             onClick={() => setWidth(directoryWidth.initial)}
           >
             <RotateCcw />

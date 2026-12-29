@@ -85,16 +85,15 @@ export function DeviceDefects({ device }: { device: DeviceDetail }) {
             返回缺陷列表
           </Button>
         ) : (
-          <h3 className="panel-title">
+          <h3 className="panel-title min-w-0 wrap-anywhere">
             {device.name} · {list.data.length} 条缺陷记录
           </h3>
         )}
-        <Button variant="outline" size="sm" onClick={list.reload}>
+        <Button variant="outline" size="icon-sm" title="刷新缺陷记录" aria-label="刷新缺陷记录" onClick={list.reload}>
           <RefreshCw />
-          刷新记录
         </Button>
       </div>
-      <p className="text-muted-foreground text-xs">仅查看本站当前设备的记录 · 时间为东八区 · 记录时长不代表停机时长</p>
+      <p className="text-muted-foreground text-(length:--work-note)">东八区 · 记录时长不代表停机时长</p>
       {active && <DefectRecord key={active.id} row={active} refresh={list.reload} />}
       {!list.data.length && <Empty>该设备暂无缺陷记录</Empty>}
       {!active && list.data.length > 0 && (

@@ -173,7 +173,7 @@ export function AreaFrames({
 export function AreaKey({ frames, focus, change }: { frames: Frame[]; focus: string; change: (id: string) => void }) {
   const fixed = frames.some((entry) => entry.polygon);
   return (
-    <div className="mt-3 space-y-2 border-t pt-2 text-xs">
+    <div className="mt-3 space-y-2 border-t pt-2 text-(length:--work-note)">
       <div className="flex flex-wrap items-center gap-1.5">
         {frames.map(({ area, count, color, bounds }) => (
           <button
@@ -193,17 +193,15 @@ export function AreaKey({ frames, focus, change }: { frames: Frame[]; focus: str
                 !bounds && "opacity-35",
               )}
             />
-            <span className="truncate">{area.name}</span>
+            <span className="wrap-anywhere">{area.name}</span>
             <span className="text-muted-foreground shrink-0">{count ? `${count} 台` : "无已标注点"}</span>
           </button>
         ))}
       </div>
       <p className="text-muted-foreground leading-relaxed">
         {frames.length === 0 && "当前区域没有下级区域。"}
-        点区域名定位，再点恢复全图。标注台数包含下级。
-        {fixed
-          ? "多边形为本地虚构区域示意，绿色图钉标出区域名称。调整设备位置不改变区域归属或轮廓。"
-          : `示意框按已保存的点位和下级框向外留出网格宽高的${asPercent(margin)}%，到图边为止。无标注不画框。筛选设备或预览位置不改变示意范围。`}
+        {frames.length > 0 &&
+          (fixed ? "虚构区域 · 标注含下级，位置调整不改变区域归属。" : "标注含下级，示意框以已保存点位为准。")}
       </p>
     </div>
   );

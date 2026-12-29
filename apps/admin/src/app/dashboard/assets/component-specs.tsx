@@ -17,7 +17,10 @@ function ParameterSource({ row }: { row: Parameter }) {
 export function ComponentRows({ parts, lines = [] }: { parts: Part[]; lines?: Parameter[] }) {
   return (
     <div className="overflow-x-auto rounded-lg border">
-      <table aria-label="设备部件与线路参数" className="data-table">
+      <table
+        aria-label="设备部件与线路参数"
+        className="data-table [&_td:last-child]:max-w-48 [&_td:last-child]:wrap-anywhere [&_td:last-child]:whitespace-normal [&_tr>:first-child:not([colspan])]:text-right [&_tr>:nth-child(5)]:text-right"
+      >
         <thead>
           <tr>
             <th>序号</th>

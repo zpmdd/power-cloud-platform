@@ -5,7 +5,7 @@ import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
 import { cn } from "cn";
-import { ChevronDown, Copy, Cpu, Eye, Factory, FileText, PencilLine, Plus } from "lucide-react";
+import { ChevronDown, Copy, Cpu, Factory, FileText, PencilLine, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,8 @@ import { businessHref } from "../_components/workspace/business";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { WorkspaceLink } from "../_components/workspace/workspace";
 import { ComponentImport } from "../assets/component-import";
+import { FilterField } from "../assets/filter-field";
+import { RowAction, RowMore } from "../assets/row-actions";
 import { RegisterBatches } from "./register-batches";
 import { RegisterDetails, RegisterEdit, type RegisterRow } from "./register-details";
 import { RegisterDraft } from "./register-draft";
@@ -345,7 +347,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
     );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <Suspense fallback={null}>
         <DeviceLink path={work ? businessHref("devices") : "/dashboard/devices"} open={locate} />
       </Suspense>
@@ -366,17 +368,14 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
         </Button>
         <RegisterActions disabled={registerActionsDisabled} reload={register.reload} />
       </PageHeading>
-      <div id="register-scope" className="text-muted-foreground space-y-1 text-sm leading-relaxed">
-        <p>
-          <strong className="text-foreground font-medium">新增与复制先填写草稿，保存后进入本站手工台账</strong>
-          ，不接入采集或告警。Excel 与 CSV 样表仅含本站已接入设备，不受筛选影响。勾选一台已接入设备可导入部件。
-        </p>
-        <p>
-          {writable && "退役留档仅限本页勾选的一条在册手工档案或操作所在行。"}
-          停运不等于退役。已接入设备由接入目录管理，勾选本页一台或在行末查看退役影响，台账不提供接入设备退役。
-        </p>
-        <p>运行状态由台账登记，不代表实时工况。未登记容量时显示可用的型号容量。容量、数量和运行状态不随样表导入。</p>
-        {role !== "operator" && <p>{roles[role].name}只读，可下载样表和查看历史记录，不能修订、预检或导入台账。</p>}
+      <div id="register-scope" className="text-muted-foreground leading-relaxed text-(length:--work-body)">
+        {role !== "operator" && <span>{roles[role].name}只读 · </span>}
+        运行状态为登记值，容量缺省时取型号容量。手工台账不接入采集或告警。
+        <details className="mt-1">
+          <summary className="w-fit cursor-pointer text-(--series-primary)">登记与导入范围</summary>
+          <p>新增与复制保存为本站手工台账。仅在册手工档案可单台退役，已接入设备只可查退役影响。</p>
+          <p>样表含本站全部已接入设备，不含容量、数量和运行状态。部件按单台已接入设备导入。</p>
+        </details>
       </div>
       {!list.data && <Pending {...list} />}
       {manual.errorStatus === 404 ? (
@@ -413,7 +412,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
         <div
           className={cn("grid min-w-0 items-start gap-4", !work && "@4xl:grid-cols-[minmax(0,1fr)_minmax(17rem,30%)]")}
         >
-          <section className="panel min-w-0 overflow-hidden" aria-label="设备清单">
+          <section className="panel @container min-w-0 overflow-hidden" aria-label="设备清单">
             <RegisterTools
               label="设备台账"
               selected={table.selected}
@@ -428,7 +427,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 <>
                   {writable && (
                     <>
-                      <Button size="sm" variant="outline" onClick={() => setDraft({})}>
+                      <Button size="sm" onClick={() => setDraft({})}>
                         <Plus />
                         新增
                       </Button>
@@ -488,35 +487,35 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 </>
               }
             >
-              <Select
-                value={filters.source}
-                onValueChange={(value) =>
-                  change({
-                    ...filters,
-                    source: value,
-                    status: value === "manual" ? "all" : filters.status,
-                  })
-                }
-              >
-                <SelectTrigger aria-label="档案来源">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper">
-                  <SelectItem value="all">全部来源</SelectItem>
-                  <SelectItem value="connected">已接入设备</SelectItem>
-                  <SelectItem value="manual">手工台账</SelectItem>
-                </SelectContent>
-              </Select>
-              <div className="flex items-center gap-2">
-                设备类型
+              <FilterField label="档案来源">
+                <Select
+                  value={filters.source}
+                  onValueChange={(value) =>
+                    change({
+                      ...filters,
+                      source: value,
+                      status: value === "manual" ? "all" : filters.status,
+                    })
+                  }
+                >
+                  <SelectTrigger aria-label="档案来源">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectItem value="all">全部来源</SelectItem>
+                    <SelectItem value="connected">已接入设备</SelectItem>
+                    <SelectItem value="manual">手工台账</SelectItem>
+                  </SelectContent>
+                </Select>
+              </FilterField>
+              <FilterField label="设备类型">
                 <DeviceTypeFilter
                   devices={devices}
                   value={filters.type}
                   onChange={(type) => change({ ...filters, type })}
                 />
-              </div>
-              <label htmlFor="register-query" className="flex min-w-0 flex-1 basis-60 items-center gap-2">
-                <span className="shrink-0">关键字</span>
+              </FilterField>
+              <FilterField label="关键字" htmlFor="register-query">
                 <Input
                   id="register-query"
                   type="search"
@@ -525,34 +524,38 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                   value={filters.query}
                   onChange={(event) => change({ ...filters, query: event.target.value })}
                 />
-              </label>
-              <Select value={filters.runState} onValueChange={(runState) => change({ ...filters, runState })}>
-                <SelectTrigger aria-label="台账运行状态">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper">
-                  <SelectItem value="all">全部运行状态</SelectItem>
-                  {runStates.map((state) => (
-                    <SelectItem key={state} value={state}>
-                      {state}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Select
-                value={filters.status}
-                disabled={filters.source === "manual"}
-                onValueChange={(status) => change({ ...filters, status })}
-              >
-                <SelectTrigger aria-label="告警状态">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent position="popper">
-                  <SelectItem value="all">全部告警状态</SelectItem>
-                  <SelectItem value="normal">正常</SelectItem>
-                  <SelectItem value="warning">告警</SelectItem>
-                </SelectContent>
-              </Select>
+              </FilterField>
+              <FilterField label="运行状态">
+                <Select value={filters.runState} onValueChange={(runState) => change({ ...filters, runState })}>
+                  <SelectTrigger aria-label="台账运行状态">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectItem value="all">全部运行状态</SelectItem>
+                    {runStates.map((state) => (
+                      <SelectItem key={state} value={state}>
+                        {state}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </FilterField>
+              <FilterField label="告警状态">
+                <Select
+                  value={filters.status}
+                  disabled={filters.source === "manual"}
+                  onValueChange={(status) => change({ ...filters, status })}
+                >
+                  <SelectTrigger aria-label="告警状态">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectItem value="all">全部告警状态</SelectItem>
+                    <SelectItem value="normal">正常</SelectItem>
+                    <SelectItem value="warning">告警</SelectItem>
+                  </SelectContent>
+                </Select>
+              </FilterField>
             </RegisterTools>
             {locating && (
               <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-sm">
@@ -566,35 +569,32 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 </Button>
               </div>
             )}
-            <div aria-live="polite" className="text-muted-foreground px-4 pb-3 text-xs">
+            <div aria-live="polite" className="text-muted-foreground px-4 pb-3 text-(length:--work-note)">
               当前匹配 {filtered.length} / {devices.length} 条{loadingManual && " · 正在加载手工台账…"}
               {loadingCatalog && connected.length > 0 && " · 正在加载厂家资料…"}
               {ratings.error && " · 型号容量暂不可用"}
             </div>
             <div className={cn("overflow-auto", !work && "max-h-60 @4xl:max-h-none")}>
-              <table className="data-table [&_td]:px-2.5 [&_th]:px-2.5">
+              <table aria-label="设备台账" className="data-table min-w-[936px] table-fixed [&_td]:px-2 [&_th]:px-2">
                 <thead>
                   <tr>
-                    <th>{table.all}</th>
+                    <th className="w-10">{table.all}</th>
                     <th>电站名称</th>
                     <th>设备间隔编码</th>
-                    <th>设备名称</th>
+                    <th className="w-[17%]">设备名称</th>
                     <th>设备类型</th>
-                    <th>设备型号</th>
-                    <th>额定容量/数量</th>
+                    <th className="w-[14%]">设备型号</th>
+                    <th className="text-right">额定容量/数量</th>
                     <th>运行状态</th>
                     <th>告警状态</th>
-                    <th className="text-right">操作</th>
+                    <th className={writable ? "w-[188px] text-right" : "w-[140px] text-right"}>操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   {table.visible.map((row) => {
                     const registered = registrationFor(row, registrations);
                     return (
-                      <tr
-                        key={row.id}
-                        className={cn((current?.id === row.id || table.selected.includes(row)) && "bg-blue-500/7")}
-                      >
+                      <tr key={row.id} aria-selected={current?.id === row.id || table.selected.includes(row)}>
                         <td>{table.check(row)}</td>
                         <td>{station.name}</td>
                         <td>{row.bayCode || "—"}</td>
@@ -623,52 +623,42 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                           {row.model || "—"}
                           <div className="text-muted-foreground text-xs">{row.manufacturer}</div>
                         </td>
-                        <td>{capacityText(row) || "—"}</td>
+                        <td className="text-right">{capacityText(row) || "—"}</td>
                         <td className="text-muted-foreground">{row.runState}</td>
                         <td>{row.source === "manual" ? "不适用" : <DeviceStatus status={row.status} />}</td>
-                        <td>
-                          <div className="flex justify-end">
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              title="查看"
-                              aria-label={`查看详情 ${row.name}`}
-                              onClick={() => selectDevice(row.id)}
-                            >
-                              <Eye />
-                            </Button>
-                            {writable && (
-                              <>
-                                <Button
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  title="修改台账资料"
-                                  aria-label={`修改 ${row.name}`}
-                                  disabled={!registered}
-                                  onClick={() => registered && edit(registered)}
-                                >
-                                  <PencilLine />
-                                </Button>
-                                <Button
-                                  size="icon-sm"
-                                  variant="ghost"
-                                  disabled={pending}
-                                  title="复制为手工台账，仅预填草稿，需填写新编号"
-                                  aria-label={`复制为手工台账 ${row.name} · ${row.id}，仅预填草稿`}
-                                  onClick={() => copy(row)}
-                                >
-                                  <Copy />
-                                </Button>
-                                <RetireButton row={row} blocked={retirementBlocked} review={setRetiring} />
-                              </>
-                            )}
-                            {row.source === "connected" && (
-                              <ImpactButton
-                                inline
-                                target={impactBlocked ? undefined : impactTarget(station.id, row, registered)}
-                              />
-                            )}
-                          </div>
+                        <td className="text-right">
+                          <RowAction label={`查看详情 ${row.name}`} title="查看" choose={() => selectDevice(row.id)}>
+                            查看
+                          </RowAction>
+                          {row.source === "connected" && (
+                            <ImpactButton
+                              inline
+                              target={impactBlocked ? undefined : impactTarget(station.id, row, registered)}
+                            />
+                          )}
+                          {writable && (
+                            <RowMore label={`${row.name} · ${row.id}`}>
+                              <RowAction
+                                dialog
+                                label={`修改 ${row.name}`}
+                                title={registered ? "修改台账资料" : "台账登记资料暂不可用"}
+                                disabled={!registered}
+                                choose={() => registered && edit(registered)}
+                              >
+                                修改
+                              </RowAction>
+                              <RowAction
+                                dialog
+                                disabled={pending}
+                                title={pending ? "请先搜索或重置条件" : "复制为手工台账，仅预填草稿，需填写新编号"}
+                                label={`复制为手工台账 ${row.name} · ${row.id}，仅预填草稿`}
+                                choose={() => copy(row)}
+                              >
+                                复制为手工台账
+                              </RowAction>
+                              <RetireButton row={row} blocked={retirementBlocked} review={setRetiring} />
+                            </RowMore>
+                          )}
                         </td>
                       </tr>
                     );

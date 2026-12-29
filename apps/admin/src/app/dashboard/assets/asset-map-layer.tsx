@@ -81,7 +81,7 @@ export function ReferenceKey({
   gridWidth: number;
 }) {
   return (
-    <div className="mt-3 min-w-0 space-y-2 border-t pt-2 text-xs leading-relaxed">
+    <div className="mt-3 min-w-0 space-y-2 border-t pt-2 leading-relaxed text-(length:--work-note)">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-medium">相对比例尺</span>
         <span
@@ -92,7 +92,7 @@ export function ReferenceKey({
         />
         <span>每格占图宽、高各 10%</span>
       </div>
-      <p className="text-muted-foreground">左上角为原点，X 向右、Y 向下。仅供本地虚构示意，无实地距离和地理坐标。</p>
+      <p className="text-muted-foreground">左上为原点，X 向右、Y 向下。</p>
       {!points && <p>本站未配置虚构边界和控制点。</p>}
       {points && (boundary || controls) && (
         <>
@@ -103,8 +103,7 @@ export function ReferenceKey({
                 className="mr-1 inline-block w-5 border-t-2 border-sky-700 align-middle dark:border-sky-300"
               />
             )}
-            场站边界由 {points[0].label} 至 {points[points.length - 1].label}{" "}
-            顺次闭合，独立于设备和区域框。界外点仍保留原归属。
+            场站边界由 {points[0].label} 至 {points[points.length - 1].label} 顺次闭合，界外点保留原归属。
           </p>
           {controls && (
             <div className="flex flex-wrap items-center gap-1.5">

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 
-import { RefreshCw, RotateCcw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +28,7 @@ import {
   summarize,
 } from "../records/records";
 import { recordsPath } from "./assets-view";
+import { FilterField, filterGrid } from "./filter-field";
 
 type Filters = { status: string; choice: string; query: string };
 const emptyFilters: Filters = { status: "all", choice: "", query: "" };
@@ -61,7 +62,7 @@ export function StationRecords({ section }: { section: Section }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3 text-sm">
-        <h2 className="panel-title mr-auto">
+        <h2 className="panel-title mr-auto min-w-0 wrap-anywhere">
           {station.name} · {view.label}
         </h2>
         <Button size="sm" variant="outline" disabled={year === "1000"} onClick={() => changeYear(-1)}>
@@ -71,7 +72,13 @@ export function StationRecords({ section }: { section: Section }) {
         <Button size="sm" variant="outline" disabled={year === "9999"} onClick={() => changeYear(1)}>
           下一年
         </Button>
-        <Button size="icon-sm" variant="outline" aria-label="刷新本站记录" onClick={resource.reload}>
+        <Button
+          size="icon-sm"
+          variant="outline"
+          title="刷新本站记录"
+          aria-label="刷新本站记录"
+          onClick={resource.reload}
+        >
           <RefreshCw />
         </Button>
         {section === "inspections" && (
@@ -87,7 +94,7 @@ export function StationRecords({ section }: { section: Section }) {
             {withdrawals ? "返回有效清单" : "查看撤派留存"}
           </Button>
         )}
-        <p className="text-muted-foreground w-full text-xs">
+        <p className="text-muted-foreground w-full text-(length:--work-note)">
           全站 · 按{view.date}归年 · 东八区 · 虚构记录
           {summary
             ? ` · ${inspectionScope(summary)} · ${withdrawals ? "撤派留存（只读）" : "有效清单"}`
@@ -148,79 +155,86 @@ export function StationRecordList({
   const options = defects ? deviceTypes : planNames;
   return (
     <>
-      <fieldset
-        className="flex min-w-0 flex-wrap items-center gap-2 border-b px-4 py-3"
-        aria-label={`筛选${view.label}`}
-      >
-        {!rows[0]?.retainedInspection && (
-          <Select value={status} onValueChange={(status) => setFilters({ ...filters, status })}>
-            <SelectTrigger size="sm" aria-label="筛选当前状态">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value="all">全部状态</SelectItem>
-              {Object.entries(defects ? defectStatuses : statusNames).map(([key, label]) => (
-                <SelectItem key={key} value={key}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-        <Select
-          disabled={!choice && !options.length}
-          value={choice ? `name:${choice}` : "all"}
-          onValueChange={(value) => setFilters({ ...filters, choice: value === "all" ? "" : value.slice(5) })}
-        >
-          <SelectTrigger
-            size="sm"
-            aria-label={`按${choiceLabel}筛选`}
-            title={choice || undefined}
-            className="max-w-full min-w-0 @xl:max-w-52"
-          >
-            <SelectValue>
-              <span className="truncate whitespace-pre">
-                {choice ? nameChoice(choice) : `全部${choiceLabel}`}
-                {choice && !options.includes(choice) && "（本年度无记录）"}
-              </span>
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent position="popper" collisionPadding={8} className="max-w-[min(26rem,90vw)]">
-            <SelectItem value="all">全部{choiceLabel}</SelectItem>
-            {options.map((name) => (
-              <SelectItem
-                key={name}
-                value={`name:${name}`}
-                textValue={name}
-                className="[overflow-wrap:anywhere] whitespace-pre-wrap"
+      <div className="@container min-w-0 border-b p-4">
+        <fieldset className={filterGrid} aria-label={`筛选${view.label}`}>
+          {!rows[0]?.retainedInspection && (
+            <FilterField label="当前状态">
+              <Select value={status} onValueChange={(status) => setFilters({ ...filters, status })}>
+                <SelectTrigger size="sm" aria-label="筛选当前状态">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="all">全部状态</SelectItem>
+                  {Object.entries(defects ? defectStatuses : statusNames).map(([key, label]) => (
+                    <SelectItem key={key} value={key}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </FilterField>
+          )}
+          <FilterField label={choiceLabel}>
+            <Select
+              disabled={!choice && !options.length}
+              value={choice ? `name:${choice}` : "all"}
+              onValueChange={(value) => setFilters({ ...filters, choice: value === "all" ? "" : value.slice(5) })}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label={`按${choiceLabel}筛选`}
+                title={choice || undefined}
+                className="max-w-full min-w-0 @xl:max-w-52"
               >
-                {nameChoice(name)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Input
-          type="search"
-          className="h-7 flex-[1_1_14rem] text-xs"
-          aria-label={`按${searchLabel}筛选`}
-          placeholder={searchLabel}
-          title="输入关键词查找，加 # 只查编号"
-          value={query}
-          onChange={(event) => setFilters({ ...filters, query: event.target.value })}
-        />
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={status === "all" && !choice && !query}
-          onClick={() => setFilters(emptyFilters)}
-        >
-          <RotateCcw />
-          清空筛选
-        </Button>
-        <span className="text-muted-foreground text-xs tabular-nums" aria-live="polite">
-          符合 {selected.length} 条
-        </span>
-      </fieldset>
+                <SelectValue>
+                  <span className="truncate whitespace-pre">
+                    {choice ? nameChoice(choice) : `全部${choiceLabel}`}
+                    {choice && !options.includes(choice) && "（本年度无记录）"}
+                  </span>
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent position="popper" collisionPadding={8} className="max-w-[min(26rem,90vw)]">
+                <SelectItem value="all">全部{choiceLabel}</SelectItem>
+                {options.map((name) => (
+                  <SelectItem
+                    key={name}
+                    value={`name:${name}`}
+                    textValue={name}
+                    className="[overflow-wrap:anywhere] whitespace-pre-wrap"
+                  >
+                    {nameChoice(name)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FilterField>
+          <FilterField label="关键字">
+            <Input
+              type="search"
+              className="min-w-0"
+              aria-label={`按${searchLabel}筛选`}
+              placeholder={searchLabel}
+              title="输入关键词查找，加 # 只查编号"
+              value={query}
+              onChange={(event) => setFilters({ ...filters, query: event.target.value })}
+            />
+          </FilterField>
+          <div className="flex items-center gap-3">
+            <Button
+              size="sm"
+              className="h-[36px]"
+              variant="outline"
+              disabled={status === "all" && !choice && !query}
+              onClick={() => setFilters(emptyFilters)}
+            >
+              清空筛选
+            </Button>
+            <span className="text-muted-foreground text-(length:--work-body) tabular-nums" aria-live="polite">
+              符合 {selected.length} 条
+            </span>
+          </div>
+        </fieldset>
+      </div>
       {!selected.length ? (
         <Empty>没有符合当前筛选条件的记录</Empty>
       ) : (

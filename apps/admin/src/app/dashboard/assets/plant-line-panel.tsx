@@ -32,6 +32,7 @@ import {
 } from "./plant-lines";
 import type { PlantNode } from "./plant-nodes";
 import { PlantAction } from "./plant-table";
+import { RowAction, RowMore } from "./row-actions";
 
 type Notice = (notice?: string) => void;
 
@@ -211,7 +212,7 @@ function LineDetails({ row }: { row: LineRecord }) {
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button size="sm" variant="outline" aria-label={`查看线路本体 ${row.lineName}`}>
+        <Button size="sm" variant="ghost" aria-label={`查看线路本体 ${row.lineName}`}>
           查看
         </Button>
       </DialogTrigger>
@@ -222,7 +223,7 @@ function LineDetails({ row }: { row: LineRecord }) {
             {row.kind === "collector" ? "集电线路" : "送出线路"} · 虚构档案 V{row.version}
           </DialogDescription>
         </DialogHeader>
-        <dl className="grid grid-cols-[auto_1fr] gap-3 text-sm">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 wrap-anywhere text-(length:--work-body)">
           {lineFields.map(([field, label]) => (
             <div className="contents" key={field}>
               <dt className="text-muted-foreground">{label}</dt>
@@ -249,7 +250,7 @@ export function ReadOnlyLineTable({ lines }: { lines: NonNullable<ReturnType<typ
             <th>经纬度</th>
             <th>位置标注</th>
             <th>位置锁定</th>
-            <th>档案</th>
+            <th className="text-right">档案</th>
           </tr>
         </thead>
         <tbody>
@@ -264,7 +265,7 @@ export function ReadOnlyLineTable({ lines }: { lines: NonNullable<ReturnType<typ
                   <td>未提供</td>
                   <td>未提供</td>
                   <td>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center justify-end">
                       <LineDetails row={row} />
                       <LineArchive line={row} />
                     </div>
@@ -314,11 +315,12 @@ export function PlantLinePanel(props: PanelProps) {
   const { choose, reportEdit, viewOutgoing } = props;
   return (
     <>
-      <p className="text-muted-foreground px-4 py-2 text-xs">
-        虚构线路档案独立维护。运行状态取自档案，设备数量仅统计线路成员。
-      </p>
+      <p className="text-muted-foreground px-4 py-2 text-(length:--work-note)">虚构档案 · 设备数仅含线路成员</p>
       <div className="overflow-x-auto">
-        <table className="data-table whitespace-nowrap" aria-label="线路本体档案">
+        <table
+          className="data-table [&_td:not(:last-child)]:max-w-44 [&_td:not(:last-child)]:wrap-anywhere [&_td:not(:last-child)]:whitespace-normal"
+          aria-label="线路本体档案"
+        >
           <thead>
             <tr>
               {!single && <th>线路名</th>}
@@ -326,65 +328,66 @@ export function PlantLinePanel(props: PanelProps) {
                 <th key={key}>{label}</th>
               ))}
               <th>运行状态（档案）</th>
-              <th>操作</th>
+              <th className="text-right">操作</th>
             </tr>
           </thead>
           <tbody>
-            {displayed.map(({ line, row }) => (
-              <tr key={line.key}>
-                {!single && <td>{row.lineName}</td>}
-                {row.profile ? (
-                  <>
-                    {lineFields.map(([field]) => (
-                      <td key={field}>{row.profile?.[field] || "—"}</td>
-                    ))}
-                    <td>{row.profile.runState}</td>
-                  </>
-                ) : (
-                  <td colSpan={lineFields.length + 1} className="text-muted-foreground">
-                    未登记线路本体档案
-                  </td>
-                )}
-                <td>
-                  <div className="flex items-center gap-2">
-                    {row.kind === "outgoing" && row.profile ? (
-                      <PlantAction
-                        action="查看"
-                        deviceName={`查看线路本体 ${row.lineName}`}
-                        size="sm"
-                        variant="outline"
-                        onClick={() =>
-                          viewOutgoing({ stationId: row.stationId, kind: row.kind, lineName: row.lineName })
-                        }
-                      >
-                        查看
-                      </PlantAction>
-                    ) : (
-                      <LineDetails row={row} />
-                    )}
-                    <LineArchive line={row} />
-                    {role === "operator" && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label={`${row.profile ? "修订" : "登记"}线路档案 ${row.lineName}`}
-                        onClick={() => setEditing(row)}
-                      >
-                        {row.profile ? "修订档案" : "登记档案"}
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`查看 ${row.lineName} 的线路成员`}
-                      onClick={() => choose(line.key, true)}
+            {displayed.map(({ line, row }) => {
+              const actions = (
+                <>
+                  {role === "operator" && (
+                    <RowAction
+                      dialog
+                      label={`${row.profile ? "修订" : "登记"}线路档案 ${row.lineName}`}
+                      choose={() => setEditing(row)}
                     >
-                      成员 {line.members?.length} 台
-                    </Button>
-                  </div>
-                </td>
-              </tr>
-            ))}
+                      {row.profile ? "修订档案" : "登记档案"}
+                    </RowAction>
+                  )}
+                  <RowAction label={`查看 ${row.lineName} 的线路成员`} choose={() => choose(line.key, true)}>
+                    {`成员 ${line.members?.length} 台`}
+                  </RowAction>
+                </>
+              );
+              return (
+                <tr key={line.key}>
+                  {!single && <td>{row.lineName}</td>}
+                  {row.profile ? (
+                    <>
+                      {lineFields.map(([field]) => (
+                        <td key={field}>{row.profile?.[field] || "—"}</td>
+                      ))}
+                      <td>{row.profile.runState}</td>
+                    </>
+                  ) : (
+                    <td colSpan={lineFields.length + 1} className="text-muted-foreground">
+                      未登记线路本体档案
+                    </td>
+                  )}
+                  <td>
+                    <div className="flex items-center justify-end">
+                      {row.kind === "outgoing" && row.profile ? (
+                        <PlantAction
+                          action="查看"
+                          deviceName={`查看线路本体 ${row.lineName}`}
+                          size="sm"
+                          variant="ghost"
+                          onClick={() =>
+                            viewOutgoing({ stationId: row.stationId, kind: row.kind, lineName: row.lineName })
+                          }
+                        >
+                          查看
+                        </PlantAction>
+                      ) : (
+                        <LineDetails row={row} />
+                      )}
+                      <LineArchive line={row} />
+                      {row.profile ? <RowMore label={row.lineName}>{actions}</RowMore> : actions}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { ChevronLeft, ChevronRight, LockKeyhole, MapPin, MapPinPlus, RotateCcw } from "lucide-react";
+import { ChevronLeft, ChevronRight, LockKeyhole, MapPin, MapPinPlus } from "lucide-react";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { RunState } from "./asset-run-state";
 import { type Asset, type Model, type ModelClass, type OpenDevice, type Part, positionLabel } from "./assets";
 import { bindingClass } from "./class-binding";
 import { classLabels } from "./class-catalog";
+import { FilterField, filterGrid } from "./filter-field";
 import { MapDevicePicker } from "./map-device-picker";
 import { ModelDeviceList, type ModelListing, matchModelDevices } from "./model-device-list";
 import { registrationFor, type SettingsResource } from "./model-registration";
@@ -62,13 +63,16 @@ function ListPagination({
   changePage: (page: number) => void;
 }) {
   const pages = Math.ceil(total / devicePageSize);
-  if (pages <= 1) return null;
+  if (pages <= 1)
+    return label === "部件台账" ? (
+      <p className="text-muted-foreground px-4 py-2 text-(length:--work-body)">共 {total} 件</p>
+    ) : null;
   const start = (current - 1) * devicePageSize;
   const unit = label === "设备清单" ? "台" : "件";
   return (
     <nav
       aria-label={`${label}分页`}
-      className="text-muted-foreground flex flex-wrap items-center gap-2 border-b px-4 py-2.5 text-xs tabular-nums"
+      className="text-muted-foreground flex flex-wrap items-center gap-2 border-b px-4 py-2.5 text-(length:--work-body) tabular-nums"
     >
       <span role="status" className="mr-auto">
         第 {start + 1}–{Math.min(start + devicePageSize, total)} {unit}，共 {total} {unit}
@@ -87,7 +91,7 @@ function ListPagination({
         </Button>
         <select
           aria-label={`${label}页码`}
-          className="border-input bg-background text-foreground h-7 min-w-0 rounded-md border px-1.5"
+          className="border-input bg-background text-foreground h-[32px] min-w-0 rounded-md border px-1.5"
           value={current}
           onChange={(event) => changePage(Number(event.currentTarget.value))}
         >
@@ -118,7 +122,10 @@ function DeviceRows({ devices, open, locate, onMap, classes, binding }: DeviceTa
   const operations = useBusinessView() === "operations";
   return (
     <div className="overflow-x-auto">
-      <table aria-label="设备清单" className="data-table @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2">
+      <table
+        aria-label="设备清单"
+        className="data-table [&_td]:max-w-64 [&_td]:wrap-anywhere [&_td]:whitespace-normal @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2"
+      >
         <thead>
           <tr>
             {operations && <th className="hidden @3xl:table-cell">设备间隔编码</th>}
@@ -245,7 +252,7 @@ function DeviceRows({ devices, open, locate, onMap, classes, binding }: DeviceTa
                 <td className="hidden text-right @md:table-cell">
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant="ghost"
                     aria-label={`${device.name} 台账详情`}
                     onClick={() => open(device.id)}
                   >
@@ -314,13 +321,16 @@ export function Models({
   return (
     <>
       <div className="text-muted-foreground border-t px-4 py-2.5 text-xs leading-relaxed">
-        本站登记状态只决定台账能否选择该型号，不改变现役设备。设备数按当前筛选统计。
+        登记状态仅影响新登记 · 设备数按筛选统计
       </div>
       {(settings.error !== undefined || (settings.data !== undefined && rows.some((row) => !row.setting))) && (
         <SettingsUnavailable settings={settings} />
       )}
       <div className="overflow-x-auto">
-        <table aria-label="设备型号" className="data-table @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2">
+        <table
+          aria-label="设备型号"
+          className="data-table [&_td]:max-w-64 [&_td]:wrap-anywhere [&_td]:whitespace-normal @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2"
+        >
           <thead>
             <tr>
               <th>设备型号 / 本站登记</th>
@@ -360,7 +370,12 @@ export function Models({
                 </td>
                 <td className="text-right">{model.deviceCount}</td>
                 <td className="text-right">
-                  <Button variant="outline" size="sm" onClick={() => showDevices(model.model)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`查看型号 ${model.model} 的设备`}
+                    onClick={() => showDevices(model.model)}
+                  >
                     查看设备
                   </Button>
                 </td>
@@ -407,10 +422,10 @@ export function PartTable({ parts, open }: { parts: Part[]; open?: OpenDevice })
   if (!parts.length) return <Empty>没有符合条件的部件</Empty>;
   return (
     <div className="overflow-x-auto">
-      <table aria-label="设备部件" className="data-table">
+      <table aria-label="设备部件" className="data-table [&_td]:max-w-56 [&_td]:wrap-anywhere [&_td]:whitespace-normal">
         <thead>
           <tr>
-            {numbered && <th>序号</th>}
+            {numbered && <th className="text-right">序号</th>}
             <th>部件 / 编号</th>
             {open && <th>所属设备</th>}
             <th>部件型号</th>
@@ -420,7 +435,7 @@ export function PartTable({ parts, open }: { parts: Part[]; open?: OpenDevice })
         <tbody>
           {parts.map((part, index) => (
             <tr key={part.id}>
-              {numbered && <td>{index + 1}</td>}
+              {numbered && <td className="text-right tabular-nums">{index + 1}</td>}
               <td>
                 {part.name}
                 <div className="text-muted-foreground text-xs">{part.id}</div>
@@ -453,9 +468,6 @@ export function PartsList({ parts, open }: { parts: Part[]; open: OpenDevice }) 
     <>
       <ListPagination label="部件台账" total={parts.length} current={page} changePage={setPage} />
       <PartTable key={page} parts={parts.slice(start, start + devicePageSize)} open={open} />
-      <p className="text-muted-foreground border-t px-4 py-2.5 text-xs">
-        共 {parts.length} 件 · 选择设备编号查看该设备的全部部件
-      </p>
     </>
   );
 }
@@ -470,36 +482,40 @@ export function Parts({ areaId, devices, open }: { areaId: string; devices: Asse
   const parts = useResource<Part[]>(role, stationPath(station.id, `assets/components?${params}`));
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-        <Keyword label="部件名称、编号、型号或序列号" value={q} change={setQuery} />
-        {devices.length > devicePageSize ? (
-          <MapDevicePicker
-            label="设备"
-            allowAll
-            asset={devices.find((device) => device.id === deviceId)}
-            devices={devices}
-            select={setDeviceId}
-          />
-        ) : (
-          <Choice
-            label="设备"
-            value={deviceId}
-            change={setDeviceId}
-            options={devices.map((dev) => [dev.id, `${dev.name} · ${dev.id}`])}
-          />
-        )}
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={!q && !deviceId}
-          onClick={() => {
-            setQuery("");
-            setDeviceId("");
-          }}
-        >
-          <RotateCcw />
-          重置
-        </Button>
+      <div className="@container p-4">
+        <div className={filterGrid}>
+          <Keyword label="部件名称、编号、型号或序列号" value={q} change={setQuery} />
+          {devices.length > devicePageSize ? (
+            <FilterField label="设备">
+              <MapDevicePicker
+                label="设备"
+                allowAll
+                asset={devices.find((device) => device.id === deviceId)}
+                devices={devices}
+                select={setDeviceId}
+              />
+            </FilterField>
+          ) : (
+            <Choice
+              label="设备"
+              value={deviceId}
+              change={setDeviceId}
+              options={devices.map((dev) => [dev.id, `${dev.name} · ${dev.id}`])}
+            />
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-[36px] min-w-[76px] justify-self-end text-(length:--work-body)"
+            disabled={!q && !deviceId}
+            onClick={() => {
+              setQuery("");
+              setDeviceId("");
+            }}
+          >
+            重置
+          </Button>
+        </div>
       </div>
       {parts.data ? <PartsList key={params.toString()} parts={parts.data} open={open} /> : <Pending {...parts} />}
     </>

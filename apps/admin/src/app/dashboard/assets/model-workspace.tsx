@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { ChevronLeft, ChevronRight, Eye } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -72,51 +72,53 @@ export function ModelWorkspace({
   }
   return (
     <>
-      <ListTools
-        label="设备型号"
-        summary={`设备型号 · ${filtered.length} 条 · 已选 ${checked.length} 条`}
-        filtering={Boolean(type || keyword.trim())}
-        reset={() => {
-          setKeyword("");
-          setType("");
-          resetPage();
-        }}
-        onSearch={() => setPage(1)}
-        refresh={() => {
-          setChecked([]);
-          reload();
-          settings.reload();
-        }}
-      >
-        <Choice
-          label="设备类型"
-          value={type}
-          options={[...types].map((name) => [name, name])}
-          change={(value) => {
-            setType(value);
+      <div className="@container [&_form>div]:grid [&_form>div]:grid-cols-2 [&_form>div]:@[760px]:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_auto_auto] [&_form>div>button>svg]:hidden [&_form>div>div]:col-span-2 [&_form>div>div]:@[760px]:col-span-1">
+        <ListTools
+          label="设备型号"
+          summary={`设备型号 · ${filtered.length} 条 · 已选 ${checked.length} 条`}
+          filtering={Boolean(type || keyword.trim())}
+          reset={() => {
+            setKeyword("");
+            setType("");
             resetPage();
           }}
-        />
-        <Keyword
-          label="关键字（型号/目录厂家/工商全称）"
-          value={keyword}
-          change={(value) => {
-            setKeyword(value);
-            resetPage();
+          onSearch={() => setPage(1)}
+          refresh={() => {
+            setChecked([]);
+            reload();
+            settings.reload();
           }}
-        />
-      </ListTools>
-      <p className="text-muted-foreground px-4 pb-3 text-xs">
-        仅列本站当前设备范围关联的型号。工商全称仅为本站虚构登记，未作工商核验。勾选可跨页保留，修改查询条件清空选择。登记状态只影响后续登记。
+        >
+          <Choice
+            label="设备类型"
+            value={type}
+            options={[...types].map((name) => [name, name])}
+            change={(value) => {
+              setType(value);
+              resetPage();
+            }}
+          />
+          <Keyword
+            label="关键字（型号/目录厂家/工商全称）"
+            value={keyword}
+            change={(value) => {
+              setKeyword(value);
+              resetPage();
+            }}
+          />
+        </ListTools>
+      </div>
+      <p className="text-muted-foreground px-4 pb-3 text-(length:--work-note)">
+        本站关联型号 · 工商全称为虚构登记，未核验。登记状态仅影响后续登记。
       </p>
       {(settings.error !== undefined || (settings.data !== undefined && items.some((row) => !row.setting))) && (
         <SettingsUnavailable settings={settings} />
       )}
       <div className="overflow-x-auto">
-        <table aria-label="设备型号" className="data-table">
+        <table aria-label="设备型号" className="data-table min-w-[924px] table-fixed [&_td]:px-2 [&_th]:px-2">
           <thead>
             <tr>
-              <th>
+              <th className="w-[42px]">
                 <input
                   type="checkbox"
                   aria-label="全选当前页型号"
@@ -128,14 +130,14 @@ export function ModelWorkspace({
                   onChange={(e) => toggle(ids, e.target.checked)}
                 />
               </th>
-              <th>型号厂家（工商）</th>
+              <th className="w-[15%]">型号厂家（工商）</th>
               <th>型号名称</th>
               <th>设备类型</th>
               <th>设备名称</th>
               <th>备注</th>
               <th>本站登记</th>
-              <th>匹配设备 / 编号</th>
-              <th className="text-right">操作</th>
+              <th className="w-[17%]">匹配设备 / 编号</th>
+              <th className="w-[max(166px,9rem)] text-right">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -159,7 +161,7 @@ export function ModelWorkspace({
                       onChange={(e) => toggle([code], e.target.checked)}
                     />
                   </td>
-                  <td className="max-w-64 min-w-40 wrap-anywhere whitespace-normal">
+                  <td>
                     {registeredNameText(setting, settings)}
                     <p className="text-muted-foreground mt-1 text-xs">
                       目录厂家　{conflict ? "待核对" : model.manufacturer || "—"}
@@ -177,13 +179,11 @@ export function ModelWorkspace({
                   </td>
                   <td>{conflict ? "待核对" : model.type || "—"}</td>
                   <td>{conflict ? "待核对" : (model.productName ?? "—")}</td>
-                  <td className="max-w-64 min-w-32 wrap-anywhere whitespace-pre-wrap">
-                    {conflict ? "待核对" : (model.modelNote ?? "—")}
-                  </td>
+                  <td className="whitespace-pre-wrap">{conflict ? "待核对" : (model.modelNote ?? "—")}</td>
                   <td>
                     <RegistrationLabel setting={setting} settings={settings} />
                   </td>
-                  <td className="min-w-32 whitespace-normal">
+                  <td>
                     <ModelDeviceList members={members} />
                   </td>
                   <td className="text-right">
@@ -191,18 +191,24 @@ export function ModelWorkspace({
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button
-                            size="icon-sm"
+                            size="sm"
                             variant="ghost"
                             aria-haspopup="dialog"
                             aria-label={`查看设备型号 ${code}`}
                             onClick={() => open(model)}
                           >
-                            <Eye />
+                            查看
                           </Button>
                         </TooltipTrigger>
                         <TooltipContent>查看</TooltipContent>
                       </Tooltip>
-                      <Button size="sm" variant="outline" onClick={() => showDevices(code)}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-auto whitespace-normal"
+                        aria-label={`查看型号 ${code} 的 ${model.deviceCount} 台设备`}
+                        onClick={() => showDevices(code)}
+                      >
                         查看设备（{model.deviceCount}）
                       </Button>
                     </div>
@@ -215,7 +221,7 @@ export function ModelWorkspace({
       </div>
       <nav
         aria-label="设备型号分页"
-        className="text-muted-foreground flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3 text-xs tabular-nums"
+        className="text-muted-foreground flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3 text-(length:--work-note) tabular-nums"
       >
         <span role="status">共 {filtered.length} 条</span>
         <select

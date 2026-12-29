@@ -1,7 +1,5 @@
 import { useId } from "react";
 
-import { Eye, History } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
 
 import type { ManualRow } from "./register-manual";
@@ -38,10 +36,13 @@ export function RegisterMoreActions({
           aria-describedby={selectionHint}
           onClick={() => row && view(row.id)}
         >
-          <Eye />
           查看所选详情
         </Button>
-        <p id={selectionHint} role="status" className="text-muted-foreground px-2 text-xs wrap-anywhere">
+        <p
+          id={selectionHint}
+          role="status"
+          className="text-muted-foreground px-2 wrap-anywhere text-(length:--work-note)"
+        >
           {hint}
         </p>
       </div>
@@ -55,10 +56,9 @@ export function RegisterMoreActions({
           aria-haspopup="dialog"
           onClick={history}
         >
-          <History />
           查看本站导入记录
         </Button>
-        <p id={historyHint} className="text-muted-foreground px-2 text-xs">
+        <p id={historyHint} className="text-muted-foreground px-2 text-(length:--work-note)">
           {history ? "仅含本站已接入设备，不受勾选和筛选影响。" : "本站已接入设备的台账资料暂不可用。"}
         </p>
       </div>

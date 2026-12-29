@@ -84,9 +84,15 @@ export function ClassReview({
     <section className="bg-muted/40 space-y-3 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">只读核对 · 目录 V{rows[0].catalogVersion}</h3>
-        <Button type="button" size="sm" variant="outline" onClick={fresh.reload}>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="outline"
+          aria-label="重读目录"
+          title="重读目录"
+          onClick={fresh.reload}
+        >
           <RefreshCw />
-          重读目录
         </Button>
       </div>
       {duplicate && <p>本站同类型下已存在「{classLabels(rows)(duplicate)}」。</p>}

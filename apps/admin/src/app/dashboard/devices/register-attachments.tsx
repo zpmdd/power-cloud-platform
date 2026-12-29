@@ -402,9 +402,16 @@ export function RegisterAttachments({
         )}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium">资料清单{!needsCheck && list && `（${list.version}）`}</h3>
-          <Button type="button" size="sm" variant="outline" onClick={refresh} disabled={busy}>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="outline"
+            title="刷新核对资料清单"
+            aria-label="刷新核对资料清单"
+            onClick={refresh}
+            disabled={busy}
+          >
             <RefreshCw />
-            刷新核对
           </Button>
         </div>
         {list && !needsCheck && <AttachmentList items={list.items} busy={busy} download={download} />}

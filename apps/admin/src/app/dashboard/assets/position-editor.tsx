@@ -2,15 +2,17 @@ import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "r
 
 import { cn } from "cn";
 import {
-  Eye,
-  EyeOff,
+  Crosshair,
+  Layers,
   LocateFixed,
   LockKeyhole,
   LockKeyholeOpen,
   MapPin,
+  MapPinned,
   PencilLine,
   RotateCcw,
   Save,
+  Scan,
   Trash2,
   ZoomIn,
   ZoomOut,
@@ -57,6 +59,9 @@ import { MapDevicePicker } from "./map-device-picker";
 import { focusMapDevice, MapGroup } from "./map-groups";
 import { SketchBackground } from "./map-sketch";
 import { PositionHistory } from "./position-history";
+
+const mapTool =
+  "size-[32px] p-0 [&_svg]:size-[16px] aria-pressed:bg-(--row-selected) aria-pressed:text-primary aria-pressed:border-primary";
 
 export const initialDisplay = { zoom: 100, markers: true, areas: true, boundary: true, controls: true };
 type Display = typeof initialDisplay;
@@ -270,7 +275,7 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
   }
   return (
     <div className="bg-muted/20 min-w-0 rounded-lg border p-3">
-      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-(length:--work-body)">
         <span className="text-foreground flex min-w-0 items-center gap-1.5 font-medium">
           <MapPin className="size-4" />
           虚构站内示意图 · {stationId} · {!selectedArea || selectedArea === root ? "全站" : selectedArea.name}
@@ -281,49 +286,59 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
             {moving && preview && <span className="text-(--series-primary)"> · 预览 {pointLabel(preview)}</span>}
           </span>
         )}
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-[6px]">
           {points && (
             <>
               <Button
                 variant="outline"
-                size="sm"
+                size="icon-sm"
+                className={mapTool}
+                aria-label={boundary ? "隐藏边界" : "显示边界"}
+                title={boundary ? "隐藏边界" : "显示边界"}
                 aria-pressed={boundary}
                 onClick={() => update({ boundary: !boundary })}
               >
-                {boundary ? "隐藏边界" : "显示边界"}
+                <Scan />
               </Button>
               <Button
                 variant="outline"
-                size="sm"
+                size="icon-sm"
+                className={mapTool}
+                aria-label={controls ? "隐藏控制点" : "显示控制点"}
+                title={controls ? "隐藏控制点" : "显示控制点"}
                 aria-pressed={controls}
                 onClick={() => {
                   if (probe?.label) setProbe(undefined);
                   update({ controls: !controls });
                 }}
               >
-                {controls ? "隐藏控制点" : "显示控制点"}
+                <Crosshair />
               </Button>
             </>
           )}
           <Button
             variant="outline"
-            size="sm"
+            size="icon-sm"
+            className={mapTool}
+            aria-label={areas ? "隐藏区域" : "显示区域"}
+            title={areas ? "隐藏区域" : "显示区域"}
             disabled={plan && !outlines?.length}
             aria-pressed={areas}
             onClick={() => update({ areas: !areas })}
           >
-            {areas ? <EyeOff /> : <Eye />}
-            {areas ? "隐藏区域" : "显示区域"}
+            <Layers />
           </Button>
           <Button
             variant="outline"
-            size="sm"
+            size="icon-sm"
+            className={mapTool}
+            aria-label={visible ? "隐藏设备" : "显示设备"}
+            title={visible ? "隐藏设备" : "显示设备"}
             disabled={plan}
             aria-pressed={visible}
             onClick={() => update({ markers: !visible })}
           >
-            {visible ? <EyeOff /> : <Eye />}
-            {visible ? "隐藏设备" : "显示设备"}
+            <MapPinned />
           </Button>
           <Button size="sm" variant="outline" disabled={!preview} onClick={locateDevice}>
             <LocateFixed />
@@ -383,20 +398,22 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
               {editor.saving ? "正在保存…" : "保存标注"}
             </Button>
           )}
-          <div className="flex items-center">
+          <div className="flex items-center gap-[6px]">
             <Button
-              variant="ghost"
+              variant="outline"
               size="icon-sm"
+              className={mapTool}
               disabled={zoom <= 100}
               onClick={() => resize(zoom - 50)}
               aria-label="缩小示意图"
+              title="缩小示意图"
             >
               <ZoomOut />
             </Button>
             <Button
               variant="outline"
               size="sm"
-              className="w-14 tabular-nums"
+              className="h-[32px] min-w-14 px-2 tabular-nums"
               title="恢复原始比例"
               aria-label={`当前缩放 ${zoom}%，恢复原始比例`}
               onClick={() => resize(100)}
@@ -404,11 +421,13 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
               {zoom}%
             </Button>
             <Button
-              variant="ghost"
+              variant="outline"
               size="icon-sm"
+              className={mapTool}
               disabled={zoom >= 300}
               onClick={() => resize(zoom + 50)}
               aria-label="放大示意图"
+              title="放大示意图"
             >
               <ZoomIn />
             </Button>
@@ -418,11 +437,11 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
       {!plan && (
         <div className="text-muted-foreground mt-2">
           {picker}
-          {url && <p className="mt-1 text-xs">底图按网格铺满，仅作相对位置参考。切换设备或范围后需重新选择。</p>}
+          {url && <p className="mt-1 text-(length:--work-note)">底图仅供相对定位，切换设备或范围后失效。</p>}
         </div>
       )}
       {layer && (
-        <p className="text-muted-foreground mt-2 text-xs">
+        <p className="text-muted-foreground mt-2 text-(length:--work-note)">
           {background ? "本机虚构三维演示" : "站内网格示意"} · 站内相对位置，无地理配准。
         </p>
       )}
@@ -559,17 +578,16 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
         </div>
       </div>
       {groups && devices && (
-        <p className="mb-2 text-center text-xs leading-relaxed" role="status">
+        <p className="mb-2 text-center leading-relaxed text-(length:--work-note)" role="status">
           {moving || (!preview && asset?.position)
             ? `预览 ${markers.length} 台，已保存 ${devices.filter((item) => item.position).length} 台`
             : `${markers.length} 台已标注设备`}
           {" · "}
-          {groups.length} 组 · 数字为分组台数{preview && "，含当前标记"}。
-          {disabled ? "请先完成位置编辑。" : "点数字选择设备并定位。"}
+          {groups.length} 组 · 数字为分组台数{preview && "，含当前标记"}。{disabled && "请先完成位置编辑。"}
         </p>
       )}
       {visible && overlaps.length > 0 && (
-        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-(length:--work-note)">
           <span>
             {overlaps.some((marker) => marker.control) ? "重叠设备 · 控制点可在图例下方定位" : "标记重叠，可在此选择"}
           </span>
@@ -590,7 +608,7 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
         </div>
       )}
       {visible && markers.length > 0 ? (
-        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs">
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-(length:--work-note)">
           {preview && (
             <span className="flex items-center gap-1.5">
               <span className="size-2.5 rounded-full bg-(--series-primary)" />
@@ -600,16 +618,15 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
           )}
           <RunState status="normal" />
           <RunState status="warning" />
-          <span className="text-muted-foreground">{zoom > 100 ? "滚动查看其他点位" : "仅显示筛选范围内的标注"}</span>
+          <span className="text-muted-foreground">仅显示筛选范围内的标注</span>
         </div>
       ) : (
         frames && (
-          <p role="status" className="text-muted-foreground text-center text-xs">
-            {visible ? "当前筛选范围内没有可显示的设备标记。" : "已隐藏设备标记，显示后可在图上选择设备。"}
+          <p role="status" className="text-muted-foreground text-center text-(length:--work-note)">
+            {visible ? "当前筛选范围内没有可显示的设备标记。" : "设备标记已隐藏。"}
           </p>
         )
       )}
-      {canPan && <p className="text-muted-foreground text-center text-xs">拖动图面空白处平移，点击比例恢复全图。</p>}
       <ReferenceKey
         {...reference}
         clear={() => setProbe(undefined)}
@@ -682,13 +699,13 @@ function DeviceBar({
         {verified && <PositionHistory asset={asset} disabled={disabled} />}
       </div>
       {reading && verified && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-(length:--work-note)">
           <p className="font-medium [overflow-wrap:anywhere] tabular-nums">
             {asset.id} · {asset.areaName} · 已保存 V{asset.version} · {positionLabel(asset)}
             {relation(asset.stationId, asset.position)}
             {asset.locked && " · 已锁定"}
           </p>
-          <p className="text-muted-foreground">只读地图 · 点设备查看位置，点空白处读取相对坐标。</p>
+          <p className="text-muted-foreground">只读地图 · 相对坐标</p>
         </div>
       )}
     </>
@@ -747,7 +764,7 @@ export function ClearPositionPreview({ stationName, asset }: { stationName: stri
       <p className="tabular-nums">
         V{asset.version} · {positionLabel(asset)} → 未标注
       </p>
-      <p className="text-muted-foreground text-xs leading-relaxed">
+      <p className="text-muted-foreground leading-relaxed text-(length:--work-note)">
         仅移除此相对点，原点可在标注履历中查看。保留设备台账、归属、底图、区域、锁定状态、经纬度及投运资料。
       </p>
     </div>
@@ -869,7 +886,7 @@ function DeviceEditor({
               : undefined
           }
         />
-        <div className="min-w-0 space-y-3 text-[0.8125rem]">
+        <div className="min-w-0 space-y-3 text-(length:--work-body)">
           <h3 className="panel-title">位置标注 · {asset.areaName}</h3>
           <div className="space-y-1">
             <p id="asset-position-current" className="text-muted-foreground wrap-anywhere">
@@ -881,8 +898,8 @@ function DeviceEditor({
               {relation(asset.stationId, asset.position)}
             </p>
           </div>
-          <p className="text-muted-foreground text-xs leading-relaxed">
-            以图左上角为原点，X 向右，Y 向下。只保存相对百分比，不改变所属区域。
+          <p className="text-muted-foreground leading-relaxed text-(length:--work-note)">
+            标注仅保存相对位置，不改变区域归属。
           </p>
           {!operator && <p>当前角色只读，运行员可标注位置。</p>}
           {operator && asset.locked && <p>位置已锁定，请先解锁再移动或清除。</p>}
@@ -927,25 +944,21 @@ function DeviceEditor({
                   />
                 </label>
               </div>
-              {!dirty && (
-                <p className="text-muted-foreground text-xs">
-                  {grid.display.markers ? "点击网格空白处或填写百分比可预览标注。" : "填写百分比会重新显示标记。"}
-                </p>
-              )}
+              {!dirty && !grid.display.markers && <p className="text-muted-foreground">填写百分比会重新显示标记。</p>}
               {dirty && !clearing && !point && (
-                <p role="alert" className="text-destructive text-xs">
+                <p role="alert" className="text-destructive text-(length:--work-note)">
                   请输入 0 至 100 的两个数，最多 6 位小数。
                 </p>
               )}
               {dirty && failure?.conflict && (
-                <p role="status" className="text-xs">
+                <p role="status" className="text-(length:--work-note)">
                   {clearing
-                    ? "请勿重复提交。点“撤销”仅退出预览并重读位置，再查看标注履历核对。"
-                    : "已保留位置预览。点“撤销”后将重新读取位置和锁定状态。"}
+                    ? "请勿重复提交。撤销预览后会重读位置，请核对履历。"
+                    : "预览已保留，撤销后重读位置和锁定状态。"}
                 </p>
               )}
               {dirty && !failure?.conflict && point && !clearing && (
-                <p role="status" className="text-xs text-(--series-primary)">
+                <p role="status" className="text-(--series-primary) text-(length:--work-note)">
                   预览尚未保存{relation(asset.stationId, point)}。请先保存或撤销再切换站点、页签或筛选。
                 </p>
               )}
@@ -1019,7 +1032,7 @@ function DeviceEditor({
                 </Button>
               )}
               {!asset.locked && !previewClear && (
-                <p className="text-muted-foreground text-xs">
+                <p className="text-muted-foreground text-(length:--work-note)">
                   {!identifiable && "请刷新核对设备和区域。"}
                   {identifiable &&
                     (grid.display.markers ? "清除前请在图面工具栏勾选当前标注。" : "清除前请先显示设备。")}

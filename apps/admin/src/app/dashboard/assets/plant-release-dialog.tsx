@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useState } from "react";
 
-import { History, Unlink } from "lucide-react";
+import { Unlink } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -33,6 +33,7 @@ import {
   releaseReason,
   releaseUnavailable,
 } from "./plant-release";
+import { RowAction } from "./row-actions";
 
 function destination(row: ReleaseExpected) {
   const name = row.areaId === row.stationId ? "站直属设备" : row.areaName;
@@ -82,7 +83,7 @@ export function AssignmentHistory({ item }: { item: Asset }) {
     <Dialog>
       <DialogTrigger asChild>
         <Button type="button" size="xs" variant="ghost" aria-label={`查看归属历史 ${item.name} · ${item.id}`}>
-          <History /> 归属历史
+          归属历史
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto">
@@ -106,19 +107,24 @@ export function ReleaseButton(props: Source & { review: (item: Asset, button: HT
   if (blocked) return inline ? null : <span className="text-muted-foreground text-xs">{blocked}</span>;
   const action = inline ? "解除本行厂站归属" : "解除所选厂站归属";
   const label = item ? `${action} ${item.name} · ${item.id} · V${item.plantAssignment?.version}` : action;
+  if (inline)
+    return (
+      <RowAction label={label} title={label} dialog choose={(button) => props.review(props.row, button)}>
+        解除归属
+      </RowAction>
+    );
   return (
     <Button
       type="button"
-      variant={inline ? "ghost" : "outline"}
-      size={inline ? "icon-sm" : "sm"}
-      className={inline ? "text-destructive" : undefined}
+      variant="outline"
+      size="sm"
       aria-label={label}
       aria-haspopup="dialog"
       title={label}
       disabled={!item}
       onClick={item && ((event) => props.review(item, event.currentTarget))}
     >
-      <Unlink /> {!inline && action}
+      <Unlink /> {action}
     </Button>
   );
 }

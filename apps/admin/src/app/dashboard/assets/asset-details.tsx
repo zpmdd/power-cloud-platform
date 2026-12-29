@@ -80,7 +80,10 @@ function Parameters({ parameters }: { parameters?: Parameter[] }) {
   }
   return (
     <div className="overflow-x-auto rounded-lg border">
-      <table aria-label="型号参数" className="data-table">
+      <table
+        aria-label="型号参数"
+        className="data-table [&_td]:max-w-64 [&_td]:wrap-anywhere [&_td:not(:nth-child(3))]:whitespace-normal [&_tr>:first-child]:text-right"
+      >
         <thead>
           <tr>
             <th>序号</th>
@@ -237,7 +240,7 @@ function DeviceParts({ device, reload, standalone }: { device: Detail; reload: (
       <>
         <ComponentRows parts={parts} lines={device.lineParameters} />
         {parts.some((part) => part.manufacturer) && (
-          <p className="text-muted-foreground mt-2 text-xs">部件数量、计量单位和生产厂家取自虚构部件目录。</p>
+          <p className="text-muted-foreground mt-2 text-(length:--work-note)">来源 · 虚构部件目录</p>
         )}
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {device.specificationVersion !== undefined && (
@@ -281,11 +284,11 @@ function PurchaseInfo({ device }: { device: Detail }) {
 
 export function LedgerFields({ fields }: { fields: string[][] }) {
   return (
-    <dl className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 @3xl/details:grid-cols-4">
+    <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-x-4 gap-y-3 text-(length:--work-body)">
       {fields.map(([label, value]) => (
-        <div key={label} className="space-y-1">
-          <dt className="text-muted-foreground text-xs">{label}</dt>
-          <dd className="[overflow-wrap:anywhere]">{value}</dd>
+        <div key={label} className="min-w-0 space-y-1 wrap-anywhere">
+          <dt className="text-muted-foreground text-(length:--work-note)">{label}</dt>
+          <dd className="tabular-nums">{value}</dd>
         </div>
       ))}
     </dl>
@@ -404,10 +407,10 @@ export function LedgerDetail({
     return () => setDetail(undefined);
   }, [registerUrl, setDetail]);
   return (
-    <section aria-label="设备台账详情" className="panel col-span-full min-w-0 space-y-4 p-4 text-sm">
+    <section aria-label="设备台账详情" className="panel col-span-full min-w-0 space-y-4 p-4 text-(length:--work-body)">
       <div className="flex flex-wrap items-center gap-2 border-b pb-3">
         <h2 className="panel-title">设备台账详情</h2>
-        <span className="text-muted-foreground text-xs [overflow-wrap:anywhere] select-all">{label}</span>
+        <span className="text-muted-foreground min-w-0 wrap-anywhere select-all">{label}</span>
         {registerUrl && deviceId && (
           <Button asChild variant="outline" size="sm" className="ml-auto">
             <WorkspaceLink href={`${registerUrl}?deviceId=${encodeURIComponent(deviceId)}`} prefetch={false}>
@@ -485,7 +488,9 @@ export function AssetDetails({
           className="@container/details min-w-0 gap-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="panel-title">{standalone ? "告警状态" : `${data.name} · 型号 ${data.model}`}</h3>
+            <h3 className="panel-title min-w-0 wrap-anywhere">
+              {standalone ? "告警状态" : `${data.name} · 型号 ${data.model}`}
+            </h3>
             <RunState status={data.status} />
           </div>
           {standalone && (
@@ -493,7 +498,7 @@ export function AssetDetails({
           )}
           <TabsList
             aria-label="设备台账详情"
-            className="grid w-full grid-cols-3 gap-1 group-data-horizontal/tabs:h-auto @sm/details:grid-cols-5"
+            className="grid w-full grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-1 group-data-horizontal/tabs:h-auto"
           >
             {!standalone && <TabsTrigger value="record">台账资料</TabsTrigger>}
             <TabsTrigger value="components">设备部件</TabsTrigger>

@@ -1,6 +1,6 @@
 import { type ComponentProps, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { Eye, LocateFixed, LockKeyhole, LockKeyholeOpen, MapPin, MapPinPen, PencilLine, Plus } from "lucide-react";
+import { LockKeyhole, LockKeyholeOpen, MapPin, Plus } from "lucide-react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
@@ -54,6 +54,7 @@ import {
 } from "./plant-record";
 import { type ReleaseExpected, releaseUnavailable } from "./plant-release";
 import { AssignmentHistory, ReleaseButton, ReleaseDialog } from "./plant-release-dialog";
+import { RowAction, RowMore } from "./row-actions";
 
 type Change = { item: Asset; action: "设置位置" | "位置锁定" | "位置解锁" | RecordAction };
 type Props = {
@@ -532,10 +533,7 @@ export function PlantAction({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button {...props} aria-label={label}>
-          {isView && <Eye />}
-          {props.children}
-        </Button>
+        <Button {...props} aria-label={label} />
       </TooltipTrigger>
       <TooltipContent side="top">{action}</TooltipContent>
     </Tooltip>
@@ -621,7 +619,7 @@ function PageRows({
         )}
       {operations ? (
         <p className="text-muted-foreground border-y px-4 py-2 text-xs">
-          投运状态为手工登记的虚构资料，与设备告警、型号样本独立。{!operator && "当前只读。"}
+          投运为虚构登记值，与告警独立。{!operator && "当前只读。"}
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-2 border-y px-4 py-2">
@@ -676,13 +674,13 @@ function PageRows({
               </span>
             ))}
           <span className="text-muted-foreground text-xs" role="status">
-            本页已选 {checked.length} 台 · 请单选操作{!operator && " · 只读"}
+            本页已选 {checked.length} 台{!operator && " · 只读"}
           </span>
         </div>
       )}
       <div className="overflow-x-auto">
         <table
-          className="data-table whitespace-nowrap @max-lg:[&_td]:px-2 @max-lg:[&_th]:px-2"
+          className="data-table min-w-[748px] [&_td]:px-2 [&_td:not(:last-child)]:max-w-44 [&_td:not(:last-child)]:wrap-anywhere [&_td:not(:last-child)]:whitespace-normal [&_th]:px-2 [&_th]:whitespace-normal"
           aria-label={operations ? "设备清单" : "节点设备位置"}
         >
           <thead>
@@ -703,7 +701,7 @@ function PageRows({
                       onChange={() => check(all ? [] : devices.map((item) => item.id))}
                     />
                   </th>
-                  <th>序号</th>
+                  <th className="text-right">序号</th>
                 </>
               )}
               <th>设备名称</th>
@@ -724,7 +722,7 @@ function PageRows({
               <th>位置标注</th>
               <th>位置锁定</th>
               {showClass && <th>模型分类</th>}
-              <th>操作</th>
+              <th className="text-right">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -734,8 +732,22 @@ function PageRows({
               const record = plantRecord(item);
               const action = operations ? "登记投运状态" : "设置经纬度";
               const blocked = (!record && "未提供设备资料") || (item.locked && "请先解锁位置");
+              const extra = operator && !operations && (
+                <>
+                  <RowAction
+                    label={`设置站内相对位置 ${item.name}`}
+                    title={item.locked ? "请先解锁位置" : "设置站内相对位置"}
+                    disabled={item.locked}
+                    dialog
+                    choose={(button) => edit(item, "设置位置", button)}
+                  >
+                    设置位置
+                  </RowAction>
+                  {canReview && <ReleaseButton row={item} review={review} />}
+                </>
+              );
               return (
-                <tr key={item.id} className={marked ? "bg-(--series-primary)/8" : undefined}>
+                <tr key={item.id} aria-selected={marked}>
                   {operations ? (
                     <td className="hidden @3xl:table-cell">{item.bayCode?.trim() ? item.bayCode : "—"}</td>
                   ) : (
@@ -750,7 +762,7 @@ function PageRows({
                           }
                         />
                       </td>
-                      <td>{start + index + 1}</td>
+                      <td className="text-right">{start + index + 1}</td>
                     </>
                   )}
                   <td>
@@ -843,11 +855,11 @@ function PageRows({
                       )}
                     </td>
                   )}
-                  <td>
+                  <td className="text-right">
                     {operations && (
                       <PlantAction
                         size="sm"
-                        variant="outline"
+                        variant="ghost"
                         action="查看"
                         deviceName={item.name}
                         onClick={() => open(item.id)}
@@ -857,9 +869,8 @@ function PageRows({
                     )}
                     {operator && (
                       <PlantAction
-                        size="icon-sm"
+                        size="sm"
                         variant="ghost"
-                        className="text-(--series-secondary)"
                         title={blocked || action}
                         action={action}
                         deviceName={item.name}
@@ -867,36 +878,36 @@ function PageRows({
                         disabled={!!blocked}
                         onClick={(event) => edit(item, action, event.currentTarget)}
                       >
-                        {operations ? <PencilLine /> : <MapPinPen />}
+                        {operations ? "投运" : "经纬度"}
                       </PlantAction>
                     )}
-                    {item.marked && (
-                      <PlantAction
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-(--series-secondary)"
-                        title="地图定位"
-                        action="地图定位"
-                        deviceName={item.name}
-                        operations={operations}
-                        onClick={() => locate(item.id, "map")}
-                      >
-                        <LocateFixed />
-                      </PlantAction>
+                    {item.marked && operations && operator ? (
+                      <RowMore label={`${item.name} · ${item.id}`}>
+                        <RowAction label={`地图定位 ${item.name}`} choose={() => locate(item.id, "map")}>
+                          地图定位
+                        </RowAction>
+                      </RowMore>
+                    ) : (
+                      item.marked && (
+                        <PlantAction
+                          size="sm"
+                          variant="ghost"
+                          title="地图定位"
+                          action="地图定位"
+                          deviceName={item.name}
+                          operations={operations}
+                          onClick={() => locate(item.id, "map")}
+                        >
+                          定位
+                        </PlantAction>
+                      )
                     )}
-                    {!operations && operator && (
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        title={item.locked ? "请先解锁位置" : "设置站内相对位置"}
-                        aria-label={`设置站内相对位置 ${item.name}`}
-                        disabled={item.locked}
-                        onClick={(event) => edit(item, "设置位置", event.currentTarget)}
-                      >
-                        <PencilLine />
-                      </Button>
-                    )}
-                    {canReview && <ReleaseButton row={item} review={review} />}
+                    {extra &&
+                      (item.marked || (canReview && !releaseUnavailable(item)) ? (
+                        <RowMore label={`${item.name} · ${item.id}`}>{extra}</RowMore>
+                      ) : (
+                        extra
+                      ))}
                     {!operations && !operator && !item.marked && "—"}
                   </td>
                 </tr>

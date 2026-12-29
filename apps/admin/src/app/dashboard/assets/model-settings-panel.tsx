@@ -28,11 +28,13 @@ const colors = {
 export function RegistrationLabel({ setting, settings }: { setting?: ModelSetting; settings?: SettingsResource }) {
   if (!setting) {
     const state = settings?.data !== undefined ? "待核对" : "读取中…";
-    return <span className="text-muted-foreground text-xs">{settings?.error ? "暂不可用" : state}</span>;
+    return (
+      <span className="text-muted-foreground text-(length:--work-note)">{settings?.error ? "暂不可用" : state}</span>
+    );
   }
   return (
     <span
-      className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium tabular-nums ${colors[setting.status]}`}
+      className={`inline-flex items-center rounded-md px-1.5 py-0.5 font-medium text-(length:--work-note) tabular-nums ${colors[setting.status]}`}
     >
       {modelStatusLabels[setting.status]}
       {setting.version > 0 && ` · V${setting.version}`}
@@ -43,7 +45,7 @@ export function RegistrationLabel({ setting, settings }: { setting?: ModelSettin
 export function SettingsUnavailable({ settings }: { settings: SettingsResource }) {
   if (!settings.error && settings.data === undefined) {
     return (
-      <p role="status" className="text-muted-foreground text-xs">
+      <p role="status" className="text-muted-foreground text-(length:--work-note)">
         正在读取本站型号登记状态…
       </p>
     );
@@ -54,7 +56,10 @@ export function SettingsUnavailable({ settings }: { settings: SettingsResource }
       ? "当前服务未提供型号登记设置。"
       : `本站型号登记设置暂不可用（${settings.error}）。`;
   return (
-    <div role="alert" className="bg-muted/50 flex flex-wrap items-center gap-2 px-4 py-3 text-xs leading-relaxed">
+    <div
+      role="alert"
+      className="bg-muted/50 flex flex-wrap items-center gap-2 px-4 py-3 leading-relaxed text-(length:--work-note)"
+    >
       <p className="min-w-0 flex-1 basis-48 [overflow-wrap:anywhere]">
         {settings.error
           ? `${unavailable}仍可查看型号参数和关联设备。`
@@ -81,12 +86,18 @@ function SettingHistory({ setting }: { setting: ModelSetting }) {
   )
     return <Pending error="设置历史与本站型号或版本不一致，请重读核对。" reload={history.reload} />;
   return (
-    <section className="min-w-0 space-y-2 border-t pt-2 text-xs">
+    <section className="min-w-0 space-y-2 border-t pt-2 text-(length:--work-note)">
       <div className="flex items-center justify-between gap-2">
         <h4 className="font-medium">型号设置历史 · {rows.length} 条</h4>
-        <Button type="button" size="sm" variant="ghost" onClick={history.reload}>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="outline"
+          title="刷新型号设置历史"
+          aria-label="刷新型号设置历史"
+          onClick={history.reload}
+        >
           <RefreshCw />
-          重读历史
         </Button>
       </div>
       {rows.length > setting.version && <p role="status">历史中已有更新版本，请重新加载设置。</p>}
@@ -129,14 +140,14 @@ export function ModelSettingsPanel({
   const rows = settings.data;
   const conflict = setting.status === "conflict";
   return (
-    <section className="min-w-0 space-y-2 rounded-lg border p-3 text-[0.8125rem]">
+    <section className="min-w-0 space-y-2 rounded-lg border p-3 text-(length:--work-body)">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="panel-title">本站台账登记</h3>
         <RegistrationLabel setting={setting} />
         <Button
           size="icon-sm"
           className="ml-auto"
-          variant="ghost"
+          variant="outline"
           aria-label="刷新型号登记设置"
           title="刷新型号登记设置"
           disabled={editing}
@@ -145,16 +156,14 @@ export function ModelSettingsPanel({
           <RefreshCw />
         </Button>
       </div>
-      <p className="text-muted-foreground text-xs leading-relaxed">
-        仅启用后可在本站台账中选择该型号。停用保留已有登记，现役设备不变。
+      <p className="text-muted-foreground leading-relaxed text-(length:--work-note)">
+        停用后不可新选，已有登记和现役设备不变。
       </p>
       {!conflict && (
         <div className="space-y-1 wrap-anywhere">
           <p>目录厂家　{setting.manufacturer}</p>
           <p>厂家工商登记全称　{registeredNameText(setting)}</p>
-          <p className="text-muted-foreground text-xs">
-            基本资料中的厂家来自设备目录。工商全称由本站单独登记，仅限虚构资料，未作工商核验。
-          </p>
+          <p className="text-muted-foreground text-(length:--work-note)">工商全称为本站虚构登记，未经核验。</p>
         </div>
       )}
       {conflict && (
@@ -166,7 +175,7 @@ export function ModelSettingsPanel({
         <div className="space-y-1 leading-relaxed [overflow-wrap:anywhere]">
           <p className="whitespace-pre-wrap">型号备注　{setting.note || "无"}</p>
           <p className="whitespace-pre-wrap">设置原因　{setting.reason}</p>
-          <p className="text-muted-foreground text-xs">
+          <p className="text-muted-foreground text-(length:--work-note)">
             {setting.role && roles[setting.role].name} · {setting.at && timestamp(setting.at)}
           </p>
         </div>
@@ -182,7 +191,7 @@ export function ModelSettingsPanel({
           <History />
           {history ? "收起设置历史" : "设置历史"}
         </Button>
-        {role !== "operator" && <span className="text-muted-foreground text-xs">只读</span>}
+        {role !== "operator" && <span className="text-muted-foreground text-(length:--work-note)">只读</span>}
       </div>
       {history && !editing && <SettingHistory setting={setting} />}
       {editing && (

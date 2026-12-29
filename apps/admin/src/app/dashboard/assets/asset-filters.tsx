@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 
-import { ChevronRight, Factory, Folder, Layers, LayoutGrid, RotateCcw, Search } from "lucide-react";
+import { ChevronRight, Factory, Folder, Layers, LayoutGrid, Search } from "lucide-react";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { useStation } from "../_components/scope";
 import { type Area, type AssetType, emptyFilters, type Filters, flattenAreas, type ModelClass } from "./assets";
 import { classLabels } from "./class-catalog";
 import { ClassPicker } from "./class-picker";
+import { FilterField, filterGrid } from "./filter-field";
 import { StationDirectory } from "./station-directory";
 
 type AreaProps = { root: Area; selected: string; choose: (id: string) => void };
@@ -257,37 +258,41 @@ export function Choice({
   change: (next: string) => void;
 }) {
   return (
-    <Select value={value || "*"} onValueChange={(next) => change(next === "*" ? "" : next)}>
-      <SelectTrigger aria-label={label} className="max-w-full">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent position="popper" collisionPadding={8}>
-        <SelectItem value="*">全部{label}</SelectItem>
-        {options.map(([id, name]) => (
-          <SelectItem key={id} value={id} className="[overflow-wrap:anywhere] whitespace-normal">
-            {name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <FilterField label={label}>
+      <Select value={value || "*"} onValueChange={(next) => change(next === "*" ? "" : next)}>
+        <SelectTrigger aria-label={label} className="max-w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent position="popper" collisionPadding={8}>
+          <SelectItem value="*">全部{label}</SelectItem>
+          {options.map(([id, name]) => (
+            <SelectItem key={id} value={id} className="[overflow-wrap:anywhere] whitespace-normal">
+              {name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </FilterField>
   );
 }
 
 export function Keyword({ label, value, change }: { label: string; value: string; change: (text: string) => void }) {
   return (
-    <InputGroup className="min-w-[min(100%,14rem)] flex-1">
-      <InputGroupAddon>
-        <Search />
-      </InputGroupAddon>
-      <InputGroupInput
-        type="search"
-        aria-label={label}
-        placeholder={label}
-        maxLength={100}
-        value={value}
-        onChange={(event) => change(event.target.value)}
-      />
-    </InputGroup>
+    <FilterField label="关键字">
+      <InputGroup className="h-[36px] min-w-0">
+        <InputGroupAddon>
+          <Search />
+        </InputGroupAddon>
+        <InputGroupInput
+          type="search"
+          aria-label={label}
+          placeholder={label}
+          maxLength={100}
+          value={value}
+          onChange={(event) => change(event.target.value)}
+        />
+      </InputGroup>
+    </FilterField>
   );
 }
 
@@ -307,71 +312,75 @@ export function AssetFilters({
     new Set(types.filter((group) => !filters.type || group.type === filters.type).flatMap((group) => group.models)),
   );
   const controls = (
-    <div className="flex flex-wrap items-center gap-2 px-4 py-3">
-      <Keyword
-        label={classes.length ? "编号、间隔编码、名称、型号或厂家" : "编号、名称、型号或厂家"}
-        value={filters.q}
-        change={(q) => change({ ...filters, q })}
-      />
-      {classes.length > 0 && (
-        <div className="max-w-full min-w-0 @5xl/assets:hidden">
-          <ClassPicker
-            label="模型分类"
-            value={filters.modelClassId}
-            filter
-            catalog={classes}
-            change={(modelClassId) => change({ ...filters, modelClassId })}
-          />
-        </div>
-      )}
-      <Choice
-        label="类型"
-        value={filters.type}
-        options={types.map((group) => [group.type, group.type])}
-        change={(type) => change({ ...filters, type, model: "" })}
-      />
-      <Choice
-        label="型号"
-        value={filters.model}
-        options={models.map((model) => [model, model])}
-        change={(model) => change({ ...filters, model })}
-      />
-      <Choice
-        label="状态"
-        value={filters.status}
-        options={[
-          ["normal", "正常"],
-          ["warning", "告警"],
-        ]}
-        change={(status) => change({ ...filters, status })}
-      />
-      <Choice
-        label="标注"
-        value={filters.marking}
-        options={[
-          ["marked", "已标注"],
-          ["unmarked", "未标注"],
-        ]}
-        change={(marking) => change({ ...filters, marking })}
-      />
-      <Choice
-        label="锁定状态"
-        value={filters.locked}
-        options={[
-          ["true", "已锁定"],
-          ["false", "未锁定"],
-        ]}
-        change={(locked) => change({ ...filters, locked })}
-      />
-      <Button
-        variant="ghost"
-        size="sm"
-        disabled={!Object.values(filters).some(Boolean)}
-        onClick={() => change(emptyFilters)}
-      >
-        <RotateCcw />
-        重置
-      </Button>
+    <div className="@container p-4">
+      <div className={filterGrid}>
+        <Keyword
+          label={classes.length ? "编号、间隔编码、名称、型号或厂家" : "编号、名称、型号或厂家"}
+          value={filters.q}
+          change={(q) => change({ ...filters, q })}
+        />
+        {classes.length > 0 && (
+          <div className="max-w-full min-w-0 @5xl/assets:hidden">
+            <FilterField label="模型分类">
+              <ClassPicker
+                label="模型分类"
+                value={filters.modelClassId}
+                filter
+                catalog={classes}
+                change={(modelClassId) => change({ ...filters, modelClassId })}
+              />
+            </FilterField>
+          </div>
+        )}
+        <Choice
+          label="类型"
+          value={filters.type}
+          options={types.map((group) => [group.type, group.type])}
+          change={(type) => change({ ...filters, type, model: "" })}
+        />
+        <Choice
+          label="型号"
+          value={filters.model}
+          options={models.map((model) => [model, model])}
+          change={(model) => change({ ...filters, model })}
+        />
+        <Choice
+          label="状态"
+          value={filters.status}
+          options={[
+            ["normal", "正常"],
+            ["warning", "告警"],
+          ]}
+          change={(status) => change({ ...filters, status })}
+        />
+        <Choice
+          label="标注"
+          value={filters.marking}
+          options={[
+            ["marked", "已标注"],
+            ["unmarked", "未标注"],
+          ]}
+          change={(marking) => change({ ...filters, marking })}
+        />
+        <Choice
+          label="锁定状态"
+          value={filters.locked}
+          options={[
+            ["true", "已锁定"],
+            ["false", "未锁定"],
+          ]}
+          change={(locked) => change({ ...filters, locked })}
+        />
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-[36px] min-w-[76px] justify-self-end text-(length:--work-body)"
+          disabled={!Object.values(filters).some(Boolean)}
+          onClick={() => change(emptyFilters)}
+        >
+          重置
+        </Button>
+      </div>
     </div>
   );
   if (!modelPage) return controls;

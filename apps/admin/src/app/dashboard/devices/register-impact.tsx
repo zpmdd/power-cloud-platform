@@ -213,13 +213,12 @@ export function ImpactButton({ target, inline = false }: { target?: Target; inli
         <Button
           type="button"
           variant={inline ? "ghost" : "outline"}
-          size={inline ? "icon-sm" : "sm"}
+          size="sm"
           title={label}
           aria-label={inline ? label : "退役影响（本页单选已接入设备，只读）"}
           disabled={!target}
         >
-          <FileSearch />
-          {!inline && "退役影响"}
+          {!inline && <FileSearch />} 退役影响
         </Button>
       </DialogTrigger>
       {target && (

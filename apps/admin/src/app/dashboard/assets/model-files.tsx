@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
 
-import { Eye } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
@@ -108,10 +106,10 @@ export function ModelFiles({ model }: { model: Model }) {
         <table aria-label="型号附件" className="data-table">
           <thead>
             <tr>
-              <th>序号</th>
+              <th className="text-right">序号</th>
               <th>文件名称</th>
               <th>上传时间</th>
-              <th>操作</th>
+              <th className="text-right">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -124,15 +122,15 @@ export function ModelFiles({ model }: { model: Model }) {
             )}
             {model.attachments?.map((file, index) => (
               <tr key={file.id}>
-                <td>{index + 1}</td>
-                <td>
+                <td className="text-right">{index + 1}</td>
+                <td className="max-w-64 wrap-anywhere whitespace-normal">
                   {file.name}
                   <p className="text-muted-foreground text-xs whitespace-normal empty:hidden">
                     {sheetScope(file, model)}
                   </p>
                 </td>
                 <td>{file.uploadedAt ? timestamp(file.uploadedAt) : "按需生成，未上传"}</td>
-                <td>
+                <td className="text-right">
                   <Button
                     variant="ghost"
                     size="sm"
@@ -140,7 +138,6 @@ export function ModelFiles({ model }: { model: Model }) {
                     aria-label={`预览 ${file.name}`}
                     onClick={() => setCurrent(file)}
                   >
-                    <Eye />
                     预览
                   </Button>
                 </td>

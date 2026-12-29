@@ -83,7 +83,7 @@
 }
 
 .tools {
-  gap: 4px;
+  gap: 6px;
 }
 
 .tools:not(:first-child) {
@@ -99,7 +99,7 @@
   font-weight: 500;
 }
 
-.actions [data-slot="button"],
+.actions [data-slot="button"]:where(:not([data-size^="icon"])),
 .filters :is(button, input),
 .preview button,
 .card [data-slot="button"] {
@@ -113,7 +113,7 @@
   padding: 0 11px;
 }
 
-.actions svg,
+.actions :where(:not([data-size^="icon"])) > svg,
 .filters svg,
 .notes svg {
   width: 18px;
@@ -278,11 +278,6 @@
   font-weight: 550;
 }
 
-.tools button {
-  padding-inline: 8px;
-  color: var(--muted-foreground);
-}
-
 .bar {
   padding: 12px 16px;
 }
@@ -316,12 +311,6 @@
 
 .bar .actions {
   margin-left: auto;
-}
-
-.tools button:hover,
-.tools button[aria-expanded="false"] {
-  color: var(--link);
-  background-color: var(--row-selected, var(--accent));
 }
 
 .table {
@@ -496,7 +485,7 @@
   .bar .actions {
     margin-left: 0;
   }
-  .actions [data-slot="button"] {
+  .actions [data-slot="button"]:not([data-size^="icon"]) {
     padding-inline: 7px;
   }
   .pagination select {
