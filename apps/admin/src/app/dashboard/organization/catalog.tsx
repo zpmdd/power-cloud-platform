@@ -12,7 +12,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { DepartmentEditor } from "./department-editor";
 import { canEditDepartments, departmentMembers, departmentRows, namedId } from "./department-model";
-import { localDirectoryCsv, menuCreationTime, registrationTime } from "./directory-display";
+import { departmentHierarchy, localDirectoryCsv, menuCreationTime, registrationTime } from "./directory-display";
 import { useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools, RowInfo, useTableRows } from "./list-tools";
@@ -41,6 +41,27 @@ type DepartmentsProps = ListProps &
     editing?: Department | "new";
     edit: (item?: Department | "new") => void;
   };
+
+function DepartmentHierarchy({ departments, item }: { departments: Department[]; item: Department }) {
+  const { path, incomplete, children } = departmentHierarchy(departments, item);
+  return (
+    <>
+      <p className="text-muted-foreground text-xs">当前部门路径（含本部门）</p>
+      {incomplete && <p>上级部门缺失，仅显示可见层级。</p>}
+      <p>{path}</p>
+      <p className="text-muted-foreground text-xs">直属下级（{children.length}）</p>
+      {children.length ? (
+        <ul className="space-y-1">
+          {children.map((child) => (
+            <li key={child.id}>{child.name}</li>
+          ))}
+        </ul>
+      ) : (
+        <p>暂无直属下级</p>
+      )}
+    </>
+  );
+}
 
 export function Departments({ data, inspect, save, refresh, readOnly, editing, edit, reloadList }: DepartmentsProps) {
   const { station, role } = useStation();
@@ -84,7 +105,8 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
     setCode("");
     setStatus("all");
   }
-  const rows = departmentRows(data.departments).filter((item) => {
+  const departments = departmentRows(data.departments);
+  const rows = departments.filter((item) => {
     if (!filtering) {
       if (item.parentId && (hidden.has(item.parentId) || folded.has(item.parentId))) {
         hidden.add(item.id);
@@ -288,8 +310,8 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
                         <Plus />
                       </Button>
                     )}
-                    <RowInfo label={`关联说明 · ${label}`} icon={<Link2 />}>
-                      <p>关联对象和用途尚未确认。此处仅提供说明，不执行关联操作。</p>
+                    <RowInfo label={`查看部门层级 · ${label.trim() || item.id}`} icon={<Link2 />}>
+                      <DepartmentHierarchy departments={departments} item={item} />
                     </RowInfo>
                   </td>
                 </tr>
@@ -322,6 +344,9 @@ export function Departments({ data, inspect, save, refresh, readOnly, editing, e
     </section>
   );
 }
+
+const allowAssignment = { id: "enabled", name: "允许新分配" };
+const stopAssignment = { id: "disabled", name: "停止新分配" };
 
 export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: ListProps & EditorProps) {
   const { role } = useStation();
@@ -407,7 +432,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
           value={code}
           onChange={(e) => setCode(e.target.value)}
         />
-        <Filter label="全部分配状态" value={state} change={setState} />
+        <Filter label="全部分配状态" options={[allowAssignment, stopAssignment]} value={state} change={setState} />
         <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
           创建时间
           <Input
@@ -458,7 +483,9 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
                 {shown("显示顺序") && <td className="tabular-nums">{item.displayOrder ?? "—"}</td>}
                 {shown("分配状态") && (
                   <td>
-                    <State enabled={item.assignable} />
+                    <span className={item.assignable ? "text-(--series-secondary)" : "text-muted-foreground"}>
+                      {(item.assignable ? allowAssignment : stopAssignment).name}
+                    </span>
                   </td>
                 )}
                 {shown("创建时间") && <td>{item.createdAt.slice(0, 19).replace("T", " ")}</td>}
@@ -499,7 +526,7 @@ export function Roles({ data, inspect, save, refresh, readOnly, reloadList }: Li
       {!rows.length && <Empty>{start && end && start > end ? "结束日期不能早于起始日期" : "没有匹配的角色"}</Empty>}
       {table.pager}
       <p className="text-muted-foreground border-t px-4 py-3 text-xs">
-        虚构岗位仅用于草案预览。停用角色停止新分配，已有分配保留至手动撤销。
+        虚构岗位仅用于草案预览。停止新分配后，已有分配保留至手动撤销。
       </p>
       {editing && (
         <RoleEditor data={data} item={editing} save={save} refresh={refresh} close={() => setEditing(undefined)} />

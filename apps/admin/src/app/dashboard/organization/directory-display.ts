@@ -1,5 +1,21 @@
 import { timestamp } from "@/lib/power";
 
+import { ancestry, choiceName, type Department } from "./organization";
+
+export function departmentHierarchy(departments: Department[], item: Department) {
+  const path = [...ancestry(departments, item), item.id];
+  const byId = new Map(departments.map((row) => [row.id, row]));
+  function label(id: string) {
+    const row = byId.get(id);
+    return row?.name.trim() ? choiceName(departments, row) : `未命名部门（${id}）`;
+  }
+  return {
+    incomplete: byId.get(path[0])?.parentId !== null,
+    path: path.map(label).join(" / "),
+    children: departments.filter((row) => row.parentId === item.id).map(({ id }) => ({ id, name: label(id) })),
+  };
+}
+
 export function registrationTime(at?: string) {
   return at && Number.isFinite(Date.parse(at)) ? timestamp(at) : "";
 }
