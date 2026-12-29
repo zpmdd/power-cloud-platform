@@ -35,6 +35,7 @@ export type Ticket = {
 };
 
 export const initialFilters = {
+  source: "all",
   mode: "month",
   type: "all",
   subtype: "",
@@ -105,7 +106,12 @@ export function archiveQuery(
   if (status !== "all") params.set("status", status);
   if (project !== "all") params.set("project", project);
   if (mode === "number") {
-    if (!number.trim()) return { hint: "输入完整或部分档案编号，回查本站所有月份。" };
+    if (!number.trim())
+      return {
+        hint: management
+          ? "输入完整或部分原票号或登记号，回查本站所有月份。"
+          : "输入完整或部分档案编号，回查本站所有月份。",
+      };
     params.set("number", number.trim());
   } else {
     if (keyword.trim()) params.set("q", keyword.trim());
@@ -276,6 +282,8 @@ export function ArchiveFilters({
 }) {
   const { mode, type, status, keyword, number, startDate, endDate } = filters;
   const byNumber = mode === "number";
+  const numberHint = management ? "原票号或登记号，跨月回查" : "输入档案编号，跨月回查";
+  const keywordHint = management ? "搜索编号或题名" : "搜索档案编号或名称";
   return (
     <>
       <Select
@@ -296,6 +304,18 @@ export function ArchiveFilters({
         </SelectContent>
       </Select>
       {management && <StationFilter />}
+      {management && (
+        <Select value={filters.source} onValueChange={(source) => change({ ...filters, source })}>
+          <SelectTrigger aria-label="资料来源">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">全部来源</SelectItem>
+            <SelectItem value="archive">来源档案</SelectItem>
+            <SelectItem value="local">本地登记</SelectItem>
+          </SelectContent>
+        </Select>
+      )}
       {management ? (
         <Select
           value={filters.subtype ? `subtype:${filters.subtype}` : type}
@@ -417,7 +437,7 @@ export function ArchiveFilters({
         <Input
           type="search"
           aria-label={byNumber ? "跨月回查档案编号" : "按档案编号或名称查询"}
-          placeholder={byNumber ? "输入档案编号，跨月回查" : "搜索档案编号或名称"}
+          placeholder={byNumber ? numberHint : keywordHint}
           className="pl-8"
           value={byNumber ? number : keyword}
           maxLength={60}

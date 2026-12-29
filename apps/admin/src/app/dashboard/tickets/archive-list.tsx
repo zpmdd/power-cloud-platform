@@ -1,11 +1,25 @@
-import { Eye } from "lucide-react";
+import { useMemo } from "react";
+
+import { Eye, PencilLine, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { timestamp } from "@/lib/power";
 
 import { restoreButtonFocus } from "../_components/return-focus";
+import { useTableRows } from "../organization/list-tools";
 import { useWorkSelection } from "../tasks/_components/work-selection";
-import { statuses, type Ticket, types } from "./archive-filters";
+import { type initialFilters, statuses, type Ticket, types } from "./archive-filters";
+import { type ArchiveRow, filterRegistrations, type Registration, rowKey } from "./registrations";
+
+export function useArchiveTable(filters: typeof initialFilters, tickets?: Ticket[], registrations?: Registration[]) {
+  // 本页勾选按对象识别。保留同一次读取的行对象，合并后只分页一次。
+  const sources = useMemo(() => tickets?.map((row) => ({ ...row, source: "archive" as const })), [tickets]);
+  const local = registrations && filterRegistrations(registrations, filters);
+  const combined: ArchiveRow[] = [...(local ?? []), ...(sources ?? [])];
+  const table = useTableRows(combined, {});
+  return { ...table, total: combined.length, localCount: local?.length };
+}
 
 function statusLabel(ticket: Ticket) {
   return ticket.status ? statuses[ticket.status] : "未提供";
@@ -66,51 +80,102 @@ export function archiveView(items: Ticket[], trigger: HTMLButtonElement): Archiv
   };
 }
 
-type Props = { items: Ticket[]; stationName: string; open: (view: ArchiveView) => void };
+export type RegistrationView = { trigger: HTMLButtonElement } & (
+  | { mode: "add" }
+  | { mode: "edit" | "view"; row: Registration }
+);
+type Props = {
+  items: ArchiveRow[];
+  stationName: string;
+  open: (view: ArchiveView) => void;
+  local?: { writable: boolean; show: (view: RegistrationView) => void };
+};
 
 export function ArchiveToolbar({
   selected,
   open,
   clear,
+  local,
 }: {
-  selected: Ticket[];
+  selected: ArchiveRow[];
   open: Props["open"];
   clear: () => void;
+  local?: Props["local"];
 }) {
-  const ticket = selected.length === 1 ? selected[0] : undefined;
+  const single = selected.length === 1 ? selected[0] : undefined;
+  const registration = single?.source === "local" ? single : undefined;
+  const sources = selected.filter((row) => row.source !== "local");
   return (
     <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-sm">
+      {local && (
+        <>
+          <Button
+            size="sm"
+            disabled={!local.writable}
+            onClick={(event) => local.show({ mode: "add", trigger: event.currentTarget })}
+          >
+            <Plus /> 新增
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!local.writable || !registration}
+            onClick={(event) =>
+              registration && local.show({ mode: "edit", row: registration, trigger: event.currentTarget })
+            }
+          >
+            <PencilLine /> 修改
+          </Button>
+        </>
+      )}
       <span role="status" className="min-w-0 wrap-anywhere tabular-nums">
         本页已选 {selected.length} 条
-        {ticket && ` · ${ticket.id} · 档案状态 ${statusLabel(ticket)} · 业务状态 ${ticket.businessStatus ?? "未提供"}`}
+        {single &&
+          (single.source === "local"
+            ? ` · 本地登记 ${single.registrationId} · V${single.version}`
+            : ` · ${single.id} · 档案状态 ${statusLabel(single)} · 业务状态 ${single.businessStatus ?? "未提供"}`)}
       </span>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        disabled={!selected.length}
-        onClick={(event) => open(archiveView(selected, event.currentTarget))}
-      >
-        <Eye /> {selected.length > 1 ? "逐条查看所选" : "查看所选来源档案"}
-      </Button>
+      {registration && local && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={(event) => local.show({ mode: "view", row: registration, trigger: event.currentTarget })}
+        >
+          <Eye /> 查看所选登记
+        </Button>
+      )}
+      {sources.length === selected.length && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={!selected.length}
+          onClick={(event) => open(archiveView(sources, event.currentTarget))}
+        >
+          <Eye /> {selected.length > 1 ? "逐条查看所选" : "查看所选来源档案"}
+        </Button>
+      )}
+      {!registration && sources.length !== selected.length && <span>请逐行查看。修改时仅勾选一条本地登记。</span>}
       {selected.length > 0 && (
         <Button type="button" size="sm" variant="ghost" onClick={clear}>
           清空勾选
         </Button>
       )}
-      <span className="text-muted-foreground text-xs">勾选仅供本页查阅，翻页清空。导出仍按全部筛选结果。</span>
+      <span className="text-muted-foreground text-xs">勾选仅限本页，翻页清空。导出仅含筛选后的来源档案。</span>
       <p className="text-muted-foreground w-full text-xs leading-relaxed">
-        原票作废状态随来源保留，原附件随原票留存。档案页只读，不提供删除操作。
+        原票作废状态随来源保留，原附件随原票留存。来源档案只读，不提供删除操作。
+        {local?.writable && "仅可修改本页单选的一条本地登记。"}
       </p>
     </div>
   );
 }
 
-export function Archive({ items, stationName, open }: Props) {
+export function Archive({ items, stationName, open, local }: Props) {
   const { selected, marked, setChecked, header, checkbox } = useWorkSelection(items, items);
   const table = (
     <table className="data-table daily-table [&_input]:accent-primary [&_input]:size-4 [&_input]:cursor-pointer">
-      <caption className="sr-only">两票档案，按归档日期从新到旧排列</caption>
+      <caption className="sr-only">两票档案，{local && "本地登记按登记时间倒序，"}来源档案按归档日期倒序</caption>
       <thead>
         <tr>
           <th scope="col" className="w-10 text-center" title="全选或取消选择本页档案">
@@ -124,17 +189,55 @@ export function Archive({ items, stationName, open }: Props) {
           <th className="hidden @5xl:table-cell">业务状态</th>
           <th>档案名称 / 编号</th>
           <th className="hidden @xl:table-cell">档案状态</th>
-          <th className="hidden @xl:table-cell" aria-sort="descending">
-            归档日期
+          <th className="hidden @xl:table-cell" aria-sort={local ? undefined : "descending"}>
+            {local ? "归档日 / 登记时间" : "归档日期"}
           </th>
           <th className="text-right">操作</th>
         </tr>
       </thead>
       <tbody>
         {items.map((item) => {
+          if (item.source === "local") {
+            const registered = timestamp(item.registeredAt);
+            return (
+              <tr key={rowKey(item)} className={marked.has(item) ? "bg-(--series-primary)/8" : undefined}>
+                <td className="text-center">{checkbox(item, `选择登记 ${item.registrationId}（${item.title}）`)}</td>
+                <td className="hidden wrap-anywhere whitespace-normal @3xl:table-cell">{item.project ?? "未指定"}</td>
+                <td className="hidden wrap-anywhere whitespace-normal @3xl:table-cell">{stationName}</td>
+                <td className="hidden @xl:table-cell">{types[item.type]}</td>
+                <td className="hidden @4xl:table-cell">不适用</td>
+                <td className="hidden @5xl:table-cell">不适用</td>
+                <td className="hidden @5xl:table-cell">不适用</td>
+                <td className="text-muted-foreground space-y-1 text-xs wrap-anywhere whitespace-normal">
+                  <div className="text-foreground text-sm font-medium">{item.title}</div>
+                  <div className="text-(--series-primary)">本地登记 · 虚构 · V{item.version}</div>
+                  <div>{item.registrationId}</div>
+                  <div>卷内索引 · {item.fileRef}</div>
+                  <div className="@3xl:hidden">
+                    {item.project ?? "未指定"} · {stationName}
+                  </div>
+                  <div className="@xl:hidden">
+                    {types[item.type]} · 登记 {registered}
+                  </div>
+                </td>
+                <td className="hidden @xl:table-cell">不适用</td>
+                <td className="hidden @xl:table-cell">{registered}</td>
+                <td className="text-right">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`查看登记 ${item.registrationId} 历版`}
+                    onClick={(event) => local?.show({ mode: "view", row: item, trigger: event.currentTarget })}
+                  >
+                    <Eye /> 历版
+                  </Button>
+                </td>
+              </tr>
+            );
+          }
           const time = completionTime(item).slice(0, 16);
           return (
-            <tr key={item.id} className={marked.has(item) ? "bg-(--series-primary)/8" : undefined}>
+            <tr key={rowKey(item)} className={marked.has(item) ? "bg-(--series-primary)/8" : undefined}>
               <td className="text-center">{checkbox(item, `选择档案 ${item.id}（${item.title}）`)}</td>
               <td className="hidden wrap-anywhere whitespace-normal @3xl:table-cell">{item.project ?? "未记录"}</td>
               <td className="hidden wrap-anywhere whitespace-normal @3xl:table-cell">{stationName}</td>
@@ -149,7 +252,10 @@ export function Archive({ items, stationName, open }: Props) {
               <td className="hidden @5xl:table-cell">{item.businessStatus ?? "未提供"}</td>
               <td className="text-muted-foreground space-y-1 text-xs wrap-anywhere whitespace-normal">
                 <div className="text-foreground text-sm font-medium">{item.title}</div>
-                <div>{item.id}</div>
+                <div>
+                  {local && "来源档案 · 只读 · "}
+                  {item.id}
+                </div>
                 <div className="@3xl:hidden">
                   {item.project ?? "未记录"} · {stationName}
                 </div>
@@ -187,8 +293,8 @@ export function Archive({ items, stationName, open }: Props) {
   );
   return (
     <>
-      <ArchiveToolbar selected={selected} open={open} clear={() => setChecked([])} />
-      <div className="overflow-x-auto">{table}</div>
+      <ArchiveToolbar selected={selected} open={open} clear={() => setChecked([])} local={local} />
+      {items.length > 0 && <div className="overflow-x-auto">{table}</div>}
     </>
   );
 }

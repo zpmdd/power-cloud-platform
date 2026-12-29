@@ -14,10 +14,11 @@ import { ApiError, errorMessage, jsonRequest, stationPath } from "@/lib/api";
 import type { Role } from "@/lib/power";
 
 import { FileButton, PageHeading } from "../_components/controls";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
-import { ListTools, useTableRows } from "../organization/list-tools";
+import { ListTools } from "../organization/list-tools";
 import {
   ArchiveFilters,
   archiveExportParams,
@@ -27,8 +28,18 @@ import {
   type Ticket,
   ticketCsvName,
 } from "./archive-filters";
-import { Archive, ArchiveFields, type ArchiveView, archiveView, SelectionNav } from "./archive-list";
+import {
+  Archive,
+  ArchiveFields,
+  type ArchiveView,
+  archiveView,
+  type RegistrationView,
+  SelectionNav,
+  useArchiveTable,
+} from "./archive-list";
 import { AttachmentTile, type TicketAttachment } from "./attachment-preview";
+import { RegistrationDialog } from "./registration-dialog";
+import { archiveOnly, type RegistrationList, rowKey, validRegistrations } from "./registrations";
 
 const Drills = dynamic(() => import("./_drills/drills"), {
   loading: () => <p role="status">正在加载本机虚构演练，不构成作业许可。</p>,
@@ -65,12 +76,14 @@ function useFilterOptions(role: Role, path: string | null, label: string) {
   return { ...(state.revision === revision ? state : undefined), reload: () => setRevision((value) => value + 1) };
 }
 
-function TicketDialog({ items, onCloseAutoFocus, onClose }: ArchiveView & { onClose: (item: Ticket) => void }) {
+type SourceView = ArchiveView | { reference: Pick<Ticket, "id" | "type">; trigger: HTMLButtonElement };
+
+function TicketDialog({ view, onClose }: { view: SourceView; onClose: (item?: Ticket) => void }) {
   const [index, setIndex] = useState(0);
-  const item = items[index];
+  const item = "items" in view ? view.items[index] : undefined;
   const close = () => onClose(item);
   const { station, role } = useStation();
-  const { id } = item;
+  const { id, type } = "reference" in view ? view.reference : view.items[index];
   const path = stationPath(station.id, `tickets/${encodeURIComponent(id)}`);
   const detail = useResource<Detail>(role, path);
   const data = detail.data;
@@ -79,16 +92,18 @@ function TicketDialog({ items, onCloseAutoFocus, onClose }: ArchiveView & { onCl
     (!data ||
       data.stationId !== station.id ||
       data.id !== id ||
-      data.type !== item.type ||
-      data.status !== item.status ||
-      data.archivedOn !== item.archivedOn ||
-      data.title !== item.title ||
-      (data.project ?? null) !== (item.project ?? null) ||
-      (data.completedAt ?? null) !== (item.completedAt ?? null) ||
-      (data.subtype ?? null) !== (item.subtype ?? null) ||
-      (data.businessStatus ?? null) !== (item.businessStatus ?? null) ||
-      (data.qualified ?? null) !== (item.qualified ?? null) ||
-      (data.remark ?? null) !== (item.remark ?? null) ||
+      data.type !== type ||
+      (item
+        ? data.status !== item.status ||
+          data.archivedOn !== item.archivedOn ||
+          data.title !== item.title ||
+          (data.project ?? null) !== (item.project ?? null) ||
+          (data.completedAt ?? null) !== (item.completedAt ?? null) ||
+          (data.subtype ?? null) !== (item.subtype ?? null) ||
+          (data.businessStatus ?? null) !== (item.businessStatus ?? null) ||
+          (data.qualified ?? null) !== (item.qualified ?? null) ||
+          (data.remark ?? null) !== (item.remark ?? null)
+        : !matchesArchive(data, station.id, new URLSearchParams(), false)) ||
       typeof data.stationName !== "string" ||
       !data.attachment ||
       !data.attachment.id ||
@@ -104,7 +119,9 @@ function TicketDialog({ items, onCloseAutoFocus, onClose }: ArchiveView & { onCl
       }}
     >
       <DialogContent
-        onCloseAutoFocus={onCloseAutoFocus}
+        onCloseAutoFocus={
+          "reference" in view ? (event) => restoreButtonFocus(view.trigger, event) : view.onCloseAutoFocus
+        }
         className="max-h-[94dvh] grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto p-3 sm:max-w-3xl sm:p-4"
       >
         <DialogHeader className="pr-6">
@@ -113,7 +130,7 @@ function TicketDialog({ items, onCloseAutoFocus, onClose }: ArchiveView & { onCl
             {id} · {ticket?.title ?? station.name} · 虚构档案，仅供查阅
           </DialogDescription>
         </DialogHeader>
-        <SelectionNav index={index} total={items.length} change={setIndex} />
+        {"items" in view && <SelectionNav index={index} total={view.items.length} change={setIndex} />}
         {ticket ? (
           <>
             <ArchiveFields ticket={ticket} />
@@ -144,7 +161,9 @@ function TicketArchive() {
   const { station, role, month, update } = useStation();
   const management = useBusinessView() === "tickets";
   const [selection, setFilters] = useState<typeof initialFilters | undefined>(undefined);
-  const [viewing, setViewing] = useState<ArchiveView>();
+  const [viewing, setViewing] = useState<SourceView>();
+  const [registration, setRegistration] = useState<RegistrationView>();
+  const [saved, setSaved] = useState<{ id: string; version: number }>();
   const [recent, setRecent] = useState<Ticket>();
   const path = stationPath(station.id, "tickets");
   const projects = useFilterOptions(role, `${path}/filters/projects`, "项目部");
@@ -156,7 +175,14 @@ function TicketArchive() {
     (projects.unsupported && (filters.mode === "completed" || filters.project !== "all")) ||
     ((projects.unsupported || subtypes.unsupported) && filters.subtype.length > 0);
   const { query, hint, error } = unsupported ? {} : archiveQuery(filters, month, management);
-  const list = useResource<Ticket[]>(role, query ? `${path}?${query}` : null);
+  const includeSources = filters.source !== "local";
+  const sourceOnly = archiveOnly(filters);
+  const includeLocal = management && filters.source !== "archive" && !sourceOnly;
+  const list = useResource<Ticket[]>(role, query && includeSources ? `${path}?${query}` : null);
+  const local = useResource<RegistrationList>(role, management ? `${path}/local/registrations` : null);
+  const localInvalid = local.data !== undefined && !validRegistrations(local.data, station.id);
+  const registrations = localInvalid ? undefined : local.data?.items;
+  const localError = localInvalid ? "本站登记清单格式不符" : local.error;
   const params = new URLSearchParams(query);
   const capabilityConflict =
     projects.unsupported &&
@@ -174,7 +200,9 @@ function TicketArchive() {
       list.data.some((row) => !matchesArchive(row, station.id, params, legacy)) ||
       new Set(list.data.map((row) => row.id)).size !== list.data.length);
   const rows = invalid || waitingForStatus ? undefined : list.data;
-  const table = useTableRows(rows ?? [], {});
+  const ready = !!query && (includeSources ? !!rows : !!registrations);
+  const partial = includeLocal && !registrations;
+  const table = useArchiveTable(filters, rows, ready ? registrations : undefined);
   const missingStatus = rows?.some((row) => row.status === undefined);
   const includeBusiness = management && !legacy && Boolean(subtypes.data);
   const exportParams = archiveExportParams(params, legacy, includeBusiness);
@@ -186,21 +214,40 @@ function TicketArchive() {
       (legacy || projects.data) &&
       (!management || includeBusiness || legacy || subtypes.unsupported),
   );
-  const filtered = query !== archiveQuery(defaults, month, management).query;
-  const empty = filters.mode === "month" ? "该站本月暂无两票档案。" : "该站暂无两票档案。";
+  const filtered = filters.source !== "all" || query !== archiveQuery(defaults, month, management).query;
+  let empty = filters.mode === "month" ? "该站本月暂无两票档案。" : "该站暂无两票档案。";
+  if (filtered) empty = "没有符合筛选条件的档案。";
+  if (partial) empty = "来源档案无匹配，本地登记尚未核清。";
+  if (!includeSources && sourceOnly) empty = "请清除原票专用条件或将资料来源切换为全部来源。";
   function change(next?: typeof initialFilters) {
     table.first();
     setFilters(next);
   }
-  function refresh() {
+  function reloadRows() {
     list.reload();
+    if (management) local.reload();
+  }
+  function refresh() {
+    reloadRows();
     projects.reload();
     if (management) subtypes.reload();
   }
 
   return (
     <div className="space-y-5">
-      <PageHeading title="两票档案" detail={`${station.name} · 只读 · 虚构样例仅供查阅`}>
+      <PageHeading
+        title="两票档案"
+        detail={
+          management
+            ? `${station.name} · 来源档案只读 · 本地登记仅供虚构资料检索，不构成作业许可`
+            : `${station.name} · 只读 · 虚构样例仅供查阅`
+        }
+      >
+        {management && (
+          <span className="text-muted-foreground text-sm">
+            仅导出来源档案（{includeSources ? (rows?.length ?? "—") : 0}）
+          </span>
+        )}
         <FileButton
           key={canExport ? exportPath : "disabled"}
           path={exportPath}
@@ -211,16 +258,20 @@ function TicketArchive() {
       <section className="panel overflow-hidden">
         <ListTools
           label="两票清单"
-          summary="两票档案 · 按归档日期降序"
+          summary={
+            management
+              ? `本地登记 ${includeLocal ? (table.localCount ?? "—") : "不计"} · 来源档案 ${includeSources ? (rows?.length ?? "—") : "不计"}`
+              : "两票档案 · 按归档日期降序"
+          }
           filtering={filtered}
           refresh={refresh}
           onSearch={() => {
             table.first();
-            list.reload();
+            reloadRows();
           }}
           reset={() => {
             change();
-            list.reload();
+            reloadRows();
           }}
           actions={
             recent &&
@@ -247,14 +298,33 @@ function TicketArchive() {
             management={management}
           />
         </ListTools>
-        {filters.mode === "completed" && !legacy && (
+        {management && (
+          <p className="text-muted-foreground px-4 pb-3 text-xs">
+            {sourceOnly
+              ? "档案状态、细分票种、归档及完成日期条件仅适用于来源档案，不含本地登记。"
+              : "本地登记按首次登记时间倒序，来源档案按归档日倒序。编号回查匹配各自的登记号或原票号。"}
+          </p>
+        )}
+        {saved && (
+          <div role="status" className="flex flex-wrap items-center gap-2 px-4 pb-3 text-sm wrap-anywhere">
+            最近核实保存的登记 {saved.id} · V{saved.version}
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => change({ ...defaults, source: "local", mode: "number", number: saved.id })}
+            >
+              按登记号查看
+            </Button>
+          </div>
+        )}
+        {includeSources && filters.mode === "completed" && !legacy && (
           <p className="text-muted-foreground px-4 pb-3 text-xs leading-relaxed">
             {management && !filters.completedFrom && !filters.completedTo
               ? "未选完成日期时不限归档月份，也可查询未记录完成时间的档案。"
               : "按东八区完成时间查询，不限归档月份。时刻留空时包含当天全部记录，未记录完成时间的档案不参与筛选。"}
           </p>
         )}
-        {includeBusiness && (
+        {includeSources && includeBusiness && (
           <p className="text-muted-foreground px-4 pb-3 text-xs">
             业务状态和合格栏按虚构档案原值展示。导出含细分票种、业务状态、合格和备注。
           </p>
@@ -289,7 +359,15 @@ function TicketArchive() {
           </p>
         )}
         {hint && <Empty>{hint}</Empty>}
-        {query && !rows && (
+        {management && !registrations && !localError && (
+          <p role="status" className="text-muted-foreground px-4 pb-3 text-sm">
+            正在读取本地登记…{partial && rows && "暂仅显示来源档案。"}
+          </p>
+        )}
+        {management && localError && (
+          <Pending error={`本地登记暂不可用（${localError}）。来源档案仍可单独查询。`} reload={local.reload} />
+        )}
+        {query && includeSources && !rows && (
           <Pending
             error={
               invalid ? "档案的站点、票种、状态、日期或其他信息与查询不符，已停止展示和导出。请重试。" : list.error
@@ -297,17 +375,22 @@ function TicketArchive() {
             reload={list.reload}
           />
         )}
-        {rows && rows.length > 0 && (
+        {(management || table.total > 0) && (
           <Archive
-            key={JSON.stringify([query, table.visible.map((item) => item.id)])}
+            key={JSON.stringify([filters.source, query, table.visible.map(rowKey)])}
             items={table.visible}
             stationName={station.name}
             open={setViewing}
+            local={
+              management
+                ? { writable: role === "operator" && !!registrations && ready, show: setRegistration }
+                : undefined
+            }
           />
         )}
-        {rows?.length === 0 && (
+        {ready && !table.total && (
           <Empty>
-            {filtered ? "没有符合筛选条件的档案。" : empty}
+            {empty}
             {filtered && (
               <Button size="sm" variant="outline" onClick={() => change()}>
                 清空筛选
@@ -320,13 +403,26 @@ function TicketArchive() {
             )}
           </Empty>
         )}
-        {rows && table.pager}
+        {ready && (!partial || table.total > 0) && table.pager}
       </section>
+      {management && registration && (
+        <RegistrationDialog
+          view={registration}
+          projects={projects.data}
+          close={() => setRegistration(undefined)}
+          refresh={local.reload}
+          openSource={(reference, trigger) => setViewing({ reference, trigger })}
+          saved={(receipt, latest) => {
+            local.replace(latest);
+            setSaved({ id: receipt.current.registrationId, version: receipt.savedVersion });
+          }}
+        />
+      )}
       {viewing && (
         <TicketDialog
-          {...viewing}
+          view={viewing}
           onClose={(item) => {
-            setRecent(item);
+            if (item) setRecent(item);
             setViewing(undefined);
           }}
         />
