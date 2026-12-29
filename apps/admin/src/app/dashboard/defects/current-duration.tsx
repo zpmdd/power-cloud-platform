@@ -1,5 +1,8 @@
 import { useSyncExternalStore } from "react";
 
+import { Info } from "lucide-react";
+
+import { RowInfo } from "../organization/list-tools";
 import { type Defect, elapsedText } from "./defects";
 import { hoursText, recordedRecoverySeconds, runningPeriod, secondsSinceDiscovery } from "./elapsed";
 
@@ -82,11 +85,17 @@ export function FaultHoursCell({ item }: { item: Defect }) {
 }
 
 export function FaultHoursNote() {
+  return <p>发现至记录恢复，起止不全显示“—”。同列下方的本机估算计至当前，不计入故障时长实录。</p>;
+}
+
+export function FaultHoursHeader() {
   return (
-    <details className="text-muted-foreground border-t px-4 py-2 text-[length:var(--work-note)]">
-      <summary className="w-fit cursor-pointer font-medium">故障时长口径</summary>
-      <p className="mt-2">发现至记录恢复，起止不全显示“—”。同列下方的本机估算计至当前，不计入故障时长实录。</p>
-    </details>
+    <span className="inline-flex items-center">
+      故障时长（h）
+      <RowInfo label="故障时长口径" icon={<Info aria-hidden />}>
+        <FaultHoursNote />
+      </RowInfo>
+    </span>
   );
 }
 
@@ -95,11 +104,9 @@ export function CurrentDuration({ item, detail = false }: { item: Defect; detail
   if (!period) return null;
   if (!detail) return <Estimate period={period} />;
   return (
-    <p className="text-muted-foreground flex flex-wrap gap-x-2 gap-y-1 text-xs leading-5">
+    <p className="text-muted-foreground flex flex-wrap gap-2 text-sm">
       <Estimate period={period} />
-      <span>
-        按当前页面的{item.status === "returned" ? "退回" : "待消缺"}状态计时，刷新后核对最新进度。估算值不计入恢复统计。
-      </span>
+      <span>不计入恢复统计</span>
     </p>
   );
 }

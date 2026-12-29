@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { ViewHint } from "../_components/view-hint";
-import { FaultHoursCell, FaultHoursNote } from "../defects/current-duration";
+import { FaultHoursCell, FaultHoursHeader } from "../defects/current-duration";
 import { StatusLabel } from "../defects/fields";
 import { RowCommand } from "../defects/row-command";
 import { DirectoryMore } from "../organization/directory-actions";
@@ -171,7 +171,7 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                   <th>恢复时间</th>
                 </>
               )}
-              <th className="text-center">故障时长（h）</th>
+              <th className="text-center">{manage && rows.length > 0 ? <FaultHoursHeader /> : "故障时长（h）"}</th>
               {manage && (
                 <>
                   <th>状态</th>
@@ -315,7 +315,6 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
           </tbody>
         </table>
       </div>
-      {manage && rows.length > 0 && <FaultHoursNote />}
       {canWrite && editing && <ShareNoteDialog {...editing} close={() => setEditing(undefined)} />}
       {canWrite && action && <ShareDialog action={action} close={() => setAction(undefined)} refresh={refresh} />}
     </>

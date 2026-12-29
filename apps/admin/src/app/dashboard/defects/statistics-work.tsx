@@ -129,7 +129,7 @@ function StationStatistics({ sites, retry }: { sites: Station[]; retry: () => vo
               />
             </div>
           </div>
-          <fieldset className="grid min-w-0 grid-cols-[4.25em_minmax(0,1fr)] items-center gap-x-2 gap-y-1 @[580px]:col-span-2 @[1120px]:col-span-1 [&_input]:h-9 [&_input]:w-full [&>div]:grid @[580px]:[&>div]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] @max-[580px]:[&>div>span]:text-center [&>span:last-child]:col-start-2">
+          <fieldset className="grid min-w-0 grid-cols-[4.25em_minmax(0,1fr)] items-center gap-x-2 gap-y-1 @[580px]:col-span-2 @[1120px]:col-span-1 [&_[data-dates]]:grid @[580px]:[&_[data-dates]]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] @max-[580px]:[&_[data-dates]>span]:text-center [&_input]:w-full [&>span:last-child]:col-start-2">
             <legend className="sr-only">报缺日期（东八区）</legend>
             <span className="text-muted-foreground w-[4.25em] shrink-0 text-right font-medium">报缺日期</span>
             <DateFields
@@ -169,7 +169,6 @@ function StationStatistics({ sites, retry }: { sites: Station[]; retry: () => vo
               reload={retry}
             />
           ) : null}
-          <span className="text-muted-foreground ml-auto text-(length:--work-note)">东八区 · 工作台电站不变</span>
         </div>
         {data?.snapshot === null && <p role="status">当前服务未提供统计快照，暂不可导出。</p>}
       </section>
@@ -332,7 +331,7 @@ export function StatisticsTables({
                       : null}
                   </p>
                 )}
-                <p>{periodRule}</p>
+                <p>统计按所选电站查询，不切换工作台电站。{periodRule}</p>
                 <p>
                   逾期与合格以期内完成单的虚构原始记录为准，合格率仅按已登记合格结果的工单计算。正式判据待确认，无审批效力。
                 </p>

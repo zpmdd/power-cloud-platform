@@ -146,9 +146,6 @@ function DurationBreakdown({
           </span>
           <span className="font-medium tabular-nums">平均 {elapsedText(average)}</span>
         </button>
-        <p className="text-muted-foreground leading-relaxed text-(length:--work-note)">
-          {recovery ? "仅计待审核、已归档工单本次提交的有效时段。" : "仅计报缺至归档的有效时段。"}
-        </p>
       </div>
     </>
   );
@@ -255,9 +252,12 @@ export function Statistics({
                 average={stats.averageRecoverySeconds}
               />
             )}
-            <p className="text-muted-foreground text-(length:--work-note) @2xl:col-span-2">
-              退回重报只计一次。流程耗时、恢复历时均非停机时长。
-            </p>
+            <details className="space-y-1 text-(length:--work-body) @2xl:col-span-2">
+              <summary className="w-fit cursor-pointer text-(--series-primary)">分组口径</summary>
+              <p>退回重报只计一次。工单记录不改变设备状态，处理历时不代表停机时长。</p>
+              {stats.byElapsed && <p>流程耗时按报缺至归档的有效时段计算。</p>}
+              {stats.byRecovery && <p>恢复历时取待审核、已归档工单本次提交的有效时段。</p>}
+            </details>
           </div>
         )}
       </details>

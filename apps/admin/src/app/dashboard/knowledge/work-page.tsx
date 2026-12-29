@@ -18,6 +18,7 @@ import { useMenuApplication } from "../_components/workspace/menu-application";
 import { WorkspaceDetail } from "../_components/workspace/workspace-tabs";
 import { type Defect, statuses } from "../defects/defects";
 import { Choice, optionsFor } from "../defects/fields";
+import { DateInfo, dateRules } from "../defects/query-controls";
 import { ListTools, useTableRows } from "../organization/list-tools";
 import { CaseDetail, type KnowledgeCase } from "./case-info";
 import type { Category } from "./case-search";
@@ -87,11 +88,11 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
   const list = (
     <div
       className={
-        manage ? "min-w-0" : "grid min-w-0 items-start gap-4 @[860px]:grid-cols-[minmax(186px,20%)_minmax(0,1fr)]"
+        manage ? "min-w-0" : "grid min-w-0 items-start gap-4 @[860px]:grid-cols-[max(236px,12rem)_minmax(0,1fr)]"
       }
     >
       {!manage && (
-        <section className="panel min-w-0 p-3">
+        <section className="panel min-w-0 px-2 py-3">
           <h2 className="panel-title px-2 pb-2">缺陷故障类别</h2>
           <div className="max-h-56 overflow-y-auto @[860px]:max-h-[70dvh]">
             <Button
@@ -121,7 +122,7 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
                       size="sm"
                       variant={query.deviceType === id ? "secondary" : "ghost"}
                       aria-pressed={query.deviceType === id}
-                      className="h-auto min-w-0 flex-1 justify-start py-1.5 text-left wrap-anywhere whitespace-normal"
+                      className="h-auto min-w-0 flex-1 justify-start px-1.5 py-1.5 text-left wrap-anywhere whitespace-normal"
                       onClick={() => choose(id)}
                     >
                       {id}
@@ -138,7 +139,7 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
                             size="sm"
                             variant={active ? "secondary" : "ghost"}
                             aria-pressed={active}
-                            className="h-auto w-full justify-start py-1.5 text-left wrap-anywhere whitespace-normal"
+                            className="h-auto w-full justify-start px-1.5 py-1.5 text-left wrap-anywhere whitespace-normal"
                             onClick={() => choose(id, child.id)}
                           >
                             {child.name}
@@ -156,7 +157,7 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
       <section className="panel min-w-0" data-search={manage ? "shared" : "library"}>
         <ListTools
           label={title}
-          summary={manage ? "本站共享清单" : "已共享案例"}
+          summary={manage ? "本站共享清单" : "本站已共享案例"}
           filtering={Object.values(query).some(Boolean)}
           reset={() => {
             expand("");
@@ -190,7 +191,7 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
               type="search"
               className="min-w-0"
               aria-label="关键字"
-              placeholder={manage ? "描述 / 故障类别 / 缺陷位置" : "故障类别 / 设备 / 缺陷位置 / 缺陷描述"}
+              placeholder={manage ? "描述、类别或位置" : "类别、设备、位置或描述"}
               value={query.keyword}
               onChange={(event) => change({ keyword: event.target.value })}
             />
@@ -198,25 +199,30 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
           {!manage && deviceTypeField}
           {manage && (
             <div data-field="range">
-              <span>发现时间</span>
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Input
-                  type="date"
-                  className="min-w-0 flex-1 basis-36"
-                  aria-label="开始日期"
-                  max={query.discoveredTo || "9999-12-31"}
-                  value={query.discoveredFrom}
-                  onChange={(e) => change({ discoveredFrom: e.target.value })}
-                />
-                至
-                <Input
-                  type="date"
-                  className="min-w-0 flex-1 basis-36"
-                  aria-label="结束日期"
-                  min={query.discoveredFrom}
-                  value={query.discoveredTo}
-                  onChange={(e) => change({ discoveredTo: e.target.value })}
-                />
+              <span>发现日期</span>
+              <div className="flex min-w-0 items-center gap-1">
+                <div data-dates="" className="min-w-0 flex-1">
+                  <Input
+                    type="date"
+                    className="min-w-0"
+                    aria-label="开始日期"
+                    aria-description={dateRules.发现}
+                    max={query.discoveredTo || "9999-12-31"}
+                    value={query.discoveredFrom}
+                    onChange={(e) => change({ discoveredFrom: e.target.value })}
+                  />
+                  <span className="text-muted-foreground">至</span>
+                  <Input
+                    type="date"
+                    className="min-w-0"
+                    aria-label="结束日期"
+                    aria-description={dateRules.发现}
+                    min={query.discoveredFrom}
+                    value={query.discoveredTo}
+                    onChange={(e) => change({ discoveredTo: e.target.value })}
+                  />
+                </div>
+                <DateInfo kind="发现" />
               </div>
             </div>
           )}
@@ -261,7 +267,7 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
   );
   return (
     <div className="min-w-0 space-y-4">
-      <PageHeading title={title} detail={`${station.name} · 虚构演示 · ${manage ? access : "仅本站共享"}`} />
+      <PageHeading title={title} detail={manage ? access : null} />
       {manage ? (
         <Tabs value={tab} onValueChange={setTab}>
           {detail && (

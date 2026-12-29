@@ -285,8 +285,8 @@ export function CategoryDialog({
             <DialogHeader>
               <DialogTitle>缺陷类别{canWrite ? "管理" : "查询"}</DialogTitle>
               <DialogDescription>
-                {station.name} · 仅供虚构演示。
-                {categories && (managed ? "仅列现行类别，停用类别保留历史工单。" : "当前仅可查询启用类别。")}
+                {station.name}
+                {categories && (managed ? " · 现行目录" : " · 仅可查询启用类别")}
               </DialogDescription>
             </DialogHeader>
             <div className="flex flex-wrap items-center gap-2">

@@ -10,6 +10,7 @@ import {
   matchesCategoryRemoval,
   type RemovedCategory,
 } from "../src/app/dashboard/defects/defects";
+import { DateFields, rangeError } from "../src/app/dashboard/defects/query-controls";
 import { ReportedChart } from "../src/app/dashboard/defects/statistics";
 import { periodCounts, periodCsv } from "../src/app/dashboard/defects/statistics-period";
 import { StatisticsTables } from "../src/app/dashboard/defects/statistics-work";
@@ -128,6 +129,32 @@ test("虚构缺陷类别重读后仍按同一设备类型和名称关键字显�
 });
 
 const dates = { startDate: "2026-04-01", endDate: "2026-04-20" };
+
+test("报缺日期保留单边查询、起止名称和按需范围说明", () => {
+  for (const [start, end] of [
+    ["2026-04-01", ""],
+    ["", "2026-04-30"],
+  ]) {
+    const error = rangeError("报缺", start, end);
+    assert.equal(error, "");
+    const html = renderToStaticMarkup(
+      createElement(DateFields, {
+        kind: "报缺",
+        start,
+        end,
+        error,
+        change: () => undefined,
+      }),
+    );
+    assert.match(html, /aria-label="报缺开始日期"/);
+    assert.match(html, /aria-label="报缺结束日期"/);
+    assert.match(html, /aria-description="[^"]*东八区[^"]*包含起止日/);
+    const hint = html.match(/<button[^>]*aria-label="报缺日期范围"[^>]*>/)?.[0] ?? "";
+    assert.match(hint, /type="button"/);
+    assert.match(hint, /aria-expanded="false"/);
+    assert.equal(html.replace(/<[^>]*>/g, "").trim(), "至");
+  }
+});
 
 test("缺陷统计首屏保留三项页签和站级八列表头", () => {
   const counts = periodCounts([], dates);

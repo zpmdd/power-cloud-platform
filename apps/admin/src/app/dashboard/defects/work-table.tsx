@@ -8,7 +8,7 @@ import type { Role } from "@/lib/power";
 
 import { DirectoryMore } from "../organization/directory-actions";
 import { useTableRows } from "../organization/list-tools";
-import { FaultHoursCell } from "./current-duration";
+import { FaultHoursCell, FaultHoursHeader } from "./current-duration";
 import { type Defect, permission, powerText, timeText } from "./defects";
 import { StatusLabel } from "./fields";
 import { RowCommand } from "./row-command";
@@ -229,7 +229,7 @@ export function WorkTable({
                   className={name === "操作" ? "text-right" : undefined}
                   data-column={name === "故障时长（h）" ? "hours" : undefined}
                 >
-                  {name}
+                  {name === "故障时长（h）" && records.length > 0 ? <FaultHoursHeader /> : name}
                 </th>
               ))}
             </tr>

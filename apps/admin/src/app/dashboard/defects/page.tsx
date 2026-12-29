@@ -51,7 +51,7 @@ const defaults = {
   description: "",
 };
 
-const searchPrompt = "搜索缺陷描述、设备名称、类别或位置";
+const searchPrompt = "描述、设备、类别或位置";
 
 // 演示仅记住本站手选单号。站内记录的临时定位随工作台切站、换角色而清除。
 function useSelection(stationId: string | null) {
@@ -130,11 +130,7 @@ export default function DefectsPage() {
       )}
       <PageHeading
         title="缺陷登记与消缺"
-        detail={
-          view === "statistics" || view === "period"
-            ? "本机虚构演示 · 授权电站"
-            : `${station.name} · 本机虚构演示${readOnly ? " · 只读" : ""}`
-        }
+        detail={readOnly && view !== "statistics" && view !== "period" ? "只读" : null}
       >
         <TabsList aria-label="缺陷视图" className="h-auto max-w-full flex-wrap gap-1 @md:[&_button]:px-3">
           {categories && (
@@ -372,7 +368,7 @@ function StationDefects({
             <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
             <Input
               type="search"
-              aria-label={searchPrompt}
+              aria-label="搜索缺陷描述、设备名称、类别或位置"
               className="pl-8"
               value={filters.keyword}
               maxLength={1000}
@@ -391,7 +387,7 @@ function StationDefects({
                 value={filters.description}
                 maxLength={1000}
                 disabled={!supportsDescription && !filters.description}
-                placeholder={data && !supportsDescription ? "当前服务不支持" : "仅搜索描述内容"}
+                placeholder={data && !supportsDescription ? "当前服务不支持" : undefined}
                 onChange={(event) => setFilters({ ...filters, description: event.target.value })}
               />
               {filters.description && (

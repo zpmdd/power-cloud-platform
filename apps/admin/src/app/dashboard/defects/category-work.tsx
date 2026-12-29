@@ -286,7 +286,6 @@ export function CategoryList({
               type="search"
               className="w-64 max-w-full"
               maxLength={80}
-              placeholder="请输入类别名称"
               value={keyword}
               onChange={(e) => filter(e.target.value)}
             />
@@ -383,9 +382,7 @@ export function CategoryList({
         </div>
         {pager}
         {writable && !types.includes(deviceType) && (
-          <p className="text-muted-foreground px-4 py-2 text-xs">
-            本站暂无此类设备，新增类别仅可选择本站已有设备类型。
-          </p>
+          <p className="text-muted-foreground px-4 py-2 text-xs">本站暂无此类设备，无法新增此类。</p>
         )}
       </section>
       {view?.mode === "remove" && writable && (

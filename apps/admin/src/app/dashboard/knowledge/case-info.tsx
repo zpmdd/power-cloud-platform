@@ -195,10 +195,9 @@ export function CaseDetail({
                 </div>
               ))}
               <div className="grid grid-cols-[5em_minmax(0,1fr)] gap-2">
-                <dt className="text-muted-foreground">消缺耗时</dt>
+                <dt className="text-muted-foreground">报缺至归档</dt>
                 <dd>
                   <Timing row={row} detail />
-                  <p className="text-muted-foreground text-xs">报缺至归档，含审核用时。</p>
                 </dd>
               </div>
               <div className="grid grid-cols-[5em_minmax(0,1fr)] gap-2">

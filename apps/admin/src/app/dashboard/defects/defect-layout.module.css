@@ -75,9 +75,22 @@
   text-align: right;
 }
 
-.page [data-search] fieldset input {
-  flex: 1 1 142px;
-  min-width: 0;
+.page [data-search] [data-dates] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  text-align: center;
+}
+
+.page [data-search] [data-dates] input {
+  width: 100%;
+}
+
+@container defect-search (width < 530px) {
+  .page [data-search] [data-dates] {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .page

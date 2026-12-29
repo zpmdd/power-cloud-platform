@@ -69,11 +69,7 @@ function KnowledgeTabs() {
 
   return (
     <div className="space-y-5">
-      <PageHeading
-        title="缺陷知识与共享"
-        detail={`${station.name} · 虚构演示 · 本站共享${role === "operator" ? "" : " · 只读"}`}
-        reload={categories.reload}
-      />
+      <PageHeading title="缺陷知识与共享" detail={role === "operator" ? null : "只读"} reload={categories.reload} />
       {!categories.data && <Pending {...categories} />}
       {/* 重读目录时保留当前页签与筛选，结果在新目录就绪后重查。 */}
       <Tabs value={view} onValueChange={changeView} className={categories.data ? "gap-4" : "hidden"}>
@@ -85,7 +81,7 @@ function KnowledgeTabs() {
           <TabsTrigger value="shares">共享管理</TabsTrigger>
           <TabsTrigger value="categories">故障类别</TabsTrigger>
         </TabsList>
-        <div className="grid items-start gap-4 @5xl:grid-cols-[11rem_minmax(0,1fr)]">
+        <div className="grid items-start gap-4 @5xl:grid-cols-[max(236px,12rem)_minmax(0,1fr)]">
           <DeviceGroups types={types} value={deviceType} choose={chooseDevice} />
           {view !== "categories" && (
             <TabsContent key={view} value={view} className="min-w-0">
@@ -140,7 +136,7 @@ function DeviceGroups({ types, value, choose }: { types: string[]; value: string
               key={type}
               variant="ghost"
               aria-pressed={value === type}
-              className="h-9 w-full justify-between font-normal aria-pressed:bg-(--series-primary)/10 aria-pressed:font-medium aria-pressed:text-(--series-primary)"
+              className="h-auto min-h-9 w-full justify-between py-2 text-left font-normal wrap-anywhere whitespace-normal aria-pressed:bg-(--series-primary)/10 aria-pressed:font-medium aria-pressed:text-(--series-primary)"
               onClick={() => choose(type)}
             >
               {type || "全部设备"}

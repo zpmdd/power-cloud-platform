@@ -95,9 +95,7 @@ export function CorrectionDialog({
               );
             }}
           >
-            <p className="text-muted-foreground text-sm">
-              仅可订正描述和位置。其他资料及待消缺状态保持不变，订正将记入原单履历。
-            </p>
+            <p className="text-muted-foreground text-sm">仅可订正描述和位置，变更记入原单履历。</p>
             <fieldset className="space-y-2" disabled={locked}>
               <Label htmlFor="correct-description">缺陷描述（必填）</Label>
               <Textarea
@@ -124,9 +122,11 @@ export function CorrectionDialog({
               />
             </fieldset>
             <CorrectionValues before={item} after={after} />
-            <p className="text-muted-foreground text-xs" role="status">
-              {changes.length ? `本次修改 · ${changes.join("、")}` : "请修改缺陷描述或位置后再保存。"}
-            </p>
+            {changes.length > 0 && (
+              <p className="text-muted-foreground text-sm" role="status">
+                本次修改 · {changes.join("、")}
+              </p>
+            )}
             <Failure failure={failure} onRefresh={() => confirmDiscard(refresh)} />
             <DialogFooter>
               <Button type="button" variant="outline" disabled={busy} onClick={cancel}>

@@ -9,6 +9,7 @@ import { stationPath } from "@/lib/api";
 import { MonthSelect } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { DateInfo, dateRules } from "../defects/query-controls";
 import type { KnowledgeCase } from "./case-info";
 import { matchesCase } from "./case-source";
 import { CaseTable } from "./case-table";
@@ -117,13 +118,13 @@ export function LibraryKeywordStatus({ search, keyword }: { search: string; keyw
   if (search.trim() === keyword) return null;
   return (
     <p role="status" className="text-muted-foreground text-sm wrap-anywhere">
-      关键词已更改，尚未查询。
+      新关键词待查询 ·
       {keyword ? (
         <>
-          生效关键词「<bdi className="text-foreground font-medium whitespace-pre-wrap">{keyword}</bdi>」筛选。
+          当前「<bdi className="text-foreground font-medium whitespace-pre-wrap">{keyword}</bdi>」
         </>
       ) : (
-        "当前无关键词限制。"
+        "当前不限关键词"
       )}
     </p>
   );
@@ -169,7 +170,6 @@ export function CaseSearch({
   const locations = new Set(result.data?.map((row) => row.location || ""));
   if (location !== null) locations.add(location);
   const visible = result.data?.filter((row) => location === null || (row.location || "") === location);
-  const discoveryHint = discoveredFrom || discoveredTo ? "东八区 · 不含发现时间未知的案例" : "东八区";
   const filtered = query.size > 0 || location !== null;
   const filters = Object.fromEntries(query);
   if (location !== null) filters.location = location;
@@ -193,10 +193,7 @@ export function CaseSearch({
   return (
     <section className="panel min-w-0" data-order-filters="">
       <div className="space-y-3 px-4 py-3.5 @xl:px-5">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="panel-title">{manage ? "缺陷共享管理" : "缺陷知识中心"}</h2>
-          <span className="text-muted-foreground text-xs">{manage ? "已归档缺陷及独立案例" : "本站已共享案例"}</span>
-        </div>
+        <h2 className="panel-title">{manage ? "已归档缺陷与独立案例" : "本站已共享案例"}</h2>
         <div className="grid min-w-0 gap-3 @[560px]:grid-cols-2 @[900px]:grid-cols-3">
           <CaseFilter
             field="故障类别"
@@ -253,7 +250,7 @@ export function CaseSearch({
               type="search"
               className="min-w-0 flex-1 basis-48"
               aria-label="搜索案例"
-              placeholder="设备、位置、描述或处理结果"
+              placeholder="设备、位置、描述或结果"
               value={search}
               onChange={(event) => {
                 setSearch(event.target.value);
@@ -279,7 +276,8 @@ export function CaseSearch({
                   id={`${dateId}-from`}
                   type="date"
                   aria-label="发现开始日期"
-                  aria-describedby={dateId}
+                  aria-description={dateRules.发现}
+                  aria-describedby={reversed || legacy ? dateId : undefined}
                   className="w-36"
                   value={discoveredFrom}
                   max={discoveredTo || "9999-12-31"}
@@ -294,7 +292,8 @@ export function CaseSearch({
                   id={`${dateId}-to`}
                   type="date"
                   aria-label="发现结束日期"
-                  aria-describedby={dateId}
+                  aria-description={dateRules.发现}
+                  aria-describedby={reversed || legacy ? dateId : undefined}
                   className="w-36"
                   min={discoveredFrom}
                   max="9999-12-31"
@@ -304,20 +303,26 @@ export function CaseSearch({
                   onChange={(event) => setDiscoveredTo(event.target.value)}
                 />
               </label>
+              {!legacy && <DateInfo kind="发现" />}
             </fieldset>
-            {reversed ? (
+            {reversed && (
               <span id={dateId} role="alert" className="text-destructive text-sm">
                 发现开始日期不能晚于结束日期。
               </span>
-            ) : (
+            )}
+            {!reversed && legacy && (
               <span id={dateId} className="text-muted-foreground text-sm">
-                {legacy ? "当前服务未提供发现时间，可按报缺月查询。" : discoveryHint}
+                当前服务不支持按发现日期筛选。
               </span>
             )}
           </div>
         )}
       </div>
-      {!reversed && editing && <Empty>关键词已更改，尚未查询。</Empty>}
+      {!reversed && editing && (
+        <p role="status" className="px-4 pb-3 text-sm">
+          新关键词待查询
+        </p>
+      )}
       {query.size > 0 && unfiltered.error && (
         <Pending error={`历史候选未载入：${unfiltered.error}`} reload={unfiltered.reload} />
       )}

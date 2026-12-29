@@ -119,7 +119,7 @@ export function ReportDialog({
       >
         <DialogHeader>
           <DialogTitle>设备报缺</DialogTitle>
-          <DialogDescription>{station.name} · 仅限虚构样例 · 系统记录报缺时间</DialogDescription>
+          <DialogDescription>{station.name} · 仅限虚构样例</DialogDescription>
         </DialogHeader>
         <form
           id="defect-report"
@@ -353,14 +353,13 @@ export function ReportDialog({
               value={reviewType}
               disabled={busy}
               aria-invalid={invalidType}
-              aria-describedby="report-review-type-hint"
+              placeholder="单行，最多 80 字"
+              aria-description="原单未注明请留空"
+              aria-describedby={invalidType ? "report-review-type-error" : undefined}
               onChange={(event) => setReviewType(event.target.value)}
             />
-            <p id="report-review-type-hint" className="text-muted-foreground text-xs">
-              单行，最多 80 字。原单未注明请留空。
-            </p>
             {invalidType && (
-              <p role="alert" className="text-destructive text-xs">
+              <p id="report-review-type-error" role="alert" className="text-destructive text-sm">
                 请核对原文，去除首尾空白后限单行 1 至 80 字。
               </p>
             )}
@@ -372,7 +371,6 @@ export function ReportDialog({
               value={measures}
               disabled={busy}
               maxLength={1000}
-              placeholder="登记本次报缺已有的虚构记录"
               onChange={(event) => setMeasures(event.target.value)}
             />
           </div>

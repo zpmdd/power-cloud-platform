@@ -370,11 +370,11 @@ function Processing({
                     />
                   </fieldset>
                   <div className="flex flex-wrap items-center justify-end gap-2">
-                    <span className="text-muted-foreground mr-auto text-xs">
-                      {missingSource
-                        ? "请补充虚构历史资料的来源说明。"
-                        : "进展文字、选填资料和附图随“保存进展”写入时间线。"}
-                    </span>
+                    {missingSource && (
+                      <span className="text-destructive mr-auto text-sm" role="alert">
+                        请补充虚构历史资料的来源说明。
+                      </span>
+                    )}
                     <Button
                       size="sm"
                       variant="ghost"
@@ -405,24 +405,18 @@ function Processing({
           >
             <Label htmlFor="defect-note">
               {returned && "修订"}
-              {submitting ? "消缺措施与处理结果" : "审核意见"}
+              {submitting ? "消缺措施与处理结果" : "审核意见（退回必填，归档选填）"}
             </Label>
             <Textarea
               id="defect-note"
               required={submitting}
-              aria-describedby={submitting ? undefined : "defect-review-help"}
               maxLength={1000}
               disabled={blocked}
               value={note}
               className="min-h-20"
               onChange={(event) => setNote(event.target.value)}
-              placeholder={submitting ? "填写已采取的措施和复测结果" : "填写审核意见"}
+              placeholder={submitting ? "措施和复测结果" : undefined}
             />
-            {!submitting && (
-              <p id="defect-review-help" className="text-muted-foreground text-sm">
-                退回时必填，归档时选填。
-              </p>
-            )}
             {submitting && "recoveredAt" in item && (
               <div className="space-y-2">
                 <Label htmlFor="defect-recovered">本次恢复时刻（选填，东八区）</Label>
@@ -435,24 +429,22 @@ function Processing({
                   value={recoveredAt}
                   disabled={blocked}
                   aria-invalid={earlyRecovery}
+                  aria-description="归档不自动补记恢复时刻"
                   onChange={(event) => setRecoveredAt(event.target.value)}
                 />
-                {earlyRecovery ? (
+                {earlyRecovery && (
                   <p role="alert" className="text-destructive text-xs">
                     {earliest === null
                       ? "原发现时间或时区不明，请核对或留空恢复时间。"
                       : `恢复时刻不能早于 ${recoveryMin?.replace("T", " ")}。`}
                   </p>
-                ) : (
-                  <p className="text-muted-foreground text-sm">归档不自动补记恢复时刻。</p>
                 )}
               </div>
             )}
             <LossInput role={role} item={item} value={loss} onChange={setLoss} disabled={blocked} />
             {submitting && (
               <fieldset className="min-w-0 space-y-2">
-                <legend className="sr-only">本次处理结果附图</legend>
-                <p className="text-muted-foreground text-sm">附图随本次结果提交，不沿用历史图片。</p>
+                <legend className="text-sm font-medium">本次处理结果附图{previous && "（不沿用历史图片）"}</legend>
                 <DefectPhotoPicker
                   photos={resultPhotos}
                   onChange={setResultPhotos}
@@ -638,7 +630,7 @@ export function DefectSummary({
     ["报缺时停机情况", item.shutdown ? "已停机" : "未停机"],
     ["开始处理", timeText(item.startedAt)],
     ["发现时间", timeText(item.discoveredAt)],
-    ["报缺时间", timeText(item.reportedAt)],
+    ["报缺时间（东八区）", timeText(item.reportedAt)],
     ["本次恢复时刻", timeText(item.recoveredAt)],
     ["归档时间", timeText(item.archivedAt)],
     ["发现至记录恢复", elapsedText(item.recoverySeconds)],
@@ -667,7 +659,7 @@ export function DefectSummary({
               <DialogHeader>
                 <DialogTitle>历次处理与审核记录</DialogTitle>
                 <DialogDescription className="[overflow-wrap:anywhere]">
-                  {item.deviceName} · {item.categoryName} · #{item.id} · 东八区，最新记录在前
+                  {item.deviceName} · {item.categoryName} · #{item.id} · 东八区
                 </DialogDescription>
               </DialogHeader>
               <Timeline defectId={item.id} history={history} newestFirst />
@@ -697,9 +689,6 @@ export function DefectSummary({
         </div>
       )}
       <CurrentDuration item={item} detail />
-      <p className="text-muted-foreground text-xs leading-relaxed">
-        东八区 · 缺陷记录不改变设备状态，历时不代表停机时长。
-      </p>
     </div>
   );
 }

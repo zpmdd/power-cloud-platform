@@ -59,11 +59,12 @@ export function OrderLocator({
       <Input
         id="defect-review-id"
         className="min-w-0 flex-[1_1_18rem] @3xl:max-w-sm"
-        placeholder="输入完整缺陷单号"
+        placeholder="在当前结果中定位完整单号"
         autoComplete="off"
         spellCheck={false}
         value={input}
-        aria-describedby="defect-review-match"
+        aria-description="定位仅限当前结果，不改变统计与导出范围"
+        aria-describedby={target ? "defect-review-match" : undefined}
         aria-invalid={missing && !edited}
         disabled={saving}
         onChange={(event) => setInput(event.target.value)}
@@ -83,18 +84,17 @@ export function OrderLocator({
       >
         清除定位
       </Button>
-      <span id="defect-review-match" role="status" className="text-muted-foreground text-[length:var(--work-note)]">
-        {!target && "限当前结果，统计与导出范围不变。"}
-        {edited && "单号已修改，请重新定位。"}
-        {!edited && target && !target.id && "请输入完整缺陷单号。"}
-        {!edited &&
-          target?.id &&
-          !selected &&
-          (review ? "当前筛选结果中没有匹配的待审核工单。" : "当前筛选结果中未找到唯一匹配的缺陷工单。")}
-        {!edited && target && selected && (
-          <span className="[overflow-wrap:anywhere]">已定位 #{orderNumber(selected.id)}</span>
-        )}
-      </span>
+      {target && (
+        <span id="defect-review-match" role="status" className="text-muted-foreground text-sm">
+          {edited && "单号已修改，请重新定位。"}
+          {!edited && !target.id && "请输入完整缺陷单号。"}
+          {!edited &&
+            target.id &&
+            !selected &&
+            (review ? "当前筛选结果中没有匹配的待审核工单。" : "当前筛选结果中未找到唯一匹配的缺陷工单。")}
+          {!edited && selected && <span className="[overflow-wrap:anywhere]">已定位 #{orderNumber(selected.id)}</span>}
+        </span>
+      )}
     </form>
   );
 }

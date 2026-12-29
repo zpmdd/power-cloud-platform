@@ -17,7 +17,6 @@ import { Pending } from "../_components/state";
 import type { BusinessView } from "../_components/workspace/business";
 import { ListTools } from "../organization/list-tools";
 import { CorrectionDialog } from "./correction-dialog";
-import { FaultHoursNote } from "./current-duration";
 import { DefectDetail, type useEditGuard } from "./defect-detail";
 import { type Defect, queryFor, statuses } from "./defects";
 import { Choice, optionsFor, withHistory } from "./fields";
@@ -224,7 +223,7 @@ export function DefectWork({
               type="search"
               maxLength={1000}
               value={filters.keyword}
-              placeholder={review ? `请输入${reviewLabel}` : "描述、设备名称、故障类别或位置"}
+              placeholder={review ? undefined : "描述、设备、类别或位置"}
               disabled={review && !byName && Boolean(data && !data.supportsDescriptionFilter && !filters.keyword)}
               onChange={(event) => setFilters({ ...filters, keyword: event.target.value })}
             />
@@ -297,7 +296,6 @@ export function DefectWork({
             open={(target, trigger) => open(legacy && !review ? { ...target, summaryOnly: true } : target, trigger)}
           />
         )}
-        {!review && data && !error && !dateError && data.items.length > 0 && <FaultHoursNote />}
       </TabsContent>
       {detail && (
         <TabsContent ref={detailPanel} value="detail" className="min-w-0">

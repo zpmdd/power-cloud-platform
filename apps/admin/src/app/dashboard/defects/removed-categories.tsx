@@ -49,7 +49,6 @@ export function RemovedCategories({
           />
         </label>
       </ListTools>
-      <p className="text-muted-foreground px-4 pb-3 text-xs">按移出时版本展示，历史工单保留原名称。</p>
       <div className="overflow-x-auto">
         <table className="data-table [&_td]:px-2 [&_th]:px-2" aria-label="已移出缺陷类别">
           <thead>
@@ -57,7 +56,7 @@ export function RemovedCategories({
               <th>设备类型</th>
               <th>类别名称 / 原编号</th>
               <th className="text-right">消缺时限（h）</th>
-              <th>决定 / 版本</th>
+              <th>移出时版本</th>
               <th>移出原因</th>
               <th>操作岗位 / 时间（东八区）</th>
               <th className="text-right">查阅</th>

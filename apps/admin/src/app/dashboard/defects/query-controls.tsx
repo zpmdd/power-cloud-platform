@@ -1,4 +1,6 @@
-import { Download, LoaderCircle, X } from "lucide-react";
+import { useId } from "react";
+
+import { Download, Info, LoaderCircle, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -9,6 +11,7 @@ import { ApiError, download } from "@/lib/api";
 import { MonthSelect } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { RowInfo } from "../organization/list-tools";
 
 export type Period = { mode: "all" | "month" } | { mode: "range"; startDate: string; endDate: string };
 
@@ -20,7 +23,7 @@ function validDay(value: string) {
 }
 
 export function rangeError(kind: DateKind, start: string, end: string) {
-  if (kind === "报缺" && !start && !end) return "请选择开始或结束日期，含起止日。";
+  if (kind === "报缺" && !start && !end) return "请选择开始或结束日期。";
   if ((start && !validDay(start)) || (end && !validDay(end))) return `请填写有效的${kind}日期。`;
   return start && end && start > end ? `${kind}开始日期不能晚于结束日期。` : "";
 }
@@ -32,36 +35,54 @@ type RangeProps = {
   error: string;
 };
 
+export const dateRules = {
+  报缺: "按东八区报缺日期统计，包含起止日。至少选一个日期，可只设起日或止日。",
+  发现: "按东八区发现日期筛选，包含起止日。可只设起日或止日，筛选时不含发现时间未知的记录。",
+};
+
+export function DateInfo({ kind }: { kind: DateKind }) {
+  return (
+    <RowInfo label={`${kind}日期范围`} icon={<Info aria-hidden />}>
+      {dateRules[kind]}
+    </RowInfo>
+  );
+}
+
 export function DateFields({ kind, start, end, change, error }: RangeProps & { kind: DateKind }) {
   const discovery = kind === "发现";
-  const helpId = discovery ? "defect-discovery-help" : "defect-period-help";
-  const invalid = Boolean(error && (start || end));
-  const discoveryHint = start || end ? "东八区 · 不含发现时间未知的工单" : "东八区";
+  const errorId = useId();
+  const description = {
+    "aria-description": dateRules[kind],
+    "aria-describedby": error ? errorId : undefined,
+  };
   return (
     <>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <Input
-          type="date"
-          className="w-40 max-w-full min-w-0"
-          aria-label={`${kind}开始日期`}
-          aria-describedby={helpId}
-          aria-invalid={Boolean(error && start)}
-          max={end || "9999-12-31"}
-          value={start}
-          onChange={(event) => change(event.target.value, end)}
-        />
-        <span className="text-muted-foreground">至</span>
-        <Input
-          type="date"
-          className="w-40 max-w-full min-w-0"
-          aria-label={`${kind}结束日期`}
-          aria-describedby={helpId}
-          aria-invalid={Boolean(error && end)}
-          min={start}
-          max="9999-12-31"
-          value={end}
-          onChange={(event) => change(start, event.target.value)}
-        />
+      <div className="flex min-w-0 items-center gap-1">
+        <div data-dates="" className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+          <Input
+            type="date"
+            className="w-40 max-w-full min-w-0"
+            aria-label={`${kind}开始日期`}
+            {...description}
+            aria-invalid={Boolean(error && (start || !end))}
+            max={end || "9999-12-31"}
+            value={start}
+            onChange={(event) => change(event.target.value, end)}
+          />
+          <span className="text-muted-foreground">至</span>
+          <Input
+            type="date"
+            className="w-40 max-w-full min-w-0"
+            aria-label={`${kind}结束日期`}
+            {...description}
+            aria-invalid={Boolean(error && (end || !start))}
+            min={start}
+            max="9999-12-31"
+            value={end}
+            onChange={(event) => change(start, event.target.value)}
+          />
+        </div>
+        <DateInfo kind={kind} />
         {discovery && (start || end) && (
           <Button
             type="button"
@@ -75,13 +96,11 @@ export function DateFields({ kind, start, end, change, error }: RangeProps & { k
           </Button>
         )}
       </div>
-      <span
-        id={helpId}
-        className={invalid ? "text-destructive text-sm" : "text-muted-foreground text-[length:var(--work-note)]"}
-        role={invalid ? "alert" : undefined}
-      >
-        {error || (discovery ? discoveryHint : "含起止日，可只填一端")}
-      </span>
+      {error && (
+        <span id={errorId} className="text-destructive text-sm" role="alert">
+          {error}
+        </span>
+      )}
     </>
   );
 }
@@ -110,7 +129,7 @@ export function ReportDates({
   return (
     <fieldset className="flex min-w-0 flex-wrap items-center gap-2 text-[0.8125rem]">
       <legend className="sr-only">报缺日期筛选</legend>
-      <span className="text-muted-foreground">报缺日期（东八区）</span>
+      <span className="text-muted-foreground">报缺日期</span>
       <div className="bg-muted flex gap-1 rounded-lg p-1">
         {(Object.keys(periods) as Period["mode"][]).map((mode) => (
           <Button
