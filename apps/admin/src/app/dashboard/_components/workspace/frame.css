@@ -35,9 +35,15 @@
   padding-left: calc(var(--frame-gutter) - 8px);
   gap: 8px;
 }
+.workbench-path,
+.workbench-demo,
+.workbench-tab,
+.workbench-all-tabs {
+  color: color-mix(in srgb, var(--foreground) 25%, var(--muted-foreground));
+  font-weight: 550;
+}
 .workbench-path {
   margin-right: 12px;
-  color: var(--muted-foreground);
   font-size: max(14px, 0.75rem);
   white-space: nowrap;
 }
@@ -49,7 +55,7 @@
 }
 .workbench-path strong {
   color: var(--foreground);
-  font-weight: 550;
+  font-weight: 650;
   flex-shrink: 0;
   max-width: 64%;
 }
@@ -62,7 +68,6 @@
   max-width: min(32cqi, 390px);
 }
 .workbench-demo {
-  color: var(--muted-foreground);
   padding: 0 12px;
   line-height: 18px;
   border-left: 1px solid var(--border);
@@ -91,6 +96,11 @@
   width: 36px;
   height: 36px;
   border-radius: var(--radius);
+}
+.workbench-context .workbench-station,
+.workbench-actions .theme-switcher,
+.workbench-actions .workbench-account {
+  font-weight: 550;
 }
 .workbench-actions .workbench-account {
   position: relative;
@@ -126,7 +136,6 @@
 }
 .workbench-tab {
   position: relative;
-  color: var(--muted-foreground);
   font-size: max(14px, 0.8rem);
   border-radius: var(--radius) var(--radius) 0 0;
 }
@@ -147,7 +156,7 @@
 .workbench-tab[data-active="true"] {
   color: var(--primary);
   background: var(--card);
-  font-weight: 600;
+  font-weight: 670;
 }
 .workbench-tab[data-active="true"]::after {
   content: "";
@@ -170,11 +179,10 @@
   margin-left: 8px;
   gap: 6px;
   font-size: max(14px, 0.75rem);
-  color: var(--muted-foreground);
 }
 .workbench-all-tabs span:last-of-type {
   color: var(--foreground);
-  font-weight: 600;
+  font-weight: 650;
 }
 .workbench-all-tabs svg {
   width: 15px;
@@ -204,6 +212,12 @@
 }
 [data-workspace-details] :is(button, [role="tablist"]) {
   max-height: 30px;
+}
+[data-workspace-details] :is([role="tab"], [aria-pressed]) {
+  font-weight: 550;
+}
+[data-workspace-details] :is([aria-selected="true"], [aria-pressed="true"]) {
+  font-weight: 670;
 }
 [data-workspace-details] button[aria-pressed] {
   max-width: min(16rem, calc(100cqi - 52px));
