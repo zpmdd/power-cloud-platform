@@ -145,6 +145,20 @@ def _day(value, name):
         raise Problem(400, f"{name}不是有效日期") from None
 
 
+def _set_stopped_on(values, body, old):
+    if values["runState"] != "停运":
+        check("stoppedOn" not in body, 400, "仅停运时可填写停运日期")
+        return
+    # 仅旧表单省略此键时才沿用同号前一版的有效停运日，显式留空不能沿用。
+    prior = old.get("stoppedOn") if old and old.get("runState") == "停运" else None
+    try:
+        stopped_on = _day(body.get("stoppedOn", prior), "停运日期")
+    except Problem:
+        stopped_on = None
+    check(stopped_on, 400, "停运时须填写有效的停运日期（YYYY-MM-DD）")
+    values["stoppedOn"] = stopped_on
+
+
 def _validated(old, body):
     check(body.keys() == set(_FIELDS[1:]), 400, "请提交台账版本和完整登记字段")
     verify_version(body, old["version"])
@@ -156,13 +170,13 @@ def _validated(old, body):
 
 
 def _revision(old, body):
-    """仅单笔修订可登记运行资料。旧请求和七列导入继续保留原快照。"""
+    """仅单笔修订可登记运行资料。省略整组和七列导入继续保留原快照。"""
     if "operating" not in body:
         return _validated(old, body)
     fields = dict(body)
     operating = fields.pop("operating")
     row = _validated(old, fields)
-    check(isinstance(operating, dict) and operating.keys() == {"rated", "quantity", "runState"},
+    check(isinstance(operating, dict) and operating.keys() - {"stoppedOn"} == {"rated", "quantity", "runState"},
           400, "请提交完整的台账运行资料")
     rated = _text(operating["rated"], "额定容量", 32)
     if rated:
@@ -173,8 +187,10 @@ def _revision(old, body):
           400, "数量须为 1 至 999999999 的整数或留空")
     state = operating["runState"]
     check(state in ("未登记", "在运", "停运", "检修"), 400, "请选择台账运行状态")
+    values = dict(rated=rated, quantity=quantity, runState=state)
+    _set_stopped_on(values, operating, old.get("operating"))
     if old.get("operating") or rated or quantity or state != "未登记":
-        row["operating"] = dict(rated=rated, quantity=quantity, runState=state)
+        row["operating"] = values
     return row
 
 

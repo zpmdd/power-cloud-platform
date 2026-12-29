@@ -7,7 +7,7 @@ from uuid import uuid4
 from database import IntegrityError
 from domain import Problem, check, now, verify_version
 
-from .register import _day, _text, storage_key
+from .register import _set_stopped_on, _text, storage_key
 
 
 _FIELDS = {
@@ -28,17 +28,7 @@ def _validated(body, old=None):
     values = {key: _text(body[key], label, limit, required=key in ("name", "type", "assetCode"))
               for key, (label, limit) in _FIELDS.items()}
     check(values["runState"] in ("未登记", "在运", "停运", "检修"), 400, "请选择运行状态")
-    if values["runState"] == "停运":
-        # 旧表单未传日期时只沿用同号上一停运版的有效日期，显式留空不能沿用。
-        prior = old.get("stoppedOn") if old and old["runState"] == "停运" else None
-        try:
-            stopped_on = _day(body.get("stoppedOn", prior), "停运日期")
-        except Problem:
-            stopped_on = None
-        check(stopped_on, 400, "停运时须填写有效的停运日期（YYYY-MM-DD）")
-        values["stoppedOn"] = stopped_on
-    else:
-        check("stoppedOn" not in body, 400, "仅停运时可填写停运日期")
+    _set_stopped_on(values, body, old)
     quantity = body["quantity"]
     check(quantity is None or (type(quantity) is int and 1 <= quantity <= 999999999),
           400, "数量须为 1 至 999999999 的整数或留空")
