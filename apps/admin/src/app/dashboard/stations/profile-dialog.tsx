@@ -35,6 +35,7 @@ import {
   type SiteProfile,
   statusNames,
 } from "./profile";
+import styles from "./stations.module.css";
 import { profileAccess, savedProfile } from "./trial-station";
 
 function parameterFacts(entry: ProfileVersion) {
@@ -219,7 +220,7 @@ export function ProfileDialog({
       }}
     >
       <DialogContent
-        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        className={styles.dialog}
         showCloseButton={!busy}
         onCloseAutoFocus={(event) => {
           if (returnFocus?.isConnected && !returnFocus.disabled) {

@@ -116,10 +116,19 @@ test("虚构电站档案读回期间已选下拉显示加载提示，读完沿�
   assert.doesNotMatch(waiting, /驻站运维|示例甲站|示例业主/);
   const ready = render(false);
   assert.match(ready, /data-fields="extra"[^>]*hidden/);
-  assert.match(ready, /更多条件 \(4\)/);
+  assert.match(ready, /更多条件<span>\(4\)<\/span>/);
   const expanded = render(false, true);
   assert.doesNotMatch(expanded, /data-fields="extra"[^>]*hidden/);
-  assert.match(expanded, /收起更多 \(4\)/);
+  assert.match(expanded, /收起更多<span>\(4\)<\/span>/);
+  assert.equal(expanded.match(/data-filter-grid=/g)?.length, 1);
+  assert.equal(expanded.match(/data-field=/g)?.length, 7);
+  assert.equal(expanded.match(/data-actions=/g)?.length, 1);
+  const fields = [...expanded.matchAll(/<label for="([^"]+)">([^<]+)<\/label>/g)];
+  assert.deepEqual(
+    fields.map(([, , label]) => label),
+    ["业主", "电站名称", "关键字", "电站类型", "服务方式", "电站状态", "电压等级"],
+  );
+  for (const [, id] of fields) assert.ok(expanded.includes(`id="${id}"`));
   assert.equal(ready.match(/aria-busy="false"/g)?.length, 6);
   assert.doesNotMatch(ready, /选项加载中…|data-placeholder=/);
   for (const html of [waiting, ready]) {
@@ -159,4 +168,22 @@ test("更多条件与整组筛选分别收起时，摘要保留同次读取的�
     `已筛选 4 项 · ${profile.owner} / ${site.name} · ${site.id} / 110 / 服务中`,
   );
   assert.equal(tableSummary({ ...collapsed, filters: defaultFilters }, [profile], false), "");
+});
+
+test("卡片沿用独立关键词、档案状态和装机区间，并共用筛选网格", () => {
+  const filters = { ...defaultFilters, keyword: profile.ownerAlias, min: "10", max: "25", status: "inactive" };
+  const html = renderToStaticMarkup(
+    createElement(StationFilters, {
+      filters,
+      stations: [site],
+      profiles: [profile],
+      change: () => undefined,
+    }),
+  );
+  assert.equal(html.match(/data-filter-grid=/g)?.length, 1);
+  assert.equal(html.match(/data-field=/g)?.length, 7);
+  assert.match(html, /筛选档案状态/);
+  assert.match(html, /装机容量下限 \(MW\)[^>]*value="10"/);
+  assert.match(html, /装机容量上限 \(MW\)[^>]*value="25"/);
+  assert.ok(matches(site, profile, filters));
 });

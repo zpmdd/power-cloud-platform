@@ -38,7 +38,7 @@ import styles from "./stations.module.css";
 import { authorizedProfile, trialAccess, trialStation } from "./trial-station";
 import { TrialWorkbench } from "./trial-workbench";
 
-function ProfileSummary({ profile, open }: { profile: SiteProfile; open: () => void }) {
+function ProfileSummary({ profile, open }: { profile: SiteProfile; open: (button: HTMLButtonElement) => void }) {
   const facts = [
     ["项目部", profile.project],
     ["业主别名", profile.ownerAlias],
@@ -62,8 +62,8 @@ function ProfileSummary({ profile, open }: { profile: SiteProfile; open: () => v
         <Button
           size="sm"
           variant="ghost"
-          className="text-(--series-primary)"
-          onClick={open}
+          className="text-primary"
+          onClick={(event) => open(event.currentTarget)}
           aria-label={`查看${profile.name}档案详情`}
         >
           档案详情 <ChevronRight />
@@ -77,9 +77,7 @@ function ProfileSummary({ profile, open }: { profile: SiteProfile; open: () => v
         {facts.map(([label, value]) => (
           <div key={label}>
             <dt className="text-muted-foreground text-xs">{label}</dt>
-            <dd className="mt-1 truncate tabular-nums" title={value}>
-              {value}
-            </dd>
+            <dd className="mt-1 wrap-anywhere tabular-nums">{value}</dd>
           </div>
         ))}
       </dl>
@@ -119,7 +117,7 @@ function MonthlyEnergy({ energy, refresh }: { energy: Energy; refresh: () => voi
         </div>
         <div className="text-right">
           <div className="text-muted-foreground text-xs">计划完成率</div>
-          <div className="mt-1 text-xl font-semibold text-(--series-primary) tabular-nums">
+          <div className="text-primary mt-1 text-xl font-semibold tabular-nums">
             {completion === null ? "—" : `${completion.toFixed(2)}%`}
           </div>
         </div>
@@ -127,10 +125,7 @@ function MonthlyEnergy({ energy, refresh }: { energy: Energy; refresh: () => voi
       <div className="space-y-2">
         {completion !== null && (
           <div className="bg-muted h-1.5 overflow-hidden rounded-full">
-            <div
-              className="h-full rounded-full bg-(--series-primary)"
-              style={{ width: `${Math.min(completion, 100)}%` }}
-            />
+            <div className="bg-primary h-full rounded-full" style={{ width: `${Math.min(completion, 100)}%` }} />
           </div>
         )}
         <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
@@ -170,7 +165,7 @@ function StationCard({
     role,
     stationPath(site.id, `energy?month=${month}&includeGeneration=1`),
   );
-  const [open, setOpen] = useState(false);
+  const [trigger, setTrigger] = useState<HTMLButtonElement>();
   const selected = station.id === site.id;
   const { openPage } = useWorkspace();
   function go(path: string) {
@@ -188,9 +183,9 @@ function StationCard({
   const energy = data?.stationId === site.id && data.month === month ? data : undefined;
   const snapshot = isSnapshot(energy?.snapshot) ? energy.snapshot : undefined;
   return (
-    <section className="panel @container/card flex flex-col" aria-label={site.name}>
-      <div className="flex items-center gap-3 border-b p-4 @xl:px-5">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-(--series-primary)">
+    <section className={`panel @container/card flex flex-col ${styles.card}`} aria-label={site.name}>
+      <div className={styles.cardHeading}>
+        <span className={styles.cardMark}>
           <Factory className="size-5" />
         </span>
         <div className="min-w-0">
@@ -199,15 +194,11 @@ function StationCard({
             {site.id} · 装机 {capacity(site.capacityMW)} MW
           </p>
         </div>
-        {selected && (
-          <span className="ml-auto shrink-0 rounded-md bg-blue-500/10 px-2 py-1 text-xs text-(--series-primary)">
-            当前站点
-          </span>
-        )}
+        {selected && <span className={styles.current}>当前站点</span>}
       </div>
       <div className="grid grow @2xl/card:grid-cols-2">
         <div className="min-w-0 border-b p-4 @xl/card:px-5 @2xl/card:border-r @2xl/card:border-b-0">
-          {record ? <ProfileSummary profile={record} open={() => setOpen(true)} /> : pending}
+          {record ? <ProfileSummary profile={record} open={setTrigger} /> : pending}
         </div>
         <div className="min-w-0 self-center p-4 @xl/card:px-5">
           {energy ? (
@@ -217,7 +208,7 @@ function StationCard({
           )}
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2 border-t p-4 @xl:px-5">
+      <div className={styles.cardFooter}>
         <Button variant="outline" onClick={() => go("/dashboard/devices")}>
           查看设备 <ArrowRight />
         </Button>
@@ -230,19 +221,20 @@ function StationCard({
           <ExportButton site={site.id} snapshot={snapshot} disabled={!energy?.days.length} />
         </div>
       </div>
-      {open && record && (
+      {trigger && record && (
         <ProfileDialog
           key={`${role}:${record.stationId}:${record.version}`}
           profile={record}
-          close={() => setOpen(false)}
+          returnFocus={trigger}
+          close={() => setTrigger(undefined)}
           saved={(next) => {
-            setOpen(false);
+            setTrigger(undefined);
             if (next.trial) reloadStations();
             else profile.replace(next);
             toast.success(`${site.name}档案已保存 · V${next.version}`);
           }}
           refresh={() => {
-            setOpen(false);
+            setTrigger(undefined);
             refreshProfile();
           }}
         />
@@ -286,7 +278,6 @@ export function StationList() {
           <span>
             总装机 <strong>{incomplete ? "待核" : `${capacity(total)} MW`}</strong>
           </span>
-          <span className={styles.range}>{table ? "列表" : "卡片"}范围为全部授权站</span>
         </div>
         <div className={styles.actions}>
           {business && (
@@ -367,9 +358,11 @@ function StationCards({ stations }: { stations: Station[] }) {
   const error = capacityError(filters);
   return (
     <>
-      <StationFilters filters={filters} stations={stations} profiles={available} change={setFilters} error={error} />
+      <section aria-label="筛选授权站点" className={`panel ${styles.filters}`}>
+        <StationFilters filters={filters} stations={stations} profiles={available} change={setFilters} error={error} />
+      </section>
       {!error && (
-        <div className={stations.length > 1 ? "grid gap-4 @4xl:grid-cols-2" : "grid gap-4"}>
+        <div className={styles.cards}>
           {stations.map((site) => (
             <StationCard key={site.id} site={site} filters={filters} onProfile={onProfile} />
           ))}
