@@ -140,12 +140,12 @@ export function ModelSettingEditor({
                   </label>
                 ))}
               </div>
-              <p className="text-muted-foreground text-xs leading-relaxed">
-                只决定本站台账能否选用该型号，不改变现役设备和已有登记。请仅填写虚构资料。
+              <p id="model-registered-name-hint" className="text-muted-foreground text-sm">
+                仅影响本站新登记，已有登记和现役设备不变。仅填虚构资料，未作工商核验。
               </p>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="model-registered-name">厂家工商登记全称（选填）</Label>
+              <Label htmlFor="model-registered-name">厂家工商登记全称（选填，最多 100 字）</Label>
               <Input
                 id="model-registered-name"
                 value={registeredName}
@@ -153,27 +153,29 @@ export function ModelSettingEditor({
                 aria-invalid={!validName}
                 aria-describedby="model-registered-name-hint"
               />
-              <p id="model-registered-name-hint" className="text-muted-foreground text-xs">
-                本站虚构登记，未作工商核验。限 100 字，留空显示“未登记”。
-              </p>
               {!validName && (
-                <p role="alert" className="text-destructive text-xs">
+                <p role="alert" className="text-destructive text-sm">
                   全称须为不超过 100 字的单行文本。
                 </p>
               )}
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="model-setting-note">型号备注（选填）</Label>
+              <Label htmlFor="model-setting-note" className="flex-wrap justify-between">
+                型号备注（选填）
+                <span className="text-muted-foreground font-normal tabular-nums">{noteLength} / 300 字</span>
+              </Label>
               <Textarea
                 id="model-setting-note"
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
                 aria-invalid={noteLength > 300}
               />
-              <p className="text-muted-foreground text-xs">{noteLength} / 300 字</p>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="model-setting-reason">设置原因（必填）</Label>
+              <Label htmlFor="model-setting-reason" className="flex-wrap justify-between">
+                设置原因（必填）
+                <span className="text-muted-foreground font-normal tabular-nums">{reasonLength} / 200 字</span>
+              </Label>
               <Textarea
                 id="model-setting-reason"
                 value={reason}
@@ -181,17 +183,22 @@ export function ModelSettingEditor({
                 onChange={(event) => setReason(event.target.value)}
                 aria-invalid={reasonLength > 200 || (reason !== "" && !reasonLength)}
               />
-              <p className="text-muted-foreground text-xs">{reasonLength} / 200 字</p>
             </div>
           </fieldset>
           {(noteLength > 300 || reasonLength > 200 || (reason !== "" && !reasonLength)) && (
-            <p role="alert" className="text-destructive text-xs">
+            <p role="alert" className="text-destructive text-sm">
               备注最多 300 字，原因须填写 1 至 200 字，首尾空白不计。
             </p>
           )}
-          {initial && initial === status && registeredName.trim() === previousName && note.trim() === setting.note && (
-            <p className="text-muted-foreground text-xs">请修改登记状态、厂家工商登记全称或备注后再保存。</p>
-          )}
+          {reasonLength > 0 &&
+            initial &&
+            initial === status &&
+            registeredName.trim() === previousName &&
+            note.trim() === setting.note && (
+              <p role="status" className="text-muted-foreground text-sm">
+                仅填写原因无法保存，登记设置尚未更改。
+              </p>
+            )}
           <Failure failure={failure} onRefresh={dismiss} />
           {review && children}
           <DialogFooter>

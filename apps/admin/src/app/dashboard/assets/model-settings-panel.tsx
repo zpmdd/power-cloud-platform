@@ -156,14 +156,11 @@ export function ModelSettingsPanel({
           <RefreshCw />
         </Button>
       </div>
-      <p className="text-muted-foreground leading-relaxed text-(length:--work-note)">
-        停用后不可新选，已有登记和现役设备不变。
-      </p>
+      {setting.status === "disabled" && <p>已停用新登记，已有登记和现役设备不变。</p>}
       {!conflict && (
         <div className="space-y-1 wrap-anywhere">
           <p>目录厂家　{setting.manufacturer}</p>
-          <p>厂家工商登记全称　{registeredNameText(setting)}</p>
-          <p className="text-muted-foreground text-(length:--work-note)">工商全称为本站虚构登记，未经核验。</p>
+          <p>工商全称（未核验）　{registeredNameText(setting)}</p>
         </div>
       )}
       {conflict && (

@@ -80,16 +80,16 @@ function MemberBrowser({ members }: { members: Asset[] }) {
         type="search"
         className="shrink-0"
         aria-label="在本型号中搜索设备编号或名称"
-        placeholder="搜索设备编号或名称"
+        placeholder="设备编号或名称"
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
           setPage(1);
         }}
       />
-      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+      <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-(length:--work-note) tabular-nums">
         <span role="status">
-          {total ? `第 ${start + 1}–${start + rows.length} 台，共 ${total} 台` : "没有匹配的设备，请修改搜索条件。"}
+          {total ? `第 ${start + 1}–${start + rows.length} 台，共 ${total} 台` : "没有匹配的设备"}
         </span>
         {pages > 1 && (
           <nav aria-label="型号内设备分页" className="flex min-w-0 items-center gap-2">

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { Download, FileUp, History } from "lucide-react";
+import { ChevronDown, Download, FileUp, History } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError, download, jsonRequest, stationPath } from "@/lib/api";
 
@@ -41,7 +42,7 @@ async function withFormatHint<T>(excel: boolean, work: () => Promise<T>): Promis
   }
 }
 
-function TemplateButton({ disabled, describedBy }: { disabled: boolean; describedBy: string }) {
+function TemplateButton({ disabled, describedBy }: { disabled: boolean; describedBy?: string }) {
   const { station, role } = useStation();
   const { busy, failure, execute } = useOperation({ readOnly: true });
   useEffect(() => {
@@ -56,15 +57,15 @@ function TemplateButton({ disabled, describedBy }: { disabled: boolean; describe
       () => toast.success(`已请求下载本站最新 ${type} 样表`),
     );
   }
-  return (
-    <fieldset aria-label="下载本站台账样表" className="inline-flex max-w-full -space-x-px">
+  const formats = (
+    <fieldset aria-label="下载本站台账样表" className="flex min-w-0 flex-wrap gap-2">
       {(["Excel", "CSV"] as const).map((type) => (
         <Button
           key={type}
           type="button"
           variant="outline"
-          className="relative first:rounded-r-none last:rounded-l-none focus-visible:z-10"
-          aria-describedby={describedBy}
+          className="min-h-[36px] text-(length:--work-body)"
+          aria-describedby={describedBy ?? "sample-scope"}
           aria-label={`下载 ${type} 样表（含本站现值）`}
           disabled={disabled || busy}
           onClick={() => getTemplate(type === "Excel")}
@@ -74,6 +75,22 @@ function TemplateButton({ disabled, describedBy }: { disabled: boolean; describe
         </Button>
       ))}
     </fieldset>
+  );
+  if (describedBy) return formats;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="outline" disabled={disabled}>
+          下载样表 <ChevronDown aria-hidden />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" aria-label="下载台账样表" className="w-fit max-w-[90vw] space-y-2">
+        <p id="sample-scope" className="text-sm">
+          本站全部已接入设备 · 含登记现值
+        </p>
+        {formats}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -262,12 +279,7 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
           </DialogDescription>
         </DialogHeader>
         <Failure failure={displayFailure} onRefresh={report ? undefined : reselect} />
-        {needsReview && (
-          <div className="space-y-1 text-sm">
-            <p>未找到对应批次时，请先核对最新台账，勿重复导入。</p>
-            <p>后续修改须使用最新样表。</p>
-          </div>
-        )}
+        {needsReview && <p className="text-sm">未找到批次时请先核对台账，勿重复导入。后续修改须使用最新样表。</p>}
         {report ? (
           <PreviewTable report={report} previous={needsReview} excel={!!checked && "xlsx" in checked.source.content} />
         ) : (
@@ -280,8 +292,9 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
             </div>
             <p className="font-medium">日期、运维单位和备注留空会清除原值。</p>
             <details>
-              <summary className="cursor-pointer text-(--series-primary)">样表填写规则</summary>
-              <ol className="mt-2 list-decimal space-y-1.5 pl-5 leading-relaxed">
+              <summary className="w-fit cursor-pointer text-(--series-primary)">文件限制与填写规则</summary>
+              <ol id="sample-format" className="mt-2 list-decimal space-y-1.5 pl-5 leading-relaxed">
+                <li>Excel 限 256 KiB、单表纯值、无合并单元格。CSV 用 UTF-8。七列按 CSV 计不超过 24 KiB。</li>
                 <li>每台设备只留一行。可删除无需修改的行，保留 7 列表头、设备编号和版本。</li>
                 <li>
                   资产编号按文本填写，最多 64 字，在本站已接入设备中唯一，忽略大小写。运维单位最多 80 字，备注最多 300
@@ -290,12 +303,7 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
                 <li>投运日期和登记日期用 YYYY-MM-DD。</li>
               </ol>
             </details>
-            <div className="space-y-1">
-              <Label htmlFor="register-sample">选择 Excel 或 CSV 样表</Label>
-              <p className="text-muted-foreground leading-relaxed text-(length:--work-note)" id="sample-format">
-                Excel 限 256 KiB、单表纯值、无合并单元格。CSV 用 UTF-8。最多 100 行，七列按 CSV 计不超过 24 KiB。
-              </p>
-            </div>
+            <Label htmlFor="register-sample">Excel 或 CSV 样表（最多 100 行）</Label>
             <Input
               id="register-sample"
               aria-describedby="sample-format"
@@ -341,13 +349,13 @@ export function RegisterActions({ disabled, reload }: { disabled: boolean; reloa
   const [batches, setBatches] = useState<{ id?: string; report?: Preview }>();
   return (
     <>
-      <TemplateButton disabled={disabled} describedBy="register-scope" />
-      <Button variant="outline" disabled={disabled} onClick={() => setBatches({})}>
+      <TemplateButton disabled={disabled} />
+      <Button variant="outline" aria-haspopup="dialog" disabled={disabled} onClick={() => setBatches({})}>
         <History />
         导入记录
       </Button>
       {role === "operator" && (
-        <Button disabled={disabled} onClick={() => setUpload(true)}>
+        <Button aria-haspopup="dialog" disabled={disabled} onClick={() => setUpload(true)}>
           <FileUp />
           导入台账
         </Button>

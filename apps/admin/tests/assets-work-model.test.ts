@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { cloneElement, createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -52,6 +52,15 @@ test("虚构型号与厂家按关键字匹配，首屏保留选择、翻页和�
     reload: noop,
   });
   const html = renderToStaticMarkup(createElement(TooltipProvider, null, list));
+  const loading = renderToStaticMarkup(createElement(TooltipProvider, null, cloneElement(list, { rows: undefined })));
+  for (const screen of [loading, html]) {
+    assert.match(screen, /aria-label="收起设备型号筛选"/);
+    assert.match(screen, /aria-label="刷新设备型号"/);
+    assert.match(screen, /aria-label="关键字（型号\/目录厂家\/工商全称）"/);
+    assert.match(screen, /placeholder="型号或厂家"/);
+    assert.match(screen, /aria-label="型号登记范围"/);
+  }
+  assert.match(loading, /正在加载数据/);
   assert.match(html, /全选当前页型号/);
   assert.equal(html.match(/选择型号 DEMO-/g)?.length, 4);
   const triggers = html.match(/<button\b[^>]*data-slot="tooltip-trigger"[^>]*>/g) ?? [];

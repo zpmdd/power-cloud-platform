@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { Download, RefreshCw, Upload } from "lucide-react";
+import { Download, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -310,8 +310,9 @@ export function RegisterAttachments({
           </DialogDescription>
         </DialogHeader>
         <p className="text-sm">
-          仅供本机虚构样例，请勿上传真实现场文件。
-          {role === "operator" ? "每次追加一份，同名文件分别保留。" : "当前仅可查看和下载原件。"}
+          {role === "operator"
+            ? "仅限虚构文件，每次一份，同名文件分别保留。禁止上传真实现场文件。"
+            : "只读，可下载原件。"}
         </p>
         {role === "operator" && (file || (list && !needsCheck && !changed)) && (
           <div className="min-w-0 space-y-2 rounded-lg border p-3">
@@ -325,7 +326,7 @@ export function RegisterAttachments({
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" disabled={!writable} size="sm" onClick={save}>
-                    <Upload /> 确认追加
+                    确认追加
                   </Button>
                   <Button
                     type="button"
@@ -340,7 +341,12 @@ export function RegisterAttachments({
               </>
             ) : (
               <>
-                <Label htmlFor="register-file">选择虚构资料</Label>
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <Label htmlFor="register-file">选择文件</Label>
+                  <span id="register-file-help" className="text-muted-foreground font-normal">
+                    PNG、JPEG 或 UTF-8 纯文本，最多 512 KiB
+                  </span>
+                </div>
                 <Input
                   type="file"
                   id="register-file"
@@ -353,9 +359,6 @@ export function RegisterAttachments({
                     choose(selected);
                   }}
                 />
-                <p id="register-file-help" className="text-muted-foreground text-xs">
-                  PNG、JPEG 或 UTF-8 纯文本，每份不超过 512 KiB。
-                </p>
               </>
             )}
           </div>

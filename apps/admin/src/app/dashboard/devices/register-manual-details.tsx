@@ -66,15 +66,11 @@ export function ManualDetails({ row, edit, reload }: { row: ManualRow; edit?: ()
         <h2 className="panel-title">
           手工台账 · {row.retirement && "已退役 · "}V{row.version}
         </h2>
-        <p>
-          {station.name} · {row.id}
-        </p>
+        <p>{row.id}</p>
         <p className="text-muted-foreground text-xs">
           {timestamp(row.at)} · {roles[row.role].name}
         </p>
-        <p className="text-muted-foreground text-xs">
-          {row.retirement ? "原编号保留，运行状态为退役前登记值。" : "未接入采集，运行状态为手工登记。"}
-        </p>
+        {row.retirement && <p className="text-muted-foreground">原编号保留，运行状态为退役前登记值。</p>}
       </div>
       <ManualValues row={row} />
       <div className="flex flex-wrap gap-2">
@@ -174,9 +170,7 @@ export function RetiredManuals() {
       <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>已退役手工档案</DialogTitle>
-          <DialogDescription className="wrap-anywhere">
-            {station.name} · {station.id} · 本站全部退役手工档案，只读查询。时间为东八区。
-          </DialogDescription>
+          <DialogDescription className="wrap-anywhere">{station.name} · 只读 · 东八区时间</DialogDescription>
         </DialogHeader>
         <RetiredList />
       </DialogContent>

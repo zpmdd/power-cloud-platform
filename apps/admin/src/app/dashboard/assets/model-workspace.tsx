@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,9 +8,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 import { PageNumbers } from "../_components/page-numbers";
 import { Pending } from "../_components/state";
-import { ListTools } from "../organization/list-tools";
-import { Choice, Keyword } from "./asset-filters";
+import { ListTools, RowInfo } from "../organization/list-tools";
+import { Choice } from "./asset-filters";
 import type { Model } from "./assets";
+import { FilterField } from "./filter-field";
 import { ModelDeviceList, type ModelRow } from "./model-device-list";
 import { registeredNameText, registrationFor, type SettingsResource } from "./model-registration";
 import { RegistrationLabel, SettingsUnavailable } from "./model-settings-panel";
@@ -41,16 +42,17 @@ export function ModelWorkspace({
   const [type, setType] = useState("");
   const [keyword, setKeyword] = useState("");
   const [checked, setChecked] = useState<string[]>([]);
+  const queryId = useId();
   const [size, setSize] = useState(4);
   const [page, setPage] = useState(1);
-  if (!rows) return <Pending error={error} reload={reload} />;
-  const items = rows.map((row) => ({
+  const items = (rows ?? []).map((row) => ({
     ...row,
     setting: registrationFor(settings.data, stationId, row.model, "filtered"),
   }));
   const types = new Set(
     items.flatMap(({ model, setting }) => (setting?.status === "conflict" || !model.type ? [] : [model.type])),
   );
+  if (!rows && type) types.add(type);
   const filtered = items.filter(({ model, setting }) => {
     const conflict = setting?.status === "conflict";
     return (
@@ -70,47 +72,71 @@ export function ModelWorkspace({
   function toggle(ids: string[], on: boolean) {
     setChecked((previous) => (on ? [...new Set([...previous, ...ids])] : previous.filter((id) => !ids.includes(id))));
   }
-  return (
-    <>
-      <div className="@container [&_form>div]:grid [&_form>div]:grid-cols-2 [&_form>div]:@[760px]:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_auto_auto] [&_form>div>button>svg]:hidden [&_form>div>div]:col-span-2 [&_form>div>div]:@[760px]:col-span-1">
-        <ListTools
-          label="设备型号"
-          summary={`设备型号 · ${filtered.length} 条 · 已选 ${checked.length} 条`}
-          filtering={Boolean(type || keyword.trim())}
-          reset={() => {
-            setKeyword("");
-            setType("");
+  // 重读时保留工具栏实例，收展状态与输入一并保留。
+  const tools = (
+    <fieldset
+      disabled={!rows}
+      className="@container min-w-0 [&_form>div]:grid [&_form>div]:grid-cols-2 [&_form>div]:@[760px]:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_76px_76px] [&_form>div>button>svg]:hidden [&_form>div>div]:col-span-2 [&_form>div>div]:@[760px]:col-span-1"
+    >
+      <ListTools
+        label="设备型号"
+        summary={
+          rows ? `共 ${filtered.length} 个型号${checked.length ? ` · 已选 ${checked.length} 条` : ""}` : "型号清单"
+        }
+        actions={
+          <RowInfo label="型号登记范围" icon={<Info />}>
+            <p className="mt-2">仅列本站关联型号。工商全称为虚构登记，未经核验。登记状态只影响后续登记。</p>
+          </RowInfo>
+        }
+        filtering={Boolean(type || keyword.trim())}
+        reset={() => {
+          setKeyword("");
+          setType("");
+          resetPage();
+        }}
+        onSearch={() => setPage(1)}
+        refresh={() => {
+          setChecked([]);
+          reload();
+          settings.reload();
+        }}
+      >
+        <Choice
+          label="设备类型"
+          value={type}
+          options={[...types].map((name) => [name, name])}
+          change={(value) => {
+            setType(value);
             resetPage();
           }}
-          onSearch={() => setPage(1)}
-          refresh={() => {
-            setChecked([]);
-            reload();
-            settings.reload();
-          }}
-        >
-          <Choice
-            label="设备类型"
-            value={type}
-            options={[...types].map((name) => [name, name])}
-            change={(value) => {
-              setType(value);
-              resetPage();
-            }}
-          />
-          <Keyword
-            label="关键字（型号/目录厂家/工商全称）"
+        />
+        <FilterField label="关键字" htmlFor={queryId}>
+          <Input
+            id={queryId}
+            type="search"
+            aria-label="关键字（型号/目录厂家/工商全称）"
+            placeholder="型号或厂家"
+            maxLength={100}
             value={keyword}
-            change={(value) => {
-              setKeyword(value);
+            onChange={(event) => {
+              setKeyword(event.target.value);
               resetPage();
             }}
           />
-        </ListTools>
-      </div>
-      <p className="text-muted-foreground px-4 pb-3 text-(length:--work-note)">
-        本站关联型号 · 工商全称为虚构登记，未核验。登记状态仅影响后续登记。
-      </p>
+        </FilterField>
+      </ListTools>
+    </fieldset>
+  );
+  if (!rows)
+    return (
+      <>
+        {tools}
+        <Pending error={error} reload={reload} />
+      </>
+    );
+  return (
+    <>
+      {tools}
       {(settings.error !== undefined || (settings.data !== undefined && items.some((row) => !row.setting))) && (
         <SettingsUnavailable settings={settings} />
       )}
@@ -187,7 +213,7 @@ export function ModelWorkspace({
                     <ModelDeviceList members={members} />
                   </td>
                   <td className="text-right">
-                    <div className="flex justify-end gap-1">
+                    <div className="flex flex-wrap items-center justify-end gap-1">
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button

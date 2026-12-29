@@ -1,6 +1,6 @@
 import { type ReactNode, useId, useRef, useState } from "react";
 
-import { RefreshCw, Search } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -9,7 +9,7 @@ import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../_components/scope";
 import { FilterField, filterGrid } from "../assets/filter-field";
-import { useTableRows } from "../organization/list-tools";
+import { FilterToggle, useTableRows } from "../organization/list-tools";
 
 // 两份清单只勾选当前页。换页、数据重读或筛选改动后，旧勾选不参与工具栏操作。
 export function useRegisterRows<T extends { id: string; name: string }>(rows: T[]) {
@@ -74,6 +74,8 @@ export function RegisterTools({
   reset,
   refresh,
   pending,
+  filterVisibility,
+  gridClassName = filterGrid,
 }: {
   label: string;
   children: ReactNode;
@@ -83,13 +85,15 @@ export function RegisterTools({
   reset: () => void;
   refresh: () => void;
   pending: boolean;
+  filterVisibility?: [boolean, (open: boolean) => void];
+  gridClassName?: string;
 }) {
   const { station, stations, changeNotice, update } = useStation();
   const sites = stationOptions(stations);
-  const [open, setOpen] = useState(true);
+  const localVisibility = useState(true);
+  const [open, setOpen] = filterVisibility ?? localVisibility;
   const form = useId();
   const result = useRef<HTMLDivElement>(null);
-  const toggle = `${open ? "收起" : "展开"}${label}筛选`;
   return (
     <>
       <form
@@ -102,7 +106,7 @@ export function RegisterTools({
           result.current?.focus();
         }}
       >
-        <div className={filterGrid}>
+        <div className={gridClassName}>
           <FilterField label="电站名称">
             <Select
               value={station.id}
@@ -113,14 +117,19 @@ export function RegisterTools({
             >
               <SelectTrigger
                 aria-label="电站名称"
-                title={changeNotice || "同步切换工作台站点"}
-                className="w-full min-w-0"
+                title={changeNotice || `${sites.label(station)} · 同步切换工作台站点`}
+                className="h-auto! w-full min-w-0 *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:wrap-anywhere *:data-[slot=select-value]:whitespace-normal"
               >
-                <SelectValue />
+                <SelectValue>{sites.label(station)}</SelectValue>
               </SelectTrigger>
-              <SelectContent position="popper">
+              <SelectContent position="popper" collisionPadding={8} className="max-w-[calc(100vw-16px)]">
                 {sites.sites.map((site) => (
-                  <SelectItem key={site.id} value={site.id} disabled={!sites.selectable(site.id)}>
+                  <SelectItem
+                    key={site.id}
+                    value={site.id}
+                    disabled={!sites.selectable(site.id)}
+                    className="wrap-anywhere whitespace-normal"
+                  >
                     {sites.label(site)}
                   </SelectItem>
                 ))}
@@ -141,14 +150,14 @@ export function RegisterTools({
       <div
         ref={result}
         tabIndex={-1}
-        className="flex flex-wrap items-center gap-2 px-4 py-3 [&_button:not([data-size^=icon])]:min-h-[36px] [&_button:not([data-size^=icon])]:text-(length:--work-body)"
+        className="flex flex-wrap items-center gap-[8px] px-[16px] py-[12px] [&_button:not([data-size^=icon])]:min-h-[36px] [&_button:not([data-size^=icon])]:px-[9px] [&_button:not([data-size^=icon])]:text-(length:--work-body)"
       >
         {actions}
-        {selected.length ? (
+        {selected.length > 0 && (
           <Popover>
             <PopoverTrigger asChild>
-              <Button size="sm" variant="secondary">
-                查看本页已选 {selected.length} 项
+              <Button size="sm" variant="secondary" aria-label={`查看本页已选 ${selected.length} 项`}>
+                已选 {selected.length} 项
               </Button>
             </PopoverTrigger>
             <PopoverContent className="max-h-[55dvh] overflow-y-auto text-sm wrap-anywhere" aria-label="本页已选">
@@ -164,21 +173,9 @@ export function RegisterTools({
               </ol>
             </PopoverContent>
           </Popover>
-        ) : (
-          <span className="text-muted-foreground text-(length:--work-note)">本页已选 0 项</span>
         )}
         <div className="ml-auto flex gap-1.5">
-          <Button
-            size="icon-sm"
-            variant="outline"
-            aria-controls={form}
-            aria-expanded={open}
-            aria-label={toggle}
-            title={toggle}
-            onClick={() => setOpen(!open)}
-          >
-            <Search />
-          </Button>
+          <FilterToggle label={label} controls={form} open={open} onOpenChange={setOpen} />
           <Button size="icon-sm" variant="outline" aria-label={`刷新${label}`} title={`刷新${label}`} onClick={refresh}>
             <RefreshCw />
           </Button>

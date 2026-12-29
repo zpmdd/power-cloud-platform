@@ -125,8 +125,8 @@ export function RegisterBatches({
       >
         <DialogHeader>
           <DialogTitle>{id ? "导入明细" : "导入记录"}</DialogTitle>
-          <DialogDescription>
-            {station.name} · {id ? "仅列出该批次写入时的资料" : "选择批次查看当时的资料和行号"}
+          <DialogDescription className="wrap-anywhere">
+            {station.name} · {id ? "批次写入时的资料" : "已接入设备"}
           </DialogDescription>
         </DialogHeader>
         {id ? (

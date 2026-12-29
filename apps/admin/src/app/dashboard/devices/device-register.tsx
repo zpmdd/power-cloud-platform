@@ -5,7 +5,7 @@ import { type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
 import { cn } from "cn";
-import { ChevronDown, Copy, Cpu, Factory, FileText, PencilLine, Plus } from "lucide-react";
+import { ChevronDown, Copy, Cpu, Factory, FileText, Info, PencilLine, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import { type Device, type DeviceDetail, roles } from "@/lib/power";
+import type { Device, DeviceDetail } from "@/lib/power";
 
 import { FileButton, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
@@ -27,6 +27,7 @@ import { WorkspaceLink } from "../_components/workspace/workspace";
 import { ComponentImport } from "../assets/component-import";
 import { FilterField } from "../assets/filter-field";
 import { RowAction, RowMore } from "../assets/row-actions";
+import { RowInfo } from "../organization/list-tools";
 import { RegisterBatches } from "./register-batches";
 import { RegisterDetails, RegisterEdit, type RegisterRow } from "./register-details";
 import { RegisterDraft } from "./register-draft";
@@ -106,7 +107,7 @@ function DevicePanel({ selected, children }: { selected: DeviceRow; children: (d
             <Cpu className="size-6" />
           </span>
           <div>
-            <h3 className="text-sm font-semibold">{device.name}</h3>
+            <h3 className="text-sm font-semibold wrap-anywhere">{device.name}</h3>
             <DeviceStatus status={device.status} />
           </div>
         </div>
@@ -133,13 +134,10 @@ function DevicePanel({ selected, children }: { selected: DeviceRow; children: (d
         <h3 className="text-sm font-medium">设备附件</h3>
         {device.attachmentId ? (
           <>
-            <div className="flex items-center gap-2 text-[0.8125rem]">
-              <FileText className="text-muted-foreground size-4" />
+            <div className="flex items-center gap-2 wrap-anywhere text-(length:--work-body)">
+              <FileText className="text-muted-foreground size-4 shrink-0" />
               {device.attachmentId}.txt
             </div>
-            <p className="text-muted-foreground text-xs leading-relaxed">
-              附件仅含站点编号和所选设备的名称、型号。Excel 与 CSV 样表仅列七项导入字段，型号确认见台账修订记录。
-            </p>
             <FileButton
               attachment
               path={stationPath(station.id, `attachments/${encodeURIComponent(device.attachmentId)}`)}
@@ -199,6 +197,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const [draft, setDraft] = useState<Draft>();
   const [editing, setEditing] = useState<RegisterRow>();
   const [retiring, setRetiring] = useState<ManualRow>();
+  const filterVisibility = useState(true);
   const [filters, setFilters] = useState(defaults);
   const [applied, setApplied] = useState(defaults);
   const source = list.data ?? [];
@@ -347,19 +346,38 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
     );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <Suspense fallback={null}>
         <DeviceLink path={work ? businessHref("devices") : "/dashboard/devices"} open={locate} />
       </Suspense>
       <PageHeading
         title="设备台账"
         detail={
-          station.name +
-          (list.data ? ` · 已接入 ${connected.length} 台 · ${warnings} 台告警` : "") +
-          (manualReady ? ` · 手工台账 ${manualRows.length} 条` : "")
+          <span aria-live="polite" className="flex flex-wrap gap-x-3 tabular-nums">
+            {list.data && (
+              <span>
+                已接入 {connected.length} 台 · 告警 {warnings} 台
+              </span>
+            )}
+            {manualReady && <span>手工台账 {manualRows.length} 条</span>}
+            {list.data && filtered.length !== devices.length && (
+              <span>
+                匹配 {filtered.length} / {devices.length} 条
+              </span>
+            )}
+            {!writable && <span>只读</span>}
+          </span>
         }
         reload={list.data ? undefined : refresh}
       >
+        <RowInfo label="登记与导入范围" icon={<Info />}>
+          <div className="mt-2 space-y-2 leading-relaxed">
+            <p>运行状态取登记值，容量未登记时取型号容量。型号确认见修订记录。</p>
+            <p>新增、复制均为本站手工台账，不接入采集或告警。仅在册手工档案可单台退役，已接入设备只可查退役影响。</p>
+            <p>样表含本站全部已接入设备的七项导入字段，不含容量、数量和运行状态。部件按单台已接入设备导入。</p>
+            <p>设备附件仅含站点编号、设备名称和型号。</p>
+          </div>
+        </RowInfo>
         <Button variant="outline" asChild>
           <WorkspaceLink href="/dashboard/stations">
             <Factory />
@@ -368,15 +386,6 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
         </Button>
         <RegisterActions disabled={registerActionsDisabled} reload={register.reload} />
       </PageHeading>
-      <div id="register-scope" className="text-muted-foreground leading-relaxed text-(length:--work-body)">
-        {role !== "operator" && <span>{roles[role].name}只读 · </span>}
-        运行状态为登记值，容量缺省时取型号容量。手工台账不接入采集或告警。
-        <details className="mt-1">
-          <summary className="w-fit cursor-pointer text-(--series-primary)">登记与导入范围</summary>
-          <p>新增与复制保存为本站手工台账。仅在册手工档案可单台退役，已接入设备只可查退役影响。</p>
-          <p>样表含本站全部已接入设备，不含容量、数量和运行状态。部件按单台已接入设备导入。</p>
-        </details>
-      </div>
       {!list.data && <Pending {...list} />}
       {manual.errorStatus === 404 ? (
         <p role="status" className="text-muted-foreground text-sm">
@@ -415,6 +424,8 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
           <section className="panel @container min-w-0 overflow-hidden" aria-label="设备清单">
             <RegisterTools
               label="设备台账"
+              filterVisibility={filterVisibility}
+              gridClassName="grid min-w-0 grid-cols-1 items-center gap-[12px] @[488px]:grid-cols-2 @[730px]:grid-cols-3 @[916px]:grid-cols-4 @[488px]:[&>div:first-child]:col-span-2"
               selected={table.selected}
               pending={pending}
               search={() => search(filters)}
@@ -426,7 +437,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
               actions={
                 <>
                   {writable && (
-                    <>
+                    <fieldset aria-label="台账维护" className="flex min-w-0 flex-wrap items-center gap-[6px]">
                       <Button size="sm" onClick={() => setDraft({})}>
                         <Plus />
                         新增
@@ -440,17 +451,23 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                         <PencilLine />
                         修改
                       </Button>
-                      {one?.source !== "connected" && (
-                        <RetireButton one={one} blocked={retirementBlocked} review={setRetiring} />
-                      )}
                       <Button size="sm" variant="outline" disabled={!one || pending} onClick={() => one && copy(one)}>
                         <Copy />
                         复制
                       </Button>
-                    </>
+                      <ComponentImport
+                        deviceId={one?.source === "connected" ? one.id : undefined}
+                        disabled={!checked || pending}
+                      />
+                    </fieldset>
                   )}
-                  <ImpactButton target={impactBlocked ? undefined : impactTarget(station.id, one, checked)} />
-                  <RetiredManuals />
+                  <fieldset aria-label="退役与留档" className="flex min-w-0 flex-wrap items-center gap-[6px]">
+                    {writable && one?.source !== "connected" && (
+                      <RetireButton one={one} blocked={retirementBlocked} review={setRetiring} />
+                    )}
+                    <ImpactButton target={impactBlocked ? undefined : impactTarget(station.id, one, checked)} />
+                    <RetiredManuals />
+                  </fieldset>
                   <Popover open={more === "actions"} onOpenChange={(open) => setMore(open ? "actions" : undefined)}>
                     <PopoverTrigger asChild>
                       <Button ref={moreTrigger} size="sm" variant="outline">
@@ -478,12 +495,6 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                       />
                     </PopoverContent>
                   </Popover>
-                  {writable && (
-                    <ComponentImport
-                      deviceId={one?.source === "connected" ? one.id : undefined}
-                      disabled={!checked || pending}
-                    />
-                  )}
                 </>
               }
             >
@@ -519,7 +530,8 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 <Input
                   id="register-query"
                   type="search"
-                  placeholder="设备名称/型号/厂家/编号"
+                  placeholder="名称或编号"
+                  title="名称、编号、类型、型号、厂家、间隔编码、资产编号或运维单位"
                   aria-label="搜索设备"
                   value={filters.query}
                   onChange={(event) => change({ ...filters, query: event.target.value })}
@@ -528,7 +540,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
               <FilterField label="运行状态">
                 <Select value={filters.runState} onValueChange={(runState) => change({ ...filters, runState })}>
                   <SelectTrigger aria-label="台账运行状态">
-                    <SelectValue />
+                    <SelectValue>{filters.runState === "all" ? "全部" : undefined}</SelectValue>
                   </SelectTrigger>
                   <SelectContent position="popper">
                     <SelectItem value="all">全部运行状态</SelectItem>
@@ -547,7 +559,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                   onValueChange={(status) => change({ ...filters, status })}
                 >
                   <SelectTrigger aria-label="告警状态">
-                    <SelectValue />
+                    <SelectValue>{filters.status === "all" ? "全部" : undefined}</SelectValue>
                   </SelectTrigger>
                   <SelectContent position="popper">
                     <SelectItem value="all">全部告警状态</SelectItem>
@@ -569,21 +581,29 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 </Button>
               </div>
             )}
-            <div aria-live="polite" className="text-muted-foreground px-4 pb-3 text-(length:--work-note)">
-              当前匹配 {filtered.length} / {devices.length} 条{loadingManual && " · 正在加载手工台账…"}
-              {loadingCatalog && connected.length > 0 && " · 正在加载厂家资料…"}
-              {ratings.error && " · 型号容量暂不可用"}
-            </div>
+            {(loadingManual || (loadingCatalog && connected.length > 0) || ratings.error) && (
+              <div
+                role="status"
+                className="text-muted-foreground flex flex-wrap gap-x-3 px-4 pb-3 text-(length:--work-body)"
+              >
+                {loadingManual && <span>正在加载手工台账…</span>}
+                {loadingCatalog && connected.length > 0 && <span>正在加载厂家资料…</span>}
+                {ratings.error && <span>型号容量暂不可用</span>}
+              </div>
+            )}
             <div className={cn("overflow-auto", !work && "max-h-60 @4xl:max-h-none")}>
-              <table aria-label="设备台账" className="data-table min-w-[936px] table-fixed [&_td]:px-2 [&_th]:px-2">
+              <table
+                aria-label="设备台账"
+                className="data-table min-w-[936px] table-fixed [&_td]:px-[6px] [&_th]:px-[6px]"
+              >
                 <thead>
                   <tr>
-                    <th className="w-10">{table.all}</th>
-                    <th>电站名称</th>
+                    <th className="w-[42px]">{table.all}</th>
+                    <th className="w-[11%]">电站名称</th>
                     <th>设备间隔编码</th>
-                    <th className="w-[17%]">设备名称</th>
+                    <th className="w-[15%]">设备名称</th>
                     <th>设备类型</th>
-                    <th className="w-[14%]">设备型号</th>
+                    <th className="w-[12%]">设备型号</th>
                     <th className="text-right">额定容量/数量</th>
                     <th>运行状态</th>
                     <th>告警状态</th>
@@ -608,11 +628,9 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                             {row.name}
                           </button>
                           {row.source === "manual" ? (
-                            <div className="text-xs text-(--series-primary)">
-                              手工台账 · V{row.version} · 未接入采集
-                            </div>
+                            <div className="text-(--series-primary) text-(length:--work-note)">手工台账 · {row.id}</div>
                           ) : (
-                            <div className="text-muted-foreground text-xs">已接入设备 · {row.id}</div>
+                            <div className="text-muted-foreground text-(length:--work-note)">已接入 · {row.id}</div>
                           )}
                           {registered && (
                             <div className="text-muted-foreground text-xs">资产编号 {registered.assetCode || "—"}</div>
@@ -701,10 +719,8 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                     }}
                   >
                     <DialogHeader>
-                      <DialogTitle>{locating ? "设备台账详情" : current.name}</DialogTitle>
-                      <DialogDescription>
-                        {station.name} · {current.id}
-                      </DialogDescription>
+                      <DialogTitle className="wrap-anywhere">{locating ? "设备台账详情" : current.name}</DialogTitle>
+                      <DialogDescription className="wrap-anywhere">{current.id}</DialogDescription>
                     </DialogHeader>
                     {panel}
                   </DialogContent>

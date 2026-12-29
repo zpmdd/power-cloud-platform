@@ -26,6 +26,7 @@ export function ModelLinkedDevices({ ids, open }: { ids: string[]; open: OpenDev
           <Input
             type="search"
             aria-label="搜索全站关联设备编号"
+            aria-keyshortcuts={total === 1 ? "Enter" : undefined}
             placeholder="输入设备编号"
             value={query}
             onChange={(event) => {
@@ -39,10 +40,10 @@ export function ModelLinkedDevices({ ids, open }: { ids: string[]; open: OpenDev
               }
             }}
           />
-          <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+          <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 text-(length:--work-note) tabular-nums">
             <span role="status">
-              {total === 0 && "没有匹配的设备，请修改编号。"}
-              {total === 1 && "匹配 1 台，按回车查看台账"}
+              {total === 0 && "没有匹配的设备"}
+              {total === 1 && "匹配 1 台"}
               {total > 1 && `第 ${start + 1}–${start + rows.length} 台，共 ${total} 台`}
             </span>
             {pages > 1 && (

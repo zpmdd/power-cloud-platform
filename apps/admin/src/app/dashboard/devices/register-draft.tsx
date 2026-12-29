@@ -129,10 +129,10 @@ export function RegisterDraft({
         <DialogHeader>
           <DialogTitle>{edit ? "修改手工台账" : createTitle}</DialogTitle>
           <DialogDescription className="wrap-anywhere">
-            {station.name} · {station.id}
+            {station.name}
             {edit && ` · ${edit.id} · V${edit.version}`}
-            {copy && ` · 复制自 ${copy.name}（${copy.id}）。请重新填写编号并核对运行状态`}。
-            仅填写虚构资料。手工档案仅在本站设备台账显示，不接入采集或其他业务。
+            {copy && ` · 复制自 ${copy.name}（${copy.id}）。请重填编号并核对运行状态`}。
+            仅填虚构资料，手工台账不接入采集或告警。
           </DialogDescription>
         </DialogHeader>
         <Failure failure={failure} />
@@ -209,13 +209,11 @@ export function RegisterDraft({
                   value={values.stoppedOn ?? ""}
                   onChange={(event) => setValues({ ...values, stoppedOn: event.target.value || undefined })}
                 />
-                <p className="text-muted-foreground text-xs">停运后仍在册，退役须另行办理。</p>
+                <p className="text-muted-foreground text-sm">停运后仍在册，退役须另办。</p>
               </div>
             )}
           </fieldset>
-          <p className="text-muted-foreground mt-3 text-xs leading-relaxed">
-            内部资产编号在本站手工台账中唯一，忽略大小写。额定容量和数量可分别留空，运行状态不代表实时工况。
-          </p>
+          <p className="text-muted-foreground mt-3 text-sm">内部资产编号在本站手工台账中唯一，不区分大小写。</p>
         </form>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={dismiss}>

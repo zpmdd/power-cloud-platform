@@ -237,8 +237,8 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
       <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>修订台账资料</DialogTitle>
-          <DialogDescription>
-            {station.name} · {row.id} · V{row.version}
+          <DialogDescription className="wrap-anywhere">
+            {station.name} · {row.id} · V{row.version}。仅填虚构资料，勿填真实人员或现场地址。
           </DialogDescription>
         </DialogHeader>
         <form
@@ -254,7 +254,10 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
         >
           <fieldset disabled={busy || needsReview} className="grid min-w-0 gap-4 sm:grid-cols-2">
             <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="asset-code">内部资产编号（必填）</Label>
+              <Label htmlFor="asset-code" className="flex-wrap">
+                内部资产编号（必填）
+                <span className="text-muted-foreground font-normal">本站接入设备中唯一，不区分大小写</span>
+              </Label>
               <Input
                 id="asset-code"
                 required
@@ -262,9 +265,6 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
                 value={assetCode}
                 onChange={(event) => setCode(event.target.value)}
               />
-              <p className="text-muted-foreground text-xs">
-                在本站已接入设备中唯一，忽略大小写。投运、登记日期均可留空。
-              </p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="commissioned">投运日期</Label>
@@ -287,7 +287,7 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
               />
             </div>
             <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="organization">运维单位（虚构）</Label>
+              <Label htmlFor="organization">运维单位</Label>
               <Input
                 id="organization"
                 maxLength={80}
@@ -354,18 +354,18 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
                     onChange={(event) => setStoppedOn(event.target.value)}
                   />
                   {initial.runState === "停运" && !initial.stoppedOn && (
-                    <p className="text-muted-foreground text-xs">
-                      原台账未记录停运日期。仅改基础资料可留空，修改运行资料后仍为停运时须补填。
+                    <p className="text-muted-foreground text-sm">
+                      原停运日期缺失。仅改基础资料可留空，修改运行资料后仍停运须补填。
                     </p>
                   )}
                 </div>
               )}
-              <p className="text-muted-foreground text-xs leading-relaxed sm:col-span-2">
-                容量和数量均可留空，留空会清除对应登记值。运行状态仅供台账记录，不改变设备或投运状态，也不代表实时工况。
+              <p className="text-muted-foreground text-sm leading-relaxed sm:col-span-2">
+                容量或数量留空会清除对应登记值。运行状态仅作登记，不改变设备或投运状态。
               </p>
             </fieldset>
             <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="register-note">备注</Label>
+              <Label htmlFor="register-note">备注（最多 300 字）</Label>
               <Textarea
                 id="register-note"
                 rows={3}
@@ -373,7 +373,6 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
               />
-              <p className="text-muted-foreground text-xs">仅填写虚构资料，不含真实人员或现场地址。备注最多 300 字。</p>
             </div>
           </fieldset>
         </form>
@@ -493,8 +492,8 @@ function RegisterHistory({ row, close }: { row: RegisterRow; close: () => void }
       <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>台账修订记录</DialogTitle>
-          <DialogDescription>
-            {station.name} · {row.id} · 按修订时间倒序显示每次保存后的资料
+          <DialogDescription className="wrap-anywhere">
+            {station.name} · {row.id}
           </DialogDescription>
         </DialogHeader>
         <RevisionHistory id={row.id} />
