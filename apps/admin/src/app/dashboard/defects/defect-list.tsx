@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { ChevronLeft, ChevronRight, LocateFixed, X } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,6 +47,7 @@ export function OrderLocator({
     <form
       aria-label={`${label}定位`}
       className="panel flex flex-wrap items-center gap-2 px-4 py-3"
+      data-order-filters=""
       onSubmit={(event) => {
         event.preventDefault();
         if (!saving) locate({ id });
@@ -68,11 +69,10 @@ export function OrderLocator({
         onChange={(event) => setInput(event.target.value)}
       />
       <Button size="sm" type="submit" disabled={saving}>
-        <LocateFixed />
         定位
       </Button>
       <Button
-        variant="ghost"
+        variant="outline"
         size="sm"
         type="button"
         disabled={saving || (!target && !input)}
@@ -81,11 +81,10 @@ export function OrderLocator({
           else setInput("");
         }}
       >
-        <X />
         清除定位
       </Button>
-      <span id="defect-review-match" role="status" className="text-muted-foreground text-xs">
-        {!target && "仅在当前筛选结果中精确定位，统计与导出范围不变。"}
+      <span id="defect-review-match" role="status" className="text-muted-foreground text-[length:var(--work-note)]">
+        {!target && "限当前结果，统计与导出范围不变。"}
         {edited && "单号已修改，请重新定位。"}
         {!edited && target && !target.id && "请输入完整缺陷单号。"}
         {!edited &&
@@ -151,10 +150,10 @@ export function DefectList({
             disabled={saving}
             ref={selected?.id === item.id ? selectedButton : undefined}
             onClick={() => pick(item.id)}
-            className="hover:bg-muted/50 block w-full space-y-1.5 px-4 py-3.5 text-left focus-visible:-outline-offset-2 aria-pressed:bg-blue-500/7 aria-pressed:inset-shadow-[3px_0_var(--series-primary)]"
+            className="hover:bg-muted/50 block w-full space-y-1.5 px-4 py-3.5 text-left focus-visible:-outline-offset-2 aria-pressed:bg-(--row-selected) aria-pressed:inset-shadow-[3px_0_var(--series-primary)]"
           >
             <span className="flex items-center justify-between gap-2 text-sm font-medium">
-              <span className="truncate">
+              <span className="min-w-0 wrap-anywhere">
                 {item.deviceName} · {item.categoryName}
               </span>
               <StatusLabel status={item.status} />

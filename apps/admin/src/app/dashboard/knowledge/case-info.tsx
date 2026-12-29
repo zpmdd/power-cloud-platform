@@ -154,7 +154,7 @@ export function CaseDetail({
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-3xl">
         <DialogHeader className="min-w-0 pr-6">
           <DialogTitle className="leading-snug [overflow-wrap:anywhere]">
             {row ? `${row.deviceName} · ${row.categoryName}` : "案例详情"}
@@ -166,8 +166,8 @@ export function CaseDetail({
         </DialogHeader>
         {!row && <Pending reload={reload} error={error()} />}
         {row && (
-          <>
-            <dl className="grid min-w-0 gap-3 text-[0.8125rem] leading-relaxed [overflow-wrap:anywhere]">
+          <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-1">
+            <dl className="grid min-w-0 gap-x-5 gap-y-3 leading-relaxed text-[length:var(--work-body)] sm:grid-cols-2">
               {[
                 ["案例编号", row.id],
                 ["设备类型", row.deviceType],
@@ -186,19 +186,22 @@ export function CaseDetail({
                     (row.categoryVersion == null ? "" : ` · V${row.categoryVersion}`),
                 ],
               ].map(([name, value]) => (
-                <div key={name} className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2">
+                <div
+                  key={name}
+                  className={`grid grid-cols-[5em_minmax(0,1fr)] gap-2 ${name === "故障描述" || name === "处理结果" ? "bg-muted/30 col-span-full border-y py-3" : ""}`}
+                >
                   <dt className="text-muted-foreground">{name}</dt>
                   <dd className="whitespace-pre-wrap tabular-nums">{value}</dd>
                 </div>
               ))}
-              <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2">
+              <div className="grid grid-cols-[5em_minmax(0,1fr)] gap-2">
                 <dt className="text-muted-foreground">消缺耗时</dt>
                 <dd>
                   <Timing row={row} detail />
                   <p className="text-muted-foreground text-xs">报缺至归档，含审核用时。</p>
                 </dd>
               </div>
-              <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2">
+              <div className="grid grid-cols-[5em_minmax(0,1fr)] gap-2">
                 <dt className="text-muted-foreground">共享状态</dt>
                 <dd>
                   {row.shared ? "本站已共享" : "未共享"} · V{row.version}
@@ -218,7 +221,7 @@ export function CaseDetail({
             )}
             {manage && <NoteHistory row={row} />}
             {manage && <ShareHistory id={row.id} />}
-          </>
+          </div>
         )}
       </DialogContent>
     </Dialog>

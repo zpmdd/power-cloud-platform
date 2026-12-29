@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Timeline } from "../src/app/dashboard/defects/defect-timeline";
 import { confirmedCorrection, type OrderDetail } from "../src/app/dashboard/defects/defects";
 import { CorrectionAction, singleSelection, WorkTable } from "../src/app/dashboard/defects/work-table";
+import { renderCommands } from "./defect-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -60,7 +61,13 @@ test("虚构原单的单选修改和行尾修改分别指向选中单与本行",
     }),
   );
   assert.ok(toolbar.includes(`修改 · 订正缺陷描述和位置 · #${other.id}`));
-  for (const row of records) assert.ok(table.includes(`aria-label="修改工单 ${row.id}"`));
+  for (const row of records) {
+    assert.ok(table.includes(`aria-label="更多操作 · 工单 ${row.id}"`));
+    const menu = renderCommands(createElement(CorrectionAction, { item: row, controls, menu: true }));
+    assert.ok(menu.includes(`aria-label="修改工单 ${row.id}"`));
+    assert.ok(menu.includes(`订正缺陷描述和位置 · #${row.id}`));
+    assert.doesNotMatch(menu, /aria-disabled="true"/);
+  }
 });
 
 test("虚构原单的订正回执和只读履历保留首次报缺及订正前后值", () => {

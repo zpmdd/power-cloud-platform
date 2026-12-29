@@ -140,10 +140,11 @@ export function DefectWork({
         value="work"
         forceMount
         hidden={Boolean(detail)}
-        className="panel min-w-0 [&_button[data-size=icon-sm][aria-label]]:rounded-full"
+        className="panel min-w-0"
+        data-search={review ? "review" : "orders"}
       >
         <ListTools
-          label={review ? "消缺审核" : "缺陷故障"}
+          label={review ? "消缺审核" : "缺陷登记与消缺"}
           filtering={review ? Boolean(filters.keyword.trim() || filters.deviceType || reviewType) : Boolean(query)}
           summary={review ? "待审核工单" : "有效缺陷列表"}
           reset={() => {
@@ -160,11 +161,12 @@ export function DefectWork({
                 <>
                   <Button
                     size="sm"
+                    title={data && !available.length ? "本站暂无可用于报缺的设备" : undefined}
                     disabled={!data || !available.length}
                     onClick={() => create({ allowDiscovery: Boolean(data?.stats.byRecovery) })}
                   >
                     <Plus />
-                    新增
+                    新增报缺
                   </Button>
                   <CorrectionAction item={target} controls={corrections} />
                   <WithdrawalAction item={target} controls={withdrawals} />
@@ -174,13 +176,13 @@ export function DefectWork({
             </>
           }
         >
-          <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-            电站名称
-            <div className="flex max-w-56 min-w-0 rounded-md border [&>span]:hidden">
+          <div data-field="">
+            <span>电站名称</span>
+            <div className="min-w-0 rounded-md border [&_.workbench-site-label]:hidden">
               <StationSelect />
             </div>
           </div>
-          <div className="flex min-w-0 items-center gap-2 text-sm">
+          <div data-field="">
             <span className="shrink-0">设备类型</span>
             <Choice
               label="设备类型"
@@ -190,7 +192,7 @@ export function DefectWork({
             />
           </div>
           {!review && (
-            <div className="flex min-w-0 items-center gap-2 text-sm">
+            <div data-field="">
               <span className="shrink-0">状态</span>
               <Choice
                 label="状态"
@@ -200,7 +202,7 @@ export function DefectWork({
               />
             </div>
           )}
-          <div className="flex min-w-0 flex-1 basis-60 items-center gap-2 text-sm">
+          <div data-field={review ? "query" : ""}>
             {review ? (
               <select
                 aria-label="审核检索字段"
@@ -228,11 +230,11 @@ export function DefectWork({
             />
           </div>
           {review ? (
-            <label className="flex min-w-0 items-center gap-2 text-sm">
+            <label data-field="">
               <span className="shrink-0">审核类型</span>
               <select
                 aria-label="审核类型"
-                className="bg-background h-8 max-w-56 min-w-0 rounded-md border px-2 whitespace-pre"
+                className="bg-background min-w-0 rounded-md border px-2 whitespace-pre"
                 value={reviewType}
                 title={reviewType || "按本站待审核工单的原单摘录筛选"}
                 onChange={(event) => setReviewType(event.target.value)}
@@ -260,19 +262,26 @@ export function DefectWork({
           )}
         </ListTools>
         {devices.error && <Pending {...devices} />}
-        {legacy && <p className="text-muted-foreground px-4 pb-3 text-xs">当前服务不支持同版核对，仅供查阅。</p>}
+        {legacy && (
+          <p className="text-muted-foreground px-4 pb-3 text-[length:var(--work-note)]">
+            当前服务不支持同版核对，仅供查阅。
+          </p>
+        )}
         {review && !byName && data && !data.supportsDescriptionFilter && (
-          <p className="text-muted-foreground px-4 pb-3 text-xs">当前服务不支持按缺陷描述筛选。</p>
+          <p className="text-muted-foreground px-4 pb-3 text-[length:var(--work-note)]">
+            当前服务不支持按缺陷描述筛选。
+          </p>
         )}
         {dateError && (
-          <p role="status" className="px-4 pb-3 text-sm">
-            请核对发现日期后重新查询。
+          <p data-date-error="" role="status" className="text-destructive px-4 pb-3 text-sm">
+            {dateError}
           </p>
         )}
         {!dateError && (!data || error) && <Pending error={error} reload={reload} />}
         {!dateError && !error && data && (
           <WorkTable
             key={review ? JSON.stringify([filters.deviceType, reviewType]) : ""}
+            filtering={Boolean(query || filters.deviceType || reviewType)}
             records={
               review
                 ? reviewDeviceRows(data.items, byName ? filters.keyword : "", filters.deviceType, reviewType)
@@ -288,7 +297,7 @@ export function DefectWork({
             open={(target, trigger) => open(legacy && !review ? { ...target, summaryOnly: true } : target, trigger)}
           />
         )}
-        {!review && <FaultHoursNote />}
+        {!review && data && !error && !dateError && data.items.length > 0 && <FaultHoursNote />}
       </TabsContent>
       {detail && (
         <TabsContent ref={detailPanel} value="detail" className="min-w-0">

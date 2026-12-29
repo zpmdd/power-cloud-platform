@@ -1,0 +1,166 @@
+.page {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 与电站列表一样按可用内容宽度排字段，给展开的目录树与侧栏留出空间。 */
+.page [data-search] {
+  container: defect-search / inline-size;
+}
+
+.page [data-search] form[id] > div:has(> button[type="submit"]) {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.page [data-search="category"] form[id] > div:has(> button[type="submit"]) {
+  display: flex;
+  align-items: center;
+}
+
+.page [data-search] form[id] button[type="submit"] > svg,
+.page [data-search] form[id] button[type="submit"] + button > svg {
+  display: none;
+}
+
+.page [data-field] {
+  display: grid;
+  grid-column: span 2;
+  grid-template-columns: max(4em, 64px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--work-label);
+}
+
+.page [data-field] > :first-child:not(select) {
+  color: var(--muted-foreground);
+  font-weight: 500;
+  text-align: right;
+}
+
+.page [data-field="query"] {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.page [data-field] [data-slot="select-trigger"],
+.page [data-field] [role="combobox"] {
+  width: 100%;
+  max-width: 100%;
+}
+
+.page [data-field="range"],
+.page [data-search] fieldset {
+  grid-column: span 4;
+}
+
+.page [data-search] fieldset {
+  display: grid;
+  grid-template-columns: max(4em, 64px) minmax(0, 1fr);
+  align-items: center;
+  font-size: var(--work-label);
+}
+
+.page [data-search] form:not([hidden]) ~ [data-date-error] {
+  display: none;
+}
+
+.page [data-search] fieldset > :is(span, div) {
+  grid-column: 2;
+}
+
+.page [data-search] fieldset > strong {
+  text-align: right;
+}
+
+.page [data-search] fieldset input {
+  flex: 1 1 142px;
+  min-width: 0;
+}
+
+.page
+  [data-order-filters]
+  :is(input:not([type="checkbox"]), [data-slot="select-trigger"], button:not([data-size^="icon"])) {
+  min-height: 36px;
+  font-size: var(--work-body);
+}
+
+@container defect-search (width >= 960px) {
+  .page [data-search]:is([data-search="orders"], [data-search="shared"]) form[id] > div:has(> button[type="submit"]) {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+
+  .page [data-search="orders"] fieldset {
+    grid-column: span 6;
+  }
+}
+
+@container defect-search (width < 840px) {
+  .page [data-search] form[id] > div:has(> button[type="submit"]) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container defect-search (width < 590px) {
+  .page [data-search] form[id] > div:has(> button[type="submit"]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .page [data-field="range"],
+  .page [data-search] fieldset {
+    grid-column: 1 / -1;
+  }
+}
+
+/* 时间可在日期与时刻间分行，操作和数值保持成组。 */
+.page [data-orders] {
+  min-width: 540px;
+}
+
+.page [data-orders]:is([data-orders="shared"], [data-orders="defects"]) {
+  min-width: 920px;
+}
+
+.page [data-orders] th {
+  white-space: normal;
+  text-wrap: balance;
+}
+
+.page [data-orders] th:last-child,
+.page [data-orders] td:last-child:not([colspan]) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.page [data-orders] [data-column="hours"] {
+  text-align: center;
+}
+
+.page [data-orders] [data-column="time"] {
+  width: 6.8em;
+  min-width: 6.8em;
+}
+
+.page [data-orders] [data-column="description"] {
+  width: 22%;
+}
+
+.page [data-orders="library"] [data-column="description"],
+.page [data-orders="review"] [data-column="description"] {
+  width: 44%;
+}
+
+.page [data-orders] td[colspan] {
+  padding: 28px 16px;
+  white-space: normal;
+}
+
+.page [data-orders] :is(th, td) {
+  padding-inline: 6px;
+}
+
+.page [data-orders] tr > :last-child {
+  padding-inline-end: 12px;
+}

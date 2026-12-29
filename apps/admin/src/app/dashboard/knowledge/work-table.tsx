@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { BookMinus, Eye, Pencil } from "lucide-react";
+import { BookMinus, Pencil } from "lucide-react";
 import { Switch } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,8 @@ import { Failure } from "../_components/state";
 import { ViewHint } from "../_components/view-hint";
 import { FaultHoursCell, FaultHoursNote } from "../defects/current-duration";
 import { StatusLabel } from "../defects/fields";
-import { UnavailableAction } from "../defects/work-table";
+import { RowCommand } from "../defects/row-command";
+import { DirectoryMore } from "../organization/directory-actions";
 import { type KnowledgeCase, recorded } from "./case-info";
 import { ShareDialog, useSharePreview } from "./case-table";
 import { ShareNoteDialog } from "./share-note-dialog";
@@ -33,14 +34,14 @@ export function WorkViewButton({
 }: Pick<Props, "manage" | "view"> & { row: WorkRow; busy: boolean }) {
   const trigger = (
     <Button
-      size="icon-sm"
+      size="sm"
       variant="ghost"
       title={manage ? undefined : "查看"}
       aria-label={`查看 ${row.deviceName} · ${row.id}`}
       disabled={busy}
       onClick={(event) => view(row, event.currentTarget)}
     >
-      <Eye />
+      查看
     </Button>
   );
   if (!manage) return trigger;
@@ -79,23 +80,13 @@ export function WithdrawButton(
   const { row } = props;
   const unavailable = "source" in row ? "尚未共享，保留原案例" : "未归档，保留原工单";
   const hint = targets.length ? "从本站知识中心移除，保留原案例" : unavailable;
-  const button = (
-    <Button
-      type="button"
-      size="icon-sm"
-      variant="ghost"
-      aria-label={`取消共享 ${row.deviceName} · ${row.id}`}
-      aria-description={hint}
-      disabled={disabled}
-      onClick={open}
-    >
-      <BookMinus />
-    </Button>
-  );
   return (
-    <ViewHint sideOffset={4} text={`取消共享 · ${hint}`}>
-      {disabled ? <span className="inline-flex">{button}</span> : button}
-    </ViewHint>
+    <RowCommand
+      name="取消共享"
+      label={`取消共享 ${row.deviceName} · ${row.id}`}
+      description={props.blocked ? "请等待本次核对完成或刷新清单" : hint}
+      select={open}
+    />
   );
 }
 
@@ -118,17 +109,19 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
   const canWrite = manage && role === "operator";
   const checked = eligible.filter((row) => selected.includes(row.id));
   const single = noteTarget(checked, station.id);
+  const empty = manage ? "本站暂无案例或工单" : "本站暂无已共享案例";
   const publish = checked.filter((row) => !row.shared);
   return (
     <>
       <Failure failure={failure} onRefresh={refresh} />
       {canWrite && (
-        <div className="flex flex-wrap items-center gap-2 border-t px-4 py-2">
+        <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3 [&>button]:h-9">
           <Button
             type="button"
             variant="outline"
             size="sm"
             disabled={blocked || !single}
+            title="单选一个有效案例修改共享说明"
             onClick={(event) => single && setEditing({ row: single, trigger: event.currentTarget })}
           >
             <Pencil />
@@ -138,20 +131,23 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
           <Button size="sm" disabled={blocked || !publish.length} onClick={() => preview(true, publish)}>
             批量共享（{publish.length}）
           </Button>
-          <span className="text-muted-foreground text-xs">
-            单选一条案例可修改本站共享说明。勾选已共享案例可取消共享，原案例、工单、说明和历史均保留。
-          </span>
+          {checked.length > 0 && (
+            <span role="status" className="text-muted-foreground text-sm">
+              本页已选 {checked.length} 条
+            </span>
+          )}
         </div>
       )}
       <div className="overflow-x-auto">
         <table
-          className="data-table [&_td]:px-3 [&_th]:px-3"
+          className="data-table [&_td]:px-2 [&_th]:px-2"
+          data-orders={manage ? "shared" : "library"}
           aria-label={manage ? "本站缺陷共享清单" : "本站已共享案例"}
         >
           <thead>
             <tr>
               {canWrite && (
-                <th>
+                <th className="w-10 text-center">
                   <input
                     type="checkbox"
                     aria-label="全选本页可共享案例"
@@ -175,11 +171,11 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                   <th>恢复时间</th>
                 </>
               )}
-              <th>故障时长（h）</th>
+              <th className="text-center">故障时长（h）</th>
               {manage && (
                 <>
                   <th>状态</th>
-                  <th>是否共享</th>
+                  <th className="text-center">是否共享</th>
                 </>
               )}
               <th className="text-right">操作</th>
@@ -189,7 +185,7 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
             {rows.length === 0 && (
               <tr>
                 <td colSpan={manage ? 10 + Number(canWrite) : 5} className="text-muted-foreground h-24 text-center">
-                  暂无数据
+                  {Object.values(query).some(Boolean) ? "没有符合条件的记录" : empty}
                 </td>
               </tr>
             )}
@@ -201,7 +197,7 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
               return (
                 <tr key={row.id} className={selectedRow ? "bg-(--series-primary)/5" : undefined}>
                   {canWrite && (
-                    <td>
+                    <td className="text-center">
                       <input
                         type="checkbox"
                         className="size-4 accent-(--series-primary)"
@@ -216,28 +212,30 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                       />
                     </td>
                   )}
-                  <td className="max-w-48 min-w-24 wrap-anywhere whitespace-normal">{station.name}</td>
-                  <td className="max-w-64 min-w-36 wrap-anywhere whitespace-normal">
+                  <td className="wrap-anywhere whitespace-normal">{station.name}</td>
+                  <td className="wrap-anywhere whitespace-normal">
                     <span className="font-medium">{row.deviceName || "—"}</span>
                     <p className="text-muted-foreground text-xs">{row.location || "—"}</p>
                   </td>
-                  <td className="max-w-96 min-w-44 wrap-anywhere whitespace-pre-wrap">{row.description || "—"}</td>
+                  <td data-column="description" className="wrap-anywhere whitespace-pre-wrap">
+                    {row.description || "—"}
+                  </td>
                   {manage && (
                     <>
-                      <td className="max-w-48 min-w-28 wrap-anywhere whitespace-normal">{row.categoryName || "—"}</td>
-                      <td className="min-w-28 whitespace-normal tabular-nums">{recorded(row.discoveredAt, "—")}</td>
-                      <td className="min-w-28 whitespace-normal tabular-nums">{recorded(row.recoveredAt, "—")}</td>
+                      <td className="wrap-anywhere whitespace-normal">{row.categoryName || "—"}</td>
+                      <td data-column="time" className="whitespace-normal tabular-nums">
+                        {recorded(row.discoveredAt, "—")}
+                      </td>
+                      <td data-column="time" className="whitespace-normal tabular-nums">
+                        {recorded(row.recoveredAt, "—")}
+                      </td>
                     </>
                   )}
                   {manage && "status" in row ? (
                     <FaultHoursCell item={row} />
                   ) : (
                     <td
-                      className={
-                        manage
-                          ? "min-w-28 text-center whitespace-nowrap tabular-nums"
-                          : "whitespace-nowrap tabular-nums"
-                      }
+                      className="text-center whitespace-nowrap tabular-nums"
                       title="发现至本次记录恢复，缺少有效起止时刻时不估算"
                     >
                       {faultHours(row)}
@@ -249,7 +247,7 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                         {status === "example" ? "独立案例" : <StatusLabel status={status} />}
                       </td>
                       <td>
-                        <div className="flex items-center gap-2 whitespace-nowrap">
+                        <div className="flex flex-col items-center gap-1 whitespace-nowrap">
                           {canWrite && (
                             <Switch.Root
                               checked={"source" in row && row.shared}
@@ -272,7 +270,7 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                     </>
                   )}
                   <td>
-                    <div className="flex justify-end">
+                    <div className="flex items-center justify-end">
                       <WorkViewButton row={row} manage={manage} busy={busy} view={view} />
                       {canWrite && (
                         <>
@@ -280,23 +278,33 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                             <ViewHint sideOffset={4} text="修改 · 共享说明">
                               <Button
                                 type="button"
-                                size="icon-sm"
+                                size="sm"
                                 variant="ghost"
                                 aria-label={`修改共享说明 ${name}`}
                                 disabled={blocked}
                                 onClick={(event) => setEditing({ row: target, trigger: event.currentTarget })}
                               >
-                                <Pencil />
+                                修改
                               </Button>
                             </ViewHint>
                           ) : (
-                            <UnavailableAction
-                              action="修改"
-                              iconOnly
-                              label="修改共享说明需已归档案例或独立案例及有效版本"
-                            />
+                            <ViewHint text="修改共享说明需已归档案例或独立案例及有效版本">
+                              <span className="inline-flex">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled
+                                  aria-label={`修改共享说明 ${name}`}
+                                  aria-description="需已归档案例或独立案例及有效版本"
+                                >
+                                  修改
+                                </Button>
+                              </span>
+                            </ViewHint>
                           )}
-                          <WithdrawButton row={row} blocked={blocked} preview={preview} />
+                          <DirectoryMore label={name}>
+                            <WithdrawButton row={row} blocked={blocked} preview={preview} />
+                          </DirectoryMore>
                         </>
                       )}
                     </div>
@@ -307,7 +315,7 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
           </tbody>
         </table>
       </div>
-      {manage && <FaultHoursNote />}
+      {manage && rows.length > 0 && <FaultHoursNote />}
       {canWrite && editing && <ShareNoteDialog {...editing} close={() => setEditing(undefined)} />}
       {canWrite && action && <ShareDialog action={action} close={() => setAction(undefined)} refresh={refresh} />}
     </>

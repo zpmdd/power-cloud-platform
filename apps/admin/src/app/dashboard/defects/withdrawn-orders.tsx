@@ -102,8 +102,8 @@ export function WithdrawnOrders({ sourceId }: { sourceId?: string }) {
               报缺 {timeText(row.reportedAt)} · 已撤回 {timeText(row.withdrawal?.at)}
             </p>
           </div>
-          <Button variant="outline" size="sm" aria-label={`查看已撤回原单 ${row.id}`} onClick={() => select(row)}>
-            查看原单及履历
+          <Button variant="ghost" size="sm" aria-label={`查看已撤回原单 ${row.id}`} onClick={() => select(row)}>
+            查原单
           </Button>
         </div>
       ))}
@@ -125,7 +125,7 @@ export function WithdrawnDialog({ stationName }: { stationName: string }) {
         <DialogHeader>
           <DialogTitle>已撤回原单</DialogTitle>
           <DialogDescription className="wrap-anywhere whitespace-pre-wrap">
-            {stationName} · 本站全部撤回记录，独立查询，只读 · 东八区
+            {stationName} · 全部撤回记录 · 只读 · 东八区
           </DialogDescription>
         </DialogHeader>
         <WithdrawnOrders />

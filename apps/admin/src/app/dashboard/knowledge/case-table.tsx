@@ -143,14 +143,16 @@ export function CaseTable({ rows, manage, refresh, filters }: TableProps) {
                     />
                   </td>
                 )}
-                <td>
+                <td className="min-w-24 wrap-anywhere whitespace-normal">
                   <div className="flex flex-wrap items-baseline gap-x-2 font-medium">
                     {row.deviceName}
                     <span className="text-muted-foreground text-xs font-normal" title={row.id}>
                       {row.source === "defect" ? `#${row.id.slice(0, 8)}` : "独立示例"}
                     </span>
                   </div>
-                  <div className="text-muted-foreground max-w-44 truncate text-xs">{row.location || "位置未登记"}</div>
+                  <div className="text-muted-foreground max-w-56 text-xs wrap-anywhere whitespace-pre-wrap">
+                    {row.location || "位置未登记"}
+                  </div>
                   {manage && (
                     <div className="text-muted-foreground mt-1 flex flex-wrap gap-x-1 text-xs tabular-nums">
                       发现时间{" "}
@@ -201,7 +203,8 @@ export function CaseTable({ rows, manage, refresh, filters }: TableProps) {
                     </Button>
                     {canWrite && (
                       <Button
-                        variant={row.shared ? "ghost" : "outline"}
+                        variant="ghost"
+                        aria-label={`${row.shared ? "取消共享" : "共享"} ${row.deviceName} · ${row.id}`}
                         size="sm"
                         disabled={blocked}
                         onClick={() => preview(!row.shared, [row])}
@@ -296,7 +299,7 @@ export function ShareDialog({ action, close, refresh }: { action: Action; close:
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto wrap-anywhere sm:max-w-xl" showCloseButton={!busy}>
         <DialogHeader className="pr-6">
           <DialogTitle>
             {label}预览 · {action.items.length} 条

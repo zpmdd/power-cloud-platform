@@ -40,13 +40,13 @@ function Original({ row, recheck }: Pick<Props, "row" | "recheck">) {
 export function CasePhotos({ row, open, toggle, verified, recheck }: Props) {
   if (!hasOriginal(row)) return <p className="text-muted-foreground text-xs">缺少归档版本，无法核对原单附图。</p>;
   return (
-    <section className="min-w-0 space-y-2 border-t pt-3 text-xs" aria-label="原工单附图">
+    <section className="min-w-0 space-y-3 border-t pt-3 text-[length:var(--work-body)]" aria-label="原工单附图">
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" size="sm" variant="outline" onClick={toggle} aria-expanded={open}>
           <Images />
           {open ? "收起原单附图" : "查看原单附图"}
         </Button>
-        <span className="text-muted-foreground">按原工单权限查看归档前最后一次提交的图片。</span>
+        {open && <span className="text-muted-foreground">归档前最后一次提交</span>}
       </div>
       {open && (verified ? <Original row={row} recheck={recheck} /> : <p role="status">正在核对案例版本…</p>)}
     </section>

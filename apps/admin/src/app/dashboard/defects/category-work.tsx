@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { FolderMinus, History, Pencil, Plus } from "lucide-react";
+import { FolderMinus, Pencil, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -13,7 +13,7 @@ import type { Device } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { ListTools, useTableRows } from "../organization/list-tools";
-import { CategoryHistory, type CategoryView } from "./category-dialog";
+import { CategoryActions, CategoryHistory, type CategoryView } from "./category-dialog";
 import { CategoryEditor } from "./category-editor";
 import { CategoryRemoval } from "./category-removal";
 import {
@@ -195,23 +195,8 @@ export function CategoryList({
   );
   const { visible, pager, first } = useTableRows(rows, {});
   const { items, selected, single } = categoryTargets(visible, checked, managed);
-  function removeAction(item: ManagedCategory | undefined, source: "toolbar" | "row") {
-    const toolbar = source === "toolbar";
-    const target = writable && !view ? item : undefined;
-    return (
-      <Button
-        type="button"
-        size="sm"
-        variant={toolbar ? "outline" : "ghost"}
-        disabled={!target}
-        aria-label={toolbar ? "将所选类别移出目录" : `将类别 ${item?.name} 移出目录`}
-        title={toolbar ? "勾选本页一个类别后移出目录" : undefined}
-        onClick={() => target && setView({ mode: "remove", item: target })}
-      >
-        {toolbar && <FolderMinus />}
-        移出目录
-      </Button>
-    );
+  function remove(item: ManagedCategory) {
+    if (writable && !view) setView({ mode: "remove", item });
   }
   function toggle(rows: Category[], value: boolean) {
     const next = new Set(checked);
@@ -249,7 +234,7 @@ export function CategoryList({
           ))}
         </div>
       </section>
-      <section className="panel min-w-0 [&_button[data-size=icon-sm][aria-label]]:rounded-full">
+      <section className="panel min-w-0" data-search="category">
         <ListTools
           label="缺陷类别"
           filtering={!!keyword}
@@ -278,7 +263,18 @@ export function CategoryList({
                   <Pencil />
                   修改
                 </Button>
-                {removeAction(single, "toolbar")}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!single || !!view}
+                  aria-label="将所选类别移出目录"
+                  title="勾选本页一个类别后移出目录"
+                  onClick={() => single && remove(single)}
+                >
+                  <FolderMinus />
+                  移出目录
+                </Button>
               </>
             )
           }
@@ -288,7 +284,7 @@ export function CategoryList({
             <Input
               id="defect-category-search"
               type="search"
-              className="w-48 max-w-full"
+              className="w-64 max-w-full"
               maxLength={80}
               placeholder="请输入类别名称"
               value={keyword}
@@ -305,7 +301,10 @@ export function CategoryList({
           </div>
         )}
         <div className="overflow-x-auto">
-          <table aria-label="缺陷故障类别" className="data-table [&_td]:px-2 [&_th]:px-2">
+          <table
+            aria-label="缺陷故障类别"
+            className="data-table [&_td]:px-2 [&_th]:px-2 [&_tr>:nth-child(3)]:text-right"
+          >
             <thead>
               <tr>
                 <th className="w-10 text-center">
@@ -322,7 +321,7 @@ export function CategoryList({
                 </th>
                 <th>类别名称</th>
                 <th>消缺时限（h）</th>
-                <th>状态</th>
+                <th className="text-center">状态</th>
                 <th className="text-right">操作</th>
               </tr>
             </thead>
@@ -341,7 +340,7 @@ export function CategoryList({
                     </td>
                     <td className="min-w-28 wrap-anywhere whitespace-normal">{row.name}</td>
                     <td>{row.limitHours}</td>
-                    <td>
+                    <td className="text-center">
                       {item ? (
                         <button
                           type="button"
@@ -360,32 +359,14 @@ export function CategoryList({
                       )}
                     </td>
                     <td className="text-right">
-                      {writable && item && (
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          title="修改"
-                          aria-label={`修改类别 ${row.name}`}
-                          onClick={() => setView({ mode: "edit", item })}
-                        >
-                          <Pencil />
-                        </Button>
-                      )}
-                      {item && (
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          title="历史"
-                          aria-label={`类别历史 ${row.name}`}
-                          onClick={() => setView({ mode: "history", item })}
-                        >
-                          <History />
-                        </Button>
-                      )}
-                      <Button variant="ghost" size="sm" className="text-(--series-primary)" onClick={() => select(row)}>
-                        查看记录
-                      </Button>
-                      {writable && item && removeAction(item, "row")}
+                      <CategoryActions
+                        row={row}
+                        item={item}
+                        writable={writable}
+                        show={setView}
+                        select={select}
+                        remove={{ disabled: !!view, open: remove }}
+                      />
                     </td>
                   </tr>
                 );
@@ -393,7 +374,7 @@ export function CategoryList({
               {!rows.length && (
                 <tr>
                   <td colSpan={5} className="text-muted-foreground text-center">
-                    暂无数据
+                    {keyword.trim() ? "没有匹配的类别" : "该设备类型暂无类别"}
                   </td>
                 </tr>
               )}

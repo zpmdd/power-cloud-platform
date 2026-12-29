@@ -1,15 +1,17 @@
 import { useState, useSyncExternalStore } from "react";
 
-import { Eye, Pencil, Send, Trash2, Undo2 } from "lucide-react";
+import { Pencil, Undo2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Role } from "@/lib/power";
 
+import { DirectoryMore } from "../organization/directory-actions";
 import { useTableRows } from "../organization/list-tools";
 import { FaultHoursCell } from "./current-duration";
 import { type Defect, permission, powerText, timeText } from "./defects";
 import { StatusLabel } from "./fields";
+import { RowCommand } from "./row-command";
 
 export type WorkTarget = { item: Defect; process: boolean; summaryOnly?: boolean };
 
@@ -37,52 +39,37 @@ function useHydrated() {
   );
 }
 
-type ActionProps = {
-  action: "修改" | "删除";
-  iconOnly?: boolean;
-  label?: string;
-};
-
-export function UnavailableAction(props: ActionProps) {
-  return <WorkAction {...props} />;
-}
-
 function WorkAction({
   action,
-  iconOnly = false,
-  label = action,
+  menu = false,
+  label,
   description,
   onClick,
-}: Omit<ActionProps, "action"> & {
-  action: ActionProps["action"] | "撤回误报";
-  description?: string;
+}: {
+  action: "修改" | "撤回误报";
+  menu?: boolean;
+  label: string;
+  description: string;
   onClick?: () => void;
 }) {
-  const Icon = { 修改: Pencil, 删除: Trash2, 撤回误报: Undo2 }[action];
-  const hint = `${action} · ${description ?? "暂未开放"}`;
-  const hydrated = useHydrated();
-  const trigger = (
-    <span className={iconOnly ? "inline-flex align-middle" : undefined} title={iconOnly ? undefined : hint}>
+  if (menu) return <RowCommand name={action} label={label} description={description} select={onClick} />;
+  const Icon = action === "修改" ? Pencil : Undo2;
+  return (
+    <span className="inline-flex" title={`${action} · ${description}`}>
       <Button
         type="button"
         disabled={!onClick}
         onClick={onClick}
-        variant={iconOnly ? "ghost" : "outline"}
-        size={iconOnly ? "icon-sm" : "sm"}
+        variant="outline"
+        size="sm"
         aria-label={label}
-        aria-description={description ?? (iconOnly && label === action ? "暂未开放" : undefined)}
+        aria-description={description}
+        className="h-9"
       >
         <Icon />
-        {!iconOnly && action}
+        {action}
       </Button>
     </span>
-  );
-  if (!iconOnly || !hydrated) return trigger;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-      <TooltipContent sideOffset={4}>{hint}</TooltipContent>
-    </Tooltip>
   );
 }
 
@@ -91,20 +78,20 @@ type CorrectionControls = { ids: ReadonlySet<string>; edit: (item: Defect) => vo
 export function CorrectionAction({
   item,
   controls,
-  iconOnly,
+  menu,
 }: {
   item?: Defect;
   controls?: CorrectionControls;
-  iconOnly?: boolean;
+  menu?: boolean;
 }) {
-  if (!controls) return <UnavailableAction action="修改" iconOnly={iconOnly} />;
-  const edit = item && controls.ids.has(item.id) ? () => controls.edit(item) : undefined;
-  const unavailable = item ? "仅可订正尚未处理的独立报缺单" : "请勾选一张待消缺原单";
+  const edit = item && controls?.ids.has(item.id) ? () => controls.edit(item) : undefined;
+  const selectionHint = item ? "仅可订正尚未处理的独立报缺单" : "请勾选一张待消缺原单";
+  const unavailable = controls ? selectionHint : "当前清单未提供可订正范围";
   return (
     <WorkAction
       action="修改"
-      iconOnly={iconOnly}
-      label={iconOnly && item ? `修改工单 ${item.id}` : "修改"}
+      menu={menu}
+      label={menu && item ? `修改工单 ${item.id}` : "修改"}
       description={item && edit ? `订正缺陷描述和位置 · #${item.id}` : unavailable}
       onClick={edit}
     />
@@ -130,18 +117,18 @@ function withdrawalHint(item?: Defect, controls?: WithdrawalControls): string | 
 export function WithdrawalAction({
   item,
   controls,
-  iconOnly,
+  menu,
 }: {
   item?: Defect;
   controls?: WithdrawalControls;
-  iconOnly?: boolean;
+  menu?: boolean;
 }) {
   const hint = withdrawalHint(item, controls);
   return (
     <WorkAction
       action="撤回误报"
-      iconOnly={iconOnly}
-      label={iconOnly && item ? `撤回误报 工单 ${item.id}` : "撤回误报"}
+      menu={menu}
+      label={menu && item ? `撤回误报 工单 ${item.id}` : "撤回误报"}
       description={hint ?? `保留原单和履历 · #${item?.id}`}
       onClick={!hint && item && controls ? () => controls.open(item) : undefined}
     />
@@ -154,6 +141,7 @@ export function WorkTable({
   review,
   role,
   readOnly,
+  filtering,
   corrections,
   withdrawals,
   selectOne,
@@ -164,6 +152,7 @@ export function WorkTable({
   review: boolean;
   role: Role;
   readOnly: boolean;
+  filtering?: boolean;
   corrections?: CorrectionControls;
   withdrawals?: WithdrawalControls;
   selectOne?: (item: Defect | undefined) => void;
@@ -172,11 +161,12 @@ export function WorkTable({
   const { visible, pager } = useTableRows(records, {});
   const [checked, setChecked] = useState(new Set<string>());
   const count = visible.filter((item) => checked.has(item.id)).length;
+  const empty = review ? "本站暂无待审核工单" : "本站暂无有效缺陷工单";
   const cols = review ? reviewHeaders : headers;
   const maintenance = !review && role === "operator" && !readOnly;
   const hydrated = useHydrated();
   const stationCell = (
-    <td className="max-w-48 min-w-28 wrap-anywhere whitespace-pre-wrap" title={review ? stationName : undefined}>
+    <td className="wrap-anywhere whitespace-pre-wrap" title={review ? stationName : undefined}>
       {stationName}
     </td>
   );
@@ -213,7 +203,11 @@ export function WorkTable({
         </div>
       )}
       <div className="overflow-x-auto">
-        <table aria-label={review ? "消缺审核列表" : "缺陷故障列表"} className="data-table [&_td]:px-2 [&_th]:px-2">
+        <table
+          aria-label={review ? "消缺审核列表" : "缺陷故障列表"}
+          data-orders={review ? "review" : "defects"}
+          className="data-table [&_td]:px-2 [&_th]:px-2"
+        >
           <thead>
             <tr>
               <th className="w-10 text-center">
@@ -229,7 +223,12 @@ export function WorkTable({
                 />
               </th>
               {cols.map((name) => (
-                <th key={name} scope="col">
+                <th
+                  key={name}
+                  scope="col"
+                  className={name === "操作" ? "text-right" : undefined}
+                  data-column={name === "故障时长（h）" ? "hours" : undefined}
+                >
                   {name}
                 </th>
               ))}
@@ -241,7 +240,7 @@ export function WorkTable({
               const canProcess = !readOnly && Boolean(permission(role, item.status));
               const viewButton = (
                 <Button
-                  size="icon-sm"
+                  size="sm"
                   variant="ghost"
                   title={review ? "查看" : undefined}
                   aria-label={`查看工单 ${item.id}`}
@@ -249,17 +248,17 @@ export function WorkTable({
                     open({ item, process: review && canProcess }, review ? undefined : event.currentTarget)
                   }
                 >
-                  <Eye />
+                  查看
                 </Button>
               );
               const processButton = !review && canProcess && (
                 <Button
-                  size="icon-sm"
+                  size="sm"
                   variant="ghost"
                   aria-label={`处理工单 ${item.id}`}
                   onClick={() => open({ item, process: true })}
                 >
-                  <Send />
+                  处理
                 </Button>
               );
               return (
@@ -274,12 +273,12 @@ export function WorkTable({
                   </td>
                   {stationColumn}
                   {!review && (
-                    <td className="max-w-52 min-w-32 wrap-anywhere whitespace-pre-wrap">
+                    <td className="wrap-anywhere whitespace-pre-wrap">
                       {item.deviceName || "—"}
                       <div className="text-muted-foreground text-xs">{item.location || "位置未记录"}</div>
                     </td>
                   )}
-                  <td className="max-w-96 min-w-44 wrap-anywhere whitespace-pre-wrap">
+                  <td data-column="description" className="wrap-anywhere whitespace-pre-wrap">
                     {item.description}
                     {review && (
                       <div className="text-muted-foreground mt-1 text-xs">
@@ -304,24 +303,26 @@ export function WorkTable({
                     )}
                   </td>
                   {review ? (
-                    <td className="max-w-52 min-w-24 wrap-anywhere whitespace-pre-wrap">
+                    <td className="wrap-anywhere whitespace-pre-wrap">
                       {reviewType || <span className="text-muted-foreground">未提供</span>}
                     </td>
                   ) : (
                     <>
-                      <td className="max-w-44 min-w-20 wrap-anywhere whitespace-pre-wrap">
-                        {item.categoryName || "—"}
+                      <td className="wrap-anywhere whitespace-pre-wrap">{item.categoryName || "—"}</td>
+                      <td data-column="time" className="whitespace-normal tabular-nums">
+                        {timeText(item.discoveredAt)}
                       </td>
-                      <td className="w-26 min-w-24 whitespace-normal">{timeText(item.discoveredAt)}</td>
-                      <td className="w-26 min-w-24 whitespace-normal">{timeText(item.recoveredAt)}</td>
+                      <td data-column="time" className="whitespace-normal tabular-nums">
+                        {timeText(item.recoveredAt)}
+                      </td>
                       <FaultHoursCell item={item} />
                       <td>
                         <StatusLabel status={item.status} />
                       </td>
                     </>
                   )}
-                  <td className="w-px">
-                    <div className="flex items-center text-(--series-primary)">
+                  <td className="w-px text-right">
+                    <div className="flex items-center justify-end">
                       {!review && hydrated ? (
                         <Tooltip>
                           <TooltipTrigger asChild>{viewButton}</TooltipTrigger>
@@ -332,7 +333,6 @@ export function WorkTable({
                       ) : (
                         viewButton
                       )}
-                      {maintenance && <CorrectionAction item={item} controls={corrections} iconOnly />}
                       {processButton && hydrated ? (
                         <Tooltip>
                           <TooltipTrigger asChild>{processButton}</TooltipTrigger>
@@ -341,7 +341,12 @@ export function WorkTable({
                       ) : (
                         processButton
                       )}
-                      {maintenance && <WithdrawalAction item={item} controls={withdrawals} iconOnly />}
+                      {maintenance && (
+                        <DirectoryMore label={`工单 ${item.id}`}>
+                          <CorrectionAction item={item} controls={corrections} menu />
+                          <WithdrawalAction item={item} controls={withdrawals} menu />
+                        </DirectoryMore>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -350,14 +355,14 @@ export function WorkTable({
             {!records.length && (
               <tr>
                 <td colSpan={cols.length + 1} className="text-muted-foreground h-16 text-center">
-                  暂无数据
+                  {filtering ? "没有符合条件的工单" : empty}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
-      {records.length > 0 && pager}
+      {pager}
     </>
   );
 }

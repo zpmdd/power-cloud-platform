@@ -79,13 +79,13 @@ export function WorkSummary({
           #{item.id} · V{item.version}
         </span>
       </div>
-      <dl className="grid gap-x-5 gap-y-4 tabular-nums @lg:grid-cols-2 @3xl:grid-cols-3">
+      <dl className="grid gap-x-5 gap-y-3 border-y py-3 text-[length:var(--work-body)] tabular-nums @[500px]:grid-cols-2 @[850px]:grid-cols-3">
         <div className="col-span-full flex flex-wrap gap-2">
           <dt className="text-muted-foreground">缺陷故障描述</dt>
           <dd className="min-w-0 flex-1 basis-48 wrap-anywhere whitespace-pre-wrap">{item.description}</dd>
         </div>
         {fields.map(([label, value]) => (
-          <div key={label} className="flex flex-wrap gap-2">
+          <div key={label} className="min-w-0 space-y-1">
             <dt className="text-muted-foreground">{label}</dt>
             <dd className="wrap-anywhere whitespace-pre-wrap">{value || "—"}</dd>
           </div>
@@ -100,13 +100,14 @@ export function WorkSummary({
           <dt className="text-muted-foreground">故障时长（h）</dt>
           <dd>
             <FaultHours item={item} />
+            <span className="sr-only">按发现至本次记录恢复计算</span>
           </dd>
         </div>
       </dl>
       <OrderCategoryReference item={item} canReadHistory={!!history} />
-      <p className="text-muted-foreground text-xs">
-        时间均为东八区。故障时长按发现至本次记录恢复计算，起止时刻不全时显示“—”。报缺时间 {timeText(item.reportedAt)} ·
-        损失电量 {item.lostKwh == null ? "未填" : `${item.lostKwh} kWh`}
+      <p className="text-muted-foreground text-[length:var(--work-note)]">
+        报缺时间（东八区） {timeText(item.reportedAt)} · 损失电量{" "}
+        {item.lostKwh == null ? "未填" : `${item.lostKwh} kWh`}
       </p>
       <Tabs defaultValue="first">
         <TabsList variant="line" aria-label="处理步骤">
@@ -114,8 +115,9 @@ export function WorkSummary({
           <TabsTrigger value="second">第二步</TabsTrigger>
         </TabsList>
         <TabsContent value="first" className="space-y-3 border-t pt-3">
-          <h3 className="w-fit rounded-md border px-3 py-1.5 font-medium text-(--series-primary)">消缺中</h3>
-          <p className="text-muted-foreground text-xs">以下列出开始处理和进展记录，当前工单状态见上方。</p>
+          <h3 className="font-semibold">
+            {item.status === "reported" || item.status === "returned" ? "消缺中" : "消缺记录"}
+          </h3>
           <dl className="space-y-3">
             <div className="flex gap-2">
               <dt className="text-muted-foreground shrink-0">安全措施</dt>

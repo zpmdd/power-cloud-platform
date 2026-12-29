@@ -59,7 +59,7 @@ function Breakdown({
                 type="button"
                 disabled={readOnly || (!active && count === 0)}
                 aria-pressed={active}
-                className="hover:bg-muted/60 w-full space-y-1.5 rounded-md p-2 text-left focus-visible:-outline-offset-2 disabled:opacity-60 aria-pressed:bg-blue-500/10"
+                className="hover:bg-muted/60 w-full space-y-1.5 rounded-md p-2 text-left focus-visible:-outline-offset-2 disabled:opacity-60 aria-pressed:bg-(--row-selected)"
                 onClick={readOnly ? undefined : () => drill(field, id)}
               >
                 <span className="flex justify-between gap-2 text-[0.8125rem]">
@@ -110,7 +110,7 @@ function DurationBreakdown({
           disabled={!known && common.filters[field] !== "known"}
           onClick={() => common.drill(field, "known")}
           aria-pressed={common.filters[field] === "known"}
-          className="hover:bg-muted/60 flex w-full flex-wrap items-center justify-between gap-2 rounded-md p-2 text-left text-sm aria-pressed:bg-blue-500/10"
+          className="hover:bg-muted/60 flex w-full flex-wrap items-center justify-between gap-2 rounded-md p-2 text-left text-sm aria-pressed:bg-(--row-selected)"
         >
           <span className="text-(--series-primary)">
             {recovery ? "历时" : "耗时"}已知 {number(known)} 条
@@ -118,9 +118,7 @@ function DurationBreakdown({
           <span className="font-medium tabular-nums">平均 {elapsedText(average)}</span>
         </button>
         <p className="text-muted-foreground text-xs leading-relaxed">
-          {recovery
-            ? "仅统计待审核和已归档工单的本次提交。缺少发现或恢复时刻的记录列为未知，不计入平均值。"
-            : "流程耗时从报缺算到归档。未归档或缺少有效时间的记录列为未知，不计入平均值。"}
+          {recovery ? "仅计待审核、已归档工单本次提交的有效时段。" : "仅计报缺至归档的有效时段。"}
         </p>
       </div>
     </>
@@ -165,7 +163,7 @@ export function Statistics({
               aria-pressed={active}
               onClick={() => drill("status", key)}
               disabled={!active && stats.byStatus[key] === 0}
-              className="enabled:hover:bg-muted/60 flex flex-wrap items-center justify-between gap-2 px-4 py-3 not-last:border-r focus-visible:-outline-offset-2 aria-pressed:bg-blue-500/10 @max-3xl:nth-[-n+2]:border-b @max-3xl:nth-[2]:border-r-0 @xl:px-5"
+              className="enabled:hover:bg-muted/60 flex flex-wrap items-center justify-between gap-2 px-4 py-3 not-last:border-r focus-visible:-outline-offset-2 aria-pressed:bg-(--row-selected) @max-3xl:nth-[-n+2]:border-b @max-3xl:nth-[2]:border-r-0 @xl:px-5"
             >
               <span className="text-muted-foreground flex items-center gap-2 text-[0.8125rem]">
                 <Icon className="size-4" />
@@ -198,8 +196,7 @@ export function Statistics({
         ) : (
           <div className="grid gap-x-6 gap-y-3 p-4 pt-1 @xl:px-5 @2xl:grid-cols-2">
             <p className="text-muted-foreground text-xs @2xl:col-span-2">
-              发现日期和报缺日期按东八区分别筛选，按工单当前状态统计。点击分组可叠加筛选，再次点击可取消。CSV
-              含当前筛选的分组统计和工单明细，退回重报不重复计数。不能据此推断设备停机时长。
+              按当前状态统计，退回重报不重复计数。流程耗时与恢复历时均不代表停机时长。
             </p>
             <Breakdown {...common} field="deviceType" title="按设备类型" counts={stats.byDeviceType} />
             <Breakdown {...common} field="categoryId" title="按缺陷类别" counts={stats.byCategory} names={names} />

@@ -22,7 +22,6 @@ import { DateFields, rangeError, StatisticsExport } from "./query-controls";
 import {
   type Dates,
   type PeriodCounts,
-  pendingRule,
   periodCells,
   periodCounts,
   periodCsv,
@@ -91,80 +90,83 @@ function StationStatistics({ sites, retry }: { sites: Station[]; retry: () => vo
   }
   return (
     <div className="min-w-0 space-y-4">
-      <section className="panel flex flex-wrap items-center gap-3 p-4 text-sm" aria-label="缺陷统计条件">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          业主
-          <div className="w-44 max-w-full">
-            <Choice
-              label="业主"
-              required
-              options={owners.map((name) => ({ id: name, name }))}
-              value={owner}
-              onChange={changeOwner}
-            />
+      <section className="panel space-y-3 p-4 text-sm" data-order-filters="" aria-label="缺陷统计条件">
+        <div className="grid min-w-0 items-start gap-3 @[580px]:grid-cols-2 @[1120px]:grid-cols-[1fr_1fr_1.65fr]">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="text-muted-foreground w-[4.25em] shrink-0 text-right font-medium">业主</span>
+            <div className="min-w-0 flex-1">
+              <Choice
+                label="业主"
+                required
+                options={owners.map((name) => ({ id: name, name }))}
+                value={owner}
+                onChange={changeOwner}
+              />
+            </div>
+            {owner && (
+              <Button variant="ghost" size="icon-sm" aria-label="清除业主筛选" onClick={() => changeOwner("")}>
+                <X />
+              </Button>
+            )}
           </div>
-          {owner && (
-            <Button variant="ghost" size="icon-sm" aria-label="清除业主筛选" onClick={() => changeOwner("")}>
-              <X />
-            </Button>
-          )}
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          电站名称
-          <div className="w-52 max-w-full">
-            <Choice
-              label="电站名称"
-              required
-              options={available.map((site) => ({ id: site.id, name: label(site) }))}
-              value={stationId}
-              onChange={(id) => {
-                choose(id);
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="text-muted-foreground w-[4.25em] shrink-0 text-right font-medium">电站名称</span>
+            <div className="min-w-0 flex-1">
+              <Choice
+                label="电站名称"
+                required
+                options={available.map((site) => ({ id: site.id, name: label(site) }))}
+                value={stationId}
+                onChange={(id) => {
+                  choose(id);
+                  submit(false);
+                }}
+              />
+            </div>
+          </div>
+          <fieldset className="flex min-w-0 flex-wrap items-center gap-2 @[580px]:col-span-2 @[1120px]:col-span-1 [&_input]:h-9 [&_input]:flex-1 [&_input]:basis-36 [&>div]:flex-1 [&>div]:basis-64 [&>span:last-child]:basis-full">
+            <legend className="sr-only">报缺日期（东八区）</legend>
+            <span className="text-muted-foreground w-[4.25em] shrink-0 text-right font-medium">报缺日期</span>
+            <DateFields
+              kind="报缺"
+              start={period.startDate}
+              end={period.endDate}
+              error={dateError}
+              change={(startDate, endDate) => {
+                setPeriod({ startDate, endDate });
                 submit(false);
               }}
             />
-          </div>
+          </fieldset>
         </div>
-        <fieldset className="flex min-w-0 flex-wrap items-center gap-2">
-          <legend className="sr-only">报缺日期（东八区）</legend>
-          时间段
-          <DateFields
-            kind="报缺"
-            start={period.startDate}
-            end={period.endDate}
-            error={dateError}
-            change={(startDate, endDate) => {
-              setPeriod({ startDate, endDate });
-              submit(false);
-            }}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Button
+            disabled={!selected || !!dateError || (!!query && !data && !report.error)}
+            onClick={() => (submitted ? report.reload() : submit(true))}
+          >
+            <ChartColumn />
+            统计
+          </Button>
+          <StatisticsExport
+            key={path}
+            path={path}
+            stationId={stationId}
+            empty={data?.stats.total === 0}
+            reload={report.reload}
           />
-        </fieldset>
-        <Button
-          disabled={!selected || !!dateError || (!!query && !data && !report.error)}
-          onClick={() => (submitted ? report.reload() : submit(true))}
-        >
-          <ChartColumn />
-          统计
-        </Button>
-        <StatisticsExport
-          key={path}
-          path={path}
-          stationId={stationId}
-          empty={data?.stats.total === 0}
-          reload={report.reload}
-        />
-        {counts.added > 0 && counts.completed !== null && selected && data?.snapshot ? (
-          <PeriodDownload
-            key={`period-${path}`}
-            site={selected}
-            period={period}
-            snapshot={data.snapshot}
-            counts={counts}
-            reload={retry}
-          />
-        ) : null}
-        <p className="text-muted-foreground w-full text-xs">
-          按授权电站的报缺日期（东八区）统计，工作台电站不变。统计 CSV
-          含原分组和工单明细。选定截止日且有新增时可另导出演示横表。
+          {counts.added > 0 && counts.completed !== null && selected && data?.snapshot ? (
+            <PeriodDownload
+              key={`period-${path}`}
+              site={selected}
+              period={period}
+              snapshot={data.snapshot}
+              counts={counts}
+              reload={retry}
+            />
+          ) : null}
+        </div>
+        <p className="text-muted-foreground text-[length:var(--work-note)]">
+          报缺日期按东八区统计，工作台电站不变。
           {data?.snapshot === null && "当前服务未提供统计快照，暂不可导出。"}
         </p>
       </section>
@@ -248,6 +250,7 @@ export function StatisticsTables({
   pending?: ReactNode;
 }) {
   const values = periodCells(counts);
+  const prompt = site ? "待统计" : "请选择电站";
   const names = new Map(categories?.map((item) => [item.id, categoryLabel(item)]));
   return (
     <Tabs defaultValue="summary" className="panel min-w-0 gap-0">
@@ -267,7 +270,10 @@ export function StatisticsTables({
         <>
           <TabsContent value="summary" className="min-w-0">
             <div className="overflow-x-auto">
-              <table aria-label="缺陷统计" className="data-table text-center [&_th]:text-center">
+              <table
+                aria-label="缺陷统计"
+                className="data-table min-w-[760px] text-right [&_td:first-child:not([colspan])]:text-left [&_th]:text-right [&_th]:text-balance [&_th]:whitespace-normal [&_th:first-child]:text-left"
+              >
                 <thead>
                   <tr>
                     <th>电站名称</th>
@@ -284,21 +290,21 @@ export function StatisticsTables({
                       <td>{site.approvedMW ?? "—"}</td>
                       {periodHeaders.map((name, index) => (
                         <td key={name} className="tabular-nums">
-                          {values[index]}
+                          {values[index] ?? "—"}
                         </td>
                       ))}
                     </tr>
                   ) : (
                     <tr>
                       <td colSpan={8} className="text-muted-foreground py-8 text-center">
-                        暂无数据
+                        {stats ? "当前范围无报缺工单" : prompt}
                       </td>
                     </tr>
                   )}
                 </tbody>
               </table>
             </div>
-            <div className="text-muted-foreground space-y-1 p-4 text-xs leading-relaxed">
+            <div className="text-muted-foreground space-y-2 border-t px-4 py-3 leading-relaxed text-[length:var(--work-note)]">
               {counts.added > 0 && (
                 <p className="text-foreground font-medium tabular-nums">
                   {counts.completed === null
@@ -307,17 +313,23 @@ export function StatisticsTables({
                   {counts.unconfirmed > 0 && `（归档时间待核 ${counts.unconfirmed} 条，暂计未完成）`}
                 </p>
               )}
-              {counts.completed !== null && counts.completed > 0 && (
-                <p className="text-foreground tabular-nums">
-                  逾期结果已登记 {counts.historical?.lateRecorded ?? 0} / {counts.completed} 条 · 合格结果已登记{" "}
-                  {counts.historical?.qualificationRecorded ?? 0} / {counts.completed} 条
-                  {counts.historical?.qualificationRecorded
-                    ? ` · 演示合格率分母 ${counts.historical.qualificationRecorded} 条`
-                    : null}
+              <details className="space-y-2">
+                <summary className="w-fit cursor-pointer font-medium">统计口径与数据来源</summary>
+                {counts.completed !== null && counts.completed > 0 && (
+                  <p className="text-foreground tabular-nums">
+                    逾期结果已登记 {counts.historical?.lateRecorded ?? 0} / {counts.completed} 条 · 合格结果已登记{" "}
+                    {counts.historical?.qualificationRecorded ?? 0} / {counts.completed} 条
+                    {counts.historical?.qualificationRecorded
+                      ? ` · 演示合格率分母 ${counts.historical.qualificationRecorded} 条`
+                      : null}
+                  </p>
+                )}
+                <p>{periodRule}</p>
+                <p>
+                  逾期与合格以期内完成单的虚构原始记录为准，合格率仅按已登记合格结果的工单计算。正式判据待确认，无审批效力。
                 </p>
-              )}
-              <p>{periodRule}</p>
-              <p>{pendingRule}核定容量取自电站档案。</p>
+                <p>核定容量取自电站档案。无依据的指标在表内显示“—”，导出留空。</p>
+              </details>
             </div>
           </TabsContent>
           <TabsContent value="type" className="min-w-0">
@@ -366,21 +378,14 @@ function GroupTable({
             {!visible.length && (
               <tr>
                 <td colSpan={2} className="text-muted-foreground py-8 text-center">
-                  暂无数据
+                  {counts ? "无匹配分组" : "待统计"}
                 </td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
-      {visible.length > 0 && (
-        <>
-          <p className="text-muted-foreground px-4 py-2 text-xs leading-relaxed">
-            两个分项统计同一批报缺工单，无需相加，页脚按分组行计数。
-          </p>
-          {pager}
-        </>
-      )}
+      {visible.length > 0 && pager}
     </>
   );
 }

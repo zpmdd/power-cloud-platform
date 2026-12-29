@@ -36,12 +36,13 @@ export function DateFields({ kind, start, end, change, error }: RangeProps & { k
   const discovery = kind === "发现";
   const helpId = discovery ? "defect-discovery-help" : "defect-period-help";
   const invalid = Boolean(error && (start || end));
+  const discoveryHint = start || end ? "东八区 · 不含发现时间未知的工单" : "东八区";
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Input
           type="date"
-          className="w-36"
+          className="w-40 max-w-full min-w-0"
           aria-label={`${kind}开始日期`}
           aria-describedby={helpId}
           aria-invalid={Boolean(error && start)}
@@ -52,7 +53,7 @@ export function DateFields({ kind, start, end, change, error }: RangeProps & { k
         <span className="text-muted-foreground">至</span>
         <Input
           type="date"
-          className="w-36"
+          className="w-40 max-w-full min-w-0"
           aria-label={`${kind}结束日期`}
           aria-describedby={helpId}
           aria-invalid={Boolean(error && end)}
@@ -76,13 +77,10 @@ export function DateFields({ kind, start, end, change, error }: RangeProps & { k
       </div>
       <span
         id={helpId}
-        className={invalid ? "text-destructive text-xs" : "text-muted-foreground text-xs"}
+        className={invalid ? "text-destructive text-sm" : "text-muted-foreground text-[length:var(--work-note)]"}
         role={invalid ? "alert" : undefined}
       >
-        {error || "含起止日，可只填一端。"}
-        {discovery &&
-          !error &&
-          (start || end ? "同时匹配报缺条件，排除发现时间未知的工单。" : "留空时包含发现时间未知的工单。")}
+        {error || (discovery ? discoveryHint : "含起止日，可只填一端")}
       </span>
     </>
   );
@@ -92,7 +90,7 @@ export function DiscoveryDates(props: RangeProps) {
   return (
     <fieldset className="flex min-w-0 flex-wrap items-center gap-2 text-[0.8125rem]">
       <legend className="sr-only">发现日期筛选</legend>
-      <span className="text-muted-foreground">发现日期（东八区）</span>
+      <strong className="text-muted-foreground text-right font-medium">发现日期</strong>
       <DateFields kind="发现" {...props} />
     </fieldset>
   );

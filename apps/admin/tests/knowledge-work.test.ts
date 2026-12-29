@@ -22,6 +22,7 @@ import {
   workStatus,
 } from "../src/app/dashboard/knowledge/work-data";
 import { WithdrawButton, WorkViewButton, withdrawTargets } from "../src/app/dashboard/knowledge/work-table";
+import { renderCommands } from "./defect-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -91,26 +92,27 @@ test("取消共享的行末入口只取本行完整案例，保留其他勾选",
   const view = renderToStaticMarkup(
     createElement(WorkViewButton, { row, manage: true, busy: false, view: () => undefined }),
   );
-  const html = renderToStaticMarkup(createElement(WithdrawButton, { row, preview: () => undefined }));
+  const html = renderCommands(createElement(WithdrawButton, { row, preview: () => undefined }));
   assert.ok(view.includes(`aria-label="查看 ${row.deviceName} · ${row.id}"`));
   assert.ok(html.includes(`aria-label="取消共享 ${row.deviceName} · ${row.id}"`));
   assert.match(html, /aria-description="从本站知识中心移除，保留原案例"/);
-  for (const button of [view, html]) {
-    assert.equal(button.match(/data-slot="tooltip-trigger"/g)?.length, 1);
-    assert.doesNotMatch(button, /disabled=|\stitle=|删除/);
-  }
+  assert.match(view, /data-slot="tooltip-trigger"/);
+  assert.match(view, />查看<\/button>/);
+  assert.match(html, /role="menuitem"/);
+  assert.match(html, />取消共享<\/div>/);
+  assert.doesNotMatch(view + html, /aria-disabled="true"|\stitle=|删除|<svg/);
 });
 
 test("取消共享的行末提示区分未共享案例和未归档工单", () => {
   const render = (row: KnowledgeCase | Defect) =>
-    renderToStaticMarkup(createElement(WithdrawButton, { row, preview: () => undefined }));
+    renderCommands(createElement(WithdrawButton, { row, preview: () => undefined }));
   const unshared = render({ ...published, shared: false });
   const unarchived = render(pending);
   assert.match(unshared, /aria-description="尚未共享，保留原案例"/);
   assert.match(unarchived, /aria-description="未归档，保留原工单"/);
   for (const html of [unshared, unarchived]) {
-    assert.match(html, /<span\b[^>]*data-slot="tooltip-trigger"/);
-    assert.match(html, /<button\b[^>]*disabled=""/);
+    assert.match(html, /aria-disabled="true"/);
+    assert.match(html, /保留原(案例|工单)<\/span>/);
   }
 });
 

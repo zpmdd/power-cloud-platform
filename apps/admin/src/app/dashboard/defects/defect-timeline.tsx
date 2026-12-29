@@ -129,8 +129,7 @@ export function ReviewRecords({ defectId, history }: { defectId: string; history
   const reviews = history?.filter((event) => event.action === "return" || event.action === "archive");
   return (
     <>
-      <h3 className="text-sm font-semibold">原单审核记录</h3>
-      <p className="text-muted-foreground text-xs">仅展示本机记录的退回与归档事件。</p>
+      <h3 className="text-sm font-semibold">原单审核（本机记录）</h3>
       {reviews?.length ? (
         <Timeline defectId={defectId} history={reviews} />
       ) : (

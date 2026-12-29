@@ -2,17 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import {
-  ChartColumn,
-  ClipboardCheck,
-  ClipboardList,
-  ListTree,
-  Plus,
-  RefreshCw,
-  RotateCcw,
-  Search,
-  X,
-} from "lucide-react";
+import { ChartColumn, ClipboardCheck, ClipboardList, ListTree, Plus, RefreshCw, Search, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -32,6 +22,7 @@ import { WorkspaceDetail } from "../_components/workspace/workspace-tabs";
 import { CategoryDialog } from "./category-dialog";
 import { CategoryWork } from "./category-work";
 import { DefectDetail, DefectSummary, useEditGuard } from "./defect-detail";
+import styles from "./defect-layout.module.css";
 import { DefectList, OrderLocator, type OrderTarget, pageSize } from "./defect-list";
 import { DefectWork, defectTab } from "./defect-work";
 import { categoryLabel, type DrillField, elapsedRanges, levels, queryFor, shutdownStates, statuses } from "./defects";
@@ -61,12 +52,6 @@ const defaults = {
 };
 
 const searchPrompt = "搜索缺陷描述、设备名称、类别或位置";
-
-const roleHints = {
-  operator: "维护类别、报缺、记录进展及提交处理结果",
-  reviewer: "查阅历次提交，可退回补充或归档",
-  manager: "授权站点只读",
-};
 
 // 演示仅记住本站手选单号。站内记录的临时定位随工作台切站、换角色而清除。
 function useSelection(stationId: string | null) {
@@ -120,13 +105,10 @@ export default function DefectsPage() {
   }, [detail, tab]);
   const orders = useViewState(entry === "resolution-review" ? { ...defaults, status: "submitted" } : defaults);
   const report = useViewState();
-  let hint = roleHints[role];
-  if (view === "categories") {
-    hint = role === "operator" ? "停用类别仍在现行目录，已移出类别仅供查阅" : "本站类别只读";
-  }
-  if (view === "work" && entry === "resolution-review") {
-    hint = role === "reviewer" ? "仅列待审核工单，查看后可退回或归档" : "仅列待审核工单，当前岗位只读";
-  }
+  const readOnly =
+    role === "manager" ||
+    (view === "categories" && role !== "operator") ||
+    (view === "work" && entry === "resolution-review" && role !== "reviewer");
   function open(target: WorkTarget | null, trigger?: HTMLButtonElement) {
     if (target) viewer.current = trigger ?? null;
     setTab(defectTab(entry, target ? "detail" : "work", target));
@@ -136,7 +118,7 @@ export default function DefectsPage() {
     orders.guard.request(() => setTab(defectTab(entry, next, detail)));
   }
   return (
-    <Tabs value={tab} onValueChange={leave} className="min-w-0 gap-4">
+    <Tabs value={tab} onValueChange={leave} className={`${styles.page} min-w-0 gap-4`}>
       {detail && (
         <WorkspaceDetail
           title="查看详情"
@@ -147,11 +129,11 @@ export default function DefectsPage() {
         />
       )}
       <PageHeading
-        title="缺陷消缺"
+        title="缺陷登记与消缺"
         detail={
           view === "statistics" || view === "period"
-            ? "本机虚构演示 · 按授权电站查看缺陷分组和工单明细"
-            : `${station.name} · 本机虚构演示 · ${hint}`
+            ? "本机虚构演示 · 授权电站"
+            : `${station.name} · 本机虚构演示${readOnly ? " · 只读" : ""}`
         }
       >
         <TabsList aria-label="缺陷视图" className="h-auto max-w-full flex-wrap gap-1 @md:[&_button]:px-3">
@@ -169,7 +151,7 @@ export default function DefectsPage() {
           )}
           {work && (
             <TabsTrigger ref={workTrigger} value="work">
-              {entry === "resolution-review" ? "消缺审核" : "缺陷故障管理"}
+              {entry === "resolution-review" ? "消缺审核" : "缺陷登记与消缺"}
             </TabsTrigger>
           )}
           <TabsTrigger value="orders">
@@ -347,8 +329,8 @@ function StationDefects({
 
   return (
     <div className="space-y-5">
-      <section aria-label="查询缺陷" inert={saving} className="panel space-y-2.5 p-4 @xl:px-5">
-        <div className="grid grid-cols-2 gap-2 @2xl:grid-cols-3 @5xl:grid-cols-[1fr_1fr_1.5fr_1fr_1fr]">
+      <section aria-label="查询缺陷" inert={saving} className="panel space-y-3 p-4" data-order-filters="">
+        <div className="grid gap-3 @[920px]:grid-cols-5 @md:grid-cols-2 @2xl:grid-cols-3">
           <Choice
             label="设备类型"
             options={withHistory(types, filters.deviceType)}
@@ -363,7 +345,7 @@ function StationDefects({
             disabled={!deviceOptions.length && !filters.deviceId}
             onChange={(deviceId) => setFilters({ ...filters, deviceId, categoryId: "" })}
           />
-          <div className="col-span-2 min-w-0 @2xl:col-span-1">
+          <div className="min-w-0">
             <Choice
               label="缺陷类别"
               options={withHistory(categoryOptions, filters.categoryId)}
@@ -503,7 +485,6 @@ function StationDefects({
               <RefreshCw />
             </Button>
             <Button variant="outline" onClick={() => request(reset)}>
-              <RotateCcw />
               重置
             </Button>
             <StatisticsExport
@@ -518,7 +499,7 @@ function StationDefects({
         {devices.error && <Pending {...devices} />}
         {legacy && (
           <p role="status" className="text-muted-foreground text-xs">
-            当前服务不支持同版核对。列表和统计分别读取，仅供查阅，已停用导出和工单操作。
+            旧服务无法核对同一版本，仅供查阅，不能导出或办理。
           </p>
         )}
       </section>
@@ -607,7 +588,7 @@ function StationDefects({
           />
           {!selected && (
             <section className="panel">
-              <Empty>未选中有效工单。请核对完整单号，或从当前列表选择一条记录。</Empty>
+              <Empty>未选中有效工单</Empty>
             </section>
           )}
           {selected && workOrders && (

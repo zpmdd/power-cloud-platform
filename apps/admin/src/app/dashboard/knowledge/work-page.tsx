@@ -25,13 +25,11 @@ import { childrenOf, deviceTypes, emptyQuery, matchesQuery, type Query, type Wor
 import { WorkDetail } from "./work-detail";
 import { WorkTable } from "./work-table";
 
-export function WorkChoice({ width = "w-36", ...props }: ComponentProps<typeof Choice> & { width?: "w-36" | "w-40" }) {
+export function WorkChoice(props: ComponentProps<typeof Choice>) {
   return (
-    <div className="flex max-w-full min-w-0 items-center gap-2 text-sm">
-      <span className="shrink-0">{props.label}</span>
-      <div className={`${width} min-w-0`}>
-        <Choice {...props} />
-      </div>
+    <div data-field="">
+      <span>{props.label}</span>
+      <Choice {...props} />
     </div>
   );
 }
@@ -63,7 +61,8 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
   const { visible, first, pager } = useTableRows(results, {});
   const invalidDates = Boolean(query.discoveredTo && query.discoveredFrom > query.discoveredTo);
   const loadingOrders = manage && allowOriginal && !orders.data && !orders.error;
-  const title = manage ? "缺陷共享管理" : "缺陷知识中心";
+  const access = role === "operator" ? "未归档工单只读" : "只读";
+  const title = manage ? "缺陷共享管理" : "缺陷知识库";
   function change(next: Partial<Query>) {
     setQuery({ ...query, ...next });
     first();
@@ -83,20 +82,18 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
     orders.reload();
   }
   const deviceTypeField = (
-    <WorkChoice
-      width="w-40"
-      label="设备类型"
-      value={query.deviceType}
-      options={types}
-      onChange={(type) => choose(type)}
-    />
+    <WorkChoice label="设备类型" value={query.deviceType} options={types} onChange={(type) => choose(type)} />
   );
   const list = (
-    <div className={manage ? "min-w-0" : "grid items-start gap-4 @4xl:grid-cols-[15rem_minmax(0,1fr)]"}>
+    <div
+      className={
+        manage ? "min-w-0" : "grid min-w-0 items-start gap-4 @[860px]:grid-cols-[minmax(186px,20%)_minmax(0,1fr)]"
+      }
+    >
       {!manage && (
         <section className="panel min-w-0 p-3">
           <h2 className="panel-title px-2 pb-2">缺陷故障类别</h2>
-          <div className="max-h-56 overflow-y-auto @4xl:max-h-[70dvh]">
+          <div className="max-h-56 overflow-y-auto @[860px]:max-h-[70dvh]">
             <Button
               size="sm"
               variant={!query.deviceType ? "secondary" : "ghost"}
@@ -156,10 +153,10 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
           </div>
         </section>
       )}
-      <section className="panel min-w-0 overflow-hidden">
+      <section className="panel min-w-0" data-search={manage ? "shared" : "library"}>
         <ListTools
           label={title}
-          summary={title}
+          summary={manage ? "本站共享清单" : "已共享案例"}
           filtering={Object.values(query).some(Boolean)}
           reset={() => {
             expand("");
@@ -186,7 +183,7 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
               />
             </>
           )}
-          <label htmlFor={keywordId} className="flex min-w-0 grow basis-72 items-center gap-2 text-sm">
+          <label htmlFor={keywordId} data-field="">
             <span className="shrink-0">关键字</span>
             <Input
               id={keywordId}
@@ -200,35 +197,41 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
           </label>
           {!manage && deviceTypeField}
           {manage && (
-            <div className="flex w-full flex-wrap items-center gap-2 text-sm">
-              发现时间
-              <Input
-                type="date"
-                className="w-40 max-w-full"
-                aria-label="开始日期"
-                max={query.discoveredTo || "9999-12-31"}
-                value={query.discoveredFrom}
-                onChange={(e) => change({ discoveredFrom: e.target.value })}
-              />
-              至
-              <Input
-                type="date"
-                className="w-40 max-w-full"
-                aria-label="结束日期"
-                min={query.discoveredFrom}
-                value={query.discoveredTo}
-                onChange={(e) => change({ discoveredTo: e.target.value })}
-              />
+            <div data-field="range">
+              <span>发现时间</span>
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <Input
+                  type="date"
+                  className="min-w-0 flex-1 basis-36"
+                  aria-label="开始日期"
+                  max={query.discoveredTo || "9999-12-31"}
+                  value={query.discoveredFrom}
+                  onChange={(e) => change({ discoveredFrom: e.target.value })}
+                />
+                至
+                <Input
+                  type="date"
+                  className="min-w-0 flex-1 basis-36"
+                  aria-label="结束日期"
+                  min={query.discoveredFrom}
+                  value={query.discoveredTo}
+                  onChange={(e) => change({ discoveredTo: e.target.value })}
+                />
+              </div>
             </div>
           )}
         </ListTools>
         {!categories.data && <Pending {...categories} />}
         {manage && allowOriginal && !orders.data && <Pending {...orders} />}
         {manage && !allowOriginal && (
-          <p className="text-muted-foreground px-4 pb-3 text-xs">当前仅展示本站知识案例，未加载原单。</p>
+          <p className="text-muted-foreground px-4 pb-3 text-[length:var(--work-note)]">
+            当前仅展示本站知识案例，未加载原单。
+          </p>
         )}
         {orders.error && (
-          <p className="text-muted-foreground px-4 pb-3 text-xs">未归档工单未载入，当前仅列出本站知识案例。</p>
+          <p className="text-muted-foreground px-4 pb-3 text-[length:var(--work-note)]">
+            未归档工单未载入，当前仅列出本站知识案例。
+          </p>
         )}
         {!cases.data && <Pending {...cases} />}
         {invalidDates && (
@@ -258,14 +261,7 @@ export function KnowledgeWork({ manage }: { manage: boolean }) {
   );
   return (
     <div className="min-w-0 space-y-4">
-      <PageHeading
-        title={title}
-        detail={
-          station.name +
-          (manage ? " · 本站归档缺陷和独立案例可共享，未归档工单仅供查阅" : " · 仅展示本站已共享案例") +
-          (manage && role !== "operator" ? " · 只读" : "")
-        }
-      />
+      <PageHeading title={title} detail={`${station.name} · 虚构演示 · ${manage ? access : "仅本站共享"}`} />
       {manage ? (
         <Tabs value={tab} onValueChange={setTab}>
           {detail && (
@@ -294,20 +290,18 @@ function StationChoice() {
   const { station, stations, changeNotice, update } = useStation();
   const { sites, label, selectable } = stationOptions(stations);
   return (
-    <div className="flex max-w-full items-center gap-2 text-sm">
-      <span className="shrink-0">电站名称</span>
-      <div className="w-44 min-w-0">
-        <Choice
-          label="电站名称"
-          value={station.id}
-          required
-          disabled={!!changeNotice}
-          options={sites.filter((site) => selectable(site.id)).map((site) => ({ id: site.id, name: label(site) }))}
-          onChange={(stationId) => {
-            if (selectable(stationId)) update({ stationId });
-          }}
-        />
-      </div>
+    <div data-field="">
+      <span>电站名称</span>
+      <Choice
+        label="电站名称"
+        value={station.id}
+        required
+        disabled={!!changeNotice}
+        options={sites.filter((site) => selectable(site.id)).map((site) => ({ id: site.id, name: label(site) }))}
+        onChange={(stationId) => {
+          if (selectable(stationId)) update({ stationId });
+        }}
+      />
     </div>
   );
 }

@@ -346,9 +346,7 @@ function Processing({
                     记录进展
                   </Button>
                 )}
-                <span className="text-muted-foreground text-xs">
-                  {hasProgress ? "进展尚未保存，请先保存或取消编辑。" : "可直接提交结果，无需先记录进展。"}
-                </span>
+                {hasProgress && <span className="text-muted-foreground text-sm">进展尚未保存</span>}
               </div>
               {progress !== null && (
                 <div className="bg-muted/30 space-y-2 rounded-lg border p-3">
@@ -421,8 +419,8 @@ function Processing({
               placeholder={submitting ? "填写已采取的措施和复测结果" : "填写审核意见"}
             />
             {!submitting && (
-              <p id="defect-review-help" className="text-muted-foreground text-xs">
-                退回补充时必须写明原因，审核归档时可留空。
+              <p id="defect-review-help" className="text-muted-foreground text-sm">
+                退回时必填，归档时选填。
               </p>
             )}
             {submitting && "recoveredAt" in item && (
@@ -446,7 +444,7 @@ function Processing({
                       : `恢复时刻不能早于 ${recoveryMin?.replace("T", " ")}。`}
                   </p>
                 ) : (
-                  <p className="text-muted-foreground text-xs">仅在有明确恢复时间时填写，归档不会自动补记。</p>
+                  <p className="text-muted-foreground text-sm">归档不自动补记恢复时刻。</p>
                 )}
               </div>
             )}
@@ -454,9 +452,7 @@ function Processing({
             {submitting && (
               <fieldset className="min-w-0 space-y-2">
                 <legend className="sr-only">本次处理结果附图</legend>
-                <p className="text-muted-foreground text-xs">
-                  仅随“{returned ? "重新提交" : "提交审核"}”保存，历次附图可在时间线查看，本次需重新选择。
-                </p>
+                <p className="text-muted-foreground text-sm">附图随本次结果提交，不沿用历史图片。</p>
                 <DefectPhotoPicker
                   photos={resultPhotos}
                   onChange={setResultPhotos}
@@ -468,9 +464,7 @@ function Processing({
           </form>
           {hasDraft && !saving && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-muted-foreground text-xs leading-relaxed">
-                草稿仅保留在当前工单中。切换电站、角色、月份或离开页面前，请先处理草稿。
-              </p>
+              <p className="text-muted-foreground text-sm leading-relaxed">当前工单有未保存的草稿。</p>
               <Button type="button" size="sm" variant="outline" onClick={() => setDiscard("all")}>
                 放弃草稿
               </Button>
@@ -594,7 +588,7 @@ export function DefectDetail({
     return <Pending error="待审核工单已变更，请重新加载后再核对。" reload={refresh} />;
   }
   return (
-    <section className="panel">
+    <section className="panel @container min-w-0 wrap-anywhere">
       {work ? (
         <WorkSummary item={item} stationName={work.stationName} history={item.history} />
       ) : (
@@ -654,7 +648,7 @@ export function DefectSummary({
   return (
     <div className="space-y-3 border-b p-4 @xl:px-5">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="font-semibold [overflow-wrap:anywhere]">
+        <h2 className="panel-title">
           {item.deviceType?.trim() ? item.deviceType : "设备类型未记录"} · {item.categoryName || "缺陷类别未记录"}
         </h2>
         <StatusLabel status={item.status} />
@@ -688,9 +682,9 @@ export function DefectSummary({
         </p>
       )}
       <p className="text-sm leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">{item.description}</p>
-      <dl className="grid gap-x-4 gap-y-2 text-[0.8125rem] @xl:grid-cols-2">
+      <dl className="grid gap-x-5 gap-y-3 border-y py-3 text-[length:var(--work-body)] @[545px]:grid-cols-2 @[1000px]:grid-cols-3">
         {fields.map(([name, value]) => (
-          <div key={name} className="flex flex-wrap gap-x-3 gap-y-1">
+          <div key={name} className="min-w-0 space-y-1">
             <dt className="text-muted-foreground shrink-0">{name}</dt>
             <dd className="[overflow-wrap:anywhere] tabular-nums">{value}</dd>
           </div>
@@ -704,7 +698,7 @@ export function DefectSummary({
       )}
       <CurrentDuration item={item} detail />
       <p className="text-muted-foreground text-xs leading-relaxed">
-        时间均为东八区。仅作缺陷记录，不改变设备状态，不能据此推算停机时长。
+        东八区 · 缺陷记录不改变设备状态，历时不代表停机时长。
       </p>
     </div>
   );

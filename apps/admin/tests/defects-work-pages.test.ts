@@ -2,6 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { CategoryCommands } from "../src/app/dashboard/defects/category-dialog";
 import { RemovalSummary } from "../src/app/dashboard/defects/category-removal";
 import { CategoryList, categoryTargets } from "../src/app/dashboard/defects/category-work";
 import {
@@ -11,6 +12,7 @@ import {
 } from "../src/app/dashboard/defects/defects";
 import { periodCounts, periodCsv } from "../src/app/dashboard/defects/statistics-period";
 import { StatisticsTables } from "../src/app/dashboard/defects/statistics-work";
+import { renderCommands } from "./defect-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -40,13 +42,29 @@ test("虚构类别按所选设备类型分页，行首可勾选并显示时限�
   assert.equal(html.match(/aria-label="选择类别 /g)?.length, 10);
   assert.equal(html.match(/role="switch"/g)?.length, 10);
   const removals = html.match(/<button[^>]*aria-label="[^"]*移出目录"[^>]*>.*?<\/button>/g) ?? [];
-  assert.equal(removals.length, 11);
+  assert.equal(removals.length, 1);
   assert.match(removals[0], /将所选类别移出目录/);
   assert.match(removals[0], /disabled=""/);
-  assert.match(removals[1], /将类别 虚构类别0 移出目录">移出目录<\/button>/);
-  assert.match(removals[2], /将类别 虚构类别1 移出目录">移出目录<\/button>/);
-  assert.doesNotMatch(removals[1] + removals[2], /disabled=""/);
-  assert.match(html, /修改类别 虚构类别0.*?类别历史 虚构类别0.*?查看记录.*?将类别 虚构类别0 移出目录/);
+  const body = html.split("<tbody>")[1].split("</tbody>")[0];
+  assert.equal(body.match(/aria-haspopup="menu"/g)?.length, 10);
+  assert.doesNotMatch(body, /<svg/);
+  for (const item of categories.slice(0, 2)) {
+    assert.ok(body.includes(`aria-label="更多操作 · 类别 ${item.name} · ${item.id}"`));
+    assert.ok(body.includes(`aria-label="修改类别 ${item.name}"`));
+    const menu = renderCommands(
+      createElement(CategoryCommands, {
+        item,
+        show: () => undefined,
+        remove: { disabled: false, open: () => undefined },
+      }),
+    );
+    assert.ok(menu.includes(`aria-label="类别历史 ${item.name}"`));
+    assert.ok(menu.includes(`aria-label="将类别 ${item.name} 移出目录"`));
+    assert.doesNotMatch(menu, /aria-disabled="true"/);
+  }
+  const original = renderCommands(createElement(CategoryCommands, { item: categories[0], show: () => undefined }));
+  assert.match(original, /历史.*停用/);
+  assert.doesNotMatch(original, /移出目录/);
   assert.match(html, /虚构类别0<\/td><td>24<\/td>/);
   assert.match(html, /第 2 页/);
   assert.doesNotMatch(html, /虚构箱变类别/);
@@ -128,7 +146,7 @@ test("缺陷统计首屏保留三项页签和站级八列表头", () => {
       "消缺完成率（%）",
     ],
   );
-  assert.match(html, /暂无数据/);
+  assert.match(html, /请选择电站/);
 });
 
 test("缺陷统计按东八区截止日核对虚构报缺，横表与页面同值", () => {
@@ -160,7 +178,7 @@ test("缺陷统计按东八区截止日核对虚构报缺，横表与页面同�
   assert.match(html, /期内完成 1 条 \/ 新增 3 条/);
   assert.deepEqual(
     Array.from(html.matchAll(/<td[^>]*>([^<]*)<\/td>/g), (match) => match[1]),
-    [site.name, "48", "3", "", "", "2", "", "33.33"],
+    [site.name, "48", "3", "—", "—", "2", "—", "33.33"],
   );
   const csv = decodeURIComponent(periodCsv(site, dates, counts));
   assert.ok(csv.includes('"虚构示范站",48,3,,,2,,"33.33",1,0,'));

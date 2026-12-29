@@ -1,7 +1,5 @@
 import { useId, useState } from "react";
 
-import { Search } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -25,6 +23,7 @@ export type Category = {
 };
 
 type SearchProps = {
+  ready: boolean;
   manage: boolean;
   unfiltered: Pick<ReturnType<typeof useResource<KnowledgeCase[]>>, "data" | "error" | "reload">;
   options: FilterOption[];
@@ -79,36 +78,38 @@ function CaseFilter({
   change: (value: string) => void;
 }) {
   const all = `全部${field}`;
-  const width = field === "故障类别" ? "@lg:max-w-60" : "@lg:max-w-52";
   const selected = value === "all" ? all : (options.find((item) => item.value === value)?.label ?? value);
   return (
-    <Select value={value} onValueChange={change}>
-      <SelectTrigger
-        aria-label={field}
-        title={selected}
-        className={`max-w-full min-w-0 *:data-[slot=select-value]:min-w-0 ${width}`}
-      >
-        <SelectValue>
-          <span className="truncate whitespace-pre">{selected}</span>
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
-        <SelectItem value="all" title={all}>
-          {all}
-        </SelectItem>
-        {options.map((item) => (
-          <SelectItem
-            key={item.value}
-            value={item.value}
-            textValue={item.name || item.label}
-            title={item.label}
-            className="wrap-anywhere whitespace-pre-wrap"
-          >
-            {item.label}
+    <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
+      <span className="text-muted-foreground font-medium">{field}</span>
+      <Select value={value} onValueChange={change}>
+        <SelectTrigger
+          aria-label={field}
+          title={selected}
+          className="w-full min-w-0 *:data-[slot=select-value]:min-w-0"
+        >
+          <SelectValue>
+            <span className="truncate whitespace-pre">{selected}</span>
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
+          <SelectItem value="all" title={all}>
+            {all}
           </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+          {options.map((item) => (
+            <SelectItem
+              key={item.value}
+              value={item.value}
+              textValue={item.name || item.label}
+              title={item.label}
+              className="wrap-anywhere whitespace-pre-wrap"
+            >
+              {item.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 
@@ -119,17 +120,17 @@ export function LibraryKeywordStatus({ search, keyword }: { search: string; keyw
       关键词已更改，尚未查询。
       {keyword ? (
         <>
-          当前结果仍按「<bdi className="text-foreground font-medium whitespace-pre-wrap">{keyword}</bdi>」筛选。
+          生效关键词「<bdi className="text-foreground font-medium whitespace-pre-wrap">{keyword}</bdi>」筛选。
         </>
       ) : (
-        "当前结果未按关键词筛选。"
+        "当前无关键词限制。"
       )}
-      请按回车或点击“查询”。
     </p>
   );
 }
 
 export function CaseSearch({
+  ready,
   manage,
   unfiltered,
   options,
@@ -160,13 +161,15 @@ export function CaseSearch({
   const resource = manage ? "knowledge/shares" : "knowledge";
   const path = stationPath(station.id, resource + (query.size ? `?${query}` : ""));
   // 无服务筛选时，候选与表格共用同一次读取。筛选结果不反向缩小候选。
-  const subset = useResource<KnowledgeCase[]>(role, query.size && !reversed && !editing ? path : null);
+  const subset = useResource<KnowledgeCase[]>(role, ready && query.size && !reversed && !editing ? path : null);
+  if (!ready) return null;
   const result = query.size || reversed || editing ? subset : unfiltered;
   const legacy = result.data?.some((row) => !Object.hasOwn(row, "discoveredAt"));
   // 在已授权并命中其它条件的结果内切换位置，保留空位置与“全部”的区别。
   const locations = new Set(result.data?.map((row) => row.location || ""));
   if (location !== null) locations.add(location);
   const visible = result.data?.filter((row) => location === null || (row.location || "") === location);
+  const discoveryHint = discoveredFrom || discoveredTo ? "东八区 · 不含发现时间未知的案例" : "东八区";
   const filtered = query.size > 0 || location !== null;
   const filters = Object.fromEntries(query);
   if (location !== null) filters.location = location;
@@ -188,16 +191,13 @@ export function CaseSearch({
   }
 
   return (
-    <section className="panel overflow-hidden">
+    <section className="panel min-w-0" data-order-filters="">
       <div className="space-y-3 px-4 py-3.5 @xl:px-5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="panel-title">{manage ? "缺陷共享管理" : "缺陷知识中心"}</h2>
-          <span className="text-muted-foreground text-xs">
-            {manage ? "已归档缺陷和独立虚构案例" : "本站已共享案例"} ·
-            恢复用时按记录的发现和恢复时刻计算，流程时限仅对照报缺至归档
-          </span>
+          <span className="text-muted-foreground text-xs">{manage ? "已归档缺陷及独立案例" : "本站已共享案例"}</span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid min-w-0 gap-3 @[560px]:grid-cols-2 @[900px]:grid-cols-3">
           <CaseFilter
             field="故障类别"
             value={categoryId || "all"}
@@ -215,29 +215,34 @@ export function CaseSearch({
             change={(value) => setLocation(value === "all" ? null : value.slice("site:".length))}
           />
           {manage && (
-            <Select value={shared} onValueChange={setShared}>
-              <SelectTrigger aria-label="共享状态">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="all">全部状态</SelectItem>
-                <SelectItem value="false">未共享</SelectItem>
-                <SelectItem value="true">已共享</SelectItem>
-              </SelectContent>
-            </Select>
+            <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
+              <span className="text-muted-foreground font-medium">共享状态</span>
+              <Select value={shared} onValueChange={setShared}>
+                <SelectTrigger aria-label="共享状态" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="all">全部状态</SelectItem>
+                  <SelectItem value="false">未共享</SelectItem>
+                  <SelectItem value="true">已共享</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           )}
-          <label className="inline-flex items-center gap-1.5 text-[0.8125rem]">
-            <input
-              type="checkbox"
-              className="size-3.5 accent-(--series-primary)"
-              checked={byMonth}
-              onChange={(event) => setByMonth(event.target.checked)}
-            />
-            按报缺月
-          </label>
-          {byMonth && <MonthSelect />}
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-[0.8125rem]">
+              <input
+                type="checkbox"
+                className="size-3.5 accent-(--series-primary)"
+                checked={byMonth}
+                onChange={(event) => setByMonth(event.target.checked)}
+              />
+              按报缺月
+            </label>
+            {byMonth && <MonthSelect />}
+          </div>
           <form
-            className="flex min-w-0 grow basis-64 items-center gap-2"
+            className="col-span-full flex min-w-0 flex-wrap items-center gap-2 @[900px]:col-span-2"
             onSubmit={(event) => {
               event.preventDefault();
               if (keyword === search.trim()) result.reload();
@@ -246,6 +251,7 @@ export function CaseSearch({
           >
             <Input
               type="search"
+              className="min-w-0 flex-1 basis-48"
               aria-label="搜索案例"
               placeholder="设备、位置、描述或处理结果"
               value={search}
@@ -254,11 +260,10 @@ export function CaseSearch({
                 if (!event.target.value) setKeyword("");
               }}
             />
-            <Button type="submit" variant="outline" disabled={reversed}>
-              <Search />
+            <Button type="submit" disabled={reversed}>
               查询
             </Button>
-            <Button type="button" variant="ghost" onClick={reset} disabled={!filtered && !search}>
+            <Button type="button" variant="outline" onClick={reset} disabled={!filtered && !search}>
               重置
             </Button>
           </form>
@@ -301,20 +306,18 @@ export function CaseSearch({
               </label>
             </fieldset>
             {reversed ? (
-              <span id={dateId} role="alert" className="text-destructive text-xs">
+              <span id={dateId} role="alert" className="text-destructive text-sm">
                 发现开始日期不能晚于结束日期。
               </span>
             ) : (
-              <span id={dateId} className="text-muted-foreground text-xs">
-                {legacy
-                  ? "当前服务未提供发现时间，可按报缺月查询。"
-                  : "发现日期按东八区计算，含起止日，可叠加报缺月。筛选日期时排除发现时间未知的案例。"}
+              <span id={dateId} className="text-muted-foreground text-sm">
+                {legacy ? "当前服务未提供发现时间，可按报缺月查询。" : discoveryHint}
               </span>
             )}
           </div>
         )}
       </div>
-      {!reversed && editing && <Empty>关键词已更改，请按回车或点击查询。</Empty>}
+      {!reversed && editing && <Empty>关键词已更改，尚未查询。</Empty>}
       {query.size > 0 && unfiltered.error && (
         <Pending error={`历史候选未载入：${unfiltered.error}`} reload={unfiltered.reload} />
       )}

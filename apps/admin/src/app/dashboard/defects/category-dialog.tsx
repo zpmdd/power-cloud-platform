@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { ArrowLeft, History, Plus } from "lucide-react";
+import { ArrowLeft, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -17,6 +17,7 @@ import { roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { DirectoryAction, DirectoryMore } from "../organization/directory-actions";
 import { CategoryEditor } from "./category-editor";
 import {
   type Category,
@@ -63,9 +64,7 @@ export function CategoryHistory({
           返回类别列表
         </Button>
       )}
-      {stationId && (
-        <p className="text-muted-foreground text-xs">下列时限属于各版类别，原单未记录报缺时的类别版本和消缺时限。</p>
-      )}
+      {stationId && <p className="text-muted-foreground text-xs">原单未记录类别版本与时限。</p>}
       {source && !history.data && <Pending {...history} />}
       {history.data && <CategoryVersions rows={history.data} />}
     </>
@@ -104,8 +103,7 @@ export function CategoryHistoryButton({ item, stationId }: { item: CategoryRef; 
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm" aria-label={`查看类别 ${item.name} 的历版时限`}>
-          <History />
+        <Button type="button" variant="ghost" size="sm" aria-label={`查看类别 ${item.name} 的历版时限`}>
           历版时限
         </Button>
       </DialogTrigger>
@@ -136,6 +134,88 @@ export function OrderCategoryReference({ item, canReadHistory }: { item: Defect;
 }
 
 export type CategoryView = { mode: "create" } | { mode: "edit" | "toggle" | "history"; item: ManagedCategory };
+
+type Removal = { disabled: boolean; open: (item: ManagedCategory) => void };
+
+export function CategoryCommands({
+  item,
+  show,
+  remove,
+}: {
+  item: ManagedCategory;
+  show: (view: CategoryView) => void;
+  remove?: Removal;
+}) {
+  return (
+    <>
+      <DirectoryAction name="历史" label={`类别历史 ${item.name}`} select={() => show({ mode: "history", item })} />
+      {remove ? (
+        <DirectoryAction
+          name="移出目录"
+          label={`将类别 ${item.name} 移出目录`}
+          disabled={remove.disabled}
+          select={() => remove.open(item)}
+        />
+      ) : (
+        <DirectoryAction
+          name={item.enabled ? "停用" : "启用"}
+          label={`${item.enabled ? "停用" : "启用"}类别 ${item.name}`}
+          select={() => show({ mode: "toggle", item })}
+        />
+      )}
+    </>
+  );
+}
+
+export function CategoryActions({
+  row,
+  item,
+  writable,
+  show,
+  select,
+  remove,
+}: {
+  row: Category;
+  item?: ManagedCategory;
+  writable: boolean;
+  show: (view: CategoryView) => void;
+  select: (category: Category) => void;
+  remove?: Removal;
+}) {
+  return (
+    <div className="flex items-center justify-end">
+      <Button variant="ghost" size="sm" aria-label={`查看${row.deviceType}${row.name}记录`} onClick={() => select(row)}>
+        查看记录
+      </Button>
+      {item && writable ? (
+        <>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`修改类别 ${row.name}`}
+            onClick={() => show({ mode: "edit", item })}
+          >
+            修改
+          </Button>
+          <DirectoryMore label={`类别 ${row.name} · ${row.id}`}>
+            <CategoryCommands item={item} show={show} remove={remove} />
+          </DirectoryMore>
+        </>
+      ) : (
+        item && (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`类别历史 ${row.name}`}
+            onClick={() => show({ mode: "history", item })}
+          >
+            历史
+          </Button>
+        )
+      )}
+    </div>
+  );
+}
 
 export function CategoryDialog({
   types,
@@ -251,7 +331,7 @@ export function CategoryDialog({
                     <tr>
                       <th>设备类型</th>
                       <th>缺陷类别</th>
-                      <th>消缺时限</th>
+                      <th className="text-right">消缺时限</th>
                       {managed && <th>状态</th>}
                       <th className="text-right">操作</th>
                     </tr>
@@ -261,11 +341,11 @@ export function CategoryDialog({
                       const item = items.get(category.id);
                       return (
                         <tr key={category.id}>
-                          <td>{category.deviceType}</td>
+                          <td className="wrap-anywhere whitespace-normal">{category.deviceType}</td>
                           <td className="max-w-48 min-w-28 [overflow-wrap:anywhere] whitespace-normal">
                             {category.name}
                           </td>
-                          <td>{category.limitHours} 小时</td>
+                          <td className="text-right">{category.limitHours} 小时</td>
                           {item && (
                             <td>
                               <span className={item.enabled ? "text-(--series-secondary)" : "text-muted-foreground"}>
@@ -275,31 +355,13 @@ export function CategoryDialog({
                             </td>
                           )}
                           <td className="text-right">
-                            {canWrite && item && (
-                              <>
-                                <Button variant="ghost" size="sm" onClick={() => setView({ mode: "edit", item })}>
-                                  修改
-                                </Button>
-                                <Button variant="ghost" size="sm" onClick={() => setView({ mode: "toggle", item })}>
-                                  {item.enabled ? "停用" : "启用"}
-                                </Button>
-                              </>
-                            )}
-                            {item && (
-                              <Button variant="ghost" size="sm" onClick={() => setView({ mode: "history", item })}>
-                                <History />
-                                历史
-                              </Button>
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label={`查看${category.deviceType}${category.name}记录`}
-                              className="text-(--series-primary)"
-                              onClick={() => select(category)}
-                            >
-                              查看记录
-                            </Button>
+                            <CategoryActions
+                              row={category}
+                              item={item}
+                              writable={canWrite}
+                              show={setView}
+                              select={select}
+                            />
                           </td>
                         </tr>
                       );

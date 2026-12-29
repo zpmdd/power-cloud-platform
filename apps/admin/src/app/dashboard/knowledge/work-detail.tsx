@@ -54,8 +54,8 @@ export function WorkDetail({ row, allowOriginal, close, refresh }: Props) {
   const verifiedOrder = matches ? order : undefined;
   const detail = verified ? data : verifiedOrder;
   return (
-    <section className="panel min-w-0 space-y-5 p-4 @xl:p-6">
-      <h2 className="panel-title">缺陷故障详情</h2>
+    <section className="panel min-w-0 space-y-4 p-4 wrap-anywhere @xl:p-5">
+      <h2 className="panel-title">缺陷详情</h2>
       {item && !data && <Pending {...current} />}
       {loadOrder && !order && <Pending {...original} />}
       {((!!data && !verified) || (!!order && !matches) || (!item && !allowOriginal)) && (
@@ -135,7 +135,7 @@ export function DefectFields({ row, order, stationName }: { row: WorkRow; order?
                 </dd>
               </div>
               <div className="col-span-full flex gap-3">
-                <dt className="text-muted-foreground">附件</dt>
+                <dt className="text-muted-foreground shrink-0">附件</dt>
                 <dd>{processing?.some((event) => event.photos?.length) ? "见下方原单节点" : "未提供"}</dd>
               </div>
               <div className="flex gap-3">
@@ -143,13 +143,13 @@ export function DefectFields({ row, order, stationName }: { row: WorkRow; order?
                 <dd />
               </div>
               <div className="flex flex-wrap gap-3">
-                <dt className="text-muted-foreground">操作时间</dt>
+                <dt className="text-muted-foreground" title="最近一次开始、进展或提交时间">
+                  操作时间
+                </dt>
                 <dd>{recorded(last?.at)}</dd>
               </div>
             </dl>
-            <p className="text-muted-foreground text-xs">
-              操作时间取最近一次开始、进展或提交记录，角色与附件按原单节点展示。
-            </p>
+
             <Timeline defectId={order.id} history={order.history} />
           </TabsContent>
           <TabsContent value="review" className="space-y-3">

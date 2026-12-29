@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import Image from "next/image";
 
-import { ImagePlus, Images, X } from "lucide-react";
+import { ImagePlus, Images } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { PhotoRef } from "@/lib/power";
@@ -29,7 +29,10 @@ function SelectedPhoto({ photo, remove, disabled }: { photo: StepImage; remove: 
   return (
     <li className="flex min-w-0 items-center gap-2 rounded-lg border p-2">
       {failed === photo ? (
-        <span role="alert" className="text-destructive min-w-0 flex-1 text-xs [overflow-wrap:anywhere]">
+        <span
+          role="alert"
+          className="text-destructive min-w-0 flex-1 [overflow-wrap:anywhere] text-[length:var(--work-note)]"
+        >
           {photo.name} 无法预览，请移除后重选。
         </span>
       ) : (
@@ -43,18 +46,17 @@ function SelectedPhoto({ photo, remove, disabled }: { photo: StepImage; remove: 
             className="bg-muted h-12 w-16 shrink-0 rounded object-contain"
             onError={() => setFailed(photo)}
           />
-          <span className="min-w-0 flex-1 text-xs [overflow-wrap:anywhere]">{photo.name}</span>
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere] text-[length:var(--work-note)]">{photo.name}</span>
         </>
       )}
       <Button
         type="button"
-        size="xs"
+        size="sm"
         variant="ghost"
         aria-label={`移除 ${photo.name}`}
         disabled={disabled}
         onClick={remove}
       >
-        <X />
         移除
       </Button>
     </li>
@@ -143,7 +145,7 @@ export function DefectPhotoPicker({
     <section className="min-w-0 space-y-2 text-[0.8125rem]" aria-label="本步附图">
       <div className="flex flex-wrap items-center gap-2">
         <h4 className="font-medium">本步附图</h4>
-        <span role="status" className="text-muted-foreground text-xs tabular-nums">
+        <span role="status" className="text-muted-foreground text-[length:var(--work-note)] tabular-nums">
           选填 · {photos.length} / {maxPhotos} 张
         </span>
       </div>
@@ -161,9 +163,8 @@ export function DefectPhotoPicker({
       )}
       {remaining > 0 && (
         <>
-          <p className="text-muted-foreground text-xs leading-relaxed">
-            仅限虚构图片，请勿选择真实现场照片。PNG 或 JPEG 将在本机重命名并压缩至每张 {maxPhotoBytes / 1024} KiB
-            以内，随本步保存。
+          <p className="text-muted-foreground leading-relaxed text-[length:var(--work-note)]">
+            仅限虚构 PNG 或 JPEG，本机重命名并压缩至每张 {maxPhotoBytes / 1024} KiB 以内。
           </p>
           <label className="flex cursor-pointer items-start gap-2 leading-relaxed">
             <input
@@ -214,7 +215,7 @@ export function DefectPhotoPicker({
               添加虚构示例图
             </Button>
             {preparing && (
-              <span role="status" className="text-muted-foreground text-xs">
+              <span role="status" className="text-muted-foreground text-[length:var(--work-note)]">
                 正在本机处理图片…
               </span>
             )}
@@ -222,7 +223,7 @@ export function DefectPhotoPicker({
         </>
       )}
       {error && (
-        <p role="alert" className="text-destructive text-xs [overflow-wrap:anywhere]">
+        <p role="alert" className="text-destructive [overflow-wrap:anywhere] text-[length:var(--work-note)]">
           {error}
         </p>
       )}
@@ -247,10 +248,10 @@ function StepGallery({ defectId, photos, origin }: { defectId: string; photos: P
   const [open, setOpen] = useState(false);
   return (
     <details
-      className="mt-2 min-w-0 space-y-2 text-[0.8125rem]"
+      className="mt-2 min-w-0 space-y-2 text-[length:var(--work-body)]"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="cursor-pointer text-(--series-primary)">本步附图 · {photos.length} 张</summary>
+      <summary className="text-primary w-fit cursor-pointer py-1 font-medium">本步附图 · {photos.length} 张</summary>
       {open && <PhotoGallery defectId={defectId} photos={photos} origin={origin} />}
     </details>
   );
@@ -276,7 +277,7 @@ export function DefectPhotos({
     new Set(photos.map((photo) => photo.id)).size !== photos.length
   ) {
     return (
-      <p role="alert" className="text-destructive mt-2 text-xs">
+      <p role="alert" className="text-destructive mt-2 text-[length:var(--work-note)]">
         本步附图信息异常，无法预览，请刷新工单。
       </p>
     );

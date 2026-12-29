@@ -41,23 +41,22 @@ function fields(row: WorkRow, order: Detail) {
   return renderToStaticMarkup(createElement(DefectFields, { row, order, stationName: "虚构站点" }));
 }
 
-test("虚构知识中心与共享管理选中筛选值后保留框外名称和原列宽", () => {
+test("虚构知识中心与共享管理选中筛选值后保留框外名称和完整选值", () => {
   for (const [label, id, name] of [
     ["设备类型", sample.deviceType, sample.deviceType],
     ["状态", "archived", "已归档"],
     ["共享状态", "true", "已共享"],
   ]) {
-    const width = label === "设备类型" ? "w-40" : undefined;
     const html = renderToStaticMarkup(
-      createElement(WorkChoice, { label, width, value: id, options: [{ id, name }], onChange: () => undefined }),
+      createElement(WorkChoice, { label, value: id, options: [{ id, name }], onChange: () => undefined }),
     );
-    assert.ok(html.includes(`>${label}</span><div class="${width ?? "w-36"} min-w-0">`));
+    assert.ok(html.includes(`>${label}</span>`));
     assert.ok(html.includes(`aria-label="${label}"`));
     assert.ok(html.includes(`title="${name}"`));
   }
 });
 
-test("虚构共享管理的查看眼形保留完整工单号，仅使用一枚页内提示", () => {
+test("虚构共享管理的查看文字按钮保留完整工单号，仅使用一枚页内提示", () => {
   const button = createElement(WorkViewButton, { row: open, manage: true, busy: false, view: () => undefined });
   const html = renderToStaticMarkup(createElement(TooltipProvider, null, button));
   const buttons = html.match(/<button\b[^>]*>/g) ?? [];
@@ -65,7 +64,8 @@ test("虚构共享管理的查看眼形保留完整工单号，仅使用一枚�
   assert.match(buttons[0], /data-slot="tooltip-trigger"/);
   assert.ok(buttons[0].includes(`aria-label="查看 ${open.deviceName} · ${open.id}"`));
   assert.doesNotMatch(buttons[0], /\stitle=/);
-  assert.match(html, /lucide-eye/);
+  assert.match(html, />查看<\/button>/);
+  assert.doesNotMatch(html, /<svg/);
 });
 
 test("待消缺详情回看报缺时登记的发现人、零功率和措施，操作人独立留空", () => {

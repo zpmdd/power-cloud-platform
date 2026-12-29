@@ -12,6 +12,7 @@ import { runningPeriod } from "../src/app/dashboard/defects/elapsed";
 import { WithdrawnRecord } from "../src/app/dashboard/defects/withdrawal-record";
 import { singleSelection, WithdrawalAction, WorkTable } from "../src/app/dashboard/defects/work-table";
 import { RecordBody } from "../src/app/dashboard/records/record-detail";
+import { renderCommands } from "./defect-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -104,8 +105,11 @@ test("虚构误报工具栏取唯一勾选单，行末分别标明本行完整�
   );
   const rows = list.split("<tbody>")[1].split("</tr>");
   for (const [i, item] of records.entries()) {
-    assert.ok(rows[i].includes(`aria-label="撤回误报 工单 ${item.id}"`));
-    assert.ok(rows[i].includes(`aria-description="保留原单和履历 · #${item.id}"`));
+    assert.ok(rows[i].includes(`aria-label="更多操作 · 工单 ${item.id}"`));
+    const menu = renderCommands(createElement(WithdrawalAction, { item, controls, menu: true }));
+    assert.ok(menu.includes(`aria-label="撤回误报 工单 ${item.id}"`));
+    assert.ok(menu.includes(`aria-description="保留原单和履历 · #${item.id}"`));
+    assert.doesNotMatch(menu, /aria-disabled="true"/);
   }
 });
 

@@ -113,14 +113,17 @@ export function ReportDialog({
         if (!open) requestClose();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] overflow-y-auto sm:max-w-3xl"
+        showCloseButton={!busy}
+      >
         <DialogHeader>
           <DialogTitle>设备报缺</DialogTitle>
-          <DialogDescription>{station.name} · 仅填写虚构样例，报缺时间由系统记录。</DialogDescription>
+          <DialogDescription>{station.name} · 仅限虚构样例 · 系统记录报缺时间</DialogDescription>
         </DialogHeader>
         <form
           id="defect-report"
-          className="space-y-4"
+          className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-1 wrap-anywhere [&_[role=combobox]]:h-9 [&_input:not([type=checkbox])]:h-9"
           onSubmit={(event) => {
             event.preventDefault();
             if (!canSave) return;
@@ -245,11 +248,10 @@ export function ReportDialog({
                 disabled={busy}
                 onChange={(event) => setDiscoveredAt(event.target.value)}
               />
-              <p className="text-muted-foreground text-xs">可补录此前发现的缺陷。时间不明请留空，报缺时刻单独记录。</p>
             </div>
           )}
           <div className="space-y-2">
-            <Label htmlFor="report-description">缺陷描述</Label>
+            <Label htmlFor="report-description">缺陷描述（必填）</Label>
             <Textarea
               id="report-description"
               value={description}
@@ -355,7 +357,7 @@ export function ReportDialog({
               onChange={(event) => setReviewType(event.target.value)}
             />
             <p id="report-review-type-hint" className="text-muted-foreground text-xs">
-              仅摘录虚构原单上的单行文字，最多 80 字。无原单或未注明请留空，仅供展示和筛选。
+              单行，最多 80 字。原单未注明请留空。
             </p>
             {invalidType && (
               <p role="alert" className="text-destructive text-xs">

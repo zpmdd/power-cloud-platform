@@ -74,7 +74,7 @@ export function FaultHours({ item }: { item: Defect }) {
 export function FaultHoursCell({ item }: { item: Defect }) {
   const period = runningPeriod(item);
   return (
-    <td className="min-w-28 text-center whitespace-nowrap tabular-nums">
+    <td className="text-center whitespace-nowrap tabular-nums">
       <FaultHours item={item} />
       {period && <Estimate period={period} compact />}
     </td>
@@ -83,9 +83,10 @@ export function FaultHoursCell({ item }: { item: Defect }) {
 
 export function FaultHoursNote() {
   return (
-    <p className="text-muted-foreground border-t px-4 py-2 text-xs">
-      故障时长首行是发现至本次记录恢复的实录，起止时刻不全显示“—”。待消缺或已退回时，同列下方的本机估算从发现计至当前，不计入故障时长实录。
-    </p>
+    <details className="text-muted-foreground border-t px-4 py-2 text-[length:var(--work-note)]">
+      <summary className="w-fit cursor-pointer font-medium">故障时长口径</summary>
+      <p className="mt-2">发现至记录恢复，起止不全显示“—”。同列下方的本机估算计至当前，不计入故障时长实录。</p>
+    </details>
   );
 }
 

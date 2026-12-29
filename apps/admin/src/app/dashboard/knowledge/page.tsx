@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { ArrowRight, Boxes, ChevronRight } from "lucide-react";
+import { Boxes, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -14,6 +14,7 @@ import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
+import styles from "../defects/defect-layout.module.css";
 import type { KnowledgeCase } from "./case-info";
 import { CaseSearch, type Category, caseOptions } from "./case-search";
 import { KnowledgeWork } from "./work-page";
@@ -21,10 +22,15 @@ import { KnowledgeWork } from "./work-page";
 export default function Page() {
   const entry = useBusinessView();
   const { role, station, actorId } = useStation();
-  if (entry === "knowledge" || entry === "shared-cases") {
-    return <KnowledgeWork key={JSON.stringify([entry, station.id, role, actorId])} manage={entry === "shared-cases"} />;
-  }
-  return <KnowledgeTabs key={JSON.stringify([station.id, role, actorId])} />;
+  return (
+    <div className={styles.page} key={JSON.stringify([entry, station.id, role, actorId])}>
+      {entry === "knowledge" || entry === "shared-cases" ? (
+        <KnowledgeWork manage={entry === "shared-cases"} />
+      ) : (
+        <KnowledgeTabs />
+      )}
+    </div>
+  );
 }
 
 function KnowledgeTabs() {
@@ -64,42 +70,42 @@ function KnowledgeTabs() {
   return (
     <div className="space-y-5">
       <PageHeading
-        title="故障知识与共享"
-        detail={`${station.name} · 案例仅在本站共享${role === "operator" ? "" : " · 只读"}`}
+        title="缺陷知识与共享"
+        detail={`${station.name} · 虚构演示 · 本站共享${role === "operator" ? "" : " · 只读"}`}
         reload={categories.reload}
       />
       {!categories.data && <Pending {...categories} />}
-      {categories.data && (
-        <Tabs value={view} onValueChange={changeView} className="gap-4">
-          <TabsList
-            variant="line"
-            className="w-full justify-start gap-2 border-b ps-0 *:data-[slot=tabs-trigger]:flex-none"
-          >
-            <TabsTrigger value="library">知识中心</TabsTrigger>
-            <TabsTrigger value="shares">共享管理</TabsTrigger>
-            <TabsTrigger value="categories">故障类别</TabsTrigger>
-          </TabsList>
-          <div className="grid items-start gap-4 @5xl:grid-cols-[11rem_minmax(0,1fr)]">
-            <DeviceGroups types={types} value={deviceType} choose={chooseDevice} />
-            {view !== "categories" && (
-              <TabsContent key={view} value={view} className="min-w-0">
-                <CaseSearch
-                  manage={manage}
-                  unfiltered={cases}
-                  options={options}
-                  deviceType={deviceType}
-                  categoryId={categoryId}
-                  setCategoryId={setCategoryId}
-                  resetDevice={() => chooseDevice("")}
-                />
-              </TabsContent>
-            )}
-            <TabsContent value="categories" className="min-w-0">
-              <CategoryTable choices={choices} findCases={findCases} />
+      {/* 重读目录时保留当前页签与筛选，结果在新目录就绪后重查。 */}
+      <Tabs value={view} onValueChange={changeView} className={categories.data ? "gap-4" : "hidden"}>
+        <TabsList
+          variant="line"
+          className="h-auto w-full flex-wrap justify-start gap-2 border-b ps-0 *:data-[slot=tabs-trigger]:flex-none"
+        >
+          <TabsTrigger value="library">知识中心</TabsTrigger>
+          <TabsTrigger value="shares">共享管理</TabsTrigger>
+          <TabsTrigger value="categories">故障类别</TabsTrigger>
+        </TabsList>
+        <div className="grid items-start gap-4 @5xl:grid-cols-[11rem_minmax(0,1fr)]">
+          <DeviceGroups types={types} value={deviceType} choose={chooseDevice} />
+          {view !== "categories" && (
+            <TabsContent key={view} value={view} className="min-w-0">
+              <CaseSearch
+                ready={!!categories.data}
+                manage={manage}
+                unfiltered={cases}
+                options={options}
+                deviceType={deviceType}
+                categoryId={categoryId}
+                setCategoryId={setCategoryId}
+                resetDevice={() => chooseDevice("")}
+              />
             </TabsContent>
-          </div>
-        </Tabs>
-      )}
+          )}
+          <TabsContent value="categories" className="min-w-0">
+            <CategoryTable choices={choices} findCases={findCases} />
+          </TabsContent>
+        </div>
+      </Tabs>
     </div>
   );
 }
@@ -152,9 +158,7 @@ function CategoryTable({ choices, findCases }: { choices: Category[]; findCases:
     <section className="panel overflow-hidden">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-3.5 @xl:px-5">
         <h2 className="panel-title">缺陷故障类别</h2>
-        <span className="text-muted-foreground text-xs">
-          共 {choices.length} 类 · 停用类别保留历史案例，时限为虚构样例
-        </span>
+        <span className="text-muted-foreground text-xs">共 {choices.length} 类</span>
       </div>
       <div className="overflow-x-auto">
         <table className="data-table" aria-label="本站故障类别与消缺时限">
@@ -162,7 +166,7 @@ function CategoryTable({ choices, findCases }: { choices: Category[]; findCases:
             <tr>
               <th>设备分类</th>
               <th>故障类别</th>
-              <th>消缺时限</th>
+              <th className="text-right">消缺时限</th>
               <th>状态</th>
               <th className="text-right">知识中心</th>
             </tr>
@@ -170,15 +174,15 @@ function CategoryTable({ choices, findCases }: { choices: Category[]; findCases:
           <tbody>
             {choices.map((c) => (
               <tr key={c.id}>
-                <td>{c.deviceType}</td>
+                <td className="min-w-20 wrap-anywhere whitespace-normal">{c.deviceType}</td>
                 <td className="font-medium">
                   <div className="max-w-64 [overflow-wrap:anywhere] whitespace-normal">{c.name}</div>
-                  <div className="text-muted-foreground text-xs">
+                  <div className="text-muted-foreground text-xs wrap-anywhere whitespace-normal">
                     {c.id}
                     {c.version != null && ` · V${c.version}`}
                   </div>
                 </td>
-                <td>{c.limitHours == null ? "未记录" : `${c.limitHours} 小时`}</td>
+                <td className="text-right">{c.limitHours == null ? "未记录" : `${c.limitHours} 小时`}</td>
                 <td className={c.enabled ? "text-(--series-secondary)" : "text-muted-foreground"}>
                   {c.enabled ? "启用" : "停用"}
                 </td>
@@ -191,7 +195,6 @@ function CategoryTable({ choices, findCases }: { choices: Category[]; findCases:
                     aria-label={`查看${c.deviceType}的${c.name}案例`}
                   >
                     查看案例
-                    <ArrowRight />
                   </Button>
                 </td>
               </tr>

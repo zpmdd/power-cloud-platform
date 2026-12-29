@@ -29,7 +29,7 @@ export function RemovedCategories({
     first();
   }
   return (
-    <section className="panel min-w-0">
+    <section className="panel min-w-0" data-search="category">
       <ListTools
         label="已移出类别"
         summary={`已移出 · ${rows.length} 条 · 只读`}
@@ -49,16 +49,14 @@ export function RemovedCategories({
           />
         </label>
       </ListTools>
-      <p className="text-muted-foreground px-4 pb-3 text-xs">
-        此处显示移出时的类别信息。已有工单按原类别编号查询，保留报缺时的名称。
-      </p>
+      <p className="text-muted-foreground px-4 pb-3 text-xs">按移出时版本展示，历史工单保留原名称。</p>
       <div className="overflow-x-auto">
         <table className="data-table [&_td]:px-2 [&_th]:px-2" aria-label="已移出缺陷类别">
           <thead>
             <tr>
               <th>设备类型</th>
               <th>类别名称 / 原编号</th>
-              <th>消缺时限（h）</th>
+              <th className="text-right">消缺时限（h）</th>
               <th>决定 / 版本</th>
               <th>移出原因</th>
               <th>操作岗位 / 时间（东八区）</th>
@@ -69,16 +67,16 @@ export function RemovedCategories({
             {visible.map((row) => (
               <tr key={row.id}>
                 <td className="min-w-24 wrap-anywhere whitespace-pre-wrap">{row.deviceType}</td>
-                <td className="min-w-40 wrap-anywhere whitespace-pre-wrap">
+                <td className="min-w-28 wrap-anywhere whitespace-pre-wrap">
                   {row.name}
                   <span className="text-muted-foreground block text-xs select-all">{row.id}</span>
                 </td>
-                <td>{row.limitHours}</td>
+                <td className="text-right">{row.limitHours}</td>
                 <td>移出目录 · V{row.version}</td>
-                <td className="min-w-32 wrap-anywhere whitespace-pre-wrap">{row.reason}</td>
+                <td className="min-w-24 wrap-anywhere whitespace-pre-wrap">{row.reason}</td>
                 <td>
                   {row.role === "system" ? "系统" : roles[row.role].name}
-                  <time dateTime={row.at} className="block tabular-nums">
+                  <time dateTime={row.at} className="block whitespace-normal tabular-nums">
                     {timestamp(row.at)}
                   </time>
                 </td>
