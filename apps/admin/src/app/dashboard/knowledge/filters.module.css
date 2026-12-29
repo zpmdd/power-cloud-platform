@@ -1,0 +1,59 @@
+/* 只让字段分配余宽，搜索和重置沿用清单按钮的文字宽度。 */
+.page section[data-search] > form[id] > div:has(> button[type="submit"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.page
+  [data-search]
+  form
+  :is(input, [data-slot="select-trigger"], button[type="submit"], button[type="submit"] + button) {
+  min-height: max(36px, 2rem);
+}
+
+.page [data-field] {
+  flex: 1 1 0;
+}
+
+.page [data-search="shared"] [data-field=""] {
+  flex: 0 0 calc((100% - 36px) / 4);
+}
+
+@container defect-search (width >= 960px) {
+  .page [data-field="range"] {
+    flex: 0 0 calc((100% - 12px) / 2);
+  }
+}
+
+@container defect-search (width < 960px) {
+  .page [data-search="shared"] [data-field=""] {
+    flex-basis: calc((100% - 12px) / 2);
+  }
+
+  .page [data-search="shared"] label[data-field] {
+    flex-basis: 100%;
+  }
+}
+
+@container defect-search (width < 708px) {
+  .page [data-search="library"] [data-field] {
+    flex-basis: calc((100% - 12px) / 2);
+  }
+
+  .page [data-field="range"] {
+    flex-basis: 100%;
+  }
+
+  /* 换行后对齐输入框，极窄时优先让两个按钮并排。 */
+  .page [data-search] button[type="submit"] {
+    margin-inline-start: clamp(0px, 100% - 148px, 72px);
+  }
+}
+
+@container defect-search (width < 560px) {
+  .page [data-search] [data-field] {
+    flex-basis: 100%;
+  }
+}

@@ -257,12 +257,14 @@ export function CaseSearch({
                 if (!event.target.value) setKeyword("");
               }}
             />
-            <Button type="submit" disabled={reversed}>
-              查询
-            </Button>
-            <Button type="button" variant="outline" onClick={reset} disabled={!filtered && !search}>
-              重置
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button type="submit" disabled={reversed}>
+                查询
+              </Button>
+              <Button type="button" variant="outline" onClick={reset} disabled={!filtered && !search}>
+                重置
+              </Button>
+            </div>
           </form>
         </div>
         {!manage && <LibraryKeywordStatus search={search} keyword={keyword} />}

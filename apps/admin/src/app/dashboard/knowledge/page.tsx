@@ -17,13 +17,14 @@ import { useBusinessView } from "../_components/workspace/business-view";
 import styles from "../defects/defect-layout.module.css";
 import type { KnowledgeCase } from "./case-info";
 import { CaseSearch, type Category, caseOptions } from "./case-search";
+import filters from "./filters.module.css";
 import { KnowledgeWork } from "./work-page";
 
 export default function Page() {
   const entry = useBusinessView();
   const { role, station, actorId } = useStation();
   return (
-    <div className={styles.page} key={JSON.stringify([entry, station.id, role, actorId])}>
+    <div className={`${styles.page} ${filters.page}`} key={JSON.stringify([entry, station.id, role, actorId])}>
       {entry === "knowledge" || entry === "shared-cases" ? (
         <KnowledgeWork manage={entry === "shared-cases"} />
       ) : (

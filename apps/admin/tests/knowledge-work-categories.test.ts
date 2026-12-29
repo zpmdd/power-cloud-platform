@@ -92,5 +92,5 @@ test("故障类别按设备顺序补齐导航，本站原类别保留，预置�
     groups.filter(([, count]) => count),
     [["一体机", 1]],
   );
-  assert.match(html, /暂无数据/);
+  assert.match(html, /<td[^>]*>该设备类型暂无类别<\/td>/);
 });
