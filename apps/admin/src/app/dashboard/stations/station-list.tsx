@@ -273,7 +273,7 @@ export function StationList() {
           <h1>{(view && findBusiness(view)?.title) ?? "站点档案"}</h1>
           {role !== "operator" && <span className={styles.readOnly}>只读</span>}
           <span>
-            已授权 <strong>{options.sites.length}</strong> 站
+            {table ? "列表" : "卡片"}范围为全部 <strong>{options.sites.length}</strong> 座授权电站
           </span>
           <span>
             总装机 <strong>{incomplete ? "待核" : `${capacity(total)} MW`}</strong>

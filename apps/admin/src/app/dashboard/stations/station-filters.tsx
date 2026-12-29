@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { type MouseEvent, useId, useRef } from "react";
 
 import { ChevronDown } from "lucide-react";
 
@@ -99,6 +99,20 @@ export function StationFilters({
   loading?: boolean;
 }) {
   const extraId = useId();
+  const extraFields = useRef<HTMLDivElement>(null);
+  function toggle(event: MouseEvent<HTMLButtonElement>) {
+    const trigger = event.currentTarget;
+    toggleMore?.();
+    // 窄屏的操作组在末尾，键盘展开后直接进入新出现的第一项，避免 Tab 跳过新条件。
+    if (event.detail === 0) {
+      requestAnimationFrame(() => {
+        if (document.activeElement !== trigger) return;
+        const first = !more && extraFields.current?.querySelector<HTMLButtonElement>("button:enabled");
+        if (first) first.focus();
+        else trigger.scrollIntoView({ block: "nearest" });
+      });
+    }
+  }
   const owners = new Map<string, string>();
   for (const { owner } of profiles) {
     if (typeof owner === "string" && owner.trim()) owners.set(owner, owner);
@@ -174,19 +188,7 @@ export function StationFilters({
             onChange={(event) => change({ ...filters, keyword: event.target.value })}
           />
         </div>
-        {table ? (
-          <div data-actions="">
-            <Button type="submit" title="按当前条件查看结果">
-              搜索
-            </Button>
-            {reset}
-            <Button type="button" variant="ghost" aria-expanded={more} aria-controls={extraId} onClick={toggleMore}>
-              {more ? "收起更多" : "更多条件"}
-              {count > 0 && <span>({count})</span>}
-              <ChevronDown className={more ? "rotate-180" : undefined} />
-            </Button>
-          </div>
-        ) : (
+        {!table && (
           <div data-field="">
             <label htmlFor={`${extraId}-status`}>档案状态</label>
             <Select value={filters.status} onValueChange={(status) => change({ ...filters, status })}>
@@ -204,7 +206,7 @@ export function StationFilters({
             </Select>
           </div>
         )}
-        <div data-fields="extra" id={extraId} hidden={table && !more}>
+        <div data-fields="extra" id={extraId} ref={extraFields} hidden={table && !more}>
           {(table ? tableFields : profileFields).map((field) => (
             <div key={field.key} data-field="">
               <label htmlFor={`${extraId}-${field.key}`}>{field.label}</label>
@@ -212,7 +214,19 @@ export function StationFilters({
             </div>
           ))}
         </div>
-        {!table && (
+        {table ? (
+          <div data-actions="">
+            <Button type="submit" title="按当前条件查看结果">
+              搜索
+            </Button>
+            {reset}
+            <Button type="button" variant="ghost" aria-expanded={more} aria-controls={extraId} onClick={toggle}>
+              {more ? "收起更多" : "更多条件"}
+              {count > 0 && <span>({count})</span>}
+              <ChevronDown className={more ? "rotate-180" : undefined} />
+            </Button>
+          </div>
+        ) : (
           <>
             <div data-field="">
               <label htmlFor={`${extraId}-min`}>装机 MW</label>
@@ -241,7 +255,7 @@ export function StationFilters({
                 />
               </div>
             </div>
-            <div className="justify-self-end">{reset}</div>
+            <div className="col-end-[-1] justify-self-end">{reset}</div>
           </>
         )}
       </div>

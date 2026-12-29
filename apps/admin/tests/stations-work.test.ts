@@ -12,6 +12,7 @@ import {
   selectStations,
 } from "../src/app/dashboard/stations/profile";
 import { StationFilters } from "../src/app/dashboard/stations/station-filters";
+import { StationNameCell } from "../src/app/dashboard/stations/station-name-cell";
 import {
   finishTableRefresh,
   initialTableQuery,
@@ -123,6 +124,11 @@ test("虚构电站档案读回期间已选下拉显示加载提示，读完沿�
   assert.equal(expanded.match(/data-filter-grid=/g)?.length, 1);
   assert.equal(expanded.match(/data-field=/g)?.length, 7);
   assert.equal(expanded.match(/data-actions=/g)?.length, 1);
+  assert.ok(expanded.indexOf("data-actions=") > expanded.lastIndexOf("data-field="));
+  for (const html of [ready, expanded]) {
+    const extraId = html.match(/data-fields="extra" id="([^"]+)"/)?.[1];
+    assert.ok(extraId && html.includes(`aria-controls="${extraId}"`));
+  }
   const fields = [...expanded.matchAll(/<label for="([^"]+)">([^<]+)<\/label>/g)];
   assert.deepEqual(
     fields.map(([, , label]) => label),
@@ -186,4 +192,14 @@ test("卡片沿用独立关键词、档案状态和装机区间，并共用筛�
   assert.match(html, /装机容量下限 \(MW\)[^>]*value="10"/);
   assert.match(html, /装机容量上限 \(MW\)[^>]*value="25"/);
   assert.ok(matches(site, profile, filters));
+});
+
+test("电站和调度名称保留完整虚构尾注与可访问名", () => {
+  for (const value of [site.name, "示例甲调（虚构）", "示例甲方（虚构）"]) {
+    const cell = renderToStaticMarkup(createElement(StationNameCell, { value }));
+    assert.ok(cell.includes(`aria-label="${value}"`));
+    assert.match(cell, /<span data-fiction="">（虚构）<\/span>/);
+    assert.equal(cell.replace(/<[^>]*>/g, ""), value);
+  }
+  assert.equal(renderToStaticMarkup(createElement(StationNameCell, { value: "未提供" })), "<td>未提供</td>");
 });

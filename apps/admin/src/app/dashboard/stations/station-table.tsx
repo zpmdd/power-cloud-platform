@@ -23,6 +23,7 @@ import {
 } from "./profile";
 import { ProfileDialog } from "./profile-dialog";
 import { StationFilters } from "./station-filters";
+import { StationNameCell } from "./station-name-cell";
 import { type TableQuery, tableSummary } from "./station-refresh";
 import styles from "./stations.module.css";
 import { authorizedProfile, profileAccess, trialStation } from "./trial-station";
@@ -231,9 +232,11 @@ export function StationTable({
             {summary && <span className={styles.summary}>{summary}</span>}
             {chosen.length > 0 && (
               <span className={styles.selection} aria-live="polite">
-                已选 {target ? `${target.name} · ${target.stationId}` : `${chosen.length} 站`}
+                <span>
+                  已选 <strong>{target ? `${target.name} · ${target.stationId}` : `${chosen.length} 站`}</strong>
+                </span>
                 <Button
-                  variant="link"
+                  variant="outline"
                   onClick={() => {
                     setSelected([]);
                     result.current?.focus();
@@ -325,8 +328,12 @@ export function StationTable({
                     <th>服务方式</th>
                     <th>电站状态</th>
                     <th>电站地址</th>
-                    <th>核定容量 (MW)</th>
-                    <th>实际容量 (MW)</th>
+                    <th>
+                      核定容量 <span>(MW)</span>
+                    </th>
+                    <th>
+                      实际容量 <span>(MW)</span>
+                    </th>
                     <th className={styles.operations}>操作</th>
                   </tr>
                 </thead>
@@ -341,9 +348,9 @@ export function StationTable({
                           onChange={(event) => toggle([site.id], event.target.checked)}
                         />
                       </td>
-                      <td>{label(site)}</td>
-                      <td>{fieldValue(profile, "dispatchName")}</td>
-                      <td>{fieldValue(profile, "ownerShortName")}</td>
+                      <StationNameCell value={label(site)} />
+                      <StationNameCell value={fieldValue(profile, "dispatchName")} />
+                      <StationNameCell value={fieldValue(profile, "ownerShortName")} />
                       <td>{fieldValue(profile, "stationType")}</td>
                       <td>{fieldValue(profile, "serviceMode")}</td>
                       <td>
