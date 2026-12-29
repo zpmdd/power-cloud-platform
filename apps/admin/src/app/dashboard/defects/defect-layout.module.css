@@ -100,13 +100,84 @@
   font-size: var(--work-body);
 }
 
+/* 两张清单的第一列对齐站名和关键字。长站名及同名站的编号可以折行。 */
+.page :is([data-search="orders"], [data-search="shared"]) {
+  & form :is([data-slot="input"], [data-slot="select-trigger"], [type="submit"], [type="submit"] + button) {
+    min-height: max(36px, 2rem);
+    font-size: var(--work-body);
+  }
+
+  & [data-field] [data-slot="select-trigger"] {
+    height: auto;
+    padding: 4px 6px;
+  }
+
+  & [data-field] :is([data-slot="select-value"], [data-slot="select-value"] > span) {
+    display: block;
+    overflow: visible;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    -webkit-line-clamp: unset;
+  }
+}
+
+.page [data-search="orders"] [data-field]:first-child [data-slot="select-trigger"] {
+  min-height: calc(max(36px, 2rem) - 2px);
+}
+
 @container defect-search (width >= 960px) {
-  .page [data-search]:is([data-search="orders"], [data-search="shared"]) form[id] > div:has(> button[type="submit"]) {
-    grid-template-columns: repeat(8, minmax(0, 1fr));
+  .page [data-search]:is([data-search="orders"], [data-search="shared"]) > form[id] > div:has(> button[type="submit"]) {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.5fr) max-content max-content;
+    align-items: center;
+  }
+
+  .page :is([data-search="orders"], [data-search="shared"]) [data-field] {
+    grid-column: auto;
+  }
+
+  .page [data-search="orders"] [data-field]:nth-child(2) {
+    grid-column: span 2;
+  }
+
+  .page [data-search="shared"] [data-field]:nth-child(3) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .page [data-search="orders"] [data-field]:nth-child(3),
+  .page [data-search="shared"] [data-field]:nth-child(4) {
+    grid-column: 4 / -1;
+  }
+
+  .page [data-search="orders"] fieldset,
+  .page [data-search="shared"] [data-field="range"] {
+    grid-column: 2 / 5;
+  }
+}
+
+@container defect-search (width < 960px) {
+  .page [data-search="orders"] form[id] > div:has(> button[type="submit"]) {
+    display: flex;
+    align-items: center;
+  }
+
+  .page [data-search="orders"] [data-field] {
+    flex: 1 1 calc(50% - 6px);
   }
 
   .page [data-search="orders"] fieldset {
-    grid-column: span 6;
+    flex: 1 1 0;
+  }
+}
+
+@container defect-search (width < 708px) {
+  .page [data-search="orders"] :is([data-field], fieldset) {
+    flex-basis: 100%;
+  }
+
+  .page [data-search="orders"] button[type="submit"] {
+    margin-inline-start: clamp(0px, 100% - 148px, 72px);
   }
 }
 
@@ -132,19 +203,52 @@
   min-width: 540px;
 }
 
-.page [data-orders]:is([data-orders="shared"], [data-orders="defects"]) {
-  min-width: 920px;
-}
-
 .page [data-orders] th {
   white-space: normal;
   text-wrap: balance;
 }
 
-.page [data-orders] th:last-child,
-.page [data-orders] td:last-child:not([colspan]) {
+.page [data-orders] :is(th:last-child, td:last-child:not([colspan])) {
   width: 1%;
   white-space: nowrap;
+}
+
+.page :is([data-orders="shared"], [data-orders="defects"]) {
+  min-width: 920px;
+
+  & th:not(:has(button)) {
+    white-space: nowrap;
+  }
+
+  & th:has(button) {
+    min-width: calc(4em + 1.75rem + 12px);
+    text-wrap: wrap;
+  }
+
+  & th:has(> input[type="checkbox"]) {
+    width: 36px;
+  }
+
+  /* 勾选列按可写范围出现，两页都以描述列定位设备、位置和类别。 */
+  & td:has(+ [data-column="description"]) {
+    min-width: 7em;
+    text-wrap: pretty;
+  }
+
+  & [data-column="description"] + td,
+  & td:has(+ td + [data-column="description"]) {
+    min-width: 5.75em;
+    text-wrap: balance;
+  }
+
+  & [data-column="description"] {
+    min-width: 8.75em;
+    text-wrap: pretty;
+  }
+
+  & td:last-child button[data-size="sm"] {
+    padding-inline: 5px;
+  }
 }
 
 .page [data-orders] [data-column="hours"] {
@@ -152,12 +256,8 @@
 }
 
 .page [data-orders] [data-column="time"] {
-  width: 6.8em;
-  min-width: 6.8em;
-}
-
-.page [data-orders] [data-column="description"] {
-  width: 22%;
+  width: calc(10ch + 12px);
+  min-width: calc(10ch + 12px);
 }
 
 .page [data-orders="library"] [data-column="description"],
