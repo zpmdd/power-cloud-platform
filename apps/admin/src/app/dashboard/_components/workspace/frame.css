@@ -172,6 +172,35 @@
 .workbench-tab :focus-visible {
   outline-offset: -2px;
 }
+/* 固定在页签滚动区外，长列表与多页签都能直接往返。 */
+.workbench-related {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  margin-left: 8px;
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  color: var(--primary);
+  font-size: max(14px, 0.75rem);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.workbench-related svg {
+  width: 16px;
+  height: 16px;
+}
+.workbench-related:hover {
+  background: var(--row-selected);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.workbench-related:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
 .workbench-all-tabs {
   height: 30px;
   padding-inline: 10px 4px;
@@ -310,6 +339,12 @@ html[data-theme-preset="spruce-green"] .workbench-tab[data-active="true"] {
   .workbench-path svg {
     margin: 0 2px;
     width: 12px;
+  }
+  .workbench-related {
+    margin-left: 4px;
+    padding-inline: 4px;
+    gap: 2px;
+    height: 36px;
   }
   .workbench-all-tabs {
     padding-inline: 6px 0;

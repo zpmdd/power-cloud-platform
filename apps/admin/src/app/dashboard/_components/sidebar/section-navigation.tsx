@@ -26,9 +26,8 @@ export function useSidebarSections() {
 }
 
 export function Breadcrumbs() {
-  const { current, parents } = useSidebarSections();
-  if (!current) return null;
-  const label = current.title;
+  const { pathTitle: label, parents } = useSidebarSections();
+  if (!label) return null;
   const path = [...parents.map((parent) => parent.label), label].join(" › ");
   return (
     <nav className="workbench-path" aria-label="当前路径" title={path}>

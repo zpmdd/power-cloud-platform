@@ -94,7 +94,48 @@ test("每个旧地址的侧栏、面包屑和分栏都定位到唯一的可见�
   for (const [route, target] of Object.entries(destinations)) {
     const page = pageFor(`/dashboard/${route}`);
     assert.ok(page);
-    assert.equal(sidebarSections(workspaceDefaults, page).current?.url, businessHref(target));
+    const section = sidebarSections(workspaceDefaults, page);
+    assert.equal(section.current?.url, businessHref(target));
+    if (route.startsWith("work/")) continue;
+    assert.equal(section.pathTitle, page.title);
+    assert.deepEqual(section.related, { target: section.current, returning: true });
+    const main = sidebarSections(workspaceDefaults, section.current);
+    assert.equal(main.pathTitle, section.current?.title);
+    assert.deepEqual(main.related, { target: page, returning: false });
+    assert.equal(main.parents[0].id, section.parents[0].id);
+  }
+});
+
+test("报表周期与独立模块分开，切换月份年度不新增同名导航", () => {
+  const section = (url: string) => sidebarSections(workspaceDefaults, pageFor(url));
+  for (const key of ["generation-month", "generation-year"] as const) {
+    const view = section(businessHref(key));
+    assert.equal(view.pathTitle, "发电量统计");
+    assert.equal(view.related?.target.url, "/dashboard/reports");
+    assert.equal(view.related?.returning, false);
+  }
+  for (const key of ["safety-week", "safety-month"] as const) {
+    const view = section(businessHref(key));
+    assert.equal(view.pathTitle, "安全管理报表");
+    assert.equal(view.related, undefined);
+  }
+  const shortcuts = workspacePages.filter(({ url }) => section(url).related);
+  assert.equal(shortcuts.length, 19 * 2 + 1);
+});
+
+test("隐藏模块及其旧页不显示关联入口，恢复后仍能沿原链接往返", () => {
+  const groups = dashboardGroups(accountGroups(defaultGroups, ["reports", "tickets"]));
+  for (const url of [
+    businessHref("generation-month"),
+    businessHref("generation-year"),
+    "/dashboard/reports",
+    businessHref("tickets"),
+    "/dashboard/tickets",
+  ]) {
+    const page = pageFor(url);
+    assert.equal(sidebarSections(groups, page).related, undefined);
+    assert.equal(sidebarSections([homeGroup], page).related, undefined);
+    assert.ok(sidebarSections(workspaceDefaults, page).related);
   }
 });
 
@@ -141,6 +182,7 @@ test("打开设备详情时定位台账，返回恢复运维中心，隐藏入�
   const target = businessHref("devices");
   const detail = sidebarSections(workspaceDefaults, source, target);
   assert.equal(detail.current?.url, target);
+  assert.equal(detail.related, undefined);
   assert.deepEqual(
     detail.parents.map(({ label }) => label),
     ["电站模型管理"],
@@ -173,6 +215,7 @@ test("定制导航按已应用分组和目标分栏定位，同名也不合并",
     ["roles", "users"],
   );
   assert.equal(section.current, available[1]);
+  assert.equal(section.related, undefined);
   assert.equal(section.contextFor(available[1]), "users");
   assert.equal(indexedRoot(section.roots, section.parents)?.id, "users");
   assert.equal(indexedRoot(section.roots, section.parents, "roles")?.children[0], available[0]);

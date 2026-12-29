@@ -2,15 +2,16 @@
 
 import { Fragment, type KeyboardEvent, type ReactNode, useLayoutEffect, useRef } from "react";
 
-import { Pin, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Pin, X } from "lucide-react";
 import { createPortal } from "react-dom";
 
 import { Button } from "@/components/ui/button";
 import { TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { validNode } from "@/lib/station-options";
 
 import { useScope } from "../scope";
 import { useSidebarSections } from "../sidebar/section-navigation";
-import { useMenuWorkspace } from "./menu-application";
+import { useMenuApplication, useMenuWorkspace } from "./menu-application";
 import { pageFor, pathOf } from "./navigation";
 import { TabManager } from "./tab-manager";
 import { useWorkspace, WorkspaceLink } from "./workspace";
@@ -120,8 +121,11 @@ export function WorkspaceDetails({
 
 export function WorkspaceTabs() {
   const { tabs, pinned, path, closeTabs, openPage, available, current, setDetailSlot } = useMenuWorkspace();
-  const { mayLeave } = useScope();
-  const { contextFor } = useSidebarSections();
+  const { mayLeave, station, empty } = useScope();
+  const menu = useMenuApplication();
+  const { contextFor, related } = useSidebarSections();
+  const link = menu && !menu.status?.checking && !empty && station && validNode(station) ? related : undefined;
+  const linkTitle = link?.target.id === "daily" ? "当月发电日报" : link?.target.title;
   const track = useRef<HTMLDivElement>(null);
   const pending = useRef("");
 
@@ -247,6 +251,21 @@ export function WorkspaceTabs() {
           );
         })}
       </div>
+      {link && (
+        <WorkspaceLink
+          prefetch={false}
+          className="workbench-related"
+          href={link.target.url}
+          aria-label={`${link.returning ? "返回" : "打开"}${linkTitle}`}
+          onNavigate={() => {
+            pending.current = link.target.url;
+          }}
+        >
+          {link.returning && <ArrowLeft aria-hidden="true" />}
+          {linkTitle}
+          {!link.returning && <ArrowUpRight aria-hidden="true" />}
+        </WorkspaceLink>
+      )}
       <TabManager onNavigate={navigate} />
     </nav>
   );
