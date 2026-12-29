@@ -10,7 +10,7 @@ import {
   moduleColumns,
   type StationStats,
 } from "../src/app/dashboard/assets/comparison";
-import { ModuleCounts } from "../src/app/dashboard/assets/station-comparison";
+import { ModuleCounts, StationStatusChart } from "../src/app/dashboard/assets/station-comparison";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -35,6 +35,15 @@ function station(id: string, manualModules?: ManualModules): StationStats {
 }
 
 const first = station("甲", { records: 2, recorded: 2, quantity: 70 });
+
+test("虚构同名站按编号区分，状态图只统计站行，保留零告警", () => {
+  const other = { ...station("乙"), stationName: first.stationName, byStatus: { normal: 2, warning: 1 } };
+  const html = renderToStaticMarkup(createElement(StationStatusChart, { rows: [first, other] }));
+  assert.match(html, /虚构电站甲 · 甲，正常 3 台，告警 0 台/);
+  assert.match(html, /虚构电站甲 · 乙，正常 2 台，告警 1 台/);
+  assert.equal(html.match(/<button\b/g)?.length, 2);
+  assert.doesNotMatch(html, /合计|70 台/);
+});
 
 test("虚构整站无手工记录仍显示手工列，站行和合计均保留空数量", () => {
   const row = {

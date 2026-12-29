@@ -10,6 +10,7 @@ import {
   matchesCategoryRemoval,
   type RemovedCategory,
 } from "../src/app/dashboard/defects/defects";
+import { ReportedChart } from "../src/app/dashboard/defects/statistics";
 import { periodCounts, periodCsv } from "../src/app/dashboard/defects/statistics-period";
 import { StatisticsTables } from "../src/app/dashboard/defects/statistics-work";
 import { renderCommands } from "./defect-menu";
@@ -147,6 +148,21 @@ test("缺陷统计首屏保留三项页签和站级八列表头", () => {
     ],
   );
   assert.match(html, /请选择电站/);
+  assert.doesNotMatch(html, /<figure/);
+});
+
+test("虚构工单按东八区报缺日期分组，跨月只显示有记录的月份，未记时单列", () => {
+  const draw = (...times: string[]) =>
+    renderToStaticMarkup(createElement(ReportedChart, { records: times.map((reportedAt) => ({ reportedAt })) }));
+  const april = "2026-03-31T16:00:00Z";
+  const days = draw("2026-04-03T09:00:00+08:00", april, "");
+  assert.match(days, /2026-04-01，报缺工单 1 条.*2026-04-03，报缺工单 1 条/);
+  assert.match(days, /报缺时间不明 1 条/);
+  assert.doesNotMatch(days, /2026-04-02/);
+  const months = draw("2026-06-01T11:00:00+08:00", april, "2026-04-03T09:00:00+08:00");
+  assert.match(months, /2026-04，报缺工单 2 条.*2026-06，报缺工单 1 条/);
+  assert.doesNotMatch(months, /2026-05/);
+  assert.match(draw(""), /报缺时间不明，无法按日期统计/);
 });
 
 test("缺陷统计按东八区截止日核对虚构报缺，横表与页面同值", () => {
@@ -164,6 +180,7 @@ test("缺陷统计按东八区截止日核对虚构报缺，横表与页面同�
     createElement(StatisticsTables, {
       site,
       counts,
+      records: [{ reportedAt }, { reportedAt }, { reportedAt }],
       stats: {
         stationId: "demo",
         total: 3,
@@ -176,6 +193,7 @@ test("缺陷统计按东八区截止日核对虚构报缺，横表与页面同�
   );
   assert.match(html, /本地演示口径/);
   assert.match(html, /期内完成 1 条 \/ 新增 3 条/);
+  assert.match(html, /2026-04-01，报缺工单 3 条/);
   assert.deepEqual(
     Array.from(html.matchAll(/<td[^>]*>([^<]*)<\/td>/g), (match) => match[1]),
     [site.name, "48", "3", "—", "—", "2", "—", "33.33"],

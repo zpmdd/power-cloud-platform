@@ -9,10 +9,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useOperation } from "@/hooks/use-resource";
 import { errorMessage } from "@/lib/api";
 import { number, type Station } from "@/lib/power";
+import { regionLabels } from "@/lib/station-options";
 
 import { PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { StatisticsChart } from "../_components/statistics-chart";
+import { ReportBasis } from "../reports/energy-chart";
 import { AssetFilters, Choice } from "./asset-filters";
 import type { Filters } from "./assets";
 import {
@@ -56,7 +59,7 @@ function ComparisonFailure({ message, retry }: { message: string; retry: () => v
   return (
     <div className="space-y-3 p-4 text-center">
       <Pending error={message} reload={retry} />
-      <p className="text-muted-foreground text-xs">数据未核对完整，已暂停合计和导出。授权范围变化时请刷新站点列表。</p>
+      <p className="text-muted-foreground text-(length:--work-body)">数据未核齐，已暂停合计和导出。</p>
       <Button size="sm" variant="outline" onClick={reload}>
         刷新授权站点
       </Button>
@@ -90,7 +93,7 @@ export function ModuleCounts({
           <div className="font-medium text-(--series-primary)">
             {registration.blocks === null ? "—" : number(registration.blocks)}
           </div>
-          <div className="text-muted-foreground text-xs">{registration.label}</div>
+          <div className="text-muted-foreground text-(length:--work-note)">{registration.label}</div>
         </td>
       )}
       <td className="text-right whitespace-nowrap text-(--series-primary) tabular-nums">
@@ -99,7 +102,7 @@ export function ModuleCounts({
       {manual && (
         <td className="space-y-0.5 text-right whitespace-nowrap tabular-nums">
           <div>手工登记数量 {data?.quantity == null ? "—" : number(data.quantity)}</div>
-          <div className="text-muted-foreground text-xs">
+          <div className="text-muted-foreground text-(length:--work-note)">
             {manual.label}
             {data && data.records > 0 && ` · 已填 ${number(data.recorded)} / ${number(data.records)} 行`}
           </div>
@@ -122,31 +125,50 @@ function RowCells({
   registration?: ModuleRegistration;
   manual?: ManualReading;
 }) {
+  const stationColumn = typeCount ? 1 : 0;
   return (
     <>
-      <th
-        scope="row"
-        className={`bg-card sticky left-0 z-10 max-w-48 [overflow-wrap:anywhere] whitespace-normal ${typeCount ? "w-14" : "min-w-32"}`}
-      >
-        {cells[0]}
+      {typeCount > 0 && <td className="w-14">{cells[0]}</td>}
+      <th scope="row" className="bg-card sticky left-0 z-10 max-w-48 min-w-32 wrap-anywhere whitespace-normal">
+        {cells[stationColumn]}
       </th>
-      {cells.slice(1).map((cell, index) => {
-        const deviceCount = index >= 2 && index < 2 + typeCount;
-        const capacity = typeCount > 0 && index === 1;
+      {cells.slice(stationColumn + 1).map((cell, index) => {
+        const header = headers[index + stationColumn + 1];
+        const deviceCount = index >= 1 && index <= typeCount;
+        const capacity = typeCount > 0 && index === 0;
         let text = typeof cell === "number" ? number(cell) : cell;
         if (capacity && cell === "") text = "—";
-        if (headers[index + 1] === "组件") {
+        if (header === "组件") {
           return <ModuleCounts key="组件" connected={text} registration={registration} manual={manual} />;
         }
         const alignment =
           typeof cell === "number" || capacity ? "text-right" : "min-w-28 max-w-52 wrap-anywhere whitespace-normal";
         return (
-          <td key={headers[index + 1]} className={deviceCount ? "text-right text-(--series-primary)" : alignment}>
+          <td key={header} className={deviceCount ? "text-right text-(--series-primary)" : alignment}>
             {text}
           </td>
         );
       })}
     </>
+  );
+}
+
+export function StationStatusChart({ rows }: { rows: StationStats[] }) {
+  const sites = rows.map((row) => ({ id: row.stationId, name: row.stationName }));
+  const label = regionLabels(sites);
+  return (
+    <div className="min-w-0 border-t [&>figure]:rounded-none [&>figure]:border-0">
+      <StatisticsChart
+        title="各站设备状态"
+        kind="horizontal"
+        unit="台"
+        series={["正常", "告警"]}
+        data={rows.map(({ byStatus }, index) => ({
+          label: label(sites[index]),
+          values: [byStatus.normal, byStatus.warning],
+        }))}
+      />
+    </div>
   );
 }
 
@@ -188,38 +210,42 @@ function Report({
 
   return (
     <>
+      <StationStatusChart rows={rows} />
       <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3">
         <h2 className="panel-title">设备统计 · {rows.length} 站</h2>
-        <Button size="sm" variant="outline" disabled={busy} onClick={exportCurrent}>
-          <Download />
-          {busy ? "正在核对授权…" : "导出 CSV"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <ReportBasis>
+            <p>全站装机按站计一次，不随设备筛选折算。</p>
+            {table.typeCount > 0 && (
+              <p>
+                {registrations ? "组件块数仅合计各站档案已登记值。" : "组件仅计匹配的接入行。"}
+                {manual && "手工数量须各站填齐才合计。"}
+                不同来源分列，不相加。空白或 — 表示未提供，0 表示已报零值。
+              </p>
+            )}
+          </ReportBasis>
+          <Button size="sm" variant="outline" disabled={busy} onClick={exportCurrent}>
+            <Download />
+            {busy ? "正在核对授权…" : "导出 CSV"}
+          </Button>
+        </div>
       </div>
-      {table.typeCount > 0 && (
-        <p className="text-muted-foreground px-4 pb-3 leading-relaxed text-(length:--work-note)">
-          {registrations ? "组件块数仅合计各站档案已登记值。" : "组件仅计匹配的接入行。"}
-          {manual && "手工数量须各站填齐才合计。"}
-          不同来源分列，不相加。
-        </p>
-      )}
       <div className="overflow-x-auto overscroll-x-contain">
         <table className="data-table">
           <caption className="sr-only">授权站点设备数量与全站装机对照</caption>
           <thead>
             <tr>
-              {headers.map((header, index) => (
-                <th
-                  key={header}
-                  scope="col"
-                  className={
-                    index === 0 || ["电站名称", "业主", "能源类型", "站点编号"].includes(header)
-                      ? "first:bg-muted first:sticky first:left-0 first:z-10"
-                      : "text-right"
-                  }
-                >
-                  {header}
-                </th>
-              ))}
+              {headers.map((header, index) => {
+                const station = index === (table.typeCount ? 1 : 0);
+                const alignment = ["序号", "业主", "能源类型", "站点编号"].includes(header)
+                  ? "text-left"
+                  : "text-right";
+                return (
+                  <th key={header} scope="col" className={station ? "bg-muted sticky left-0 z-10" : alignment}>
+                    {header}
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
@@ -290,6 +316,7 @@ export function StatisticsChoice({ label, value, options, change }: ComponentPro
 export function StationComparison({ initial, back }: { initial: Filters; back: () => void }) {
   const { role, stations } = useStation();
   const report = useBusinessView() === "asset-statistics";
+  const Filter = report ? StatisticsChoice : Choice;
   const [sites] = useState(() => distinctStations(stations));
   const [filters, setFilters] = useState({ ...initial, modelClassId: "" });
   const [stationId, setStationId] = useState("");
@@ -323,7 +350,6 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
         )
       : undefined;
   const error = blocked || (types?.error ?? stats?.error);
-  const Filter = report ? StatisticsChoice : Choice;
   const siteFilter = all && (
     <Filter
       label={report ? "电站名称" : "电站"}
@@ -343,10 +369,10 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
   }
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-4">
       <PageHeading
         title={report ? "设备台账统计" : "多站设备统计"}
-        detail={`工作台已授权 ${sites.length} 站 · 仅统计虚构设备资料`}
+        detail={`已授权 ${sites.length} 站 · 虚构样例`}
         reload={retry}
       >
         <Button variant="outline" onClick={back}>
@@ -356,9 +382,8 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
       </PageHeading>
       {!sites.length && <Empty>当前没有授权站点</Empty>}
       {sites.length > 0 && (
-        <section className="panel @container overflow-hidden" aria-label="多站对照">
-          <div className="@container space-y-3 border-b p-4">
-            <h2 className="panel-title">统计范围</h2>
+        <section className="panel @container" aria-label="多站对照">
+          <div className="@container border-b p-4">
             <div className={filterGrid}>
               {all && (
                 <>
@@ -388,9 +413,6 @@ export function StationComparison({ initial, back }: { initial: Filters; back: (
                 </>
               )}
             </div>
-            <p className="text-muted-foreground text-(length:--work-note)">
-              全站装机按站计一次，设备筛选仅影响数量。{report && "空白或 — 表示未提供，0 表示已报零值。"}
-            </p>
           </div>
           {!blocked && types?.data && (
             <AssetFilters filters={filters} change={setFilters} types={types.data} classes={[]} />

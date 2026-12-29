@@ -32,8 +32,11 @@ function Distribution({
                 <dd>
                   {count} 台 <span className="text-muted-foreground ml-1 text-(length:--work-note)">{share}</span>
                 </dd>
-                <dd aria-hidden className="bg-muted col-span-full h-1.5 overflow-hidden rounded-full">
-                  <div className="h-full rounded-full bg-(--series-primary)" style={{ width: share }} />
+                <dd aria-hidden className="bg-muted col-span-full h-1.5 rounded-full">
+                  <div
+                    className="h-full origin-left rounded-full bg-(--series-primary) motion-safe:transition-transform motion-safe:duration-300 motion-safe:starting:scale-x-0"
+                    style={{ width: share }}
+                  />
                 </dd>
               </div>
             );
@@ -47,7 +50,7 @@ export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area;
   const { station } = useStation();
   const display = classLabels(classes);
   const metrics = [
-    { label: "设备总数", count: stats.total, detail: `${Object.keys(stats.byType).length} 类设备`, icon: Cpu },
+    { label: "匹配设备", count: stats.total, detail: `${Object.keys(stats.byType).length} 类设备`, icon: Cpu },
     { label: "告警设备", count: stats.byStatus.warning, detail: `${stats.byStatus.normal} 台正常`, icon: CircleAlert },
     {
       label: "部件总数",
@@ -64,7 +67,7 @@ export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area;
   ];
   return (
     <>
-      <div className="flex flex-wrap gap-x-5 gap-y-1 border-t px-4 py-3 text-(length:--work-body)">
+      <div className="flex flex-wrap gap-x-5 gap-y-1 border-t px-4 py-3 wrap-anywhere text-(length:--work-body)">
         <span className="min-w-0 font-medium wrap-anywhere">{station.name}</span>
         <span>能源类型　{stats.energyType ?? "—"}</span>
         <span>业主　{stats.owner ?? "—"}</span>
@@ -111,9 +114,6 @@ export function AssetStats({ stats, root, classes }: { stats: Stats; root: Area;
       ) : (
         <Empty>没有符合条件的设备</Empty>
       )}
-      <p className="text-muted-foreground border-t px-4 py-3 text-(length:--work-note)">
-        仅计筛选内设备，按直属区域{stats.byModelClass && "和直属模型分类"}归类。
-      </p>
     </>
   );
 }

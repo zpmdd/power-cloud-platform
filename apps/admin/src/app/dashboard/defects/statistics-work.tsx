@@ -16,9 +16,10 @@ import { useTableRows } from "../organization/list-tools";
 import { useStationBatch } from "../reports/owner-report";
 import { daysInMonth } from "../reports/report";
 import { belongsToSite, type SiteProfile } from "../stations/profile";
-import { type Category, categoryLabel, queryFor, type Stats } from "./defects";
+import { type Category, categoryLabel, type Defect, queryFor, type Stats } from "./defects";
 import { Choice } from "./fields";
 import { DateFields, rangeError, StatisticsExport } from "./query-controls";
+import { ReportedChart } from "./statistics";
 import {
   type Dates,
   type PeriodCounts,
@@ -90,7 +91,11 @@ function StationStatistics({ sites, retry }: { sites: Station[]; retry: () => vo
   }
   return (
     <div className="min-w-0 space-y-4">
-      <section className="panel space-y-3 p-4 text-sm" data-order-filters="" aria-label="缺陷统计条件">
+      <section
+        className="panel @container space-y-3 p-4 text-(length:--work-body)"
+        data-order-filters=""
+        aria-label="缺陷统计条件"
+      >
         <div className="grid min-w-0 items-start gap-3 @[580px]:grid-cols-2 @[1120px]:grid-cols-[1fr_1fr_1.65fr]">
           <div className="flex min-w-0 items-center gap-2">
             <span className="text-muted-foreground w-[4.25em] shrink-0 text-right font-medium">业主</span>
@@ -124,7 +129,7 @@ function StationStatistics({ sites, retry }: { sites: Station[]; retry: () => vo
               />
             </div>
           </div>
-          <fieldset className="flex min-w-0 flex-wrap items-center gap-2 @[580px]:col-span-2 @[1120px]:col-span-1 [&_input]:h-9 [&_input]:flex-1 [&_input]:basis-36 [&>div]:flex-1 [&>div]:basis-64 [&>span:last-child]:basis-full">
+          <fieldset className="grid min-w-0 grid-cols-[4.25em_minmax(0,1fr)] items-center gap-x-2 gap-y-1 @[580px]:col-span-2 @[1120px]:col-span-1 [&_input]:h-9 [&_input]:w-full [&>div]:grid @[580px]:[&>div]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] @max-[580px]:[&>div>span]:text-center [&>span:last-child]:col-start-2">
             <legend className="sr-only">报缺日期（东八区）</legend>
             <span className="text-muted-foreground w-[4.25em] shrink-0 text-right font-medium">报缺日期</span>
             <DateFields
@@ -164,15 +169,14 @@ function StationStatistics({ sites, retry }: { sites: Station[]; retry: () => vo
               reload={retry}
             />
           ) : null}
+          <span className="text-muted-foreground ml-auto text-(length:--work-note)">东八区 · 工作台电站不变</span>
         </div>
-        <p className="text-muted-foreground text-[length:var(--work-note)]">
-          报缺日期按东八区统计，工作台电站不变。
-          {data?.snapshot === null && "当前服务未提供统计快照，暂不可导出。"}
-        </p>
+        {data?.snapshot === null && <p role="status">当前服务未提供统计快照，暂不可导出。</p>}
       </section>
       <StatisticsTables
         site={selected}
         stats={data?.stats}
+        records={data?.items}
         counts={counts}
         categories={data && recordCategories(data)}
         pending={query && !data ? <Pending error={report.error} reload={report.reload} /> : null}
@@ -239,12 +243,14 @@ function PeriodDownload({
 export function StatisticsTables({
   site,
   stats,
+  records,
   counts,
   categories,
   pending,
 }: {
   site?: ReportSite;
   stats?: Stats;
+  records?: Pick<Defect, "reportedAt">[];
   counts: PeriodCounts;
   categories?: Category[];
   pending?: ReactNode;
@@ -261,7 +267,7 @@ export function StatisticsTables({
           <TabsTrigger value="category">按缺陷类别</TabsTrigger>
         </TabsList>
         {stats && (
-          <span role="status" className="pb-2 text-sm">
+          <span role="status" className="pb-2 text-(length:--work-body) tabular-nums">
             匹配报缺工单 {stats.total} 条
           </span>
         )}
@@ -304,7 +310,7 @@ export function StatisticsTables({
                 </tbody>
               </table>
             </div>
-            <div className="text-muted-foreground space-y-2 border-t px-4 py-3 leading-relaxed text-[length:var(--work-note)]">
+            <div className="text-muted-foreground flex flex-wrap items-baseline gap-x-4 gap-y-2 border-t px-4 py-3 leading-relaxed text-(length:--work-body)">
               {counts.added > 0 && (
                 <p className="text-foreground font-medium tabular-nums">
                   {counts.completed === null
@@ -313,8 +319,10 @@ export function StatisticsTables({
                   {counts.unconfirmed > 0 && `（归档时间待核 ${counts.unconfirmed} 条，暂计未完成）`}
                 </p>
               )}
-              <details className="space-y-2">
-                <summary className="w-fit cursor-pointer font-medium">统计口径与数据来源</summary>
+              <details className="ml-auto space-y-2 open:basis-full">
+                <summary className="w-fit cursor-pointer font-medium text-(--series-primary)">
+                  统计口径与数据来源
+                </summary>
                 {counts.completed !== null && counts.completed > 0 && (
                   <p className="text-foreground tabular-nums">
                     逾期结果已登记 {counts.historical?.lateRecorded ?? 0} / {counts.completed} 条 · 合格结果已登记{" "}
@@ -331,12 +339,13 @@ export function StatisticsTables({
                 <p>核定容量取自电站档案。无依据的指标在表内显示“—”，导出留空。</p>
               </details>
             </div>
+            {site && stats && records && <ReportedChart records={records} />}
           </TabsContent>
           <TabsContent value="type" className="min-w-0">
-            <GroupTable title="设备类型" counts={stats?.byDeviceType} />
+            <GroupTable title="设备类型" counts={stats?.byDeviceType} total={stats?.total} />
           </TabsContent>
           <TabsContent value="category" className="min-w-0">
-            <GroupTable title="缺陷类别" counts={stats?.byCategory} names={names} />
+            <GroupTable title="缺陷类别" counts={stats?.byCategory} names={names} total={stats?.total} />
           </TabsContent>
         </>
       )}
@@ -347,16 +356,19 @@ export function StatisticsTables({
 function GroupTable({
   title,
   counts,
+  total,
   names,
 }: {
   title: string;
   counts?: Record<string, number>;
+  total?: number;
   names?: Map<string, string>;
 }) {
   const { visible, pager } = useTableRows(Object.entries(counts ?? {}), {});
   function groupName(id: string) {
     if (!id.trim()) return "未记录";
-    return names ? (names.get(id) ?? `未匹配类别（${id}）`) : id;
+    if (names) return names.get(id) ?? `未匹配类别（${id}）`;
+    return id === "未记录" || id !== id.trim() ? `「${id}」` : id;
   }
   return (
     <>
@@ -365,14 +377,26 @@ function GroupTable({
           <thead>
             <tr>
               <th>{title}</th>
-              <th className="text-right">报缺工单数（条）</th>
+              <th className="w-1/2 text-right whitespace-normal">报缺工单数（条）</th>
             </tr>
           </thead>
           <tbody>
             {visible.map(([id, count]) => (
               <tr key={id}>
                 <td className="wrap-anywhere whitespace-pre-wrap">{groupName(id)}</td>
-                <td className="text-right tabular-nums">{count}</td>
+                <td className="text-right tabular-nums">
+                  <div className="flex items-center justify-end gap-3">
+                    {total && count != null ? (
+                      <span aria-hidden className="bg-muted h-2 flex-1 rounded-full">
+                        <span
+                          className="block h-full origin-left rounded-full bg-(--series-primary) motion-safe:transition-transform motion-safe:duration-300 motion-safe:starting:scale-x-0"
+                          style={{ width: `${(count / total) * 100}%` }}
+                        />
+                      </span>
+                    ) : null}
+                    <span className="min-w-[4ch]">{count ?? "—"}</span>
+                  </div>
+                </td>
               </tr>
             ))}
             {!visible.length && (

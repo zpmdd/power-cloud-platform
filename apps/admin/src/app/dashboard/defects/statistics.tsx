@@ -3,6 +3,7 @@ import { Archive, ChartBar, ChevronDown, ClipboardCheck, CornerUpLeft, Wrench } 
 import { number } from "@/lib/power";
 
 import { Empty } from "../_components/state";
+import { StatisticsChart } from "../_components/statistics-chart";
 import {
   type Category,
   categoryLabel,
@@ -14,8 +15,36 @@ import {
   shutdownStates,
   statuses,
 } from "./defects";
+import { localTimeText } from "./elapsed";
 
 const icons = { reported: Wrench, submitted: ClipboardCheck, returned: CornerUpLeft, archived: Archive };
+
+export function ReportedChart({ records }: { records: Pick<Defect, "reportedAt">[] }) {
+  const dates = records.map(({ reportedAt }) => localTimeText(reportedAt)?.slice(0, 10)).filter((day) => day != null);
+  const unknown = records.length - dates.length;
+  if (!dates.length) return unknown ? <Empty>报缺时间不明，无法按日期统计</Empty> : null;
+  const month = dates[0].slice(0, 7);
+  const monthly = dates.some((day) => !day.startsWith(month));
+  const buckets = new Map<string, number>();
+  for (const date of dates) {
+    const label = monthly ? date.slice(0, 7) : date;
+    buckets.set(label, (buckets.get(label) ?? 0) + 1);
+  }
+  const data = Array.from(buckets, ([label, count]) => ({ label, values: [count] }));
+  data.sort((a, b) => a.label.localeCompare(b.label));
+  return (
+    <div className="min-w-0 border-t [&>figure]:rounded-none [&>figure]:border-0">
+      <StatisticsChart
+        title={monthly ? "报缺月份分布（东八区）" : `${month} 报缺日分布（东八区）`}
+        unit="条"
+        kind={buckets.size === 1 ? "horizontal" : "bar"}
+        data={data}
+        series={["报缺工单"]}
+        description={unknown ? `报缺时间不明 ${number(unknown)} 条，未计入图表` : undefined}
+      />
+    </div>
+  );
+}
 
 type DrillProps = {
   filters: Record<DrillField, string>;
@@ -41,7 +70,7 @@ function Breakdown({
   if (field !== "elapsed" && field !== "recovery" && field !== "shutdown") rows.sort((a, b) => b[1] - a[1]);
   return (
     <div className="min-w-0 space-y-1.5">
-      <h3 className="text-sm font-medium">{title}</h3>
+      <h3 className="panel-title">{title}</h3>
       <ul className="max-h-64 overflow-y-auto">
         {rows.map(([id, count]) => {
           // 空值对应历史记录中缺失的字段，不能当作“清空筛选”按钮。
@@ -62,7 +91,7 @@ function Breakdown({
                 className="hover:bg-muted/60 w-full space-y-1.5 rounded-md p-2 text-left focus-visible:-outline-offset-2 disabled:opacity-60 aria-pressed:bg-(--row-selected)"
                 onClick={readOnly ? undefined : () => drill(field, id)}
               >
-                <span className="flex justify-between gap-2 text-[0.8125rem]">
+                <span className="flex justify-between gap-2 text-(length:--work-body)">
                   <span className="[overflow-wrap:anywhere]">{label}</span>
                   <span className="shrink-0 tabular-nums">{number(count)} 条</span>
                 </span>
@@ -104,7 +133,7 @@ function DurationBreakdown({
         names={new Map(Object.entries(elapsedRanges))}
       />
       <div className="space-y-2">
-        <h3 className="text-sm font-medium">{recovery ? "发现至记录恢复" : "报缺至归档"}</h3>
+        <h3 className="panel-title">{recovery ? "发现至记录恢复" : "报缺至归档"}</h3>
         <button
           type="button"
           disabled={!known && common.filters[field] !== "known"}
@@ -117,7 +146,7 @@ function DurationBreakdown({
           </span>
           <span className="font-medium tabular-nums">平均 {elapsedText(average)}</span>
         </button>
-        <p className="text-muted-foreground text-xs leading-relaxed">
+        <p className="text-muted-foreground leading-relaxed text-(length:--work-note)">
           {recovery ? "仅计待审核、已归档工单本次提交的有效时段。" : "仅计报缺至归档的有效时段。"}
         </p>
       </div>
@@ -165,7 +194,7 @@ export function Statistics({
               disabled={!active && stats.byStatus[key] === 0}
               className="enabled:hover:bg-muted/60 flex flex-wrap items-center justify-between gap-2 px-4 py-3 not-last:border-r focus-visible:-outline-offset-2 aria-pressed:bg-(--row-selected) @max-3xl:nth-[-n+2]:border-b @max-3xl:nth-[2]:border-r-0 @xl:px-5"
             >
-              <span className="text-muted-foreground flex items-center gap-2 text-[0.8125rem]">
+              <span className="text-muted-foreground flex items-center gap-2 text-(length:--work-body)">
                 <Icon className="size-4" />
                 {statuses[key]}
               </span>
@@ -175,10 +204,10 @@ export function Statistics({
         })}
       </div>
       <details className="group border-t" open={expanded} onToggle={(event) => onExpand(event.currentTarget.open)}>
-        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-4 py-2.5 text-[0.8125rem] @xl:px-5">
+        <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-4 py-2.5 text-(length:--work-body) @xl:px-5">
           <ChartBar className="size-4 text-(--series-primary)" />
           <span className="font-medium">缺陷统计</span>
-          <span className="text-muted-foreground text-xs tabular-nums">
+          <span className="text-muted-foreground tabular-nums">
             当前筛选共 {number(stats.total)} 条 ·{" "}
             {unknown > 0
               ? `已归档 ${number(stats.byStatus.archived)} 条 · 状态不明 ${number(unknown)} 条（仅统计）`
@@ -186,18 +215,16 @@ export function Statistics({
             {stats.byElapsed && <> · 平均流程耗时 {elapsedText(stats.averageElapsedSeconds)}</>}
             {stats.byRecovery && <> · 发现至记录恢复平均 {elapsedText(stats.averageRecoverySeconds)}</>}
           </span>
-          <span className="ml-auto inline-flex items-center gap-1 text-xs text-(--series-primary)">
-            {expanded ? "收起分组明细" : "查看分组明细"}
+          <span className="ml-auto inline-flex items-center gap-1 text-(--series-primary)">
+            分组明细
             <ChevronDown className="size-4 group-open:rotate-180" />
           </span>
         </summary>
+        {expanded && stats.total > 0 && <ReportedChart records={records} />}
         {stats.total === 0 ? (
           <Empty>{emptyMessage}</Empty>
         ) : (
-          <div className="grid gap-x-6 gap-y-3 p-4 pt-1 @xl:px-5 @2xl:grid-cols-2">
-            <p className="text-muted-foreground text-xs @2xl:col-span-2">
-              按当前状态统计，退回重报不重复计数。流程耗时与恢复历时均不代表停机时长。
-            </p>
+          <div className="grid gap-x-6 gap-y-4 border-t p-4 @xl:px-5 @2xl:grid-cols-2">
             <Breakdown {...common} field="deviceType" title="按设备类型" counts={stats.byDeviceType} />
             <Breakdown {...common} field="categoryId" title="按缺陷类别" counts={stats.byCategory} names={names} />
             {stats.byDevice && (
@@ -228,6 +255,9 @@ export function Statistics({
                 average={stats.averageRecoverySeconds}
               />
             )}
+            <p className="text-muted-foreground text-(length:--work-note) @2xl:col-span-2">
+              退回重报只计一次。流程耗时、恢复历时均非停机时长。
+            </p>
           </div>
         )}
       </details>
