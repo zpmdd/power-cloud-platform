@@ -96,7 +96,7 @@ function EntryDialog({
           <DialogDescription>
             {toggle && !enabled
               ? "停用后，新月检模板不再包含此项目。已有草稿和已提交的月检保留原模板。"
-              : "变更仅影响新填报的月份，已保存的记录保留原检查项。"}
+              : "新模板仅含类别与项目均启用的检查项，已保存的月检不变。"}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -292,14 +292,14 @@ export function Catalog({ scope, onHistory }: { scope: string; onHistory: (link:
             setQuery(keyword.trim());
           }}
         >
-          <div data-field="" data-wide="">
+          <div data-field="" className="@min-[510px]:@max-[740px]:col-span-2 @min-[980px]:col-span-2">
             <Label htmlFor="checklist-search">关键字</Label>
             <Input
               type="search"
               className="min-w-32 flex-1 basis-48"
               id="checklist-search"
               placeholder="项目或类别名称"
-              aria-describedby="checklist-search-hint"
+              aria-describedby={panel.open && panel.pending ? "checklist-search-hint" : undefined}
               maxLength={120}
               value={keyword}
               onChange={(event) => {
@@ -439,21 +439,18 @@ export function ItemList({
             )}
           </>
         )}
-        <p id="checklist-search-hint" className="text-muted-foreground text-sm">
-          {panel?.open && panel.pending && (
-            <span role="status" className="text-foreground block text-sm wrap-anywhere">
-              关键字已更改，尚未搜索。
-              {query ? (
-                <>
-                  当前结果仍按「<bdi className="font-medium whitespace-pre-wrap">{query}</bdi>」筛选。
-                </>
-              ) : (
-                "当前结果未按关键字筛选。"
-              )}
-            </span>
-          )}
-          新模板仅含类别与项目均启用的检查项。
-        </p>
+        {panel?.open && panel.pending && (
+          <p id="checklist-search-hint" role="status" className="text-sm wrap-anywhere">
+            关键字已更改，尚未搜索。
+            {query ? (
+              <>
+                当前结果仍按「<bdi className="font-medium whitespace-pre-wrap">{query}</bdi>」筛选。
+              </>
+            ) : (
+              "当前结果未按关键字筛选。"
+            )}
+          </p>
+        )}
         <FilterTools panel={panel} refreshLabel="刷新检查项目和类别" refresh={refresh} />
       </div>
       <div className="overflow-x-auto">

@@ -300,8 +300,12 @@ function ReportDialog({
                 {" "}
                 · {monthLabel(report.month)} · {report.project} · 模板 V{report.templateVersion}
                 {report.id && ` · 记录 V${report.version}`}
-                {registrationId && <span className="mt-1 block text-xs">项目部编号 {registrationId}</span>}
-                {report.id && <span className="mt-1 block text-xs">报告编号 {report.id}</span>}
+                {(registrationId ?? report.id) && (
+                  <span className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                    {registrationId && <span>项目部编号 {registrationId}</span>}
+                    {report.id && <span>报告编号 {report.id}</span>}
+                  </span>
+                )}
               </>
             )}
           </DialogDescription>
@@ -315,7 +319,7 @@ function ReportDialog({
                 {refilling ? "本次重填" : progressLabel}已填 {filled} / {items.length} 项 · 异常 {issues} 项
               </span>
               {editing && (
-                <div className="ml-auto flex gap-2">
+                <div className="ml-auto flex flex-wrap gap-2">
                   <Button
                     type="button"
                     size="sm"
@@ -341,7 +345,7 @@ function ReportDialog({
               )}
             </div>
             {!editing && report.status === "submitted" && (
-              <p className="text-muted-foreground text-xs">提交时的模板和结果已锁定，导出包含当月全部项目。</p>
+              <p className="text-muted-foreground text-sm">已锁定模板和结果 · 导出含当月全部项目</p>
             )}
             {report.status === "withdrawn" && (
               <p className="text-muted-foreground text-sm">
@@ -433,9 +437,7 @@ function ReportDialog({
             {editing && !unverified && !draft.uncertain && (
               <p role="status" className="text-muted-foreground text-sm">
                 {!confirmation &&
-                  (refilling
-                    ? "请填写至少一项结果或备注，首存后可继续填报或提交。"
-                    : "可先保存草稿。全部项目填写后才能提交。")}
+                  (refilling ? "请填写至少一项结果或备注，首存后可继续填报或提交。" : "填完全部项目后可提交。")}
                 {confirmation === "submit" &&
                   `${monthLabel(report.month)}共 ${items.length} 项，异常 ${issues} 项。提交后不能修改，确认提交吗？`}
                 {confirmation === "discard" && "本次修改尚未保存，确认放弃吗？"}
@@ -548,7 +550,7 @@ export function Monthly({
 
   // 列表查询不改变页首填报月。新增前按所查月份读取本站模板及项目部占用状态。
   const annual = year !== undefined || !!history.filters.year;
-  const chooseMonth = "新增月检前，请按月选择具体月份并搜索。";
+  const chooseMonth = "新增月检须先查询具体月份。";
   const targetMonth = annual ? undefined : (history.filters.month ?? month);
   const otherMonth = role === "operator" && !!targetMonth && targetMonth !== month;
   const otherForm = useReport(otherMonth ? { month: targetMonth } : null, key);
@@ -558,7 +560,6 @@ export function Monthly({
   const headerDepartment = source?.month === month ? department : undefined;
   const dialogDepartment = source?.month === targetMonth ? targetDepartment : headerDepartment;
   const detailLabel = current?.review ? "查看详情与复核" : "查看详情";
-  const templateHint = current?.id ? "本月检查项已固定，后续维护不影响本表。" : "首次保存时将固定本月的检查项及类别。";
 
   function startReport() {
     if (!targetMonth) return { reason: chooseMonth };
@@ -676,9 +677,11 @@ export function Monthly({
                 </Button>
               </Empty>
             )}
-            {progress && current.status !== "submitted" && current.total > 0 && (
+            {progress && (current.status === "withdrawn" || !current.id) && current.total > 0 && (
               <p className="text-muted-foreground border-t px-4 py-3 text-sm">
-                {current.status === "withdrawn" ? "撤回前整表 · 原号与项目部该月登记保留。" : templateHint}
+                {current.status === "withdrawn"
+                  ? "撤回前整表 · 原号与该月登记保留"
+                  : "首次保存后固定本月检查项及类别。"}
               </p>
             )}
           </>

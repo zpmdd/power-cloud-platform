@@ -59,7 +59,6 @@ export default function Drills() {
       <Receipts
         key={JSON.stringify([station.id, role, username, actorId])}
         ctx={ctx}
-        stationName={station.name}
         initialId={receiptId}
         close={() => showReceipts(undefined)}
       />
@@ -72,9 +71,9 @@ export default function Drills() {
         title="两票流程演练"
         detail={
           <>
-            {station.name} · {role === "manager" && "只读 · "}
+            {role === "manager" && "只读 · "}
             {rows ? list.data?.notice : notice}
-            <p>不控制设备，回执单独导出，不计入档案或报表。</p>
+            不控制设备，不计入档案或报表。
           </>
         }
         reload={refresh}
@@ -121,7 +120,7 @@ export default function Drills() {
                       <th className="hidden @3xl:table-cell" aria-sort="descending">
                         更新时间
                       </th>
-                      <th className="text-right">明细</th>
+                      <th className="text-right">操作</th>
                     </tr>
                   </thead>
                   <tbody>

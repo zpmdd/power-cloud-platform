@@ -115,9 +115,7 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
           options={accidentOptions}
           initial={event?.accidentType ?? "unrecorded"}
         />
-        <p className="text-muted-foreground self-end text-sm leading-relaxed">
-          虚构自述，不作事故认定。无资料时保留“未登记”。
-        </p>
+        <p className="text-muted-foreground self-end text-sm leading-relaxed">自述不作事故认定。</p>
       </div>
       <div className="space-y-2">
         <div className="grid gap-4 sm:grid-cols-2">
@@ -148,8 +146,8 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
           </div>
         </div>
         <p id="foundAt-hint" className="text-muted-foreground text-xs">
-          发现时间须在发生时间至当前时间之间（东八区）。
-          {event?.foundAt ? "清空后将标为未知。" : "未知时留空。"}
+          发现时间限发生时至今（东八区）。
+          {event?.foundAt && "清空后将标为未知。"}
         </p>
       </div>
       <div className="space-y-2">
@@ -322,7 +320,7 @@ function ToolEditor({ project, tool, retire }: { project: string; tool?: ToolDet
           </div>
         ))}
         <div className="space-y-2">
-          <Label htmlFor="cycleMonths">检验周期（月）</Label>
+          <Label htmlFor="cycleMonths">检验周期（自然月）</Label>
           <Input
             id="cycleMonths"
             name="cycleMonths"
@@ -345,9 +343,9 @@ function ToolEditor({ project, tool, retire }: { project: string; tool?: ToolDet
             defaultValue={tool?.lastCheckDate ?? ""}
           />
         </div>
-        <p className="text-muted-foreground self-end text-sm leading-relaxed">
-          保存后按自然月计算下次日期。留空则标记为未登记，过往版本仍可查询。
-        </p>
+        {tool?.lastCheckDate && (
+          <p className="text-muted-foreground self-end text-sm">清空后标为未登记，保留历史版本。</p>
+        )}
       </div>
       <div className="space-y-2">
         <Label htmlFor="remarks">备注（选填）</Label>
@@ -608,7 +606,7 @@ export function RecordDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {station.name} · {roles[role].name}
+            {station.name}
             {record && ` · V${record.version}`}
             {record && !canSave && !canEditTool && !canCorrect && " · 只读"}
           </DialogDescription>

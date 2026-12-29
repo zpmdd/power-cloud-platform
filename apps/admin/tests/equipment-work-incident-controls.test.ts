@@ -7,7 +7,7 @@ import { EditRecord } from "../src/app/dashboard/equipment/record-table";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("虚构事件查询在默认和已填条件下均保留五个标签及搜索顺序", () => {
+test("虚构事件查询在默认和已填条件下均保留查询标签和自述类别及搜索顺序", () => {
   const station = { id: "demo", name: "虚构电站", capacityMW: 1 };
   const project = "虚构项目部";
   for (const filled of [false, true]) {
@@ -34,7 +34,7 @@ test("虚构事件查询在默认和已填条件下均保留五个标签及搜�
     const labels = [...html.matchAll(/<label for="([^"]+)"[^>]*>([^<]+)<\/label>/g)];
     assert.deepEqual(
       labels.map((match) => match[2]),
-      ["项目部", "电站名称", "类型", "状态", "关键字"],
+      ["项目部", "电站名称", "类型", "状态", "关键字", "事故类别（自述）"],
     );
     for (const [, id, name] of labels) {
       const control = html.match(new RegExp(`<(?:button|input) [^>]*id="${id}"[^>]*>`))?.[0];
@@ -48,7 +48,7 @@ test("虚构事件查询在默认和已填条件下均保留五个标签及搜�
           : "项目部全部项目部电站名称虚构电站类型全部类型状态全部状态",
       ),
     );
-    assert.ok(text.includes("关键字搜索重置全部事故类别（自述）"));
+    assert.ok(text.includes("关键字搜索重置事故类别（自述）全部事故类别（自述）"));
     if (filled) assert.ok(html.includes('value="虚构标牌"'));
   }
 });

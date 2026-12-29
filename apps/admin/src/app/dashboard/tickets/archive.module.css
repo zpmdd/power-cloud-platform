@@ -1,0 +1,76 @@
+/* 搜索、重置由共用清单提供，和末项输入共用一行。 */
+.panel form[id] > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
+  gap: 12px 8px;
+}
+
+.panel :is([data-filters], [data-period]) {
+  grid-column: 1 / -1;
+}
+
+.panel [data-keyword] input,
+.panel [data-period="month"] button {
+  height: 36px;
+  color: var(--foreground);
+  font-size: var(--work-body);
+}
+
+@container management (width < 440px) {
+  .panel form[id] > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .panel [data-keyword] {
+    grid-column: 1 / -1;
+  }
+}
+
+@container management (width >= 510px) {
+  .panel form[id] [data-filters="period"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container management (510px <= width < 680px) {
+  .panel [data-period="completed"] [data-field] > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container management (740px <= width < 980px) {
+  .panel form[id] [data-filters="archive"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container management (width >= 740px) {
+  .panel form[id] [data-filters="options"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .panel form[id] > div:has([data-period="month"], [data-period="range"]) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto auto;
+  }
+
+  .panel :is([data-period="month"], [data-period="range"]) {
+    grid-column: auto;
+  }
+}
+
+@container management (width >= 940px) {
+  .panel form[id] > div:has([data-period="completed"]) {
+    grid-template-columns: minmax(0, 1fr) minmax(164px, 20%) auto auto;
+  }
+
+  .panel [data-period="completed"] {
+    grid-column: auto;
+  }
+}
+
+@container management (width >= 1080px) {
+  .panel form[id] [data-filters="options"] {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}

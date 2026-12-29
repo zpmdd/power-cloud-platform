@@ -198,10 +198,8 @@ test("回查按版本逐轮核对，错配上轮、缺步、回填待重送、�
 });
 
 test("真实查询和结果组件标明只读演练，展示两轮及待重送，空清单仍可下载", () => {
-  const form = renderToStaticMarkup(
-    createElement(Receipts, { ctx, stationName: "虚构电站", initialId: id, close: () => undefined }),
-  );
-  for (const str of [receiptNotice, "只读", "记录号", "票种", "当前状态", "当前设备", id, "返回流程演练"])
+  const form = renderToStaticMarkup(createElement(Receipts, { ctx, initialId: id, close: () => undefined }));
+  for (const str of [receiptNotice, "只读", "东八区", "记录号", "票种", "当前状态", "当前设备", id, "返回流程演练"])
     assert(form.includes(str));
   const view = sample();
   const render = (data: ReceiptView) =>

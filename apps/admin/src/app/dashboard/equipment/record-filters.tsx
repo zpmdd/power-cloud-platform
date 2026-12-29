@@ -109,6 +109,7 @@ export function RecordFilters({
   const keywordId = useId();
   const accident = events && (
     <Filter
+      labeled
       label="事故类别（自述）"
       options={accidentOptions}
       value={current.accidentType}
@@ -178,12 +179,15 @@ export function RecordFilters({
           change={(loanStatus) => filter({ loanStatus })}
         />
       )}
-      <div data-field="">
-        <label htmlFor={keywordId} className="text-sm font-medium">
+      <div
+        data-field=""
+        className={!events && (supportsLoans || current.loanStatus) ? "@min-[980px]:col-span-2" : undefined}
+      >
+        <label htmlFor={keywordId} className="font-medium">
           关键字
         </label>
         <div className="relative">
-          <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
+          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
           <Input
             id={keywordId}
             type="search"
@@ -191,7 +195,7 @@ export function RecordFilters({
             maxLength={100}
             value={current.q}
             aria-label="关键词"
-            placeholder={events ? "搜索事件描述或项目部" : "搜索名称、编号或存放位置"}
+            placeholder={events ? "事件描述或项目部" : "名称、编号或存放位置"}
             onChange={(event) => filter({ q: event.target.value })}
           />
         </div>
@@ -204,7 +208,7 @@ export function RecordFilters({
           重置
         </Button>
       </div>
-      {incident && <div>{accident}</div>}
+      {incident && accident}
     </>
   );
 }

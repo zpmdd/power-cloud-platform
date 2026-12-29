@@ -36,7 +36,10 @@ export function LoanCell({ tool, reload }: { tool: Tool; reload: () => void }) {
   return (
     <td>
       <div className="flex items-center gap-2">
-        <span className="max-w-36 truncate text-xs" title={borrowed ? loan.borrower : undefined}>
+        <span
+          className="max-w-36 min-w-16 wrap-anywhere whitespace-normal"
+          title={borrowed ? loan.borrower : undefined}
+        >
           {borrowed ? `领用中 · ${loan.borrower}` : "可领用"}
         </span>
         {role === "operator" && (
@@ -100,7 +103,7 @@ function LoanDialog({ tool, close, reload }: { tool: Tool; close: () => void; re
       >
         <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{label}工器具（虚构演练）</DialogTitle>
+            <DialogTitle>{label}工器具</DialogTitle>
             <DialogDescription>{demoRule}</DialogDescription>
           </DialogHeader>
           <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
@@ -199,15 +202,12 @@ function RecordsDialog({ close }: { close: () => void }) {
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>领还记录</DialogTitle>
-          <DialogDescription>
-            {station.name} ·
-            本站虚构演练，按操作时的资料查询，时间为东八区。编号变更后，可用领用记录号查同一笔领用和归还。
-          </DialogDescription>
+          <DialogDescription>按领还时的台账资料查询 · 东八区</DialogDescription>
         </DialogHeader>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-[1fr_auto] items-center gap-2 sm:grid-cols-[1fr_auto_auto]">
           <Input
             type="search"
-            className="min-w-40 flex-1"
+            className="col-span-full sm:col-auto"
             aria-label="搜索领还记录"
             placeholder="编号、名称、项目部、领用人或领用记录号"
             maxLength={100}

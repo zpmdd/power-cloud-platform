@@ -69,7 +69,7 @@ test("两票空完成区间合列本地登记和来源档案，统一分页并�
   const tickets = Array.from({ length: 10 }, (_, i) => ({ ...source, id: `demo-${i}` }));
   const html = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(List, { rows: tickets })));
   assert.match(html, /共 11 条/);
-  assert.match(html, /本地登记 · 虚构 · V1.*虚构乙卷第 03 件.*来源档案 · 只读 · demo-0/);
+  assert.match(html, /本地登记 · V1.*虚构乙卷第 03 件.*来源档案 · 只读 · demo-0/);
   assert.equal(html.match(/详情与 PDF 预览/g)?.length, 9);
   assert.deepEqual(
     filterRegistrations(registrations, { ...filters, mode: "number", number: original.registrationId }),

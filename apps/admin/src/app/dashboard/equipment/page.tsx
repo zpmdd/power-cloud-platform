@@ -193,12 +193,7 @@ export default function EquipmentPage() {
       <PageHeading
         title="事件与工器具"
         reload={incident ? undefined : list.reload}
-        detail={
-          <>
-            {station.name} · 虚构演示 · {events ? eventScope : "全站台账"}
-            {readOnly && " · 只读"}
-          </>
-        }
+        detail={[events ? eventScope : "全站台账", readOnly && "只读"].filter(Boolean).join(" · ")}
       >
         {events && <MonthSelect />}
         {!incident && imports}
@@ -239,65 +234,62 @@ export default function EquipmentPage() {
               />
             </form>
             {events && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pb-3.5 text-sm @xl:px-5">
-                <label htmlFor="found-from" className="flex items-center gap-2">
-                  发现日期从
+              <div data-filters="" className="px-4 pb-3.5 @xl:px-5">
+                <label htmlFor="found-from" data-field="">
+                  发现起始日期
                   <Input
                     id="found-from"
                     type="date"
-                    className="w-40"
                     aria-label="发现起始日期"
+                    aria-invalid={invalidRange}
                     min="1000-01-01"
                     max={current.foundTo || "9999-12-31"}
                     value={current.foundFrom}
                     onChange={(e) => filter({ foundFrom: e.target.value })}
                   />
                 </label>
-                <label htmlFor="found-to" className="flex items-center gap-2">
-                  至
+                <label htmlFor="found-to" data-field="">
+                  发现结束日期
                   <Input
                     id="found-to"
                     type="date"
-                    className="w-40"
                     aria-label="发现结束日期"
+                    aria-invalid={invalidRange}
                     min={current.foundFrom || "1000-01-01"}
                     max="9999-12-31"
                     value={current.foundTo}
                     onChange={(e) => filter({ foundTo: e.target.value })}
                   />
                 </label>
-                <label className="has-disabled:text-muted-foreground flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    disabled={!byDiscovery}
-                    checked={allMonths}
-                    onChange={(e) => filter({ allMonths: e.target.checked })}
-                  />
-                  发现日期不限发生月
-                </label>
-                {byDiscovery && (
-                  <Button size="sm" variant="ghost" onClick={() => filter(blankDiscovery)}>
-                    清除发现日期
-                  </Button>
-                )}
-                {invalidRange ? (
-                  <p role="alert" className="text-destructive text-sm">
+                <div className="flex min-h-[36px] flex-wrap items-center gap-2 text-sm @min-[510px]:@max-[740px]:col-span-full @min-[980px]:col-span-2">
+                  <label className="has-disabled:text-muted-foreground flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      disabled={!byDiscovery}
+                      checked={allMonths}
+                      onChange={(e) => filter({ allMonths: e.target.checked })}
+                    />
+                    不限发生月{!byDiscovery && "（须选发现日期）"}
+                  </label>
+                  {byDiscovery && (
+                    <Button size="sm" variant="ghost" onClick={() => filter(blankDiscovery)}>
+                      清除发现日期
+                    </Button>
+                  )}
+                </div>
+                {invalidRange && (
+                  <p role="alert" className="text-destructive col-span-full text-sm">
                     发现起始日期不能晚于结束日期。
                   </p>
-                ) : (
-                  <p className="text-muted-foreground text-sm">
-                    {!byDiscovery && "跨月须指定发现日期。"}
-                    {byDiscovery && (allMonths ? "切换月份不影响当前结果。" : "在所选发生月内查询。")}
-                    含起止日，发现日期不详的事件不参与日期筛选。
-                  </p>
+                )}
+                {byDiscovery && !invalidRange && (
+                  <p className="text-muted-foreground col-span-full text-sm">已排除发现日期未知的事件</p>
                 )}
               </div>
             )}
           </div>
-          {data && !events && (
-            <p className="text-muted-foreground px-4 py-3 text-sm leading-relaxed @xl:px-5">
-              {data.supportsLoans ? "仅在库且校验未到期的工器具可领用，已领用的仍可归还。" : "当前服务未提供领还演练。"}
-            </p>
+          {data && !events && !data.supportsLoans && (
+            <p className="text-muted-foreground px-4 pb-3 text-sm @xl:px-5">当前服务未提供领还演练。</p>
           )}
           <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3 @xl:px-5">
             {incident && (
@@ -318,7 +310,7 @@ export default function EquipmentPage() {
             {!incident && summary}
             {data && events && <EventExport rows={data.items} />}
             {!events && data?.supportsLoans && <LoanRecords />}
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
               {!expanded[kind] && filtering && (
                 <span role="status" className="text-sm text-(--series-primary)">
                   {invalidRange ? "发现日期范围有误，请展开筛选调整" : filterStatus}
@@ -340,15 +332,12 @@ export default function EquipmentPage() {
             </div>
           </div>
           {incident && <div className="flex flex-wrap items-center gap-2 px-4 pb-3 @xl:px-5">{summary}</div>}
-          {events && role === "operator" && (
-            <p className="text-muted-foreground px-4 pb-3 text-sm @xl:px-5">仅流转前可更正，保留原号及记录。</p>
-          )}
           {!invalidRange && !data && (
             <Pending reload={list.reload} error={mismatch ? "记录与当前站点或日期不符，请重新读取。" : list.error} />
           )}
           {events && current.project && !allMonths && declarations && (
             <p className="text-muted-foreground px-4 pb-3 text-sm wrap-anywhere @xl:px-5">
-              {current.project} · {month} 发生 · 当前筛选内的虚构自述 · {declarations.join("，") || "暂无事故类别登记"}
+              {current.project} · {month} 发生 · 筛选内自述 · {declarations.join("，") || "暂无事故类别登记"}
               。未登记不代表无事故。
             </p>
           )}

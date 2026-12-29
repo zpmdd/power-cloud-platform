@@ -120,6 +120,7 @@ export function ArchiveToolbar({
             size="sm"
             variant="outline"
             disabled={!local.writable || !registration}
+            title="仅可修改单条本地登记"
             onClick={(event) =>
               registration && local.show({ mode: "edit", row: registration, trigger: event.currentTarget })
             }
@@ -162,10 +163,8 @@ export function ArchiveToolbar({
           清空勾选
         </Button>
       )}
-      <span className="text-muted-foreground text-sm">
-        勾选仅限本页，翻页清空。{local?.writable && "仅可修改单条本地登记。"}
-      </span>
-      <span className="text-muted-foreground text-sm">来源档案只读，保留原票作废状态和附件。</span>
+      {selected.length > 0 && <span className="text-muted-foreground">翻页清空勾选</span>}
+      {sources.length > 0 && <span className="text-muted-foreground">来源档案只读，保留原票作废状态和附件。</span>}
     </div>
   );
 }
@@ -212,7 +211,7 @@ export function Archive({ items, stationName, open, local }: Props) {
                 <td className="hidden @5xl:table-cell">不适用</td>
                 <td className="text-muted-foreground space-y-1 text-xs wrap-anywhere whitespace-normal">
                   <div className="text-foreground text-sm font-medium">{item.title}</div>
-                  <div className="text-(--series-primary)">本地登记 · 虚构 · V{item.version}</div>
+                  <div className="text-(--series-primary)">本地登记 · V{item.version}</div>
                   <div>{item.registrationId}</div>
                   <div>卷内索引 · {item.fileRef}</div>
                   <div className="@3xl:hidden">

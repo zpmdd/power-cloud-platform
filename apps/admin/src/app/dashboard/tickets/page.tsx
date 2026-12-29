@@ -20,6 +20,7 @@ import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { ListTools } from "../organization/list-tools";
 import styles from "../safety/management.module.css";
+import archive from "./archive.module.css";
 import {
   ArchiveFilters,
   archiveExportParams,
@@ -43,7 +44,7 @@ import { RegistrationDialog } from "./registration-dialog";
 import { archiveOnly, type RegistrationList, rowKey, validRegistrations } from "./registrations";
 
 const Drills = dynamic(() => import("./_drills/drills"), {
-  loading: () => <p role="status">正在加载本机虚构演练，不构成作业许可。</p>,
+  loading: () => <p role="status">正在加载流程演练…</p>,
 });
 
 type Detail = Ticket & { stationName: string; attachment: TicketAttachment };
@@ -126,18 +127,17 @@ function TicketDialog({ view, onClose }: { view: SourceView; onClose: (item?: Ti
         className="max-h-[94dvh] grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto p-3 sm:max-w-3xl sm:p-4"
       >
         <DialogHeader className="pr-6">
-          <DialogTitle>查看两票管理</DialogTitle>
+          <DialogTitle>两票档案详情</DialogTitle>
           <DialogDescription className="wrap-anywhere">
-            {id} · {ticket?.title ?? station.name} · 虚构档案，仅供查阅
+            {id}
+            {ticket && ` · ${ticket.title}`}
           </DialogDescription>
         </DialogHeader>
         {"items" in view && <SelectionNav index={index} total={view.items.length} change={setIndex} />}
         {ticket ? (
           <>
             <ArchiveFields ticket={ticket} />
-            {ticket.status === "voided" && (
-              <p className="text-muted-foreground text-xs">该虚构档案已标记作废，保留原附件以供回查。</p>
-            )}
+            {ticket.status === "voided" && <p className="text-muted-foreground text-sm">档案已作废，原附件保留。</p>}
             <AttachmentTile attachment={ticket.attachment} ticketPath={path} />
             <p className="text-sm wrap-anywhere whitespace-pre-wrap">
               <span className="text-muted-foreground mr-4">备注</span>
@@ -236,17 +236,10 @@ function TicketArchive() {
 
   return (
     <div className="space-y-5">
-      <PageHeading
-        title="两票档案"
-        detail={
-          management
-            ? `${station.name} · 虚构演示 · 来源只读 · 本地登记不构成作业许可`
-            : `${station.name} · 虚构样例 · 只读`
-        }
-      >
+      <PageHeading title="两票档案" detail={management ? "来源只读 · 本地登记不构成作业许可" : "只读"}>
         {management && (
           <span className="text-muted-foreground text-sm">
-            仅导出来源档案（{includeSources ? (rows?.length ?? "—") : 0}）
+            仅导出来源档案（{includeSources ? (rows?.length ?? "—") : 0} 条）
           </span>
         )}
         <FileButton
@@ -256,7 +249,7 @@ function TicketArchive() {
           disabled={!canExport}
         />
       </PageHeading>
-      <section className="panel overflow-hidden">
+      <section className={`panel overflow-hidden ${archive.panel}`}>
         <ListTools
           label="两票清单"
           summary={
@@ -300,7 +293,7 @@ function TicketArchive() {
           />
         </ListTools>
         {management && sourceOnly && (
-          <p className="text-muted-foreground px-4 pb-3 text-sm">当前条件仅适用于来源档案，不含本地登记。</p>
+          <p className="text-muted-foreground px-4 pb-3 text-sm">当前条件仅匹配来源档案。</p>
         )}
         {saved && (
           <div role="status" className="flex flex-wrap items-center gap-2 px-4 pb-3 text-sm wrap-anywhere">
@@ -317,8 +310,8 @@ function TicketArchive() {
         {includeSources && filters.mode === "completed" && !legacy && (
           <p className="text-muted-foreground px-4 pb-3 text-sm leading-relaxed">
             {management && !filters.completedFrom && !filters.completedTo
-              ? "不限归档月份，含未记录完成时间的档案。"
-              : "按东八区完成时间跨月查询，时刻留空含全天，未记录时间的档案除外。"}
+              ? "全部月份 · 含完成时间未登记的档案"
+              : "按东八区完成时间查询 · 空时刻含全天 · 不含完成时间未登记的档案"}
           </p>
         )}
         {legacy && (

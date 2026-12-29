@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 
-import { CircleCheck, CircleDashed, PencilLine, Plus, RefreshCw, TriangleAlert } from "lucide-react";
+import { CircleCheck, CircleDashed, PencilLine, Plus, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -404,14 +404,11 @@ function Submitted({
         <div className="space-y-1">
           <h2 className="panel-title">
             已提交月报汇总{history.filters.year && ` · ${history.filters.year} 年`}{" "}
-            <span className="text-muted-foreground ml-2 text-xs font-normal">{summary.reportCount} 份</span>
+            <span className="text-muted-foreground ml-2 text-sm font-normal">{summary.reportCount} 份</span>
           </h2>
-          <p className="text-muted-foreground text-xs">
-            按填报时的类别分组，正常与异常均计入已填。仅导出匹配的已提交项目。
+          <p className="text-muted-foreground text-sm">
+            仅导出匹配的已提交项目{history.filters.reviewStatus && "，不含复核意见"}
           </p>
-          {history.filters.reviewStatus && (
-            <p className="text-muted-foreground text-xs">已按复核阶段筛选。清单保留原填报结果，不含复核意见。</p>
-          )}
           {!verified && (
             <p role="status" className="text-muted-foreground text-xs">
               {snapshot === undefined
@@ -421,25 +418,22 @@ function Submitted({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" onClick={history.reload}>
-            <RefreshCw />
-            刷新记录
-          </Button>
+          <FilterTools refreshLabel="刷新填报记录与汇总" refresh={history.reload} />
           <FileButton key={path} path={path} filename={filename} disabled={!path} />
         </div>
       </div>
       {summary.categories.length ? (
         <div className="overflow-x-auto">
-          <table className="data-table">
+          <table data-ledger="" className="data-table">
             <thead>
               <tr>
-                <th>检查类别</th>
+                <th>填报时类别</th>
                 <th className="text-right">已填 / 应填</th>
                 <th className="text-right">正常</th>
                 <th className="text-right">异常</th>
                 <th className="text-right">未填</th>
                 <th className="text-right">完成率</th>
-                <th>查看原表</th>
+                <th className="text-right">查看原表</th>
               </tr>
             </thead>
             <tbody>
@@ -451,7 +445,7 @@ function Submitted({
                   </td>
                   <Counts values={group} />
                   <td>
-                    <div className="flex max-w-72 flex-wrap">
+                    <div className="ml-auto flex max-w-72 flex-wrap justify-end">
                       {group.reports.map((report) => (
                         <Button
                           key={report.id}
@@ -471,7 +465,7 @@ function Submitted({
               <tr className="bg-muted/30 font-medium">
                 <td>合计</td>
                 <Counts values={summary} />
-                <td>{summary.reportCount} 份</td>
+                <td className="text-right">{summary.reportCount} 份</td>
               </tr>
             </tbody>
           </table>
@@ -523,6 +517,7 @@ export function HistoryPanel({
   const panel = useFilterPanel("月检列表", !!history.query, pendingQuery);
   const activeRange = filters.year ? `${filters.year} 年全年` : (filters.month ?? "全部年月");
   const options = data?.options;
+  const grid = listFirst && yearInput && options ? "@min-[920px]:grid-cols-[repeat(4,minmax(0,1fr))_8rem]!" : undefined;
   const choices = options && historyChoices(options, filters, initial);
   function pick(field: Exclude<keyof Filters, "q">) {
     return (value: string) => setFilters(changeHistoryFilter(filters, field, value));
@@ -544,6 +539,7 @@ export function HistoryPanel({
         <div id={panel.controls} hidden={!panel.open} className="space-y-3 px-4 py-3.5 @xl:px-5">
           <form
             data-filters=""
+            className={grid}
             onSubmit={(event) => {
               event.preventDefault();
               if (pendingQuery) setFilters(next);
@@ -551,7 +547,7 @@ export function HistoryPanel({
             }}
           >
             {options && (
-              <div data-field="">
+              <div data-field="" className={grid ? "@min-[510px]:@max-[740px]:col-span-2" : undefined}>
                 项目部
                 <Choice
                   label="项目部"
@@ -680,7 +676,7 @@ export function HistoryPanel({
             </p>
           )}
           {options && choices && (
-            <div data-filters="">
+            <div data-filters="" className={grid}>
               <div data-field="">
                 填报状态
                 <Choice
@@ -730,23 +726,18 @@ export function HistoryPanel({
             <p className="text-muted-foreground text-xs">当前服务不支持按复核阶段筛选。</p>
           )}
         </div>
-        {scoped && data && (
-          <div className="text-muted-foreground space-y-1 px-4 pb-3 text-xs leading-5 @xl:px-5">
+        {data && (choices?.selected.length || (filters.q && !pendingQuery)) ? (
+          <div className="text-muted-foreground space-y-1 px-4 pb-3 text-sm @xl:px-5">
             {choices?.selected.map(([id, name, detail]) => (
               <p key={id} className="[overflow-wrap:anywhere] whitespace-pre-line">
                 <span className="text-foreground font-medium">{name}</span> · {detail}
               </p>
             ))}
-            <p>
-              {filters.q && !pendingQuery && (
-                <span className="text-foreground font-medium [overflow-wrap:anywhere]">
-                  已应用关键词「{filters.q}」 ·{" "}
-                </span>
-              )}
-              关键词按当月名称匹配，编号可追溯改名和转类。
-            </p>
+            {filters.q && !pendingQuery && (
+              <p className="text-foreground font-medium wrap-anywhere">当月名称含「{filters.q}」</p>
+            )}
           </div>
-        )}
+        ) : null}
         {!data && (
           <>
             <div className="flex px-4 py-3">
@@ -822,14 +813,14 @@ export function ReportList({
                 撤回草稿
               </Button>
             )}
-            <span className="text-muted-foreground text-xs" role="status">
+            <span className="text-muted-foreground text-sm" role="status">
               {pending && start.month ? "请先搜索以应用新条件" : startHint}
-              {drafts.length > 0 && ` · 已选 ${selected.length} 份草稿，单选可修改`}
+              {drafts.length > 0 && selected.length > 0 && ` · 已选 ${selected.length} 份草稿`}
               {single && single.month !== start.month && " · 撤回请先按原月搜索"}
             </span>
           </>
         )}
-        <h2 className="text-sm font-medium">
+        <h2 className="panel-title">
           填报记录 {reports.length} 份{scoped && " · 仅统计匹配项目"}
         </h2>
         <FilterTools panel={panel} refreshLabel="刷新月检列表" refresh={refresh} />
@@ -839,7 +830,7 @@ export function ReportList({
           <thead>
             <tr>
               {start && (
-                <th className="w-10">
+                <th className="w-10 text-center">
                   <input
                     type="checkbox"
                     aria-label="全选当前列表的草稿"
@@ -877,7 +868,7 @@ export function ReportList({
             {reports.map((record) => (
               <tr key={record.id}>
                 {start && (
-                  <td>
+                  <td className="text-center">
                     <input
                       type="checkbox"
                       aria-label={`选择 ${record.project} ${record.month} 月检`}
@@ -893,7 +884,7 @@ export function ReportList({
                   </td>
                 )}
                 <td className="max-w-64 [overflow-wrap:anywhere] whitespace-normal">{record.project}</td>
-                <td className="font-medium">{record.month}</td>
+                <td className="font-medium whitespace-nowrap">{record.month}</td>
                 <td>
                   <div className="flex flex-wrap items-center gap-2">
                     <Status value={record.status} />

@@ -217,12 +217,12 @@ function CompletionBound({
   const [day, minute = ""] = value.split("T");
   const name = label === "起" ? "完成起始" : "完成截止";
   return (
-    <div data-field="" data-wide="">
+    <div data-field="">
       <span>{name}</span>
-      <div className="grid gap-2 @sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="grid gap-2 @min-[350px]:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <Input
           type="date"
-          className="w-36"
+          className="px-2"
           aria-label={`${name}日期`}
           value={day}
           min="0001-01-01"
@@ -231,7 +231,7 @@ function CompletionBound({
         />
         <Input
           type="time"
-          className="w-28"
+          className="px-2"
           aria-label={`${name}时刻（可选）`}
           value={minute}
           disabled={!day}
@@ -286,8 +286,8 @@ export function ArchiveFilters({
   const byNumber = mode === "number";
   const numberHint = management ? "原票号或登记号，跨月回查" : "输入档案编号，跨月回查";
   const keywordHint = management ? "搜索编号或题名" : "搜索档案编号或名称";
-  return (
-    <div data-filters="">
+  const options = (
+    <div data-filters={management ? "options" : "archive"}>
       <div data-field="">
         项目部
         <Select
@@ -410,14 +410,19 @@ export function ArchiveFilters({
           </SelectContent>
         </Select>
       </div>
+    </div>
+  );
+  return (
+    <>
+      {options}
       {mode === "month" && (
-        <div data-field="">
+        <div data-field="" data-period="month">
           归档月份
           <MonthSelect />
         </div>
       )}
       {mode === "completed" && !legacy && (
-        <>
+        <div data-filters="period" data-period="completed">
           <CompletionBound
             label="起"
             value={filters.completedFrom}
@@ -428,10 +433,10 @@ export function ArchiveFilters({
             value={filters.completedTo}
             change={(completedTo) => change({ ...filters, completedTo })}
           />
-        </>
+        </div>
       )}
       {mode === "range" && (
-        <>
+        <div data-filters="period" data-period="range">
           <label htmlFor="tickets-start-date" data-field="">
             归档开始日期
             <Input
@@ -457,9 +462,9 @@ export function ArchiveFilters({
               onChange={(event) => change({ ...filters, endDate: event.target.value })}
             />
           </label>
-        </>
+        </div>
       )}
-      <div data-field="">
+      <div data-field="" data-keyword="">
         {byNumber ? "档案编号" : "关键字"}
         <div className="relative min-w-0">
           <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
@@ -467,13 +472,13 @@ export function ArchiveFilters({
             type="search"
             aria-label={byNumber ? "跨月回查档案编号" : "按档案编号或名称查询"}
             placeholder={byNumber ? numberHint : keywordHint}
-            className="pl-8"
+            className="text-foreground pl-8"
             value={byNumber ? number : keyword}
             maxLength={60}
             onChange={(event) => change({ ...filters, [byNumber ? "number" : "keyword"]: event.target.value })}
           />
         </div>
       </div>
-    </div>
+    </>
   );
 }

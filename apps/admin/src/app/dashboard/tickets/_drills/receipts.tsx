@@ -207,17 +207,7 @@ export function Results({ ctx, filters, view, reload }: ResultProps) {
   );
 }
 
-export function Receipts({
-  ctx,
-  stationName,
-  initialId,
-  close,
-}: {
-  ctx: Context;
-  stationName: string;
-  initialId: string;
-  close: () => void;
-}) {
+export function Receipts({ ctx, initialId, close }: { ctx: Context; initialId: string; close: () => void }) {
   const [filters, change] = useState({ ...initial, id: initialId });
   const error = filterError(ctx, filters);
   const path = error ? null : receiptPath(ctx.stationId, filters);
@@ -227,7 +217,7 @@ export function Receipts({
     <div className="min-w-0 space-y-4">
       <PageHeading
         title="两票流转回查"
-        detail={`${stationName} · ${ctx.stationId} · 只读 · ${view ? "仅含演练回执，与两票档案分开保存。" : receiptNotice}`}
+        detail={`只读 · 东八区 · ${view ? "回执与档案分开保存" : receiptNotice}`}
         reload={error ? undefined : result.reload}
       >
         <Button variant="outline" onClick={close}>
@@ -236,7 +226,6 @@ export function Receipts({
         </Button>
       </PageHeading>
       <Search ctx={ctx} filters={filters} change={change} />
-      <p className="text-muted-foreground text-xs">按当前设备和状态精确匹配 · 东八区</p>
       {error && (
         <p role="alert" className="text-destructive text-sm">
           {error}

@@ -40,21 +40,16 @@ function Checklists() {
       {tabs.destination}
       <PageHeading
         title="检查项与月度填报"
-        detail={
-          <>
-            {station.name} · 虚构演示 · 月度自检
-            {(role === "manager" || (role === "reviewer" && tab === "catalog")) && " · 只读"}
-          </>
-        }
+        detail={role === "manager" || (role === "reviewer" && tab === "catalog") ? "只读" : null}
         reload={() => {
           if (mayLeave()) setRevision((value) => value + 1);
         }}
       >
         {tab === "monthly" && (
-          <>
+          <div className="flex items-center gap-2">
             <span className="text-muted-foreground text-sm">填报月</span>
             <MonthSelect />
-          </>
+          </div>
         )}
       </PageHeading>
       <Tabs value={tab} onValueChange={tabs.onValueChange} className="gap-4">

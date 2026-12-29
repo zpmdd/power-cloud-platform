@@ -1,4 +1,4 @@
-import { type ComponentProps, Fragment, type ReactNode, useId, useLayoutEffect, useState } from "react";
+import { type ComponentProps, cloneElement, type ReactNode, useId, useLayoutEffect, useState } from "react";
 
 import { History, PencilLine } from "lucide-react";
 
@@ -43,6 +43,8 @@ type TableProps = {
   children: ReactNode;
 };
 
+const cycleHeading = "检验周期（月）";
+
 export function Records(props: TableProps) {
   const { station } = useStation();
   const rows = props.data?.items ?? [];
@@ -74,7 +76,7 @@ export function Records(props: TableProps) {
         编号: (item) => item.code,
         规格型号: (item) => item.model,
         存放位置: (item) => item.location,
-        "检验周期（月）": (item) => String(item.cycleMonths),
+        [cycleHeading]: (item) => String(item.cycleMonths),
         最后一次校验日期: (item) => item.lastCheckDate ?? "",
         下次校验日期: (item) => item.nextCheckDate ?? "",
         台账状态: (item) => toolStatuses[item.status],
@@ -254,8 +256,8 @@ function RecordTable<T extends Tool | Incident>({
           {kind === "tools" && (
             <RetireTool tool={single && "code" in single ? single : undefined} onRetire={onRetire} />
           )}
-          <span className="text-muted-foreground text-xs" aria-live="polite">
-            本页已选 {selected.length} 条
+          <span className="text-muted-foreground text-sm" aria-live="polite">
+            本页已选 {selected.length} 条{kind === "events" && !selected.length && " · 仅流转前可更正"}
             {event && (
               <span className="wrap-anywhere">
                 · 事件编号 {event.id} · V{event.version}
@@ -265,11 +267,15 @@ function RecordTable<T extends Tool | Incident>({
         </div>
       )}
       <div className="overflow-x-auto">
-        <table data-ledger="" className="data-table" aria-label={kind === "events" ? "不安全事件" : "安全工器具台账"}>
+        <table
+          data-ledger=""
+          className="data-table [&_th[aria-sort]>button]:whitespace-normal [&_th[aria-sort]>button>svg]:shrink-0"
+          aria-label={kind === "events" ? "不安全事件" : "安全工器具台账"}
+        >
           <thead>
             <tr>
               {operator && (
-                <th>
+                <th className="w-10 text-center">
                   <input
                     type="checkbox"
                     aria-label="全选本页可修改记录"
@@ -282,9 +288,9 @@ function RecordTable<T extends Tool | Incident>({
                   />
                 </th>
               )}
-              {Object.keys(fields).map((name) => (
-                <Fragment key={name}>{heading(name)}</Fragment>
-              ))}
+              {Object.keys(fields).map((name) =>
+                cloneElement(heading(name), { key: name, className: name === cycleHeading ? "text-right" : undefined }),
+              )}
               {kind === "tools" && <th>到期提示</th>}
               {loans && <th>领用演练</th>}
               <th className="bg-muted sticky right-0 border-l text-right">操作</th>
@@ -298,7 +304,7 @@ function RecordTable<T extends Tool | Incident>({
               return (
                 <tr key={item.id}>
                   {operator && (
-                    <td>
+                    <td className="text-center">
                       <input
                         type="checkbox"
                         aria-label={`选择 ${label}`}
@@ -311,7 +317,7 @@ function RecordTable<T extends Tool | Incident>({
                     </td>
                   )}
                   {Object.entries(fields).map(([name, value]) => (
-                    <td key={name}>
+                    <td key={name} className={name === cycleHeading ? "text-right" : undefined}>
                       {name === "状态" && "description" in item ? (
                         <EventStatus status={item.status} />
                       ) : (
