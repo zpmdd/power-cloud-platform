@@ -4,7 +4,7 @@ import { Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState 
 
 import Link from "next/link";
 
-import { ArrowRight, Download, Gauge, Scale, Target, Zap } from "lucide-react";
+import { ArrowRight, Download } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -19,6 +19,7 @@ import { useBusinessView } from "../_components/workspace/business-view";
 import { MenuDestination, useMenuApplication } from "../_components/workspace/menu-application";
 import styles from "../energy/energy.module.css";
 import { AnnualTable } from "./annual-table";
+import { ReportMetrics } from "./energy-chart";
 import { GridComparison } from "./grid-comparison-table";
 import { GridReconciliation, gridExportExpired } from "./grid-reconciliation-panel";
 import {
@@ -101,20 +102,23 @@ function MonthSummary({ report, cumulative }: { report: MonthlyReport; cumulativ
   const running = cumulative && figures(cumulative);
   const days = daysInMonth(report.month);
   const metrics = [
-    { key: "plan", title: "计划电量", icon: Target },
-    { key: "actual", title: "实际电量", icon: Zap },
-    { key: "deviation", title: "电量偏差", icon: Scale },
-    { key: "rate", title: "计划完成率", icon: Gauge },
+    { key: "plan", name: "计划电量" },
+    { key: "actual", name: "实际电量" },
+    { key: "deviation", name: "电量偏差" },
+    { key: "rate", name: "计划完成率" },
   ] as const;
 
   return (
     <section className="panel" aria-label="月度电量统计">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 @xl:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-1.5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="panel-title">{monthLabel(report.month)}电量</h2>
+          <h2 className="panel-title">
+            {monthLabel(report.month)}发电量{" "}
+            <span className="text-muted-foreground font-normal text-(length:--work-label)">kWh</span>
+          </h2>
           <span className="text-sm font-medium text-(--axis-ink)">{monthStatus(report)}</span>
-          <span className="text-muted-foreground text-xs tabular-nums">
-            日报 {report.dayCount} / {days} 天{report.hasData && report.dayCount < days && "，仅计已报电量"}
+          <span className="text-muted-foreground text-(length:--work-label) tabular-nums">
+            日报 {report.dayCount} / {days} 天
           </span>
         </div>
         <Button asChild size="sm" variant="ghost" className="text-(--series-primary)">
@@ -124,33 +128,14 @@ function MonthSummary({ report, cumulative }: { report: MonthlyReport; cumulativ
           </Link>
         </Button>
       </div>
-      <dl data-energy-metrics="" className="grid grid-cols-2 @4xl:grid-cols-4">
-        {metrics.map(({ key, title, icon: Icon }) => (
-          <div
-            key={key}
-            className="min-w-0 space-y-2 p-4 not-last:border-r @max-4xl:nth-[-n+2]:border-b @max-4xl:nth-[2]:border-r-0 @xl:px-5"
-          >
-            <dt className="text-muted-foreground flex items-center gap-2 text-[0.8125rem]">
-              <Icon aria-hidden className="size-4 shrink-0" />
-              {title}
-            </dt>
-            <dd className="flex flex-wrap items-baseline gap-x-1.5">
-              <span
-                className="max-w-full text-[clamp(1.125rem,2.1cqi,1.75rem)] leading-tight font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums data-[metric=actual]:text-(--series-primary)"
-                data-metric={key}
-              >
-                {current[key]}
-              </span>
-              {key !== "rate" && current[key] !== "—" && <span className="text-muted-foreground text-xs">kWh</span>}
-            </dd>
-            {running && (
-              <dd className="text-xs [overflow-wrap:anywhere] text-(--axis-ink) tabular-nums">
-                截至 {Number(report.month.slice(5))} 月累计 {running[key]}
-              </dd>
-            )}
-          </div>
-        ))}
-      </dl>
+      <ReportMetrics
+        items={metrics.map(({ key, name }) => ({
+          name,
+          value: current[key],
+          primary: key === "actual",
+          note: running && `年累计 ${running[key]}`,
+        }))}
+      />
     </section>
   );
 }
@@ -265,7 +250,7 @@ function Reports({ entry }: { entry?: string }) {
         report.completionRate !== row.completionRate));
 
   return (
-    <Tabs value={view} onValueChange={switchView} className="min-w-0 gap-4">
+    <Tabs value={view} onValueChange={switchView} className="min-w-0 gap-3">
       {legacy && (
         <Suspense fallback={null}>
           <MenuDestination
@@ -278,12 +263,30 @@ function Reports({ entry }: { entry?: string }) {
           />
         </Suspense>
       )}
-      <PageHeading
-        title="电量报表"
-        detail={<>{owners || multiStation ? "授权电站" : station.name} · 虚构演示</>}
-        reload={refresh}
-      >
-        {gridYear ? <GridYear /> : <MonthSelect />}
+      <PageHeading title="电量报表" detail={gridYear ? <GridYear /> : <MonthSelect />} reload={refresh}>
+        {gridYear && (
+          <fieldset
+            className="bg-muted inline-flex min-w-0 flex-wrap gap-1 rounded-lg p-[3px]"
+            aria-label="上网年报范围"
+          >
+            {[false, true].map((multi) => (
+              <Button
+                key={String(multi)}
+                size="sm"
+                variant={compare === multi ? "default" : "ghost"}
+                aria-pressed={compare === multi}
+                onClick={() => {
+                  if (compare === multi) return;
+                  menu?.prepareSearch();
+                  setCompare(multi);
+                  refresh();
+                }}
+              >
+                {multi ? "多站对照" : "本站年报"}
+              </Button>
+            ))}
+          </fieldset>
+        )}
         {showGrid && !multiStation && (
           <FileButton
             key={`${station.id}:${period.query}:${snapshot ?? ""}`}
@@ -323,10 +326,7 @@ function Reports({ entry }: { entry?: string }) {
           {showGrid && <GridFilters annual={gridYear} value={filters} change={setFilters} />}
         </div>
       )}
-      {(multiStation || (owners && legacy)) && (
-        <p className="text-muted-foreground text-sm">切换报表后清除分站筛选，工作台电站不变。</p>
-      )}
-      <TabsContent value="generation" className="min-w-0 space-y-5">
+      <TabsContent value="generation" className="min-w-0 space-y-3">
         {mismatch ? (
           <Pending error="月报与年报的当月数据不一致，请重新读取报表。" reload={refresh} />
         ) : (
@@ -339,32 +339,12 @@ function Reports({ entry }: { entry?: string }) {
       </TabsContent>
       {ownersOnly && <OwnerReport revision={revision} reload={refresh} />}
       {legacy && owners && (
-        <TabsContent value="owners" className="min-w-0 space-y-4">
-          <OwnerReport revision={revision} reload={refresh} />
+        <TabsContent value="owners" className="min-w-0 space-y-3">
+          <OwnerReport revision={revision} reload={refresh} clearOnSwitch />
         </TabsContent>
       )}
       {showGrid && (
-        <TabsContent value={view} className="min-w-0 space-y-4">
-          {gridYear && (
-            <div className="bg-muted inline-flex gap-1 rounded-lg p-1">
-              {[false, true].map((multi) => (
-                <Button
-                  key={String(multi)}
-                  size="sm"
-                  variant={compare === multi ? "default" : "ghost"}
-                  aria-pressed={compare === multi}
-                  onClick={() => {
-                    if (compare === multi) return;
-                    menu?.prepareSearch();
-                    setCompare(multi);
-                    refresh();
-                  }}
-                >
-                  {multi ? "多站对照" : "本站年报"}
-                </Button>
-              ))}
-            </div>
-          )}
+        <TabsContent value={view} className="min-w-0 space-y-3">
           {!period.valid && (
             <div role="alert" className="panel flex flex-wrap items-center justify-center gap-2 p-6">
               起始月不能晚于结束月。

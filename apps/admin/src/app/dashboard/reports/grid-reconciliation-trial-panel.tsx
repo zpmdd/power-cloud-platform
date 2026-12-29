@@ -78,7 +78,12 @@ function LossAssumption({ range, unit }: { range: NonNullable<Trial["range"]>; u
       </div>
       <div className="grid min-w-0 items-center gap-2 @xl:grid-cols-2">
         <div className="min-w-0 space-y-1.5">
-          <Label htmlFor={id}>按月输入 · 假设重合量（kWh）</Label>
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <Label htmlFor={id}>按月输入 · 假设重合量（kWh）</Label>
+            <span className="text-muted-foreground text-(length:--work-label)" id={`${id}-range`}>
+              0 至 {amount(range.upper, "kWh")}，整数
+            </span>
+          </div>
           <Input
             id={id}
             type="text"
@@ -89,9 +94,6 @@ function LossAssumption({ range, unit }: { range: NonNullable<Trial["range"]>; u
             aria-invalid={invalid}
             aria-describedby={`${id}-range`}
           />
-          <p id={`${id}-range`} className="text-muted-foreground text-(length:--work-note)">
-            0 至 {amount(range.upper, "kWh")} kWh，取整数。
-          </p>
         </div>
         <div aria-live="polite" className="min-w-0">
           {invalid && <p className="text-destructive">{result.error}</p>}

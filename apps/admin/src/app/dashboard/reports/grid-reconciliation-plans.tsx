@@ -80,7 +80,12 @@ function Curtailment({ trial, plan, unit }: { trial: Trial; plan: number | null;
     <section className="space-y-2 border-t pt-3">
       <h4 className="font-medium">限电对上网完成率的影响</h4>
       <p>按当前上网计划试算，限电与上网须同一计量范围。</p>
-      <Label htmlFor={id}>假设可认定的限电量（kWh）</Label>
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <Label htmlFor={id}>假设可认定的限电量（kWh）</Label>
+        <span className="text-muted-foreground text-(length:--work-label)" id={`${id}-help`}>
+          0 至 {amount(limit, "kWh")}，整数
+        </span>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <Input
           id={id}
@@ -99,9 +104,6 @@ function Curtailment({ trial, plan, unit }: { trial: Trial; plan: number | null;
           清空假设
         </Button>
       </div>
-      <p className="text-muted-foreground text-(length:--work-note)" id={`${id}-help`}>
-        0 至 {amount(limit, "kWh")} kWh，取整数。
-      </p>
       <div aria-live="polite">
         {result?.error && <p className="text-destructive">{result.error}</p>}
         {result && !("error" in result) && (

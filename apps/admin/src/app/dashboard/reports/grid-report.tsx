@@ -2,7 +2,8 @@ import { useState } from "react";
 
 import Link from "next/link";
 
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, Gauge, Target } from "lucide-react";
+import { cn } from "cn";
+import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { monthLabel } from "@/lib/power";
@@ -13,7 +14,7 @@ import { useMenuApplication } from "../_components/workspace/menu-application";
 import { pageFor } from "../_components/workspace/navigation";
 import { Choice } from "../metering/controls";
 import { type Annual, amount, type Metric, rate, type Summary, type Unit } from "../metering/metering";
-import { GridChart, gridPoint, ReportBasis } from "./energy-chart";
+import { GridChart, gridPoint, ReportBasis, ReportMetrics } from "./energy-chart";
 
 export type GridReport = Annual & { stationId: string; snapshot?: string };
 
@@ -78,7 +79,7 @@ export function GridYear() {
   const year = Number(month.slice(0, 4));
   const change = (next: number) => update({ month: `${next}${month.slice(4)}` });
   return (
-    <div className="flex items-center gap-2 rounded-lg border px-1">
+    <div className="flex w-fit items-center gap-2 rounded-lg border px-1">
       <Button
         size="icon-sm"
         variant="ghost"
@@ -112,9 +113,16 @@ export function GridFilters({
   change: (next: Filters) => void;
 }) {
   return (
-    <div data-energy-fields="grid">
+    <div
+      className={cn(
+        "grid min-w-0 grid-cols-1 items-center gap-3 @[450px]:grid-cols-2",
+        annual
+          ? "max-w-[940px] flex-[1_1_700px] @[700px]:grid-cols-[minmax(268px,1.35fr)_repeat(2,minmax(0,1fr))]"
+          : "max-w-[570px] flex-[1_1_460px]",
+      )}
+    >
       {annual && (
-        <div data-energy-field="">
+        <div data-energy-field="" className="col-span-full @[700px]:col-span-1">
           <span>月份范围</span>
           <div data-energy-range="">
             <Choice
@@ -180,59 +188,41 @@ function GridSummary({
   const items = [
     {
       name: "计划上网电量",
-      icon: Target,
       value: amount(supplied.planKwh, unit),
       note: `上网偏差 ${deviation(supplied, unit)}`,
     },
-    { name: "上网电量", icon: ArrowUpRight, value: amount(supplied.actualKwh, unit), note: reported(supplied) },
-    { name: "下网电量", icon: ArrowDownLeft, value: amount(received.actualKwh, unit), note: reported(received) },
+    { name: "上网电量", primary: true, value: amount(supplied.actualKwh, unit), note: reported(supplied) },
+    { name: "下网电量", value: amount(received.actualKwh, unit), note: reported(received) },
     {
       name: "上网完成率",
-      icon: Gauge,
       value: rate(supplied.completionRate),
       note: annual ? `可比 ${comparable} / ${rows.length} 个月` : statuses[progress(supplied)],
     },
   ];
   return (
     <section className="panel" aria-label="上网与下网汇总">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 @xl:px-5">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="panel-title">
-            {label} · {annual ? `筛选合计（${rows.length} 个月）` : "本站小计"}
-          </h2>
-          <span className="text-muted-foreground text-(length:--work-note)">{unit}</span>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-1.5">
+        <h2 className="panel-title">
+          {label} · {annual ? `筛选合计（${rows.length} 个月）` : "本站小计"}
+          <span className="text-muted-foreground ml-2 font-normal text-(length:--work-label)">{unit}</span>
+        </h2>
+        <div className="flex flex-wrap items-center gap-2">
           <ReportBasis>
             <p>上网完成情况按原值比较。无计划、零计划或缺报时不可比，实报零计入。</p>
             {annual && <p>合计完成率只取筛选后可比月份的上网电量合计除以对应计划合计。</p>}
             <p>电量只汇总已报值。CSV 按 kWh 导出，上下网实绩保留至 0.1 kWh。</p>
           </ReportBasis>
+          {!annual && metering && (
+            <Button asChild size="sm" variant="ghost" className="text-(--series-primary)">
+              <Link href={metering.url}>
+                查看计量明细
+                <ArrowRight />
+              </Link>
+            </Button>
+          )}
         </div>
-        {!annual && metering && (
-          <Button asChild size="sm" variant="ghost" className="text-(--series-primary)">
-            <Link href={metering.url}>
-              查看计量明细
-              <ArrowRight />
-            </Link>
-          </Button>
-        )}
       </div>
-      <dl data-energy-metrics="" className="grid grid-cols-2 @4xl:grid-cols-4">
-        {items.map(({ name, icon: Icon, value, note }) => (
-          <div
-            key={name}
-            className="min-w-0 space-y-2 p-4 not-last:border-r @max-4xl:nth-[-n+2]:border-b @max-4xl:nth-[2]:border-r-0 @xl:px-5"
-          >
-            <dt className="text-muted-foreground flex items-center gap-2 text-[0.8125rem]">
-              <Icon aria-hidden className="size-4 shrink-0" />
-              {name}
-            </dt>
-            <dd className="text-[clamp(1.125rem,2.1cqi,1.75rem)] leading-tight font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums">
-              {value}
-            </dd>
-            <dd className="text-xs [overflow-wrap:anywhere] text-(--axis-ink) tabular-nums">{note}</dd>
-          </div>
-        ))}
-      </dl>
+      <ReportMetrics items={items} />
     </section>
   );
 }
@@ -342,7 +332,7 @@ export function GridResults({
 }) {
   const matched = report.months.length;
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {matched > 0 && hasGridData(report.total) ? (
         <GridSummary report={report} label={label} unit={filters.unit} annual={annual} />
       ) : (

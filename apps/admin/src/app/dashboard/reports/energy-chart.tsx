@@ -21,7 +21,7 @@ export function EnergyChart({ unit, data, ...props }: ChartProps) {
           values: values.map((value) => (value === null ? null : Number(decimal(value, unit)))),
         }));
   return (
-    <div className="min-w-0 border-t [&>figure]:rounded-none [&>figure]:border-0">
+    <div className="min-w-0 border-t [&>figure]:rounded-none [&>figure]:border-0 [&>figure]:py-2.5">
       <StatisticsChart {...props} unit={unit} data={readings} />
     </div>
   );
@@ -43,6 +43,30 @@ export function GridChart({ data, unit }: Pick<ChartProps, "data" | "unit">) {
       kind="bar"
       series={["上网电量", "上网计划", "下网电量", "上网偏差"]}
     />
+  );
+}
+
+type ReportMetric = { name: string; value: string; note?: string; primary?: boolean };
+
+export function ReportMetrics({ items }: { items: ReportMetric[] }) {
+  return (
+    <dl className="bg-border grid grid-cols-1 gap-px border-t tabular-nums @[320px]:grid-cols-2 @[880px]:grid-cols-4">
+      {items.map(({ name, value, note, primary }) => (
+        <div
+          key={name}
+          className="bg-card flex min-w-0 flex-col gap-1 px-[clamp(12px,1.5cqi,24px)] py-2.5 leading-snug wrap-anywhere"
+        >
+          <dt className="text-muted-foreground font-medium text-(length:--work-body)">{name}</dt>
+          <dd
+            data-primary={primary && value !== "—"}
+            className="text-[clamp(1.125rem,2.25cqi,1.625rem)] leading-tight font-semibold tracking-tight data-[primary=true]:text-(--series-primary)"
+          >
+            {value}
+          </dd>
+          {note && <dd className="text-(--axis-ink) text-(length:--work-label)">{note}</dd>}
+        </div>
+      ))}
+    </dl>
   );
 }
 

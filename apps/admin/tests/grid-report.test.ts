@@ -67,6 +67,14 @@ function render(months: GridReport["months"], total: Summary, status: Filters["s
   return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 }
 
+test("虚构上网月报四项依次显示计划、实报零、下网缺报及完成率", () => {
+  const row = { month: "2026-11", exportPlanVersion: 1, ...summary(30, 1, 0) };
+  const text = render([row], row, "all", false);
+  assert.ok(text.includes("万 kWh"));
+  assert.ok(text.includes("计划上网电量 0.0001 上网偏差 -0.0001"));
+  assert.ok(text.includes("上网电量 0.0000 已报 1 / 30 天 下网电量 — 已报 0 / 30 天 上网完成率 0.00% 未完成"));
+});
+
 test("全年和筛选合计即使已报天数相同，仍按各自命中月份显示自然天数", () => {
   const months = Array.from({ length: 12 }, (_, i) => {
     const month = `2026-${String(i + 1).padStart(2, "0")}`;

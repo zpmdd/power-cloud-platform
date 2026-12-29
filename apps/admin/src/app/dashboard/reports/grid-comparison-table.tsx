@@ -110,10 +110,10 @@ function ComparisonTable({
   const empty = supplied.planKwh === null && supplied.actualKwh === null && received.actualKwh === null;
   return (
     <section className="panel min-w-0 overflow-hidden" aria-label="多站逐月上网对照">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 @xl:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
         <div className="space-y-1">
           <h2 className="panel-title">{label} · 多站对照</h2>
-          <p className="text-muted-foreground text-xs leading-5 tabular-nums">
+          <p className="text-muted-foreground leading-5 text-(length:--work-label) tabular-nums">
             匹配 {total.stations} / {stations.length} 站 · 可比 {supplied.comparable} / {total.count} 站月 · 上网合计{" "}
             {amount(supplied.actualKwh, unit)} {supplied.actualKwh !== null && unit} · 完成率{" "}
             {rate(supplied.completionRate)}
@@ -191,7 +191,7 @@ export function GridComparison({ filters, revision, reload, reset }: Controls & 
   const period = gridPeriod(month, true, { ...filters, status: "all" });
   const table = { label: period.label, filters, reset };
   return (
-    <OwnerReport revision={revision} reload={reload}>
+    <OwnerReport revision={revision} reload={reload} clearOnSwitch>
       {(sites) =>
         period.valid && (
           <ComparisonReport

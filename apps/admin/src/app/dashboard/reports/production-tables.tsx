@@ -98,9 +98,9 @@ function Results({
   );
   return (
     <section className="panel overflow-hidden">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2">
         <h2 className="panel-title">{period}</h2>
-        <span className="text-muted-foreground mr-auto text-(length:--work-note) tabular-nums">
+        <span className="text-muted-foreground mr-auto text-(length:--work-label) tabular-nums">
           {total && <>覆盖 {total.cells[2]} · </>}
           {table.coverage}
         </span>
@@ -189,10 +189,8 @@ export function ProductionTables({ kind }: { kind: StatisticsView }) {
     />
   );
   return (
-    <div className="space-y-4">
-      <PageHeading title="电量统计" detail="虚构演示 · 授权电站">
-        {!analysis && <GenerationPeriods kind={kind} />}
-      </PageHeading>
+    <div className="space-y-3">
+      <PageHeading title="电量统计" detail={!analysis && <GenerationPeriods kind={kind} />} />
       <OwnerReport revision={revision} reload={reload} conditions={conditions}>
         {(sites) =>
           period.valid ? (

@@ -278,7 +278,10 @@ test("按日追查未填工单，实报零可比，只有本站有入口时提�
   assert.equal(html.match(/href="\/dashboard\/defects"/g)?.length, 3);
   assert.ok(html.includes(`定位本站工单 ${longId}`));
   assert.ok(html.includes(`>${longId}</a> · V2 · 未报`));
-  assert.match(html, /本表保留核对时的版本，工单页显示最新记录/);
+  const tickets = html.match(/<details><summary[^>]*>[^<]*已填 1\/3 单<\/summary>.*?<\/details>/)?.[0];
+  assert.ok(tickets);
+  assert.match(tickets, /本表为核对时的版本，工单页显示最新记录/);
+  assert.doesNotMatch(html.replace(tickets, ""), /工单页显示最新记录/);
   assert.match(html, /DEMO-03[\s\S]*?未报/);
   for (const inaccessible of [render(), render("S2")]) {
     assert.doesNotMatch(inaccessible, /\/dashboard\/defects|工单页显示最新记录/);
@@ -792,8 +795,9 @@ test("同一次查询绑定原筛选、站月和报表快照，显示服务截�
     assert.deepEqual(result.data, reconcileMonth(x));
     assert.equal(result.data.lossDelta, station === "S1" ? 5 : null);
     const html = renderToStaticMarkup(createElement(ReconciliationDetails, { ...result, unit: "kWh" }));
-    assert.match(html, /同一次查询.*截至.*2028-03-01 00:01:02.*东八区.*重新核对/);
-    assert.doesNotMatch(html, /分次核对|独立读取/);
+    assert.ok(html.includes(`<time dateTime="${report.asOf}">2028-03-01 00:01:02</time>（东八区）`));
+    assert.match(html, /逐日核对.*截至.*逐日来源/);
+    assert.doesNotMatch(html, /分次核对|独立读取|修订后需重新核对/);
   }
 });
 
@@ -1214,7 +1218,7 @@ test("仅旧表缺快照或新接口明确 404 时保留分次复查、人工刷
     assert.equal(result.data.lossDelta, 2);
     assert.equal(result.asOf, undefined);
     const html = renderToStaticMarkup(createElement(ReconciliationDetails, { ...result, unit: "kWh" }));
-    assert.match(html, /分次核对.*重新核对/);
+    assert.match(html, /分次核对 · 各来源时间可能不同/);
     assert.doesNotMatch(html, /同一次查询|截至/);
   }
 });

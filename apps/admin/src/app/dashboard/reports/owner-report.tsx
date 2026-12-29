@@ -105,10 +105,10 @@ function OwnerTable({ sites, month, source }: { sites: SiteReading[]; month: str
 
   return (
     <section className="panel min-w-0 overflow-hidden" aria-label="业主及电站月度对照">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 @xl:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="panel-title">{monthLabel(month)}</h2>
-          <span className="text-muted-foreground text-xs tabular-nums">
+          <span className="text-muted-foreground text-(length:--work-label) tabular-nums">
             {owners} 家业主 · {total.count} 座电站 · kWh
           </span>
         </div>
@@ -209,6 +209,7 @@ export type OwnerScope = { owner: Field; station: Field };
 type ReportProps = {
   reload: () => void;
   conditions?: (scope: OwnerScope) => ReactNode;
+  clearOnSwitch?: boolean;
   children?: (sites: OwnerSite[]) => ReactNode;
 };
 
@@ -218,6 +219,7 @@ function ComparisonFilters({
   change,
   reload,
   conditions,
+  clearOnSwitch,
   children,
 }: ReportProps & {
   sites: Station[];
@@ -263,9 +265,16 @@ function ComparisonFilters({
         </div>
       )}
       {(filter.owner !== all.owner || filter.station !== all.station) && (
-        <Button size="sm" variant="outline" onClick={() => change(all)}>
-          清除筛选
-        </Button>
+        <>
+          <Button size="sm" variant="outline" onClick={() => change(all)}>
+            清除筛选
+          </Button>
+          {clearOnSwitch && (
+            <span className="text-muted-foreground text-(length:--work-label)">
+              切换报表清除分站筛选，工作台电站不变
+            </span>
+          )}
+        </>
       )}
     </div>
   );
@@ -307,7 +316,7 @@ function ComparisonFilters({
   );
 }
 
-export function OwnerReport({ revision, reload, conditions, children }: ReportProps & { revision: number }) {
+export function OwnerReport({ revision, ...props }: ReportProps & { revision: number }) {
   const { station, stations, role, username, actorId, month } = useStation();
   const [filter, setFilter] = useReportFilter(all);
   const sites = useMemo(() => [...new Map(stations.map((site) => [site.id, site])).values()], [stations]);
@@ -318,10 +327,7 @@ export function OwnerReport({ revision, reload, conditions, children }: ReportPr
       sites={sites}
       filter={filter}
       change={setFilter}
-      reload={reload}
-      conditions={conditions}
-    >
-      {children}
-    </ComparisonFilters>
+      {...props}
+    />
   );
 }

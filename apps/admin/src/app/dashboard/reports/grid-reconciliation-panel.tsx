@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import Link from "next/link";
 
@@ -7,10 +7,10 @@ import { Download, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useOperation } from "@/hooks/use-resource";
 import { errorMessage, jsonRequest, stationPath } from "@/lib/api";
-import { monthLabel } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { ViewHint } from "../_components/view-hint";
 import { useMenuApplication } from "../_components/workspace/menu-application";
 import { pageFor } from "../_components/workspace/navigation";
 import { amount, flag, labels, rate, types, type Unit } from "../metering/metering";
@@ -123,34 +123,38 @@ function TicketLoss({
 }) {
   if (!day.tickets) return "未核";
   if (!day.tickets.length) return "无工单";
+  const tickets = day.tickets.filter((ticket) => !expanded || ticket.lostKwh == null);
   return (
     <details open={expanded || undefined}>
       <summary className="cursor-pointer text-(--series-primary) @xl:scroll-ml-32">
         {reportedAmount(day.ticketLoss, unit)} · 已填 {day.known}/{day.tickets.length} 单
       </summary>
-      {day.tickets
-        .filter((ticket) => !expanded || ticket.lostKwh == null)
-        .map((ticket) => (
-          <p
-            className="mt-1 ml-auto w-max max-w-[min(24rem,75cqi)] [overflow-wrap:anywhere] whitespace-normal text-(length:--work-note)"
-            key={ticket.id}
-          >
-            {trace && trace.stationId === ticket.stationId ? (
-              <Link
-                href="/dashboard/defects"
-                prefetch={false}
-                aria-label={`定位本站工单 ${ticket.id}`}
-                className="inline-block max-w-full text-(--series-primary) underline underline-offset-4 @xl:scroll-ml-32"
-                onNavigate={() => trace.locate(ticket.id)}
-              >
-                {ticket.id}
-              </Link>
-            ) : (
-              ticket.id
-            )}{" "}
-            · {version(ticket.version)} · {reportedAmount(ticket.lostKwh ?? null, unit)}
-          </p>
-        ))}
+      {trace && tickets.some((ticket) => ticket.stationId === trace.stationId) && (
+        <p className="text-muted-foreground mt-1 ml-auto w-max max-w-[min(12em,65cqi)] whitespace-normal text-(length:--work-label)">
+          本表为核对时的版本，工单页显示最新记录。
+        </p>
+      )}
+      {tickets.map((ticket) => (
+        <p
+          className="mt-1 ml-auto w-max max-w-[min(24rem,75cqi)] [overflow-wrap:anywhere] whitespace-normal text-(length:--work-note)"
+          key={ticket.id}
+        >
+          {trace && trace.stationId === ticket.stationId ? (
+            <Link
+              href="/dashboard/defects"
+              prefetch={false}
+              aria-label={`定位本站工单 ${ticket.id}`}
+              className="inline-block max-w-full text-(--series-primary) underline underline-offset-4 @xl:scroll-ml-32"
+              onNavigate={() => trace.locate(ticket.id)}
+            >
+              {ticket.id}
+            </Link>
+          ) : (
+            ticket.id
+          )}{" "}
+          · {version(ticket.version)} · {reportedAmount(ticket.lostKwh ?? null, unit)}
+        </p>
+      ))}
     </details>
   );
 }
@@ -171,18 +175,13 @@ function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; 
   }[view];
   return (
     <>
-      {trace &&
-        rows.some((day) =>
-          day.tickets?.some(
-            (ticket) => ticket.stationId === trace.stationId && (!onlyMissing || ticket.lostKwh == null),
-          ),
-        ) && (
-          <p className="text-muted-foreground px-4 pb-2 text-(length:--work-note) @xl:px-5">
-            本表保留核对时的版本，工单页显示最新记录。
-          </p>
-        )}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 @xl:px-5">
-        <h3 className="text-sm font-medium">逐日来源 · {rows.length} 天</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-1.5">
+        <div className="flex flex-[1_1_145px] flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h3 className="font-medium text-(length:--work-body)">逐日来源 · {rows.length} 天</h3>
+          {data.missing > 0 && (
+            <span className="text-muted-foreground text-(length:--work-label)">整月 {data.missing} 天缺项或未核</span>
+          )}
+        </div>
         <div className="*:aria-pressed:border-primary *:aria-pressed:text-primary flex min-w-0 flex-wrap gap-2 *:h-auto *:min-h-[36px] *:max-w-full *:whitespace-normal *:aria-pressed:bg-(--row-selected)">
           {data.differences.length > 0 && (
             <Button
@@ -216,7 +215,7 @@ function DailyChecks({ data, unit, trace }: { data: Reconciliation; unit: Unit; 
       </div>
       {onlyMissing && (
         <p role="status" className="text-muted-foreground px-4 py-2 leading-5 text-(length:--work-note) @xl:px-5">
-          仅列未填工单。合计和已填笔数含当天全部工单，导出范围仍为整月。
+          仅列未填工单，合计与已填笔数按整天统计，导出整月。
         </p>
       )}
       {rows.length > 0 && (
@@ -515,10 +514,9 @@ function DailyDownload({ source }: { source: DailyExport }) {
         onClick={save}
       >
         <Download />
-        {download.busy ? "正在核对版本…" : "导出整月逐日核对表"}
+        {download.busy ? "正在核对版本…" : "导出整月核对 CSV（kWh）"}
         {expired && "（请先重新核对）"}
       </Button>
-      <span className="text-muted-foreground">CSV · kWh</span>
       {download.failure && (
         <p role="alert" className="text-destructive w-full">
           未导出。{download.failure.message}
@@ -591,41 +589,52 @@ export function GridReconciliation({
   if (!report?.months.length) return null;
   const current = result?.report === report ? result : undefined;
   const data = current?.data;
+  const actions = (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <ReportBasis label="核对口径">
+        <p>发电和上网按各自已报实绩与当月正计划核对。只合计已填值，缺报留空，实报零保留。</p>
+        <p>核对结果以查询时的数据为准，修订后需重新核对。</p>
+        <p>工单按东八区报缺日统计。初报有值即计入，未填时只计已归档确认的最后一次补报。</p>
+        <p>当天有工单且日报、工单损失均填全才计算差额。限电标记为是或限电量为正，且任一来源有正损失时计为同日。</p>
+      </ReportBasis>
+      {data && (
+        <DailyDownload
+          source={{
+            role,
+            actorId,
+            stationId: station.id,
+            month,
+            query,
+            grid: report,
+            reading: { data, asOf: current.asOf, snapshot: current.snapshot },
+          }}
+        />
+      )}
+      <ViewHint text="重新核对">
+        <Button
+          type="button"
+          size="icon-sm"
+          aria-label="重新核对"
+          variant="outline"
+          disabled={!current}
+          onClick={refresh}
+        >
+          <RefreshCw aria-hidden />
+        </Button>
+      </ViewHint>
+    </div>
+  );
   return (
     <section className="panel min-w-0 overflow-hidden" aria-label="月度电量分析与逐日核对">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 @xl:px-5">
-        <h2 className="panel-title">
-          {monthLabel(month)} · 逐日核对（{unit}）
-        </h2>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <ReportBasis label="核对口径">
-            <p>发电和上网按各自已报实绩与当月正计划核对。整月核对表按 kWh 导出，缺报留空，实报零保留。</p>
-            <p>工单按东八区报缺日统计。初报有值即计入，未填时只计已归档确认的最后一次补报。</p>
-            <p>当天有工单且日报、工单损失均填全才计算差额。限电标记为是或限电量为正，且任一来源有正损失时计为同日。</p>
-          </ReportBasis>
-          {data && (
-            <DailyDownload
-              source={{
-                role,
-                actorId,
-                stationId: station.id,
-                month,
-                query,
-                grid: report,
-                reading: { data, asOf: current.asOf, snapshot: current.snapshot },
-              }}
-            />
-          )}
-
-          <Button size="sm" variant="outline" disabled={!current} onClick={refresh}>
-            <RefreshCw />
-            重新核对
-          </Button>
-        </div>
-      </div>
-      {!data && <Pending error={current?.error} reload={refresh} />}
+      {!data && (
+        <>
+          <ReconciliationHeading unit={unit} actions={actions} pending />
+          <Pending error={current?.error} reload={refresh} />
+        </>
+      )}
       {data && (
         <ReconciliationDetails
+          actions={actions}
           data={data}
           unit={unit}
           changed={current.changed}
@@ -643,7 +652,42 @@ export function GridReconciliation({
   );
 }
 
+function ReconciliationHeading({
+  unit,
+  asOf,
+  actions,
+  pending,
+}: {
+  unit: Unit;
+  asOf?: string;
+  actions?: ReactNode;
+  pending?: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-1.5">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="panel-title">
+          逐日核对 <span className="text-muted-foreground font-normal text-(length:--work-label)">{unit}</span>
+        </h2>
+        {!pending && (
+          <p role="status" className="text-muted-foreground text-(length:--work-label) tabular-nums">
+            {asOf ? (
+              <>
+                截至 <time dateTime={asOf}>{asOf.slice(0, 19).replace("T", " ")}</time>（东八区）
+              </>
+            ) : (
+              "分次核对 · 各来源时间可能不同"
+            )}
+          </p>
+        )}
+      </div>
+      {actions}
+    </div>
+  );
+}
+
 export function ReconciliationDetails({
+  actions,
   data,
   unit,
   changed,
@@ -652,6 +696,7 @@ export function ReconciliationDetails({
   snapshot,
   trace,
 }: {
+  actions?: ReactNode;
   data: Reconciliation;
   trace?: TicketTrace;
   unit: Unit;
@@ -662,29 +707,17 @@ export function ReconciliationDetails({
 }) {
   return (
     <>
-      <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 px-4 py-2 leading-relaxed text-(length:--work-note) @xl:px-5">
-        <p role="status">
-          {asOf ? (
-            <>
-              同一次查询 · 截至 <time dateTime={asOf}>{asOf.slice(0, 19).replace("T", " ")}</time>（东八区）。
-            </>
-          ) : (
-            "分次核对 · 当前服务分别读取各来源，读取时间可能不同。"
-          )}
-          修订后需重新核对。
+      <ReconciliationHeading unit={unit} actions={actions} asOf={asOf} />
+      {changed && (
+        <p role="status" className="px-4 pb-2 text-(--series-primary) text-(length:--work-body)">
+          同月来源版本已变化，已更新明细。
         </p>
-        {changed && (
-          <p role="status" className="text-(--series-primary)">
-            同月来源版本已变化，已更新明细。
-          </p>
-        )}
-        {data.issues.length > 0 && (
-          <p role="alert" className="text-destructive">
-            {data.issues.join(" ")}
-          </p>
-        )}
-        {data.missing > 0 && <p>{data.missing} 天缺项或未核，仅合计已填值。</p>}
-      </div>
+      )}
+      {data.issues.length > 0 && (
+        <p role="alert" className="text-destructive px-4 pb-2 text-(length:--work-body)">
+          {data.issues.join(" ")}
+        </p>
+      )}
       {previous && changed && asOf && snapshot && !data.issues.length && (
         <LastReading previous={previous} data={data} unit={unit} />
       )}
@@ -711,9 +744,11 @@ export function ReconciliationDetails({
             {data.lossDelta === 0 && "。正负差额相抵，请逐日核对。"}
           </p>
         )}
-        <p className="text-muted-foreground text-(length:--work-note)">
-          同日报损未必属于同一事件，不合并损失或加回实绩。
-        </p>
+        {data.sharedLoss != null && data.sharedLoss > 0 && (
+          <p className="text-muted-foreground text-(length:--work-label)">
+            同日报损可能来自不同事件，不合并损失或加回实绩。
+          </p>
+        )}
       </div>
       <ReconciliationTrial key={snapshot} data={data} unit={unit} snapshot={asOf ? snapshot : undefined} />
     </>

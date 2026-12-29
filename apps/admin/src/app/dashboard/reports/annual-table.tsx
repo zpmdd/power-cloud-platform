@@ -170,21 +170,12 @@ function ReportRows({
           </Button>
         </Empty>
       )}
-      <div
-        className={cn(
-          "flex-wrap justify-between gap-x-4 gap-y-1 border-t px-4 py-2 leading-5 text-(--axis-ink) text-(length:--work-note)",
-          cumulative || filter !== "全部偏差" ? "flex" : "hidden @4xl:flex",
-        )}
-      >
-        <span>
+      {(cumulative || filter !== "全部偏差") && (
+        <p className="border-t px-4 py-2 text-(--axis-ink) text-(length:--work-label)">
           {cumulative && "从 1 月累计，空月沿用上月累计。"}
           {filter !== "全部偏差" && `已筛出 ${visible.length} 个月，全年合计不受筛选影响。`}
-        </span>
-        <span className="hidden items-center gap-1.5 @4xl:inline-flex">
-          <span aria-hidden className="border-foreground h-2.5 border-l" />
-          标线为 100%
-        </span>
-      </div>
+        </p>
+      )}
     </>
   );
 }
@@ -214,16 +205,16 @@ export function AnnualTable({ report, error, reload }: { report?: AnnualReport; 
   return (
     <section className="panel overflow-hidden" aria-label="年度电量统计">
       <Tabs value={mode} onValueChange={setMode} className="gap-0">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 @xl:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <h2 className="panel-title">{report.year} 年电量统计</h2>
-            <span className="text-muted-foreground text-xs">
+            <span className="text-muted-foreground text-(length:--work-label)">
               计划覆盖 {count} 个月 · 可比 {comparable} 个月 · 日报 {report.total.dayCount} 天 · kWh
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <ReportBasis>
-              <p>发电实绩取生产日报。累计和全年完成率按有正计划和实报的月份汇总，实报零计入。</p>
+              <p>发电量仅计已报实绩，实报零计入。累计和全年完成率按有正计划和实报的月份汇总，完成率标线为 100%。</p>
               <p>计划与实报各自合计。偏差为实际减计划，有月份只报一项时不计算区间偏差。</p>
             </ReportBasis>
             <TabsList aria-label="统计方式">

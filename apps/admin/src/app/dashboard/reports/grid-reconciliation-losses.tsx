@@ -49,7 +49,12 @@ function Transfer({ data, unit }: Props) {
       </Select>
       {selected && (
         <>
-          <Label htmlFor={inputId}>假设分至次月的电量（kWh）</Label>
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+            <Label htmlFor={inputId}>假设分至次月的电量（kWh）</Label>
+            <span className="text-muted-foreground text-(length:--work-label)" id={`${inputId}-range`}>
+              0 至 {amount(selected.lostKwh, "kWh")}，整数
+            </span>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <Input
               id={inputId}
@@ -65,9 +70,6 @@ function Transfer({ data, unit }: Props) {
               清空分摊
             </Button>
           </div>
-          <p className="text-muted-foreground text-(length:--work-note)" id={`${inputId}-range`}>
-            0 至 {amount(selected.lostKwh, "kWh")} kWh，取整数。
-          </p>
           <div aria-live="polite">
             {preview?.error && <p className="text-destructive">{preview.error}</p>}
             {preview && !("error" in preview) && (
