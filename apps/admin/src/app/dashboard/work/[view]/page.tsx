@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 
-import { findBusiness } from "../../_components/workspace/business";
+import { businessHref, findBusiness } from "../../_components/workspace/business";
+import { pageFor } from "../../_components/workspace/navigation";
 import { BusinessBody } from "../business-body";
 
 const modules = {
@@ -32,7 +33,8 @@ const modules = {
 type Props = { params: Promise<{ view: string }> };
 
 export async function generateMetadata({ params }: Props) {
-  return { title: findBusiness((await params).view)?.title };
+  const entry = findBusiness((await params).view);
+  return { title: entry && pageFor(businessHref(entry.key))?.title };
 }
 
 export default async function BusinessPage({ params }: Props) {

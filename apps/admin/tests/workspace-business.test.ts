@@ -19,6 +19,8 @@ import {
   workspaceDefaults,
   workspacePages,
 } from "../src/app/dashboard/_components/workspace/navigation";
+import { syncWorkspaceTitle } from "../src/app/dashboard/_components/workspace/workspace-tabs";
+import { generateMetadata } from "../src/app/dashboard/work/[view]/page";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -64,6 +66,37 @@ test("原模块按实际地址取页签标题，不覆盖定制菜单、独立�
   assert.equal(pageHeadingTitle("巡检方案", undefined, "/dashboard/standards"), "巡检方案");
   assert.equal(pageHeadingTitle("菜单管理 · 角色权限", undefined, "/dashboard/organization"), "菜单管理 · 角色权限");
   assert.equal(pageHeadingTitle("用户管理 · 部门成员", undefined, businessHref("departments")), "用户管理 · 部门成员");
+});
+
+test("工作页服务端标题使用当前页签名，交给根布局追加平台名", async () => {
+  for (const { key } of businessEntries) {
+    const metadata = await generateMetadata({ params: Promise.resolve({ view: key }) });
+    assert.equal(metadata.title, pageFor(businessHref(key))?.title, key);
+  }
+  const missing = await generateMetadata({ params: Promise.resolve({ view: "unknown" }) });
+  assert.equal(missing.title, undefined);
+});
+
+test("浏览器标题区分全部工作台入口，离开后保留后续页面的标题", () => {
+  const target = { title: "电力云平台" };
+  const titles = new Set<string>();
+  for (const page of workspacePages) {
+    const restore = syncWorkspaceTitle(target, page);
+    assert.equal(target.title, `${page.title} · 电力云平台`);
+    titles.add(target.title);
+    restore?.();
+    assert.equal(target.title, "电力云平台");
+  }
+  assert.equal(titles.size, 78);
+  assert.ok(titles.has("生产日报 · 电力云平台"));
+  assert.ok(titles.has("发电日报 · 电力云平台"));
+
+  const restore = syncWorkspaceTitle(target, pageFor("/dashboard/knowledge"));
+  assert.equal(target.title, "故障类别与案例 · 电力云平台");
+  target.title = "其他页面";
+  restore?.();
+  syncWorkspaceTitle(target, undefined);
+  assert.equal(target.title, "其他页面");
 });
 
 test("菜单合并后，所有业务入口和原模块地址仍可独立打开、固定与恢复", () => {

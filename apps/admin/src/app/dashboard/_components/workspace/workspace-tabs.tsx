@@ -12,7 +12,7 @@ import { validNode } from "@/lib/station-options";
 import { useScope } from "../scope";
 import { useSidebarSections } from "../sidebar/section-navigation";
 import { useMenuApplication, useMenuWorkspace } from "./menu-application";
-import { pageFor, pathOf } from "./navigation";
+import { type Page, pageFor, pathOf } from "./navigation";
 import { TabManager } from "./tab-manager";
 import { useWorkspace, WorkspaceLink } from "./workspace";
 
@@ -119,15 +119,30 @@ export function WorkspaceDetails({
   return detailSlot ? createPortal(children, detailSlot) : children;
 }
 
+// 纯客户端原页没有服务端标题。离开时只还原自己写入的标题，避免覆盖下一页的元数据。
+export function syncWorkspaceTitle(target: Pick<Document, "title">, page?: Page) {
+  if (!page) return;
+  const previous = target.title;
+  const title = `${page.title} · 电力云平台`;
+  if (previous === title) return;
+  target.title = title;
+  return () => {
+    if (target.title === title) target.title = previous;
+  };
+}
+
 export function WorkspaceTabs() {
   const { tabs, pinned, path, closeTabs, openPage, available, current, setDetailSlot } = useMenuWorkspace();
   const { mayLeave, station, empty } = useScope();
   const menu = useMenuApplication();
   const { contextFor, related } = useSidebarSections();
-  const link = menu && !menu.status?.checking && !empty && station && validNode(station) ? related : undefined;
+  const ready = menu && !empty && station && validNode(station);
+  const link = ready && !menu.status?.checking ? related : undefined;
   const linkTitle = link?.target.id === "daily" ? "当月发电日报" : link?.target.title;
   const track = useRef<HTMLDivElement>(null);
   const pending = useRef("");
+
+  useLayoutEffect(() => syncWorkspaceTitle(document, ready ? current : undefined), [ready, current]);
 
   useLayoutEffect(() => {
     const strip = track.current;

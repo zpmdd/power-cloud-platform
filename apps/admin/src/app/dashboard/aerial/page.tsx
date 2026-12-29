@@ -1,6 +1,6 @@
 import { Empty } from "../_components/state";
 
-export const metadata = { title: "无人机管理" };
+export const metadata = { title: "无人机管理（预留）" };
 
 export default function Page() {
   return (
