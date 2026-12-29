@@ -57,7 +57,7 @@ export function Status({ row }: { row: SafetyRecord }) {
   return (
     <span
       className={cn(
-        "shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium",
+        "inline-flex shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap",
         retainedInspection(row) ? tones.archived : tones[row.status],
       )}
     >
@@ -122,6 +122,17 @@ function checkedDayLabel(row: Inspection) {
   return validDay(row.checkedDate) ? row.checkedDate : "未记录检查日";
 }
 
+function LedgerTime({ value }: { value: string }) {
+  const [day, clock] = value.split(" ");
+  return (
+    <>
+      <span className="whitespace-nowrap">{day}</span>
+      {clock && " "}
+      {clock && <span className="whitespace-nowrap">{clock}</span>}
+    </>
+  );
+}
+
 type ExtraConditions = ComponentProps<typeof HazardConditions>;
 
 export function RecordTools({
@@ -133,7 +144,7 @@ export function RecordTools({
     <ListTools {...tools}>
       {children}
       {extra && (
-        <div data-expanded-filters="" className="order-last min-w-0 basis-full">
+        <div className="order-last min-w-0 basis-full">
           <HazardConditions {...extra} />
         </div>
       )}
@@ -261,7 +272,7 @@ export function Records({
   const editPrompt = checks ? "请选择一条待检查计划" : "请选择一条待整改或已退回的隐患";
   const workHint = checks ? "检查单位 / 检查内容" : "位置 / 内容";
   const legacyHint = checks ? "检查内容、单位、检查人或编号" : "位置、隐患内容、责任人或编号";
-  const fields = (
+  const conditions = (
     <>
       {changeProject && (
         <>
@@ -308,6 +319,15 @@ export function Records({
           filters={inspectionFilters}
           change={setInspectionFilters}
         />
+      )}
+    </>
+  );
+  const fields = (
+    <>
+      {toolbar && !checks ? (
+        <div data-filters={changeProject ? "hazards" : "report-hazards"}>{conditions}</div>
+      ) : (
+        conditions
       )}
       <div data-actions="" data-wide={checks ? undefined : ""}>
         <Button
@@ -443,7 +463,7 @@ export function Records({
               <tr>
                 {toolbar ? (
                   <>
-                    <th>
+                    <th className="w-px">
                       <input
                         type="checkbox"
                         aria-label={checks ? "全选当前检查结果" : "全选当前隐患结果"}
@@ -493,11 +513,11 @@ export function Records({
                     <th>{checks ? "检查内容" : "隐患内容 / 位置"}</th>
                     <th className="hidden @2xl:table-cell">{checks ? "检查单位" : "责任人"} / 项目部</th>
                     {checks && <th className="hidden @2xl:table-cell">检查人</th>}
-                    <th className="hidden @xl:table-cell">{checks ? "计划 / 检查日期" : "发现 / 整改期限"}</th>
-                    <th className="hidden @4xl:table-cell">{checks ? "归档时间" : "最近提交 / 复查销号"}</th>
+                    <th>{checks ? "计划 / 检查日期" : "发现 / 整改期限"}</th>
+                    <th>{checks ? "归档时间" : "最近提交 / 复查销号"}</th>
                   </>
                 )}
-                <th>状态</th>
+                <th className="w-px">状态</th>
                 <th className="text-right">操作</th>
               </tr>
             </thead>
@@ -577,7 +597,7 @@ export function Records({
                             {row.inspector || "—"}
                           </td>
                         )}
-                        <td className="hidden @xl:table-cell">
+                        <td className="whitespace-nowrap">
                           {inspection ? row.plannedDate : (validDay(row.foundDate) && row.foundDate) || "—"}
                           <div className="text-muted-foreground mt-1 text-xs">
                             {inspection ? checkedDayLabel(row) : row.dueDate}
@@ -585,19 +605,22 @@ export function Records({
                         </td>
                       </>
                     )}
-                    <td className={toolbar ? "whitespace-nowrap" : "hidden @4xl:table-cell"}>
-                      {inspection && (row.archivedAt ? timestamp(row.archivedAt).slice(0, 16) : "—")}
-                      {!inspection && (
+                    <td>
+                      {inspection ? (
+                        <LedgerTime value={row.archivedAt ? timestamp(row.archivedAt).slice(0, 16) : "—"} />
+                      ) : (
                         <>
-                          {lastSubmission(row) || "—"}
-                          <div className="text-muted-foreground mt-1 text-xs">{closedTime(row) || "—"}</div>
+                          <LedgerTime value={lastSubmission(row) || "—"} />
+                          <div className="text-muted-foreground mt-1 text-xs">
+                            <LedgerTime value={closedTime(row) || "—"} />
+                          </div>
                         </>
                       )}
                     </td>
                     <td>
                       <Status row={row} />
                     </td>
-                    <td className="text-right">
+                    <td className="text-right whitespace-normal">
                       {canRevise(role, row) && (
                         <Button
                           variant="ghost"
@@ -646,10 +669,10 @@ export function Records({
   );
 }
 
-function WorkColumns({ row }: { row: SafetyRecord }) {
+export function WorkColumns({ row }: { row: SafetyRecord }) {
   return isInspection(row) ? (
     <>
-      <td>
+      <td className="whitespace-nowrap">
         {checkedDayLabel(row)}
         <div className="text-muted-foreground text-xs">计划 {row.plannedDate}</div>
       </td>
@@ -665,12 +688,12 @@ function WorkColumns({ row }: { row: SafetyRecord }) {
       <td className="max-w-44 min-w-14 wrap-anywhere whitespace-normal" title={row.owner}>
         {row.owner || "未采集"}
       </td>
-      <td>
+      <td className="whitespace-nowrap">
         {validDay(row.foundDate) ? row.foundDate : "未采集"}
         <div className="text-muted-foreground text-xs">期限 {row.dueDate}</div>
       </td>
-      <td className="whitespace-nowrap" title="最近一次提交整改时自述的实际完成时间（北京时间）">
-        {completionTime(row) || "未填"}
+      <td title="最近一次提交整改时自述的实际完成时间（北京时间）">
+        <LedgerTime value={completionTime(row) || "未填"} />
       </td>
     </>
   );

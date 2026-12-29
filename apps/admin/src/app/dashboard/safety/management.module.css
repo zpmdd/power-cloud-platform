@@ -122,17 +122,38 @@
   min-height: 28px;
 }
 
-.page[data-safety] form[id] > div > [data-expanded-filters] {
-  grid-column: 1 / -1;
+/* 隐患条件独立排栏，四个按钮在表单末尾按实际宽度排布。 */
+.page[data-safety] form[id] > div:has(> [data-actions][data-wide]) {
+  align-items: end;
+  justify-content: flex-end;
 }
 
-@container management (width >= 740px) {
-  .page[data-safety] form[id] > div > [data-actions][data-wide] {
-    grid-column: span 4;
+.page[data-safety] form[id] [data-actions][data-wide] {
+  justify-content: flex-end;
+
+  > button {
+    height: auto;
+    padding-block: 4px;
+  }
+}
+
+@container management (740px <= width < 980px) {
+  .page[data-safety] [data-filters="hazards"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container management (width >= 510px) {
+  .page[data-safety] [data-filters="report-hazards"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @container management (width >= 980px) {
+  .page[data-safety] [data-filters="report-hazards"] {
+    flex: 1 1 0;
+  }
+
   .page [data-filters][data-week]:not([hidden]) {
     grid-template-columns: repeat(2, minmax(0, 1fr)) 6em minmax(0, 1.7fr) max-content;
   }
