@@ -2,10 +2,11 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { buildAreaFrames } from "../src/app/dashboard/assets/area-frames";
 import { pickedPoint, siteFrame } from "../src/app/dashboard/assets/asset-map";
 import type { Asset } from "../src/app/dashboard/assets/assets";
 import { initialDisplay, StationGrid } from "../src/app/dashboard/assets/position-editor";
-import { stationMap } from "../src/app/dashboard/work/station-map";
+import { type StationMap, stationMap } from "../src/app/dashboard/work/station-map";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -23,7 +24,7 @@ test("虚构站的站域等比入框，放大滚动后从图内读回同一设�
   assert.deepEqual(pickedPoint(box, box.left + 456 - site.x, box.top + 420 - site.y), { x: 0.16, y: 0.22 });
 });
 
-test("虚构站地理位置和标注图共用同一站域、站界、相对比例尺和选中点", () => {
+test("虚构站地理位置和标注图先显示站界与选中点，铺图后共用同一站域和相对比例尺", () => {
   const map = stationMap("S1");
   assert.ok(map);
   const root = { id: map.stationId, name: "虚构光伏站", children: [], deviceCount: 1 };
@@ -46,30 +47,51 @@ test("虚构站地理位置和标注图共用同一站域、站界、相对比�
     version: 1,
     updatedAt: null,
   };
+  const layer = { map, center: { current: null }, setDrawn: () => undefined };
   for (const mode of ["map", "positions"] as const) {
-    for (const image of [undefined, map.url] as const) {
-      const html = renderToStaticMarkup(
+    const grid = { mode, display: { ...initialDisplay, zoom: 200 }, update: () => undefined };
+    const plan = renderToStaticMarkup(
+      createElement(StationGrid, {
+        ...grid,
+        stationId: root.id,
+        siteLayer: { ...layer, image: map.url, drawn: undefined },
+      }),
+    );
+    assert.match(plan, /场站边界由 P1 至 P6/);
+    assert.ok(!plan.includes(map.url));
+    const renderGrid = (devices: Asset[], drawn: StationMap | undefined, image: StationMap["url"] | undefined) => {
+      const area = { ...root, deviceCount: devices.length };
+      return renderToStaticMarkup(
         createElement(StationGrid, {
-          mode,
+          ...grid,
           illustrated: true,
-          siteLayer: { map, image, center: { current: null } },
-          root,
-          selectedArea: root,
-          frames: [],
-          asset,
-          devices: [asset],
-          display: { ...initialDisplay, zoom: 200 },
+          siteLayer: { ...layer, image, drawn },
+          root: area,
+          selectedArea: area,
+          frames: buildAreaFrames(area, area, devices, devices, true),
+          asset: devices[0],
+          devices,
           select: () => undefined,
-          update: () => undefined,
         }),
       );
-      assert.equal(html.includes(map.url), Boolean(image));
-      assert.match(html, image ? /本机虚构三维演示.*无地理配准/ : /站内网格示意/);
+    };
+    // 静态渲染分别传入点位层首次提交前后和底图解码中的状态。
+    for (const [drawn, image, visible] of [
+      [undefined, map.url, false],
+      [map, undefined, false],
+      [map, map.url, true],
+    ] as const) {
+      const html = renderGrid([asset], drawn, image);
+      assert.equal(html.includes(map.url), visible);
+      assert.match(html, visible ? /本机虚构三维演示.*无地理配准/ : /站内网格示意/);
       assert.match(html, /width:min\(200cqw, 320cqh\);height:min\(125cqw, 200cqh\)/);
       assert.match(html, /125% 140%;background-position:0 0, 0 0, 50% 50%/);
       assert.match(html, /场站边界由 P1 至 P6/);
       assert.match(html, /相对比例尺/);
       assert.match(html, /aria-pressed="true"[^>]*data-device-id="S1-D1"[^>]*style="left:16%;top:22%"/);
     }
+    const empty = renderGrid([], map, map.url);
+    assert.match(empty, /当前筛选范围内没有可显示的设备标记/);
+    assert.ok(empty.includes(map.url));
   }
 });

@@ -1,4 +1,4 @@
-import { type MouseEvent, useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
 import {
@@ -65,11 +65,15 @@ type Display = typeof initialDisplay;
 export function useAssetMap(stationId?: string) {
   const map = stationMap(stationId);
   const decoded = useStationMap(stationId);
+  const [drawn, setDrawn] = useState<typeof map>();
   const center = useRef<{ areaId: string; mode: string; zoom: number; point: Point } | null>(null);
   useLayoutEffect(() => {
-    if (!map) center.current = null;
+    if (!map) {
+      center.current = null;
+      setDrawn(undefined);
+    }
   }, [map]);
-  return map && { map, image: decoded?.url, center };
+  return map && { map, image: decoded?.url, center, drawn, setDrawn };
 }
 
 type GridProps = {
@@ -148,7 +152,13 @@ export function StationGrid(props: StationPlan | DeviceGrid) {
   const { url, picker } = useLocalMap();
   const layer = !url && props.siteLayer?.map.stationId === stationId ? props.siteLayer : undefined;
   const frame = layer && siteFrame(layer.map, zoom);
-  const background = url || layer?.image;
+  // 核齐的空目录也有 frames。首次提交点位层后才铺底图，同站换设备沿用已绘制的图版。
+  const verified = frames && layer?.map;
+  const setDrawn = layer?.setDrawn;
+  useEffect(() => {
+    setDrawn?.(verified);
+  }, [setDrawn, verified]);
+  const background = url || (layer && verified && layer.drawn === verified ? layer.image : undefined);
   const center = layer?.center;
   const areaId = selectedArea?.id ?? stationId;
   const canPan = (illustrated === true || Boolean(url)) && zoom > 100;
