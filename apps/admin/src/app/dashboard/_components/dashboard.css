@@ -115,41 +115,106 @@ html[data-content-layout="centered"] .workspace-frame {
   max-width: var(--breakpoint-2xl, 96rem);
 }
 
-/* Shared surfaces keep the same hierarchy in every Studio theme. */
+/* 表格和弹层共用同一套字号，主题继续决定行高、边线和选中色。 */
 @layer components {
+  body:has([data-dashboard]) {
+    --work-body: max(14px, 0.8rem);
+    --work-label: max(13px, 0.75rem);
+    --work-note: max(13px, 0.7rem);
+  }
+
+  .work-heading,
+  .work-heading-info,
+  .work-heading-actions {
+    display: flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .work-heading {
+    justify-content: space-between;
+    gap: 10px 16px;
+  }
+
+  .work-heading-info {
+    gap: 4px 12px;
+    color: var(--muted-foreground);
+    font-size: var(--work-note);
+    overflow-wrap: anywhere;
+  }
+
+  .work-heading-info h1 {
+    color: var(--foreground);
+    font-size: max(21px, 1.3rem);
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .work-heading-actions:empty {
+    display: none;
+  }
+
+  .work-status {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: clamp(24px, 6vh, 48px) 16px;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: var(--work-body);
+    color: var(--muted-foreground);
+  }
+
+  .work-status > svg {
+    flex-shrink: 0;
+    color: var(--primary);
+  }
+
   .panel {
     min-width: 0;
     border-radius: var(--radius);
     border: 1px solid var(--border);
     background: var(--card);
     color: var(--card-foreground);
-    box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 3%, transparent);
   }
 
   .panel-title {
-    font-size: 0.9375rem;
+    font-size: max(16px, 0.9rem);
     line-height: 1.4;
     font-weight: 600;
+    overflow-wrap: anywhere;
   }
 
   .data-table {
     width: 100%;
     text-align: left;
-    font-size: 0.8rem;
+    font-size: var(--work-body);
+    line-height: 1.45;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
   .data-table :is(th, td) {
-    padding: 0.3rem 0.75rem;
+    padding: 4px clamp(8px, 1cqi, 12px);
+    vertical-align: middle;
     border-block-end: 1px solid var(--border);
+  }
+
+  .data-table.table-fixed :is(th, td) {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .data-table th {
     height: 44px;
+    text-align: inherit;
     background: var(--table-header);
     color: var(--muted-foreground);
-    font-size: 0.75rem;
+    font-size: var(--work-label);
     line-height: 1.4;
     font-weight: 600;
   }
@@ -162,8 +227,47 @@ html[data-content-layout="centered"] .workspace-frame {
     border-block-end: none;
   }
 
-  .data-table tbody tr:hover {
-    background: color-mix(in srgb, var(--muted) 45%, transparent);
+  .data-table th[aria-sort] > button {
+    min-height: 32px;
+    vertical-align: middle;
+  }
+
+  .data-table th[aria-sort]:not([aria-sort="none"]) {
+    color: var(--primary);
+  }
+
+  .data-table input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    vertical-align: middle;
+    accent-color: var(--primary);
+  }
+
+  .data-table tbody tr:is(:hover, :focus-within) {
+    background: color-mix(in srgb, var(--row-selected) 55%, var(--card));
+  }
+
+  .data-table tbody tr[aria-selected="true"],
+  .data-table:has(> thead > tr > th:first-child input[type="checkbox"])
+    > tbody
+    > tr:has(> td:first-child input[type="checkbox"]:checked) {
+    background: var(--row-selected);
+  }
+
+  .data-table td :where([data-variant="link"], [data-variant="ghost"][data-size="sm"]) {
+    color: var(--primary);
+  }
+
+  /* 仅补普通详情窗的默认约束，保留预览、命令搜索和各业务窗指定的高度与滚动区。 */
+  [data-slot="dialog-content"]:has(> [data-slot="dialog-header"]) {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  [data-slot="dialog-header"]:has(~ [data-slot="dialog-close"]) {
+    padding-inline-end: 32px;
   }
 
   [data-dashboard] :where(button, [role="combobox"]):not(:disabled) {
@@ -173,10 +277,177 @@ html[data-content-layout="centered"] .workspace-frame {
     outline: 2px solid var(--series-primary);
     outline-offset: 2px;
   }
+
+  .panel-title[tabindex]:focus-visible,
+  :is(.overflow-auto, .overflow-x-auto):has(> .data-table):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
 }
 
-@container (width < 32rem) {
-  .daily-table :is(td, th) {
-    padding-inline: 0.5rem;
+@container (width >= 540px) {
+  .work-heading-info > div {
+    flex: 1 1 16em;
+    min-width: 0;
+  }
+
+  .work-heading-info h1 {
+    padding-inline-end: 16px;
+    border-inline-end: 1px solid var(--border);
+    line-height: 1.1;
+    margin-block: 4px;
+  }
+}
+
+@media screen {
+  /* 数字、前后页、页容量与跳页输入共用同一基线。 */
+  :is(div, nav):has(> .page-numbers) {
+    gap: 8px;
+    padding: 12px 16px;
+    font-size: var(--work-note);
+
+    :is([data-slot="button"], select, input) {
+      height: 32px;
+      font-size: inherit;
+    }
+
+    > button[data-size^="icon"] {
+      width: 32px;
+    }
+
+    > select {
+      margin-inline-end: auto;
+      background-color: var(--card);
+    }
+  }
+
+  .page-numbers [aria-current="page"] {
+    background-color: var(--row-selected);
+    color: var(--primary);
+    font-weight: 600;
+  }
+
+  /* 共用清单与设备目录的筛选表单。只改内层排布，外层 hidden 仍由各页控制。 */
+  :where(.workbench-content, [data-slot="dialog-content"]) form[id].border-b {
+    padding: 16px;
+
+    + div:has(> .panel-title) {
+      padding: 12px 16px;
+      gap: 8px;
+    }
+
+    > div:has(> button[type="submit"]) {
+      gap: 12px 8px;
+      min-width: 0;
+      font-size: var(--work-body);
+    }
+
+    :is([data-slot="input"], [data-slot="select-trigger"], select:not([multiple])) {
+      height: 36px;
+      padding-block: 0;
+      font-size: var(--work-body);
+      font-weight: 500;
+      line-height: 1.4;
+    }
+
+    select:not([multiple]):enabled {
+      color: var(--foreground);
+      background-color: var(--card);
+    }
+
+    :is([data-slot="label"], label.grid, span.shrink-0) {
+      color: var(--muted-foreground);
+      font-size: var(--work-label);
+      line-height: 1.4;
+      font-weight: 500;
+    }
+
+    .relative > .lucide-search.absolute {
+      top: 50%;
+      translate: 0 -50%;
+      width: 16px;
+      height: 16px;
+    }
+  }
+
+  /* 上下排的独立字段各占两格，搜索、重置各占一格。日期区间等复合筛选保留原分组。 */
+  .workbench-content form[id].border-b > div:has(> label.grid > select, > div > [data-slot="label"] + [type="search"]) {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    align-items: end;
+    gap: 12px;
+
+    > :not(button) {
+      grid-column: span 2;
+      min-width: 0;
+    }
+
+    :is(select, [data-slot="select-trigger"]) {
+      width: 100%;
+    }
+
+    @container (width < 980px) {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    @container (width < 740px) {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    @container (width < 500px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .work-heading-actions > :is([data-size="sm"], [data-size="default"], [data-slot="select-trigger"]),
+  form[id].border-b :is([type="submit"], [type="submit"] + button),
+  form[id].border-b + div:has(> .panel-title) > [data-size="sm"],
+  [data-slot="dialog-footer"] > button:not([data-size^="icon"]) {
+    min-height: 36px;
+    height: auto;
+    max-width: 100%;
+    padding-block: 4px;
+    font-size: var(--work-body);
+    line-height: 1.4;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    gap: 6px;
+  }
+
+  /* 只统一带名称的筛选、刷新和列设置图标按钮，不覆盖行内展开、翻页及图文按钮。 */
+  :is(.workbench-content, [data-slot="dialog-content"])
+    button[aria-label][data-size^="icon"]:has(> :is(.lucide-search, .lucide-refresh-cw, .lucide-grid-2x2)) {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid var(--input);
+    border-radius: var(--radius);
+    color: var(--muted-foreground);
+    background: var(--card);
+
+    > svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    &:disabled[title] {
+      cursor: not-allowed;
+      pointer-events: auto;
+    }
+
+    &:enabled:is(:hover, :focus-visible, [aria-expanded="true"], [aria-pressed="true"]) {
+      background: var(--row-selected);
+      color: var(--primary);
+      border-color: currentColor;
+    }
+  }
+
+  .data-table td :where([data-size="sm"][data-variant="ghost"], [data-variant="link"]:not([data-size^="icon"])) {
+    padding-inline: 5px;
+    font-size: var(--work-body);
+    min-height: 32px;
+  }
+
+  :is(.work-heading-actions, form[id].border-b) :is([data-slot="select-value"], [data-slot="select-trigger"]) {
+    min-width: 0;
+    text-align: start;
   }
 }

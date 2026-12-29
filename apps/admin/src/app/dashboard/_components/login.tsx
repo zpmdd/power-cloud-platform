@@ -80,30 +80,33 @@ export function Login({ notice }: { notice?: string }) {
   }
 
   return (
-    <main className="bg-background relative isolate flex min-h-svh w-full min-w-0 flex-col bg-linear-to-b from-transparent to-blue-500/5">
+    <main className="bg-background to-primary/5 relative isolate flex min-h-svh w-full min-w-0 flex-col bg-linear-to-b from-transparent">
       <GridHorizon />
-      <header className="flex items-center justify-between px-5 py-5 sm:px-10 sm:py-7">
-        <div className="flex items-center gap-2.5 font-semibold tracking-tight">
-          <span className="flex size-8 items-center justify-center rounded-[10px] bg-blue-600 text-white shadow-sm">
-            <Zap className="size-5 fill-current" aria-hidden="true" />
+      <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-8 sm:py-5">
+        <div className="flex items-center gap-2 text-base font-semibold">
+          <span className="bg-primary text-primary-foreground flex size-9 items-center justify-center rounded-lg">
+            <Zap className="size-5 fill-current" aria-hidden />
           </span>
           电力云平台
         </div>
         <ThemeSwitcher />
       </header>
-      <div className="flex flex-1 items-center justify-center px-4 pt-4 pb-16 sm:pb-24">
-        <section className="panel w-full max-w-[25rem] p-6 shadow-sm sm:p-9" aria-labelledby="login-title">
-          <h1 id="login-title" className="text-2xl font-semibold tracking-tight">
+      <div className="flex flex-1 items-center justify-center px-4 pt-3 pb-[clamp(24px,10svh,100px)]">
+        <section className="panel w-full max-w-[460px] p-[clamp(20px,4vw,36px)]" aria-labelledby="login-title">
+          <h1 id="login-title" className="text-[max(22px,1.3rem)] font-semibold">
             账号登录
           </h1>
-          <p className="text-muted-foreground mt-2 text-sm">仅供本机演示，请使用虚构账号。</p>
-          <form method="post" autoComplete="off" onSubmit={submit} className="mt-7 space-y-5" aria-busy={busy}>
-            <div className="space-y-2">
+          <p className="text-muted-foreground mt-1 text-sm">仅供本机演示，请使用虚构账号。</p>
+          <form method="post" autoComplete="off" onSubmit={submit} className="mt-5 space-y-4" aria-busy={busy}>
+            <div className="space-y-1.5">
               <label htmlFor="login-username" className="block text-sm font-medium">
                 账号
               </label>
               <div className="relative">
-                <UserRound aria-hidden="true" className="text-muted-foreground absolute top-3 left-3 size-4" />
+                <UserRound
+                  aria-hidden
+                  className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
+                />
                 <Input
                   ref={username}
                   id="login-username"
@@ -112,17 +115,20 @@ export function Login({ notice }: { notice?: string }) {
                   spellCheck={false}
                   required
                   disabled={busy}
-                  className="h-10 pl-10"
+                  className="h-10 min-h-[44px] pl-10"
                   placeholder="请输入账号"
                 />
               </div>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <label htmlFor="login-password" className="block text-sm font-medium">
                 密码
               </label>
               <div className="relative">
-                <LockKeyhole aria-hidden="true" className="text-muted-foreground absolute top-3 left-3 size-4" />
+                <LockKeyhole
+                  aria-hidden
+                  className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
+                />
                 <Input
                   ref={password}
                   id="login-password"
@@ -132,7 +138,7 @@ export function Login({ notice }: { notice?: string }) {
                   autoCapitalize="none"
                   required
                   disabled={busy}
-                  className="h-10 px-10"
+                  className="h-10 min-h-[44px] pr-11 pl-10"
                   placeholder="请输入密码"
                 />
                 <Button
@@ -141,7 +147,7 @@ export function Login({ notice }: { notice?: string }) {
                   size="icon"
                   disabled={busy}
                   aria-label={visible ? "隐藏密码" : "显示密码"}
-                  className="text-muted-foreground absolute top-1 right-1"
+                  className="text-muted-foreground absolute inset-y-0 right-1 my-auto"
                   onClick={() => setVisible(!visible)}
                 >
                   {visible ? <EyeOff /> : <Eye />}
@@ -149,21 +155,17 @@ export function Login({ notice }: { notice?: string }) {
               </div>
             </div>
             {failure && (
-              <p role="alert" className="text-destructive flex items-start gap-2 text-sm">
+              <p role="alert" className="text-destructive flex items-start gap-2 text-sm wrap-anywhere">
                 <CircleAlert className="mt-0.5 size-4 shrink-0" />
                 {failure}
               </p>
             )}
             {!failure && !busy && notice && (
-              <p role="status" className="text-sm text-(--axis-ink)">
+              <p role="status" className="text-sm wrap-anywhere text-(--axis-ink)">
                 {notice}
               </p>
             )}
-            <Button
-              type="submit"
-              className="h-10 w-full gap-2 bg-blue-600 text-white hover:bg-blue-700"
-              disabled={busy}
-            >
+            <Button type="submit" className="h-10 min-h-[44px] w-full gap-2 font-semibold" disabled={busy}>
               {busy ? (
                 <>
                   <LoaderCircle className="motion-safe:animate-spin" />

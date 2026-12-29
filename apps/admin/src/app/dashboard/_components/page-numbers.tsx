@@ -16,7 +16,7 @@ export function PageNumbers({ current, pages, onChange }: Props) {
   if (pages > 1) numbers.push(pages);
 
   return (
-    <span className="inline-flex max-w-full flex-wrap items-center gap-1">
+    <span className="page-numbers inline-flex max-w-full flex-wrap items-center gap-1">
       <span className="sr-only" aria-live="polite">
         第 {current} / {pages} 页
       </span>
@@ -29,9 +29,9 @@ export function PageNumbers({ current, pages, onChange }: Props) {
           )}
           <Button
             type="button"
-            variant={current === page ? "default" : "secondary"}
+            variant="ghost"
             size="sm"
-            className="min-w-7 px-1.5 text-xs tabular-nums"
+            className="h-[32px] min-w-[32px] px-1.5 tabular-nums"
             aria-current={current === page ? "page" : undefined}
             aria-label={`第 ${page} 页`}
             onClick={() => onChange(page)}

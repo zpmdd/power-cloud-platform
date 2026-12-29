@@ -13,6 +13,7 @@ import { downloadName } from "@/lib/download-name";
 import { monthLabel } from "@/lib/power";
 
 import { useStation } from "./scope";
+import { ViewHint } from "./view-hint";
 import { findBusiness } from "./workspace/business";
 import { useBusinessView } from "./workspace/business-view";
 
@@ -29,19 +30,19 @@ export function PageHeading({
 }) {
   const view = useBusinessView();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="space-y-1">
-        <h1 className="text-[1.375rem] leading-tight font-semibold tracking-tight">
-          {(view && findBusiness(view)?.title) ?? title}
-        </h1>
-        <div className="text-muted-foreground text-[0.8125rem]">{detail}</div>
+    <div className="work-heading">
+      <div className="work-heading-info">
+        <h1>{(view && findBusiness(view)?.title) ?? title}</h1>
+        <div>{detail}</div>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="work-heading-actions">
         {children}
         {reload && (
-          <Button size="icon" variant="outline" aria-label="刷新数据" title="刷新数据" onClick={reload}>
-            <RefreshCw />
-          </Button>
+          <ViewHint text="刷新数据">
+            <Button type="button" size="icon-sm" variant="outline" aria-label="刷新数据" onClick={reload}>
+              <RefreshCw aria-hidden />
+            </Button>
+          </ViewHint>
         )}
       </div>
     </div>
@@ -66,7 +67,7 @@ export function MonthSelect() {
           {monthLabel(month)}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 gap-3 p-3" aria-label="报表月份">
+      <PopoverContent align="start" className="w-64 max-w-[calc(100vw-24px)] gap-3 p-3" aria-label="报表月份">
         <div className="flex items-center justify-between text-sm font-semibold">
           <Button
             size="icon-sm"
