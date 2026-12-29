@@ -324,6 +324,7 @@ export function Catalog({ scope, onHistory }: { scope: string; onHistory: (link:
         {items ? (
           <ItemList
             panel={panel}
+            query={query}
             items={items}
             hasCategory={!!categories.length}
             editing={!!edit}
@@ -387,6 +388,7 @@ export function ItemList({
   setEdit,
   refresh,
   panel,
+  query = "",
 }: {
   items: Item[];
   hasCategory: boolean;
@@ -395,6 +397,7 @@ export function ItemList({
   setEdit?: (edit: Edit) => void;
   refresh: () => void;
   panel?: FilterPanel;
+  query?: string;
 }) {
   const [picked, setPicked] = useState<Item>();
   const active = picked && items.includes(picked) ? picked : undefined;
@@ -428,6 +431,19 @@ export function ItemList({
           </>
         )}
         <p id="checklist-search-hint" className="text-muted-foreground text-xs">
+          {panel?.open && panel.pending && (
+            <span role="status" className="text-foreground block text-sm wrap-anywhere">
+              关键字已更改，尚未搜索。
+              {query ? (
+                <>
+                  当前结果仍按「<bdi className="font-medium whitespace-pre-wrap">{query}</bdi>」筛选。
+                </>
+              ) : (
+                "当前结果未按关键字筛选。"
+              )}
+              请按回车或点击“搜索”。
+            </span>
+          )}
           关键字匹配项目或类别名称。类别与项目都启用时，检查项才会进入新模板。
         </p>
         <FilterTools panel={panel} refreshLabel="刷新检查项目和类别" refresh={refresh} />

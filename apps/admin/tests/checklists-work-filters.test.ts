@@ -25,6 +25,38 @@ test("检查项目收起筛选后同时提示已应用和待查条件，展开�
   assert.match(html, /展开检查项目筛选.*刷新检查项目和类别/);
 });
 
+test("检查项目展开待搜时区分首次输入和上次搜索，收起或条件生效后恢复原提示", () => {
+  const item = {
+    id: "sample",
+    name: "交接记录填写完整",
+    categoryId: "archive",
+    category: "资料归档（虚构）",
+    version: 1,
+    enabled: true,
+    available: true,
+    categoryEnabled: true,
+  };
+  function render(query: string, pending: boolean, open = true) {
+    return renderToStaticMarkup(
+      createElement(ItemList, {
+        items: [item],
+        hasCategory: true,
+        onHistory: idle,
+        refresh: idle,
+        query,
+        panel: { ...collapsed, open, pending, controls: "items", label: "检查项目" },
+      }),
+    );
+  }
+  assert.match(render("", true), /role="status".*尚未搜索。当前结果未按关键字筛选。/);
+  assert.match(render("完整", true), /当前结果仍按「.*完整.*」筛选。请按回车或点击“搜索”。.*交接记录填写完整/);
+  const folded = render("完整", true, false);
+  assert.match(folded, /已筛选 · 有待查条件/);
+  assert.doesNotMatch(folded, /尚未搜索/);
+  assert.doesNotMatch(render("完整", false), /尚未搜索/);
+  assert.doesNotMatch(render("", false), /尚未搜索/);
+});
+
 test("月检列表收起已应用条件时仍有展开和刷新入口", () => {
   const html = renderToStaticMarkup(
     createElement(ReportList, {
