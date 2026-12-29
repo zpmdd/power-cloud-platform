@@ -112,6 +112,23 @@ function CaseFilter({
   );
 }
 
+export function LibraryKeywordStatus({ search, keyword }: { search: string; keyword: string }) {
+  if (search.trim() === keyword) return null;
+  return (
+    <p role="status" className="text-muted-foreground text-sm wrap-anywhere">
+      关键词已更改，尚未查询。
+      {keyword ? (
+        <>
+          当前结果仍按「<bdi className="text-foreground font-medium whitespace-pre-wrap">{keyword}</bdi>」筛选。
+        </>
+      ) : (
+        "当前结果未按关键词筛选。"
+      )}
+      请按回车或点击“查询”。
+    </p>
+  );
+}
+
 export function CaseSearch({
   manage,
   unfiltered,
@@ -248,6 +265,7 @@ export function CaseSearch({
             )}
           </form>
         </div>
+        {!manage && <LibraryKeywordStatus search={search} keyword={keyword} />}
         {manage && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <fieldset className="flex min-w-0 flex-wrap items-center gap-2 text-[0.8125rem]">

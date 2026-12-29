@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import type { Defect } from "../src/app/dashboard/defects/defects";
 import type { KnowledgeCase } from "../src/app/dashboard/knowledge/case-info";
+import { LibraryKeywordStatus } from "../src/app/dashboard/knowledge/case-search";
 import {
   matchesNotes,
   NoteRevisions,
@@ -147,6 +148,24 @@ test("共享说明分别取单选案例和本行案例，管理详情展示原�
     html,
     /说明 V2 · 共享 V1 · 运行员 · 2026-03-02 11:15:00.*原文 · 虚构首版说明.*变更原因 · 补充登记.*说明 V1/,
   );
+});
+
+test("直达知识中心换词时标记已生效的关键词，输入与查询一致后收起提示", () => {
+  const render = (search: string, keyword: string) =>
+    renderToStaticMarkup(createElement(LibraryKeywordStatus, { search, keyword }));
+  const first = "功率值";
+  const next = "监测曲线";
+  const initial = render(first, "");
+  assert.match(initial, /role="status"/);
+  assert.doesNotMatch(initial, /<bdi/);
+  assert.equal(render(first, first), "");
+  const pending = render(next, first);
+  assert.match(pending, /role="status"/);
+  assert.equal(pending.match(/<bdi[^>]*>(.*?)<\/bdi>/)?.[1], first);
+  assert.equal(render(` ${first} `, first), "");
+  assert.equal(render(next, next), "");
+  assert.equal(render("", ""), "");
+  assert.equal(render("   ", ""), "");
 });
 
 test("知识中心按设备类型、本站类别编号和位置检索已共享案例", () => {
