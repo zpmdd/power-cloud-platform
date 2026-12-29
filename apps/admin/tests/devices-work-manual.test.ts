@@ -1,5 +1,18 @@
-import { type ManualRow, manualFields, matchesManual, validManual } from "../src/app/dashboard/devices/register-manual";
-import { defaults, filterDevices, withCatalog } from "../src/app/dashboard/devices/register-rows";
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import {
+  changeManualState,
+  type ManualRow,
+  manualFields,
+  matchesManual,
+  validManual,
+  validManualHistory,
+  validStoppedOn,
+} from "../src/app/dashboard/devices/register-manual";
+import { ManualValues } from "../src/app/dashboard/devices/register-manual-details";
+import { copySource, defaults, filterDevices, withCatalog } from "../src/app/dashboard/devices/register-rows";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -69,4 +82,52 @@ test("虚构手工档案修订保留登记值，复制另建仅带入可复用�
   const edit = manualFields({ edit: row });
   assert.ok(matchesManual(row, edit));
   assert.deepEqual(manualFields({ copy: row }), { ...edit, assetCode: "", bayCode: "", runState: "未登记" });
+});
+
+test("虚构手工档案逐版展示停运日期，旧版缺日保留未记录，仅改日期计为修订", () => {
+  const legacy: ManualRow = {
+    ...manualFields({ copy: device }),
+    stationId,
+    id: `M-${"c".repeat(32)}`,
+    source: "manual",
+    role: "operator",
+    assetCode: "SAMPLE-C",
+    version: 1,
+    at: "2024-03-02T10:00:00+08:00",
+    runState: "停运",
+  };
+  const dated = { ...legacy, version: 2, at: "2024-03-03T10:00:00+08:00", stoppedOn: "2024-02-29" };
+  const draft = manualFields({ edit: dated });
+  assert.equal(draft.stoppedOn, "2024-02-29");
+  const revised = { ...draft, stoppedOn: "2024-03-01" };
+  assert.equal(matchesManual(dated, revised), false);
+  const current = { ...dated, ...revised, version: 3, at: "2024-03-04T10:00:00+08:00" };
+  assert.ok(matchesManual(current, revised));
+  assert.ok(validManualHistory([current, dated, legacy], current));
+  for (const [row, day] of [
+    [current, "2024-03-01"],
+    [dated, "2024-02-29"],
+    [legacy, "未记录"],
+  ] as const) {
+    const html = renderToStaticMarkup(createElement(ManualValues, { row }));
+    assert.ok(html.includes("停运日期") && html.includes(day));
+  }
+});
+
+test("虚构手工档案转停运填日，恢复在运和复制新档各自清空停运日", () => {
+  const running = { ...manualFields({ copy: device }), assetCode: "SAMPLE-D", runState: "在运" as const };
+  const stopped = { ...changeManualState(running, "停运"), stoppedOn: "2026-04-01" };
+  assert.ok(validStoppedOn(stopped.stoppedOn));
+  assert.deepEqual(changeManualState(stopped, "在运"), running);
+  const row: ManualRow = {
+    ...stopped,
+    stationId,
+    id: `M-${"d".repeat(32)}`,
+    source: "manual",
+    role: "operator",
+    version: 2,
+    at: "2026-04-02T10:00:00+08:00",
+  };
+  assert.deepEqual(manualFields({ copy: copySource(row) }), manualFields({ copy: device }));
+  assert.equal(manualFields({ edit: row }).stoppedOn, "2026-04-01");
 });

@@ -20,6 +20,7 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import {
+  changeManualState,
   type Draft,
   type ManualRow,
   manualFields,
@@ -27,6 +28,7 @@ import {
   matchesManual,
   runStates,
   validManual,
+  validStoppedOn,
 } from "./register-manual";
 
 export function RegisterDraft({
@@ -64,6 +66,7 @@ export function RegisterDraft({
     !busy &&
     !conflict &&
     (!edit || (edit.stationId === station.id && dirty)) &&
+    (body.runState !== "停运" || validStoppedOn(body.stoppedOn)) &&
     body.name &&
     body.type &&
     body.assetCode;
@@ -180,7 +183,7 @@ export function RegisterDraft({
               <Select
                 value={values.runState}
                 disabled={busy || conflict}
-                onValueChange={(runState: ManualRow["runState"]) => setValues({ ...values, runState })}
+                onValueChange={(runState: ManualRow["runState"]) => setValues(changeManualState(values, runState))}
               >
                 <SelectTrigger id="manual-state" className="w-full">
                   <SelectValue />
@@ -194,6 +197,21 @@ export function RegisterDraft({
                 </SelectContent>
               </Select>
             </div>
+            {values.runState === "停运" && (
+              <div className="min-w-0 space-y-1.5">
+                <Label htmlFor="manual-stopped-on">停运日期（必填）</Label>
+                <Input
+                  id="manual-stopped-on"
+                  type="date"
+                  required
+                  min="0001-01-01"
+                  max="9999-12-31"
+                  value={values.stoppedOn ?? ""}
+                  onChange={(event) => setValues({ ...values, stoppedOn: event.target.value || undefined })}
+                />
+                <p className="text-muted-foreground text-xs">停运后仍在册，退役须另行办理。</p>
+              </div>
+            )}
           </fieldset>
           <p className="text-muted-foreground mt-3 text-xs leading-relaxed">
             内部资产编号在本站手工台账中唯一，忽略大小写。额定容量和数量可分别留空，运行状态不代表实时工况。

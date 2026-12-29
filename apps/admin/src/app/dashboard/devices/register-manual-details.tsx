@@ -29,6 +29,7 @@ export function ManualValues({ row }: { row: ManualRow }) {
         ...manualTextFields.map(([key, label]) => [label, row[key]]),
         ["数量", row.quantity ? `${row.quantity} 台` : ""],
         ["运行状态", row.runState],
+        ...(row.runState === "停运" ? [["停运日期", row.stoppedOn ?? "未记录"]] : []),
         ...(row.retirement
           ? [
               ["退役前版本", `V${row.retirement.beforeVersion}`],

@@ -18,6 +18,7 @@ export const manualTextFields = [
 
 type ManualValues = Record<(typeof manualTextFields)[number][0], string> & {
   runState: (typeof runStates)[number];
+  stoppedOn?: string;
   quantity: number | null;
 };
 
@@ -46,13 +47,27 @@ export function manualFields({ copy, edit }: Draft): ManualValues {
     bayCode: edit?.bayCode ?? "",
     quantity: edit?.quantity ?? copy?.quantity ?? null,
     runState: edit?.runState ?? "未登记",
+    ...(edit?.runState === "停运" && edit.stoppedOn ? { stoppedOn: edit.stoppedOn } : {}),
   };
+}
+
+export function changeManualState(values: ManualValues, runState: ManualValues["runState"]): ManualValues {
+  if (values.runState === runState) return values;
+  const { stoppedOn: _, ...fields } = values;
+  return { ...fields, runState };
+}
+
+export function validStoppedOn(value?: string) {
+  if (typeof value !== "string" || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const day = new Date(value);
+  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value;
 }
 
 export function matchesManual(row: ManualValues, values: ManualValues) {
   return (
     row.quantity === values.quantity &&
     row.runState === values.runState &&
+    row.stoppedOn === values.stoppedOn &&
     manualTextFields.every(([key]) => row[key] === values[key])
   );
 }
@@ -77,6 +92,8 @@ export function validManual(row: ManualRow | null, station: string, retired = fa
         Array.from(row.retirement.reason).length <= 200
       : !("retirement" in row)) &&
     runStates.includes(row.runState) &&
+    // 旧停运版可以缺日，新增或修订时由表单要求补齐。
+    (row.stoppedOn === undefined || (row.runState === "停运" && validStoppedOn(row.stoppedOn))) &&
     (row.quantity === null || (Number.isSafeInteger(row.quantity) && row.quantity > 0)) &&
     manualTextFields.every(
       ([key, , limit, required]) =>
