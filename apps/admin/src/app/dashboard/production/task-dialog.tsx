@@ -536,12 +536,8 @@ function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, s
             {issue}工单仅可查看，请刷新列表后核实。
           </p>
         )}
-        {hasPhotos && reviewing && (
-          <p className="text-muted-foreground text-xs">可在流转记录中逐次查看原图。归档或退回前将重新核对全部原图。</p>
-        )}
-        {hasPhotos && editing && (
-          <p className="text-muted-foreground text-xs">历史附图保留在原提交中。此处仅提交文字结果，本次不附图。</p>
-        )}
+        {hasPhotos && reviewing && <p className="text-muted-foreground text-xs">归档或退回前将核对全部原图。</p>}
+        {hasPhotos && editing && <p className="text-muted-foreground text-xs">本次仅提交文字，历史附图保留。</p>}
         {latest ? (
           <HistoryList
             task={task}

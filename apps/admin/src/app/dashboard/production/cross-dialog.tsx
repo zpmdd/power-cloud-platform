@@ -17,7 +17,6 @@ import { ApiError, errorMessage, jsonRequest } from "@/lib/api";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
-import { useBusinessView } from "../_components/workspace/business-view";
 import {
   type Attempt,
   type Choices,
@@ -169,7 +168,7 @@ function CrossDialog({
         {warning}
         <div className="flex flex-wrap items-center gap-2 border-t pt-4">
           <p className="text-muted-foreground min-w-0 flex-[1_1_18rem] text-xs">
-            按项目部下达 · 每批 1 至 20 站，每站选择一个方案。预览并确认后直接下达，不经过执行前预审。
+            每批 1 至 20 站，每站一个方案。确认后直接下达，不经预审。
           </p>
           <Button variant="outline" disabled={busy} onClick={dismiss}>
             返回本站
@@ -189,7 +188,7 @@ function CrossDialog({
         <DialogHeader>
           <DialogTitle>{titles[stage.step]}</DialogTitle>
           <DialogDescription>
-            本机虚构演练 · 同一项目部每批 1 至 20 个启用站，每站一个方案。直接下达，不经过执行前预审，不作为正式审批。
+            本机虚构演练 · 同一项目部 1 至 20 个启用站，每站一个方案。直接下达，不经预审，不作为正式审批。
           </DialogDescription>
         </DialogHeader>
         <div key={stage.step} className="min-w-0 space-y-3 overflow-y-auto p-1 text-sm [overflow-wrap:anywhere]">
@@ -319,7 +318,7 @@ export function WorkDispatchScope({
   const available = editable && !unsupported;
   const disabled = !available || dirty || !projects?.length;
   const local = projects?.find((p) => p.sites.some((site) => site.stationId === station.id));
-  let help = "按项目部下达时，请选择项目部或勾选电站任务。展开后可全选该项目部的可下达站，方案需逐站选择。";
+  let help = "";
   if (dirty) help = "请先提交或重置本站修改，再切换电站任务。";
   else if (loading) help = "正在读取可下达电站…";
   else if (!projects?.length) help = "当前没有可下达的启用站。";
@@ -333,7 +332,7 @@ export function WorkDispatchScope({
           select={setProjectId}
           toggle={() => setProjectId(local?.id ?? "")}
         />
-        {available && (!error || dirty) && <p className="text-muted-foreground text-xs">{help}</p>}
+        {available && help && (!error || dirty) && <p className="text-muted-foreground text-sm">{help}</p>}
         {editable && unsupported && <p className="text-muted-foreground text-xs">当前仅支持本站下达。</p>}
         {available && error && !dirty && <Pending error={error} reload={reload} />}
       </div>
@@ -344,13 +343,12 @@ export function WorkDispatchScope({
 
 export function CrossDispatchButton({ refresh }: { refresh: () => void }) {
   const { role } = useStation();
-  const primary = useBusinessView() === "dispatch";
   const [open, setOpen] = useState(false);
   const { revision, projects, error, loading, unsupported, reload } = useDispatchCatalog(true);
   if (role !== "operator" || unsupported || (!open && loading)) return null;
   return (
     <>
-      <Button variant={primary ? "default" : "outline"} onClick={() => setOpen(true)}>
+      <Button variant="outline" onClick={() => setOpen(true)}>
         <Network />
         按项目部下达
       </Button>

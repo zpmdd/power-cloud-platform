@@ -39,7 +39,7 @@ import {
   versionedPlans,
 } from "./production";
 import { RecordLink, type RecordTarget } from "./record-link";
-import { RequestPanel } from "./request-panel";
+import { emptyRequestFilters, RequestPanel } from "./request-panel";
 import { TaskList, type TaskSearch } from "./task-list";
 import { WorkDispatch } from "./work-dispatch";
 import { initialWorkTab } from "./work-entry";
@@ -62,14 +62,7 @@ export default function Page() {
       : undefined;
   const entry = useBusinessView();
   const [tab, setTab] = useState<string>(() => initialWorkTab(entry));
-  let instruction = "生产任务与巡检分开，执行后审核结果";
-  let planLabel = "生产方案";
-  if (entry === "production-items") {
-    planLabel = "方案任务清单";
-    instruction = "选择方案查看主任务、追加任务与执行项";
-  } else if (entry === "production-plans") planLabel = "生产计划方案";
-  else if (entry === "production-create") instruction = "按方案新建，先核对本站执行项和日期";
-  else if (entry === "dispatch") instruction = "按本站方案下达，跨站任务可选按项目部下达";
+  const items = entry === "production-items";
   const tabList = useRef<HTMLDivElement>(null);
   const [locatedId, setLocatedId] = useState("");
   const [approvalAnchor, setApprovalAnchor] = useState<ApprovalAnchor>();
@@ -81,6 +74,7 @@ export default function Page() {
   const [planId, setPlanId] = useState("");
   // 刷新时面板会卸载。仅保留当前栏的查询条件，勾选和操作状态随列表销毁。
   const [planFilters, setPlanFilters] = useState<DirectoryFilters>(emptyPlanFilters);
+  const [requestFilters, setRequestFilters] = useState(emptyRequestFilters);
   const [taskSearch, setTaskSearch] = useState<TaskSearch>();
   const overview = resource.data;
   const mismatch =
@@ -150,7 +144,10 @@ export default function Page() {
     // 用户已在页内改选，菜单核对完成后不再执行上一次搜索。
     menu?.prepareSearch();
     setPlanFilters(emptyPlanFilters);
-    if (next !== view || id || locatedId || record) setTaskSearch(undefined);
+    if (next !== view || id || locatedId || record) {
+      setTaskSearch(undefined);
+      setRequestFilters(emptyRequestFilters);
+    }
     setRecord(undefined);
     setTab(next);
     setLocatedId(id);
@@ -167,7 +164,7 @@ export default function Page() {
 
   function refresh() {
     setBatchReceipt(undefined);
-    if (view === "plans") setTab("plans");
+    if (!record) setTab(view);
     reloadData();
   }
 
@@ -224,16 +221,11 @@ export default function Page() {
         />
       </Suspense>
       {/* 方案任务清单沿用原业务键，标题用新菜单名，操作仍读取原入口。 */}
-      <BusinessContext.Provider value={entry === "production-items" ? undefined : entry}>
+      <BusinessContext.Provider value={items ? undefined : entry}>
         <PageHeading
-          title={entry === "production-items" ? planLabel : "生产计划任务"}
+          title={items ? "方案任务清单" : "生产计划任务"}
           reload={dispatchNotice ? undefined : refresh}
-          detail={
-            <>
-              {station.name} · 虚构演示 · {instruction}
-              {role === "manager" && " · 只读"}
-            </>
-          }
+          detail={role === "manager" ? "只读" : null}
         >
           <BusinessContext.Provider value={entry}>
             <div className="contents" inert={!!dispatchNotice}>
@@ -265,7 +257,7 @@ export default function Page() {
                 />
               )}
               {data && !record && !versioned && view !== "plans" && role === "operator" && (
-                <Button onClick={() => show("plans")}>
+                <Button variant="outline" onClick={() => show("plans")}>
                   <Plus />
                   按方案下达
                 </Button>
@@ -315,9 +307,9 @@ export default function Page() {
               aria-label="生产计划任务"
               className="mb-0.5 max-w-full flex-wrap justify-start gap-x-2 gap-y-2 group-data-horizontal/tabs:h-auto @lg:gap-x-3 [&_button]:min-h-8 [&_button]:flex-none"
             >
-              {entry === "dispatch" && <TabsTrigger value="dispatch">工作任务下达</TabsTrigger>}
-              {entry === "production-create" && <TabsTrigger value="create">生产任务新建</TabsTrigger>}
-              <TabsTrigger value="plans">{planLabel}</TabsTrigger>
+              {entry === "dispatch" && <TabsTrigger value="dispatch">任务下达</TabsTrigger>}
+              {entry === "production-create" && <TabsTrigger value="create">新建任务</TabsTrigger>}
+              <TabsTrigger value="plans">{items ? "任务清单" : "方案目录"}</TabsTrigger>
               {versioned && (
                 <TabsTrigger value="requests">
                   执行前预审
@@ -390,6 +382,8 @@ export default function Page() {
             {requests && !locationMismatch ? (
               <RequestPanel
                 key={JSON.stringify([station.id, role, actorId, username, locatedId])}
+                filters={requestFilters}
+                updateFilters={setRequestFilters}
                 requests={requests}
                 currentProject={currentProject}
                 production={data}
@@ -439,9 +433,7 @@ export default function Page() {
                   locateRequest={!record && requests ? (id) => show("requests", id) : undefined}
                   mode={mode}
                   retained={
-                    !record && !locatedId && mode !== "execute" && mode === initialWorkTab(entry)
-                      ? { search: taskSearch, change: setTaskSearch }
-                      : undefined
+                    !record && !locatedId && mode === view ? { search: taskSearch, change: setTaskSearch } : undefined
                   }
                   currentProject={currentProject}
                   data={data}

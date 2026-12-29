@@ -17,7 +17,6 @@ import { ApiError } from "@/lib/api";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
-import { useBusinessView } from "../_components/workspace/business-view";
 import { checkDates, DispatchDates, sameDates } from "./dispatch-dates";
 import { DispatchReceipt } from "./dispatch-receipt";
 import {
@@ -49,9 +48,14 @@ type Props = CreateProps & { close: () => void; initialSchedule?: Schedule } & (
     | { plan?: Plan; batch: true; individual?: never }
   );
 
-export function CreateByPlanButton({ plans, currentProject, refresh, issued }: CreateProps) {
+export function CreateByPlanButton({
+  plans,
+  currentProject,
+  refresh,
+  issued,
+  primary,
+}: CreateProps & { primary?: boolean }) {
   const { role, station } = useStation();
-  const dispatchView = useBusinessView() === "dispatch";
   const [open, setOpen] = useState(false);
   const [receipt, setReceipt] = useState<ProductionTask[] | null>(null);
   const local = plans.filter((item) => item.stationId === station.id);
@@ -62,7 +66,7 @@ export function CreateByPlanButton({ plans, currentProject, refresh, issued }: C
     <>
       <Button
         type="button"
-        variant={dispatchView ? "outline" : "default"}
+        variant={primary ? "default" : "outline"}
         disabled={!available}
         title={available ? undefined : "请先在本站维护含执行项的生产方案。"}
         onClick={() => setOpen(true)}
@@ -245,9 +249,7 @@ function DispatchForm({
       >
         <DialogHeader>
           <DialogTitle>{plan ? title : "按方案新建生产任务"}</DialogTitle>
-          <DialogDescription>
-            直接下达，不走可选执行前预审。{preview ? "确认后才创建工单。" : "不自动排期。"}
-          </DialogDescription>
+          <DialogDescription>确认后直接下达，不经执行前预审，不自动排期。</DialogDescription>
         </DialogHeader>
         <form
           id="production-dispatch"

@@ -19,7 +19,7 @@ import { FileButton } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
-import { FilterGrid } from "../plans/filter-grid";
+import { FilterRow } from "../plans/filter-grid";
 import { DispatchDialog } from "./dispatch-dialog";
 import { Filter, SearchField } from "./filters";
 import { ImportDialog } from "./import-dialog";
@@ -250,7 +250,7 @@ export function PlanPanel(props: Props) {
             {currentProject && (
               <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">本站档案项目部　{currentProject}</p>
             )}
-            <FilterGrid>
+            <FilterRow layout="pair">
               <div className="grid gap-1">
                 <span className="text-muted-foreground text-xs font-medium">方案或任务</span>
                 <SearchField
@@ -267,7 +267,7 @@ export function PlanPanel(props: Props) {
                 change={(category) => changeFilters({ ...filters, category })}
                 options={Array.from(categories, (name): [string, string] => [name, name])}
               />
-            </FilterGrid>
+            </FilterRow>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-muted-foreground text-xs">
                 当前筛选 {matches.length} 个方案
@@ -286,11 +286,7 @@ export function PlanPanel(props: Props) {
                   <FileUp />
                   导入生产任务 CSV
                 </Button>
-                <p className="text-muted-foreground text-xs">
-                  {hasImportPlan
-                    ? "样表仅列可新派的主任务。导入直接下达，不走执行前预审。"
-                    : "暂无含执行项的可新派生产方案。"}
-                </p>
+                {!hasImportPlan && <p className="text-muted-foreground text-sm">暂无含执行项的可新派生产方案。</p>}
               </div>
             )}
           </div>
@@ -366,8 +362,7 @@ export function PlanPanel(props: Props) {
           )}
           {activeTask && (
             <p className="text-muted-foreground text-sm wrap-anywhere">
-              方案内任务编号　{activeTask.id} · {canUse && "可在工作任务下达中选择本任务。"}
-              批量、导入和执行前预审使用主任务。
+              追加任务 {activeTask.id} · 批量、导入和预审仅限主任务。
             </p>
           )}
           {canUse && !activeTask && role === "operator" && (
@@ -395,11 +390,6 @@ export function PlanPanel(props: Props) {
                 </>
               )}
             </div>
-          )}
-          {canUse && !activeTask && editable && requestSaved && (
-            <p className="text-muted-foreground text-xs leading-5">
-              可直接下达，也可提请执行前预审。预审通过后才生成工单。
-            </p>
           )}
           <PlanWorkItems plan={plan} tasks={tasks} taskId={itemsFirst ? (activeTask?.id ?? null) : undefined} />
           {canUse && editable && requestSaved && dialog === "request" && (

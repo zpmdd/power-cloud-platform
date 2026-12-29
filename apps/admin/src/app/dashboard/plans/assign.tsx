@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Plus } from "lucide-react";
+import { Info, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { useWorkspace } from "../_components/workspace/workspace";
+import { RowInfo } from "../organization/list-tools";
 import { taskYear } from "../tasks/_components/work-task";
 import { dispatchLabel } from "./dispatch-counts";
 import { canAssign, createTask, type PlanRow } from "./plan-data";
@@ -60,8 +61,13 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle>生成巡检任务</DialogTitle>
-          <DialogDescription>将在{station.name}创建一条待填报任务。</DialogDescription>
+          <DialogTitle>
+            生成巡检任务{" "}
+            <RowInfo label="计划日期与任务年度" icon={<Info aria-hidden />}>
+              只填开始日期按单日安排。年度可与开始年不同，留空按计划开始年筛选。第几次为本单序号。
+            </RowInfo>
+          </DialogTitle>
+          <DialogDescription>{station.name} · 生成一张待填报任务</DialogDescription>
         </DialogHeader>
         <div className="bg-muted/60 space-y-1 rounded-lg p-3 [overflow-wrap:anywhere]">
           <span className="text-muted-foreground text-xs">方案编号 {plan.id}</span>
@@ -144,9 +150,9 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
                   />
                 </div>
               </div>
-              <p className="text-muted-foreground text-xs leading-relaxed">
-                两项留空按派单当天（北京时间）安排。只填开始日期按单日安排，跨日也只生成一张任务。
-              </p>
+              {!start && !end && (
+                <p className="text-muted-foreground text-sm">未指定日期，按派单当天（北京时间）安排。</p>
+              )}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="min-w-0 space-y-1.5">
                   <Label htmlFor="work-year">年度（选填）</Label>
@@ -173,9 +179,6 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
                   />
                 </div>
               </div>
-              <p className="text-muted-foreground text-xs leading-relaxed">
-                年度可与计划开始年不同，留空时按计划开始年筛选。第几次仅标明本次序号，不会批量生成任务。
-              </p>
               {issue && (
                 <p role="alert" className="text-destructive text-sm">
                   {issue}

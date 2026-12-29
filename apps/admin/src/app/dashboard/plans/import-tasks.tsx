@@ -308,7 +308,7 @@ function ImportDialog({
         {!checked && !tasks && (
           <div className="space-y-4">
             <div className="bg-muted/50 flex flex-wrap items-center justify-between gap-3 rounded-lg p-3">
-              <span>请使用本站虚构样表，预检不会生成任务。</span>
+              <span>本站虚构样表 · 预检不派单</span>
               <Button
                 variant="outline"
                 disabled={busy}
@@ -324,16 +324,12 @@ function ImportDialog({
                 {busy && downloading ? "下载中…" : "下载 CSV 样表"}
               </Button>
             </div>
-            <ol className="list-decimal space-y-1.5 pl-5 leading-relaxed">
-              <li>
-                请保留五列表头和顺序，填写本站编号、巡检方案编号和当前版本。样表列出本站启用的方案，确认时只允许当前列表中的方案。
-              </li>
-              <li>
-                起止日期都要填写，格式为
-                YYYY-MM-DD。结束日期不能早于开始日期。单日计划两列填同一天，跨日也只派一张任务。
-              </li>
-              <li>仅在本文件内检查重复行，方案、开始日期和结束日期都相同视为重复。{repeatWarning}</li>
-            </ol>
+            <p className="text-sm">仅在本文件内查重。{repeatWarning}</p>
+            <details className="text-muted-foreground text-sm">
+              <summary className="w-fit cursor-pointer">CSV 填写要求</summary>
+              保留样表五列顺序，填写本站编号、当前列表中已启用的方案编号和版本。起止日均填
+              YYYY-MM-DD，单日填同一天，结束日不早于开始日。同一方案与起止日不能重复，跨日只派一张。
+            </details>
             <div className="space-y-2">
               <Label htmlFor="inspection-file">CSV 文件 · UTF-8 · 最多 20 行数据、16 KiB</Label>
               <Input

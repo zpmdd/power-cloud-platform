@@ -302,8 +302,8 @@ function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props)
         <DialogHeader>
           <DialogTitle>{plan ? `${task ? editTitle : "编辑生产方案"} · V${plan.version}` : createTitle}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
-            {station.name} · {approval ? approvalHint : "仅用于后续手动下达，已下达的工单保持原样。"}
-            {task && " 本次只保存一项任务，方案将生成新版本。"}
+            {station.name} · {approval ? approvalHint : "仅影响后续下达，已有工单不变。"}
+            {task && " 单项保存生成方案新版本。"}
             {selected && ` 任务编号 ${selected.id}`}
           </DialogDescription>
         </DialogHeader>

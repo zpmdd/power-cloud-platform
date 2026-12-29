@@ -103,6 +103,7 @@ export function Filter({
     title: quoteNames ? `「${name}」${counts.get(name) === 1 ? "" : ` · ${key}`}` : name,
   }));
   const selected = value ? items.find((item) => item.key === value)?.title : all;
+  const shortAll = showLabel && !value && !items.some((item) => item.title === "全部");
   const field = (
     <Select
       disabled={disabled}
@@ -111,8 +112,8 @@ export function Filter({
     >
       <SelectTrigger aria-label={label} title={selected} className="max-w-full min-w-0">
         <SelectValue>
-          {quoteNames ? (
-            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{selected}</span>
+          {quoteNames || shortAll ? (
+            <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{shortAll ? "全部" : selected}</span>
           ) : undefined}
         </SelectValue>
       </SelectTrigger>

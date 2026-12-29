@@ -15,6 +15,7 @@ import { MonthSelect, PageHeading } from "../_components/controls";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useSearchTabs } from "../_components/workspace/safety-tabs";
+import { FilterRow } from "../plans/filter-grid";
 import { currentPlan } from "../plans/plan-data";
 import { CatalogTools } from "./catalog-tools";
 import { PlanList } from "./plans";
@@ -129,8 +130,8 @@ function Library() {
   }
 
   return (
-    <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(20rem,32%)_minmax(0,1fr)]">
-      <section className="panel overflow-hidden">
+    <div className="grid min-w-0 grid-cols-1 items-start gap-4 @4xl:grid-cols-[minmax(20rem,32%)_minmax(0,1fr)]">
+      <section className="panel col-span-full min-w-0">
         <CatalogTools
           count={data?.items.length}
           open={filtersOpen}
@@ -151,61 +152,65 @@ function Library() {
           }
         >
           <form
-            className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] items-end gap-3 border-b px-3 pb-3 [&_[data-slot=select-trigger]]:w-full"
+            className="flex min-w-0 flex-wrap items-end gap-2 px-4 pb-4"
             onSubmit={(event) => {
               event.preventDefault();
               select("");
               setSearch(q.trim());
             }}
           >
-            <label htmlFor="standard-name-search" className="text-muted-foreground col-span-full grid gap-1.5 text-xs">
-              标准名称或编号
-              <Input
-                id="standard-name-search"
-                className="text-foreground"
-                type="search"
-                placeholder="请输入关键字"
-                aria-label="标准名称或编号"
-                maxLength={80}
-                value={q}
-                onChange={(event) => setQ(event.target.value)}
-              />
-            </label>
-            <div className="min-w-0 space-y-1.5">
-              <span className="text-muted-foreground text-xs">设备类型</span>
-              <Picker
-                label="筛选设备类型"
-                value={device}
-                change={(value) => {
-                  select("");
-                  setDevice(value);
-                }}
-                options={{
-                  all: "全部设备类型",
-                  ...Object.fromEntries(data?.deviceTypes.map((kind) => [kind, kind]) ?? []),
-                }}
-              />
-            </div>
-            <div className="min-w-0 space-y-1.5">
-              <span className="text-muted-foreground text-xs">关联方案</span>
-              <Picker
-                label="筛选关联方案"
-                value={plan.id}
-                change={(id) => {
-                  select("");
-                  setPlan(options[id]);
-                }}
-                options={options}
-              />
-            </div>
-            <div className="col-span-full flex items-center gap-2">
-              <Button type="submit">查询</Button>
-              <Button variant="outline" type="button" onClick={reset}>
-                重置
-              </Button>
-            </div>
+            <FilterRow layout="three">
+              <label htmlFor="standard-name-search" className="text-muted-foreground grid min-w-0 gap-1 text-xs">
+                标准名称或编号
+                <Input
+                  id="standard-name-search"
+                  className="text-foreground"
+                  type="search"
+                  placeholder="请输入关键字"
+                  aria-label="标准名称或编号"
+                  maxLength={80}
+                  value={q}
+                  onChange={(event) => setQ(event.target.value)}
+                />
+              </label>
+              <div className="grid min-w-0 gap-1">
+                <span className="text-muted-foreground text-xs">设备类型</span>
+                <Picker
+                  label="筛选设备类型"
+                  value={device}
+                  change={(value) => {
+                    select("");
+                    setDevice(value);
+                  }}
+                  options={{
+                    all: "全部设备类型",
+                    ...Object.fromEntries(data?.deviceTypes.map((kind) => [kind, kind]) ?? []),
+                  }}
+                />
+              </div>
+              <div className="grid min-w-0 gap-1">
+                <span className="text-muted-foreground text-xs">关联方案</span>
+                <Picker
+                  label="筛选关联方案"
+                  value={plan.id}
+                  change={(id) => {
+                    select("");
+                    setPlan(options[id]);
+                  }}
+                  options={options}
+                />
+              </div>
+            </FilterRow>
+            <Button type="submit" variant="outline">
+              查询
+            </Button>
+            <Button variant="outline" type="button" onClick={reset}>
+              重置
+            </Button>
           </form>
         </CatalogTools>
+      </section>
+      <section className="panel min-w-0 overflow-hidden">
         {!data && (
           <Pending error={wrongSite ? "标准目录与当前站点不符，请重新加载。" : catalog.error} reload={catalog.reload} />
         )}
@@ -235,7 +240,12 @@ function Library() {
         <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
           <h2 className="panel-title">巡检项目{current && ` · ${current.items.length}`}</h2>
           {maintainable && current && (
-            <Button size="sm" disabled={current.items.length >= 30} onClick={() => editStandard(current, "add")}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={current.items.length >= 30}
+              onClick={() => editStandard(current, "add")}
+            >
               <Plus />
               新增项目
             </Button>
@@ -359,22 +369,13 @@ function Library() {
 }
 
 export default function Page() {
-  const { station, role, month } = useStation();
+  const { role, month } = useStation();
   const [tab, setTab] = useState("library");
   const tabs = useSearchTabs("standards", tab, setTab);
   if (tabs.pending) return tabs.pending;
   return (
-    <div {...tabs.interactions} className="space-y-5">
-      <PageHeading
-        title="巡检标准"
-        detail={
-          <>
-            {station.name}
-            {role !== "operator" && " · 只读"} ·
-            停用方案后不能新派单。新版标准须更新方案引用后才用于新任务，已派任务保持原样。
-          </>
-        }
-      >
+    <div {...tabs.interactions} className="space-y-4">
+      <PageHeading title="巡检标准" detail={role === "operator" ? null : "只读"}>
         {tab === "plans" && <MonthSelect />}
       </PageHeading>
       <Tabs value={tab} onValueChange={tabs.onValueChange} className="min-w-0 gap-4">

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-import { Camera, Plus } from "lucide-react";
+import { Camera, Info, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,7 @@ import { stationPath } from "@/lib/api";
 import type { DeviceDetail, InspectionObject } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
+import { RowInfo } from "../organization/list-tools";
 import {
   type CheckItem,
   displayTypes,
@@ -58,6 +59,7 @@ function Fields({
   const multi = item.inputType === "multiChoice";
   const choice = item.inputType === "choice" || multi;
   const numeric = item.inputType === "number";
+  const example = numeric ? "例如 -12.5" : "填写示例";
   const invalid = invalidExample(item);
   const options = [...new Set(item.options.map((option) => option.trim()).filter(Boolean))];
   const examples = item.example ? item.example.split("、") : [];
@@ -65,7 +67,7 @@ function Fields({
     options.length >= 2 &&
     (multi ? examples.every((option) => options.includes(option)) : !item.example || options.includes(item.example));
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
+    <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2">
       {(
         [
           ["target", "巡视对象"],
@@ -86,7 +88,7 @@ function Fields({
         </div>
       ))}
       <div className="space-y-1.5 sm:col-span-2">
-        <span className="font-medium">所属设备或区域（可选）</span>
+        <span className="text-sm leading-none font-medium">所属设备或区域（可选）</span>
         {objects ? (
           <Picker
             label={`所属设备或区域 · ${item.name || item.target || "当前项"}`}
@@ -109,19 +111,20 @@ function Fields({
           </p>
         )}
       </div>
-      <div className="space-y-1.5">
+      <div className="grid min-w-0 content-start gap-1.5">
         <Label htmlFor={`${prefix}project`}>巡视项目</Label>
         <Input
           id={`${prefix}project`}
           value={item.project ?? item.name}
           maxLength={80}
-          placeholder="不分层"
+          placeholder="直接归入巡视对象"
           onChange={(event) => update({ project: event.target.value })}
         />
-        <p className="text-muted-foreground text-xs">默认沿用填报项名称。清空后直接列在巡视对象下。</p>
       </div>
-      <div className="space-y-1.5">
-        <span className="font-medium">填报类型</span>
+      <div className="grid min-w-0 content-start gap-1.5">
+        <span className="text-sm leading-none font-medium">
+          填报类型{item.displayType && ` · ${inputTypes[item.inputType]}`}
+        </span>
         <Picker
           label="填报类型"
           value={item.displayType ?? item.inputType}
@@ -137,9 +140,6 @@ function Fields({
             });
           }}
         />
-        {item.displayType && (
-          <p className="text-muted-foreground text-xs">任务端沿用{inputTypes[item.inputType]}填报。</p>
-        )}
       </div>
       <label className="flex items-center gap-2 self-center text-sm">
         <input
@@ -173,8 +173,8 @@ function Fields({
         </fieldset>
       )}
       {item.displayType === "dropdown" && canPick && (
-        <div className="space-y-1.5">
-          <span className="font-medium">填写示例（可选）</span>
+        <div className="grid min-w-0 content-start gap-1.5">
+          <span className="text-sm leading-none font-medium">填写示例（可选）</span>
           <Picker
             label="填写示例"
             value={String(options.indexOf(item.example))}
@@ -184,31 +184,27 @@ function Fields({
         </div>
       )}
       {(!item.displayType || !canPick) && (
-        <div className="space-y-1.5">
+        <div className="grid min-w-0 content-start gap-1.5">
           <Label htmlFor={`${prefix}example`}>填写示例（可选）</Label>
           <Input
             id={`${prefix}example`}
             value={item.example}
             maxLength={numeric ? undefined : 160}
             aria-invalid={invalid}
-            aria-describedby={numeric ? `${prefix}number-hint` : undefined}
-            placeholder={multi ? "多个选项用顿号分隔" : "填写一条示例"}
+            aria-describedby={invalid ? `${prefix}number-hint` : undefined}
+            placeholder={multi ? "多个选项用顿号分隔" : example}
             onChange={(event) => update({ example: event.target.value })}
           />
-          {numeric && (
-            <p
-              id={`${prefix}number-hint`}
-              className={invalid ? "text-destructive text-xs" : "text-muted-foreground text-xs"}
-            >
-              {invalid && "请重新填写或留空。"}可带负号，整数部分 1 至 12 位，可选小数部分 1 至 6 位，例如
-              -12.5。不支持科学计数法。
+          {invalid && (
+            <p id={`${prefix}number-hint`} role="alert" className="text-destructive text-sm">
+              请重新填写或留空。可带负号，整数 1 至 12 位，小数 1 至 6 位，不支持科学计数法。
             </p>
           )}
         </div>
       )}
       {choice && (
         <div className="space-y-1.5 sm:col-span-2">
-          <Label htmlFor={`${prefix}options`}>填报选项</Label>
+          <Label htmlFor={`${prefix}options`}>填报选项（每行一项，共 2 至 12 项）</Label>
           <Textarea
             id={`${prefix}options`}
             required
@@ -218,9 +214,6 @@ function Fields({
             onChange={(event) => update({ options: event.target.value.split("\n") })}
             placeholder={"一致\n不一致"}
           />
-          <p className="text-muted-foreground text-xs">
-            每行一个，填写 2 至 12 个不同选项。每项不超过 32 字，不含顿号。
-          </p>
         </div>
       )}
     </div>
@@ -291,11 +284,9 @@ export function StandardEditor({
       path={current ? `standards/${current.id}` : "standards"}
       detail={
         <>
-          {edit.mode === "copy" && "当前仅打开草稿，尚未写入。保存后新增标准，原标准不变。"}
-          {source
-            ? `来源 V${source.version}，保存不会替换方案中的引用版本。`
-            : "可先保存框架，再进入详情添加巡视项目。"}
-          {target?.remove && " 在对应项目中移除后，保存配置才会生效。"}
+          {edit.mode === "copy" && "保存为新标准，原标准不变。"}
+          {source ? `来源 V${source.version}，保存不替换方案引用版本。` : "可保存空框架。"}
+          {target?.remove && " 移除项目在保存后生效。"}
           {invalidIndex >= 0 && (
             <button
               type="button"
@@ -308,8 +299,8 @@ export function StandardEditor({
         </>
       }
     >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="space-y-1.5">
+      <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2">
+        <div className="grid min-w-0 content-start gap-1.5">
           <Label htmlFor="standard-name">标准名称</Label>
           <Input
             id="standard-name"
@@ -319,7 +310,7 @@ export function StandardEditor({
             onChange={(event) => setName(event.target.value)}
           />
         </div>
-        <div className="space-y-1.5">
+        <div className="grid min-w-0 content-start gap-1.5">
           <Label htmlFor="standard-order">排序号</Label>
           <Input
             id="standard-order"
@@ -332,8 +323,8 @@ export function StandardEditor({
             onChange={(event) => setOrder(event.target.value)}
           />
         </div>
-        <div className="space-y-1.5">
-          <span className="font-medium">适用设备类型</span>
+        <div className="grid min-w-0 content-start gap-1.5">
+          <span className="text-sm leading-none font-medium">适用设备类型</span>
           <Picker
             label="适用设备类型"
             value={deviceType}
@@ -341,7 +332,7 @@ export function StandardEditor({
             change={setDeviceType}
           />
         </div>
-        <div className="space-y-1.5">
+        <div className="grid min-w-0 content-start gap-1.5">
           <Label htmlFor="inspection-type">巡检类型</Label>
           <Input
             id="inspection-type"
@@ -363,7 +354,7 @@ export function StandardEditor({
               id="inspection-areas"
               rows={3}
               value={areas}
-              placeholder="按巡视顺序填写区域名称，未登记可留空"
+              placeholder="按巡视顺序填写，选填"
               onChange={(event) => setAreas(event.target.value)}
             />
           </div>
@@ -380,11 +371,16 @@ export function StandardEditor({
         </div>
       </div>
       <div className="space-y-2">
-        <h3 className="font-medium">巡视项目 · {rows.length} / 30</h3>
-        <p className="text-muted-foreground text-xs">
-          {regional ? "可按项选择上方已登记的巡检区域。" : "可按项选择本站适用类型的设备。"}
-          归属仅用于区分记录，不改变派单范围。
-        </p>
+        <h3 className="font-medium">
+          巡视项目 · {rows.length} / 30{" "}
+          <RowInfo label="项目归属和填报格式" icon={<Info aria-hidden />}>
+            <p>归属不改变派单范围。项目默认用填报项名称，清空后直接归入巡视对象。</p>
+            <p>
+              选项不可重复，单项不超过 32 字且不含顿号。数值可带负号，整数部分 1 至 12 位，小数部分可选 1 至 6
+              位，不支持科学计数法。
+            </p>
+          </RowInfo>
+        </h3>
         {devices.error && (
           <p role="alert" className="text-destructive text-xs">
             可选设备未加载。{devices.error}

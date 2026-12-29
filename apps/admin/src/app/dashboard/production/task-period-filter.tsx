@@ -51,6 +51,7 @@ export function TaskPeriodFilter({
               min="1000-01-01"
               max="9999-12-31"
               value={value[key] ?? ""}
+              aria-description="按计划期与查询区间相交筛选，含起止日"
               aria-invalid={!!error}
               aria-describedby={error ? errorId : undefined}
               onInput={(event) => {
@@ -61,13 +62,9 @@ export function TaskPeriodFilter({
           </Label>
         );
       })}
-      {error ? (
+      {error && (
         <p id={errorId} role="alert" className="text-destructive col-span-full text-xs">
           {error}
-        </p>
-      ) : (
-        <p className="text-muted-foreground col-span-full text-xs">
-          可只填一端。计划期与查询日期有重叠即显示，含首尾两日。
         </p>
       )}
     </div>

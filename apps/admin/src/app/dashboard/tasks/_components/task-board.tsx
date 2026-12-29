@@ -21,12 +21,14 @@ import { Empty, Pending } from "../../_components/state";
 import type { BusinessView } from "../../_components/workspace/business";
 import { useBusinessView } from "../../_components/workspace/business-view";
 import { inspectionTime } from "../../inspections/inspection";
+import { FilterRow } from "../../plans/filter-grid";
 import { BatchReview } from "./batch-review";
 import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
 import { useTaskFilters } from "./review-list-state";
 import { type EditState, OriginalItemsNotice, TaskDetail, type TaskDraft } from "./task-detail";
 import { hasWithdrawal, type TaskIssue, taskIssue, taskVersionKey } from "./task-history";
 import { Withdrawals } from "./withdrawals";
+import { StationField } from "./work-fields";
 import { WorkList } from "./work-list";
 import { matchesWorkTask, taskYear, workTag, workYear } from "./work-task";
 
@@ -59,9 +61,9 @@ function isWorkList(entry: BusinessView | undefined) {
 
 export function taskYearDescription(year: string, total: number, matches: number, reversed: boolean) {
   const rule = "按任务年度筛选，未填写时按计划开始年筛选";
-  if (!total || matches || reversed) return rule;
+  if (!total || matches || reversed) return null;
   const selected = /^value:(\d{4})$/.exec(year)?.[1];
-  return selected ? `${rule} · 当前筛选的任务年度为 ${selected}` : rule;
+  return selected ? `${rule} · 当前筛选的任务年度为 ${selected}` : null;
 }
 
 export function workPlanOptions(
@@ -116,7 +118,7 @@ export function PlanFilter({
   ];
   const selected = choices.find((choice) => choice.value === value)?.title;
   return (
-    <div className="min-w-0 space-y-1">
+    <div className="grid min-w-0 gap-1">
       <span className="text-muted-foreground text-xs">{label}</span>
       <Select value={value} onValueChange={change} disabled={disabled}>
         <SelectTrigger aria-label={label} title={selected} size="sm" className="w-full min-w-0 text-xs">
@@ -240,7 +242,7 @@ export function TaskBoard() {
       <div className="space-y-4">
         <PageHeading
           title="巡检任务"
-          detail={`${station.name} · ${role === "manager" ? "只读" : "切换电站将同步工作台"} · ${yearDescription}`}
+          detail={[role === "manager" && "只读", yearDescription].filter(Boolean).join(" · ")}
         />
         {wrongStation ? (
           <Pending error="有效任务列表与本站或留存范围不符，请重新加载。" reload={refresh} />
@@ -265,18 +267,19 @@ export function TaskBoard() {
             editLabel={(task) => (editing.has(task) ? editLabel(editing.get(task)) : "")}
             filters={(first) => (
               <>
-                <PlanFilter
-                  label="年度"
-                  value={year}
-                  options={yearChoices}
-                  allLabel={entry === "inspection-review" ? "请选择（全部年度）" : "全部年度"}
-                  change={(value) => {
-                    setYear(value);
-                    first();
-                  }}
-                  disabled={locked}
-                />
-                <div className="min-w-0 flex-1 basis-44">
+                <FilterRow layout="inspections">
+                  <StationField />
+                  <PlanFilter
+                    label="年度"
+                    value={year}
+                    options={yearChoices}
+                    allLabel="全部年度"
+                    change={(value) => {
+                      setYear(value);
+                      first();
+                    }}
+                    disabled={locked}
+                  />
                   <PlanFilter
                     label="工作计划"
                     value={workPlan}
@@ -288,44 +291,48 @@ export function TaskBoard() {
                     disabled={locked}
                     quoteNames
                   />
-                </div>
-                <label htmlFor="work-task" className="text-muted-foreground grid min-w-0 flex-1 basis-44 gap-1 text-xs">
-                  工作任务
-                  <Input
-                    id="work-task"
-                    type="search"
-                    className="text-foreground"
-                    placeholder="名称、第几次、日期或编号"
-                    value={query}
-                    onChange={(e) => {
-                      setQuery(e.target.value);
-                      first();
-                    }}
-                  />
-                </label>
-                <label className="text-muted-foreground grid min-w-0 gap-1 text-xs">
-                  状态
-                  <select
-                    aria-label={entry === "inspection-review" ? "审核状态" : "任务状态"}
-                    className="bg-background text-foreground h-9 rounded-md border px-2 text-sm"
-                    value={status}
-                    onChange={(e) => {
-                      setStatus(e.target.value);
-                      first();
-                    }}
+                  <label
+                    htmlFor="work-task"
+                    className="text-muted-foreground grid min-w-0 flex-1 basis-44 gap-1 text-xs"
                   >
-                    <option value="all">
-                      {entry === "inspection-review" ? "请选择审核状态（全部）" : "请选择任务状态（全部）"}
-                    </option>
-                    {Object.entries(statusNames).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}（{matching.filter((task) => task.status === value).length}）
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <details className="col-span-full min-w-0 text-sm">
-                  <summary className="cursor-pointer text-(--series-primary)">
+                    工作任务
+                    <Input
+                      id="work-task"
+                      type="search"
+                      className="text-foreground"
+                      placeholder="名称、次数、日期或编号"
+                      value={query}
+                      onChange={(e) => {
+                        setQuery(e.target.value);
+                        first();
+                      }}
+                    />
+                  </label>
+                  <label className="text-muted-foreground grid min-w-0 gap-1 text-xs">
+                    状态
+                    <select
+                      aria-label={entry === "inspection-review" ? "审核状态" : "任务状态"}
+                      className="bg-background text-foreground h-9 rounded-md border px-2 text-sm"
+                      value={status}
+                      onChange={(e) => {
+                        setStatus(e.target.value);
+                        first();
+                      }}
+                    >
+                      <option value="all">全部状态</option>
+                      {Object.entries(statusNames).map(([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}（{matching.filter((task) => task.status === value).length}）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </FilterRow>
+                <details className="order-last min-w-0 basis-full text-sm">
+                  <summary
+                    className="cursor-pointer text-(--series-primary)"
+                    aria-description="按计划期与查询区间相交筛选，含起止日"
+                  >
                     {from || to ? `计划期筛选 · ${from || "不限"} 至 ${to || "不限"}` : "按计划期筛选"}
                   </summary>
                   <div className="mt-2 flex flex-wrap gap-2">
@@ -389,11 +396,7 @@ export function TaskBoard() {
   }
   return (
     <div className="space-y-5">
-      <PageHeading
-        title="巡检任务执行"
-        detail={`${station.name} · ${role === "manager" ? "只读" : "按任务追溯填报和审核记录"}`}
-        reload={busy ? undefined : refresh}
-      >
+      <PageHeading title="巡检任务执行" detail={role === "manager" ? "只读" : null} reload={busy ? undefined : refresh}>
         {role === "reviewer" && tasks.data && !wrongStation && (
           <BatchReview
             key={JSON.stringify([station.id, status, year, from, to, workPlan, query])}
@@ -513,7 +516,10 @@ export function TaskBoard() {
                 />
               </div>
               <details className="space-y-2 text-xs">
-                <summary className="cursor-pointer text-(--series-primary)">
+                <summary
+                  className="cursor-pointer text-(--series-primary)"
+                  aria-description="按计划期与查询区间相交筛选，含起止日"
+                >
                   {from || to ? `计划期筛选 · ${from || "不限"} 至 ${to || "不限"}` : "按计划期筛选"}
                 </summary>
                 <label htmlFor="task-period-from" className="flex items-center gap-2">
@@ -542,7 +548,6 @@ export function TaskBoard() {
                     onChange={(event) => setTo(event.target.value)}
                   />
                 </label>
-                <p className="text-muted-foreground">含起止日。与计划期重叠的任务只列一次。</p>
               </details>
               {reversed && (
                 <p id="task-period-error" role="alert" className="text-destructive text-xs">
@@ -559,7 +564,7 @@ export function TaskBoard() {
                     className="pl-8"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="名称、第几次、日期或编号"
+                    placeholder="名称、次数、日期或编号"
                   />
                 </div>
                 <Button

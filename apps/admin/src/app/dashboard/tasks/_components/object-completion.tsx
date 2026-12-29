@@ -21,11 +21,7 @@ export function ObjectCompletion({
   return (
     <section className="space-y-2">
       <h4 className="font-medium">子对象完成状态{change && "（选填）"}</h4>
-      {change && (
-        <p className="text-muted-foreground text-xs">
-          请按本次巡检情况登记。退回后需重新选择。登记状态不影响逐项必填要求，也不代表审核结果。
-        </p>
-      )}
+      {change && <p className="text-muted-foreground text-xs">退回后须重选。登记不替代必填项或审核。</p>}
       <ul className="divide-y rounded-lg border px-3">
         {objects.map((item) => {
           const label = objectLabel(item.inspectionObject);

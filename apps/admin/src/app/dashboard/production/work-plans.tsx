@@ -8,7 +8,7 @@ import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../_components/scope";
 import { ListTools, RowInfo, useTableRows } from "../organization/list-tools";
-import { FilterGrid } from "../plans/filter-grid";
+import { FilterRow } from "../plans/filter-grid";
 import { RemovePlan } from "../plans/plan-removal";
 import { RemovedPlans } from "../plans/removed-plans";
 import { PlanAction } from "../standards/plan-editor";
@@ -157,6 +157,7 @@ export function WorkPlans({
     : [];
   const planLabel = planId ? (chosen?.name ?? "原方案已不在当前清单") : "全部方案";
   if (planId && !chosen) planOptions.push([planId, planLabel]);
+  const canAddTask = !!addTask && !!chosen && available.has(chosen);
   const createInspection = canCreateInspection && planType !== "production";
   const inspectionActions =
     !items && allowInspection && planType !== "production" && stationOptions(stations).selectable(station.id);
@@ -177,7 +178,23 @@ export function WorkPlans({
       <section className="min-w-0">
         <ListTools
           label={label}
-          summary={items ? `${planLabel} · 方案任务清单` : label}
+          summary={
+            items ? (
+              <>
+                {planLabel} · {rows.length} 项{" "}
+                <RowInfo label="主任务与追加任务" icon={<Info aria-hidden />}>
+                  执行月份限定开始月，任务随方案保存版本。主任务无独立编号，可修订，不能单独退出。默认下达、批量、导入及预审使用主任务。
+                </RowInfo>
+              </>
+            ) : (
+              <>
+                共 {rows.length} 条
+                <RowInfo label="方案目录与导出" icon={<Info aria-hidden />}>
+                  导出包含全部匹配方案。{allowInspection && "巡检仅列已保存版本，生产和巡检分别配置与下达。"}
+                </RowInfo>
+              </>
+            )
+          }
           filtering={Boolean(query || planId || planType)}
           refresh={refresh}
           onSearch={first}
@@ -188,18 +205,20 @@ export function WorkPlans({
           actions={
             <>
               {addTask && (
-                <Button size="sm" disabled={!chosen || !available.has(chosen)} onClick={addTask}>
+                <Button size="sm" variant={canAddTask ? "default" : "outline"} disabled={!canAddTask} onClick={addTask}>
                   <Plus />
                   新增任务
                 </Button>
               )}
               {edit && planType !== "inspection" && (
-                <Button size="sm" onClick={() => edit()}>
+                <Button size="sm" variant={canAddTask ? "outline" : "default"} onClick={() => edit()}>
                   <Plus />
                   {items ? "新增方案及任务" : "新增生产方案"}
                 </Button>
               )}
-              {createInspection && <PlanAction saved={refresh} reload={refresh} />}
+              {createInspection && (
+                <PlanAction secondary={!!edit && planType !== "inspection"} saved={refresh} reload={refresh} />
+              )}
               {single?.type === "inspection" && (
                 <PlanAction key={single.key} id={single.plan.id} saved={refresh} reload={refresh} />
               )}
@@ -222,7 +241,7 @@ export function WorkPlans({
                 <StopTrigger wholePlan plan={selected} open={setStopping} />
               )}
               {inspectionActions && (
-                <div className="flex flex-wrap items-center gap-1.5 border-l pl-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-l pl-2">
                   <span className="text-muted-foreground text-xs">巡检方案</span>
                   <RemovePlan plan={selectedInspectionRemoval(checked, shown)} reload={refresh} />
                   <RemovedPlans sites={[station]} />
@@ -237,7 +256,7 @@ export function WorkPlans({
             </>
           }
         >
-          <FilterGrid>
+          <FilterRow layout="pair">
             {items && (
               <Filter
                 showLabel
@@ -274,7 +293,7 @@ export function WorkPlans({
                 }}
               />
             )}
-          </FilterGrid>
+          </FilterRow>
         </ListTools>
         {notice && (
           <p role="status" className="px-4 py-2 text-sm">
@@ -444,13 +463,6 @@ export function WorkPlans({
           </table>
         </div>
         {!items && pager}
-        <p className="text-muted-foreground px-4 py-2 text-xs">
-          {items
-            ? "选择生产计划方案后可按权限新增任务。执行月份为允许开始的月份，任务随方案一起保存版本。主任务无独立编号，用于默认下达、批量、导入及预审，可修订，不能单独退出。"
-            : "导出包含全部匹配方案。生产与巡检分开配置、下达。"}
-          {allowInspection && " 巡检仅列已保存版本，关联工作计划见详情。"}
-          {inspectionActions && " 已移出的巡检方案可按原编号查阅。仅暂停新派请使用巡检方案页的状态开关。"}
-        </p>
       </section>
       {allowInspection && preview && <InspectionDetails plan={preview} close={() => setPreview(undefined)} />}
       {stopping && (

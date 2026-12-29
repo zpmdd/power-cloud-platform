@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { Plus } from "lucide-react";
+import { Info, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -11,6 +11,7 @@ import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { RowInfo } from "../organization/list-tools";
 import { configurationProblem, currentPlan } from "../plans/plan-data";
 import { Issued, PlanDiff } from "./changes";
 import {
@@ -105,8 +106,8 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
       submitLabel={plan ? "保存配置" : "创建方案"}
       detail={
         plan
-          ? `${plan.name} · 保存后立即生效。停用将阻止新派单，周期不触发自动派单。`
-          : "新方案默认停用。启用后可手动派单，保存和设置周期都不会自动派单。"
+          ? `${plan.name} · 保存立即生效。停用后不再新派，已派任务不变。`
+          : "默认停用。启用后可手动派单，不自动派发。"
       }
       body={plan ? { version: plan.version, ...fields } : { name: name.trim(), ...fields }}
       expectedPlan={proposal ?? { name: name.trim(), version: 1, ...fields }}
@@ -151,9 +152,9 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
           onChange={(event) => setWorkPlan(event.target.value)}
         />
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="space-y-1.5">
-          <span className="font-medium">执行周期</span>
+      <div className="grid items-start gap-3 sm:grid-cols-[1fr_1.2fr_1fr]">
+        <div className="grid min-w-0 gap-1.5">
+          <span className="text-sm leading-none font-medium">执行周期</span>
           <Picker
             label="执行周期"
             options={Object.fromEntries(cycles.map((value) => [value, value]))}
@@ -161,15 +162,15 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
             change={setCycle}
           />
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="planned-execution-count">计划执行数（选填）</Label>
+        <div className="grid min-w-0 gap-1.5">
+          <Label htmlFor="planned-execution-count">计划执行数 / 周期</Label>
           <Input
             id="planned-execution-count"
             inputMode="numeric"
             value={count}
             aria-invalid={!validCount}
-            aria-describedby="planned-execution-hint"
-            placeholder="未填写"
+            aria-description="仅供核对，不自动派发，不限制手动下达次数。"
+            placeholder="选填"
             onChange={(event) => setCount(event.target.value)}
           />
           {!validCount && (
@@ -178,8 +179,8 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
             </p>
           )}
         </div>
-        <div className="space-y-1.5">
-          <span className="font-medium">派单状态</span>
+        <div className="grid min-w-0 gap-1.5">
+          <span className="text-sm leading-none font-medium">派单状态</span>
           <Picker
             label="派单状态"
             options={planStates}
@@ -187,18 +188,16 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
             change={(value) => setEnabled(value === "true")}
           />
         </div>
-        <p id="planned-execution-hint" className="text-muted-foreground text-xs sm:col-span-3">
-          计划执行数按每个执行周期填写，仅供核对。不会自动派单，也不限制手动下达次数。
-        </p>
       </div>
       <div className="space-y-2">
-        <h3 className="font-medium">引用标准 · {bindings.length} / 12</h3>
-        <p className="text-muted-foreground text-xs">
-          新任务按下列顺序生成项目。
-          {plan
-            ? "已有标准保留引用版本。可更新项请在方案详情中单独确认。"
-            : "仅可添加本站允许新引用且有巡视项目的标准。"}
-        </p>
+        <h3 className="font-medium">
+          引用标准 · {bindings.length} / 12{" "}
+          <RowInfo label="计划执行数与标准引用" icon={<Info aria-hidden />}>
+            <p>每周期计划数仅供核对，不自动派单，不限制手动下达次数。</p>
+            新任务按引用顺序生成项目。仅可新增本站可引用且有项目的标准。
+            {plan && "已有引用保留原版本，更新需在方案详情中单独确认。"}
+          </RowInfo>
+        </h3>
         {standards.map((ref, index) => {
           const latest = catalog.items.find((row) => row.id === ref.id);
           const stopped = impact?.stoppedReferences?.find(
@@ -344,7 +343,12 @@ function LoadPlanEditor({ id, ...actions }: EditorActions & { id?: string }) {
   );
 }
 
-export function PlanAction({ id, saved, reload }: Omit<EditorActions, "close"> & { id?: string }) {
+export function PlanAction({
+  id,
+  saved,
+  reload,
+  secondary,
+}: Omit<EditorActions, "close"> & { id?: string; secondary?: boolean }) {
   const { station, role } = useStation();
   const [open, setOpen] = useState(false);
   if (role !== "operator") return null;
@@ -363,7 +367,7 @@ export function PlanAction({ id, saved, reload }: Omit<EditorActions, "close"> &
           配置
         </Button>
       ) : (
-        <Button type="button" onClick={() => setOpen(true)}>
+        <Button type="button" variant={secondary ? "outline" : "default"} onClick={() => setOpen(true)}>
           <Plus />
           新建巡检方案
         </Button>

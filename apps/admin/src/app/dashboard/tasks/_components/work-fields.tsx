@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, useContext, useState } from "react";
 
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -16,6 +16,7 @@ import { type InspectionItem, type InspectionObject, type Task, timestamp } from
 import { stationOptions } from "@/lib/station-options";
 
 import { useStation } from "../../_components/scope";
+import { RowInfo } from "../../organization/list-tools";
 import type { PlannedTask } from "../../plans/plan-dates";
 import { type CheckItem, objectKey, objectLabel } from "../../standards/shared";
 import { ProjectGrid } from "../../standards/standard-tables";
@@ -298,7 +299,14 @@ export function StandardTable({
   }
   return (
     <section className="min-w-0 space-y-3">
-      <h3 className="panel-title">{review ? "任务执行记录" : "巡检标准项目"}</h3>
+      <h3 className="panel-title">
+        {review ? "任务执行记录" : "巡检标准项目"}
+        {review && (
+          <RowInfo label="填报情况" icon={<Info aria-hidden />}>
+            {completion && "子对象状态由填报者登记。"}填报数只统计答案，不代表现场完成或审核通过。
+          </RowInfo>
+        )}
+      </h3>
       <div className="grid items-start gap-3 lg:grid-cols-[minmax(15rem,32%)_minmax(0,1fr)]">
         <div className="max-h-[44dvh] overflow-auto rounded-md border">
           <table className="data-table" aria-label="巡检标准">
@@ -360,21 +368,13 @@ export function StandardTable({
           </table>
         </div>
         <div className="min-w-0 space-y-2">
-          {review && (
-            <div className="text-muted-foreground space-y-1 text-xs wrap-anywhere">
-              <p role="status">
-                {active
-                  ? `${selected.name} · V${selected.version} · ${active.label}`
-                  : "展开巡检标准并选择子对象，查看填报结果。"}
-                {completion &&
-                  active &&
-                  completionKey(active.item) &&
-                  ` · 子对象状态：${completionText(completion.get(active.item.id))}`}
-              </p>
-              <p>
-                {completion && "子对象状态由填报者在本次提交时登记。"}填报情况仅统计各项答案，不代表现场完成或审核通过。
-              </p>
-            </div>
+          {review && active && (
+            <p role="status" className="text-muted-foreground text-sm wrap-anywhere">
+              {`${selected.name} · V${selected.version} · ${active.label}`}
+              {completion &&
+                completionKey(active.item) &&
+                ` · 子对象状态：${completionText(completion.get(active.item.id))}`}
+            </p>
           )}
           <div key={JSON.stringify([index, child])} className="max-h-[54dvh] overflow-auto rounded-md border">
             {review && inspection ? (

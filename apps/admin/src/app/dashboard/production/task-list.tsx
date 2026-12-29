@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { FileUp } from "lucide-react";
+import { ChevronDown, FileUp, Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,8 +12,8 @@ import { stationOptions } from "@/lib/station-options";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
-import { ListTools, useTableRows } from "../organization/list-tools";
-import { FilterGrid } from "../plans/filter-grid";
+import { ListTools, RowInfo, useTableRows } from "../organization/list-tools";
+import { FilterRow } from "../plans/filter-grid";
 import { CreateByPlanButton } from "./dispatch-dialog";
 import { Filter, LocatedNumber, ProjectFilter, SearchField } from "./filters";
 import { ImportDialog } from "./import-dialog";
@@ -88,7 +88,7 @@ export function taskListQuery(
   retained?: TaskSearch,
 ) {
   const search = retained ?? local;
-  const { filters } = search;
+  const { filters, period } = search;
   const approvedOnly = mode === "execute" && filters.status === "preapproved";
   // 服务日期筛选按自然年。已填写下达年度时，工作台从同一批工单按年度与计划开始月筛选。
   const byWorkYear = business && tasks.some((task) => task.workYear);
@@ -96,7 +96,16 @@ export function taskListQuery(
     { ...filters, ...(byWorkYear && { year: "", month: "" }), ...(approvedOnly && { status: "" }) },
     tasks.some((task) => !!task.project),
   );
-  return { ...search, approvedOnly, byWorkYear, query, remoteQuery: mode === "history" && !!query };
+  const needle = search.number.trim().replace(/^#/, "").toLowerCase();
+  const extraCount = [
+    filters.category,
+    filters.status,
+    filters.month,
+    needle,
+    period.from !== "",
+    period.to !== "",
+  ].filter(Boolean).length;
+  return { ...search, approvedOnly, byWorkYear, query, needle, extraCount, remoteQuery: mode === "history" && !!query };
 }
 
 export function taskFilterOptions(
@@ -177,7 +186,7 @@ export function TaskList({
   const [importOpen, setImportOpen] = useState(false);
   const defaults = { ...clear, year: business ? initialWorkYear(entry, mode, month) : "" };
   const [local, setLocal] = useState<TaskSearch>({ filters: defaults, number: "", period: allDates });
-  const { filters, number, period, approvedOnly, byWorkYear, query, remoteQuery } = taskListQuery(
+  const { filters, number, period, approvedOnly, byWorkYear, query, needle, extraCount, remoteQuery } = taskListQuery(
     mode,
     business,
     data.tasks,
@@ -223,7 +232,6 @@ export function TaskList({
           (task.title.includes(filters.q.trim()) || task.planName.includes(filters.q.trim())),
       );
 
-  const needle = number.trim().replace(/^#/, "").toLowerCase();
   const filtering = approvedOnly || query || filters.project || needle || byPeriod || startPrefix;
   const shown = matching?.filter((task) => {
     if (task.stationId !== station.id || (filters.project && projectName(task) !== filters.project)) return false;
@@ -288,123 +296,156 @@ export function TaskList({
           assigned: statusNames.assigned,
           returned: statusNames.returned,
         };
+  const moreId = useId();
+  const [more, setMore] = useState(false);
   const conditions = (
-    <FilterGrid>
-      <ProjectFilter
-        showLabel
-        retainValue={!!retained}
-        current={currentProject}
-        rows={data.tasks}
-        value={filters.project}
-        change={(project) => change({ project })}
-      />
-      {business && (
-        <label className="text-muted-foreground grid min-w-0 gap-1 text-xs font-medium">
-          电站名称
-          <select
-            className="bg-background text-foreground h-9 w-full rounded-md border px-2 text-sm font-normal"
-            value={station.id}
-            title={changeNotice ?? sites.label(station)}
-            disabled={!!changeNotice}
-            onChange={(event) => {
-              const stationId = event.target.value;
-              if (!changeNotice && sites.selectable(stationId)) update({ stationId });
-            }}
-          >
-            {sites.sites.map((site) => (
-              <option key={site.id} value={site.id} disabled={!sites.selectable(site.id)}>
-                {sites.label(site)}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <Filter
-        label="年度"
-        showLabel
-        options={years}
-        value={filters.year}
-        change={(year) => change({ year, month: "" })}
-      />
-      <Filter
-        label={business ? "工作计划" : "方案"}
-        showLabel
-        quoteNames
-        options={Object.fromEntries(plans)}
-        value={filters.planId}
-        change={(planId) => change({ planId })}
-      />
-      <Filter
-        label={business ? "任务类别" : "类别"}
-        showLabel
-        quoteNames
-        options={categories}
-        value={filters.category}
-        change={(category) => change({ category })}
-      />
-      <div className="grid min-w-0 gap-1">
-        <span className="text-muted-foreground text-xs font-medium">{business ? "工作任务" : "方案或任务"}</span>
-        <SearchField
-          value={filters.q}
-          change={(q) => change({ q })}
-          placeholder={business ? "请输入工作任务" : undefined}
-        />
-      </div>
-      {(business || mode !== "review") && (
-        <Filter
-          label="状态"
+    <>
+      <FilterRow layout={business ? "production" : "four"}>
+        <ProjectFilter
           showLabel
-          options={maintenance ? statusNames : stageStatuses}
-          value={filters.status}
-          change={(status) => change({ status })}
+          retainValue={!!retained}
+          current={currentProject}
+          rows={data.tasks}
+          value={filters.project}
+          change={(project) => change({ project })}
         />
-      )}
-      <Filter
-        label="月份"
-        showLabel
-        options={months}
-        disabled={!filters.year}
-        value={filters.month}
-        change={(month) => change({ month })}
-      />
-      <label htmlFor="production-task-number" className="text-muted-foreground grid min-w-0 gap-1 text-xs font-medium">
-        工单或申请编号
-        <Input
-          id="production-task-number"
-          className="text-foreground max-w-full font-normal"
-          type="search"
-          aria-label="工单或申请编号、尾号"
-          placeholder="工单或申请编号、尾号"
-          value={number}
-          onChange={(event) => change({}, { number: event.target.value })}
+        {business && (
+          <label className="text-muted-foreground grid min-w-0 gap-1 text-xs font-medium">
+            电站名称
+            <select
+              className="bg-background text-foreground h-9 w-full rounded-md border px-2 text-sm font-normal"
+              value={station.id}
+              title={changeNotice ?? sites.label(station)}
+              disabled={!!changeNotice}
+              onChange={(event) => {
+                const stationId = event.target.value;
+                if (!changeNotice && sites.selectable(stationId)) update({ stationId });
+              }}
+            >
+              {sites.sites.map((site) => (
+                <option key={site.id} value={site.id} disabled={!sites.selectable(site.id)}>
+                  {sites.label(site)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <Filter
+          label={byWorkYear ? "下达年度" : "计划开始年"}
+          showLabel
+          options={years}
+          value={filters.year}
+          change={(year) => change({ year, month: "" })}
         />
-      </label>
-      {(maintenance || business) && (
-        <TaskPeriodFilter value={period} change={(period) => change({}, { period })} error={dateError} />
-      )}
-    </FilterGrid>
+        <Filter
+          label={business ? "工作计划" : "方案"}
+          showLabel
+          quoteNames
+          options={Object.fromEntries(plans)}
+          value={filters.planId}
+          change={(planId) => change({ planId })}
+        />
+        <div className="grid min-w-0 gap-1">
+          <span className="text-muted-foreground text-xs font-medium">{business ? "工作任务" : "方案或任务"}</span>
+          <SearchField
+            value={filters.q}
+            change={(q) => change({ q })}
+            placeholder={business ? "请输入工作任务" : undefined}
+          />
+        </div>
+      </FilterRow>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="aria-expanded:border-primary aria-expanded:bg-primary/10 aria-expanded:text-primary"
+        aria-expanded={more}
+        aria-controls={moreId}
+        onClick={() => setMore(!more)}
+      >
+        更多筛选{extraCount > 0 && `（${extraCount}）`}
+        <ChevronDown aria-hidden className={more ? "rotate-180" : undefined} />
+      </Button>
+      <fieldset
+        id={moreId}
+        disabled={!more}
+        hidden={!more}
+        aria-label="更多筛选"
+        className="@container order-last min-w-0 basis-full"
+      >
+        <div className="grid grid-cols-1 items-end gap-[12px] @min-[430px]:grid-cols-2 @min-[680px]:grid-cols-3 [&_[data-slot=select-trigger]]:w-full [&>div]:min-w-0">
+          <Filter
+            label={business ? "任务类别" : "类别"}
+            showLabel
+            quoteNames
+            options={categories}
+            value={filters.category}
+            change={(category) => change({ category })}
+          />
+          {(business || mode !== "review") && (
+            <Filter
+              label="状态"
+              showLabel
+              options={maintenance ? statusNames : stageStatuses}
+              value={filters.status}
+              change={(status) => change({ status })}
+            />
+          )}
+          <Filter
+            label="计划开始月"
+            showLabel
+            options={months}
+            disabled={!filters.year}
+            value={filters.month}
+            change={(month) => change({ month })}
+          />
+          <label
+            htmlFor="production-task-number"
+            className="text-muted-foreground grid min-w-0 gap-1 text-xs font-medium"
+          >
+            工单或申请编号
+            <Input
+              id="production-task-number"
+              className="text-foreground max-w-full font-normal"
+              type="search"
+              aria-label="工单或申请编号、尾号"
+              placeholder="编号或尾号"
+              value={number}
+              onChange={(event) => change({}, { number: event.target.value })}
+            />
+          </label>
+          {(maintenance || business) && (
+            <TaskPeriodFilter value={period} change={(period) => change({}, { period })} error={dateError} />
+          )}
+        </div>
+      </fieldset>
+    </>
   );
+  const listTitle = creating ? "已下达工单" : "工单清单";
   const heading = (
     <>
-      {titles[mode]}
-      <span role="status" className="text-muted-foreground ml-2 text-xs font-normal">
+      {maintenance ? listTitle : titles[mode]}
+      <span role="status" className="text-muted-foreground ml-2 text-sm font-normal">
         {fromRecord ? "站内记录 · 原号回看" : `本站共 ${rows.length} 条`}
         {!fromRecord && shown && (filtering || locatedId) && ` · 当前显示 ${shown.length} 条`}
         {taskPage && maintenance && !dateError && emptyTaskPeriod(filters, rows.length, shown?.length)}
-        {creating && " · 列表显示已下达工单，按方案新建和导入均需确认后下达"}
-        {adjustList && " · 撤派仅限本页单选一张未执行的普通直派工单，须核对首派凭据"}
-        {mode === "execute" && canAct && " · 运行员可填报或补充"}
         {origins.size > 0 && " · “审核通过”仅指执行前预审"}
         {checkOrigins &&
           !Array.isArray(requests.data) &&
           (requests.error || requests.data !== undefined ? " · 未能读取预审记录，请刷新核对" : " · 正在核对预审来源")}
-        {mode === "review" && canAct && " · 审核员可退回或归档"}
         {!canAct && !canAdjust && " · 本页只读"}
-        {!locatedId &&
-          (byWorkYear
-            ? " · 年度按下达年度筛选，未记录时取计划开始年。月份按计划开始月筛选"
-            : " · 年度和月份按计划开始日筛选")}
+        {!more && dateError && (
+          <span role="alert" className="text-destructive ml-2">
+            {dateError}
+          </span>
+        )}
       </span>
+      {!locatedId && (maintenance || business) && (
+        <RowInfo label="工单筛选范围" icon={<Info aria-hidden />}>
+          {byWorkYear && "无下达年度时取计划开始年。"}月份取计划开始月。计划期与查询日期有交集即计入。
+          {adjustList && "撤派仅限本页单选一张可核对首派凭据的未执行普通直派工单。"}
+        </RowInfo>
+      )}
     </>
   );
   const actions = (
@@ -430,7 +471,13 @@ export function TaskList({
             <FileUp />
             导入
           </Button>
-          <CreateByPlanButton plans={candidates} currentProject={currentProject} refresh={refresh} issued={issued} />
+          <CreateByPlanButton
+            primary
+            plans={candidates}
+            currentProject={currentProject}
+            refresh={refresh}
+            issued={issued}
+          />
         </>
       )}
       {adjustList && (
@@ -447,6 +494,7 @@ export function TaskList({
             size="sm"
             variant="outline"
             className="text-destructive"
+            title={changeNotice ?? (target ? undefined : "仅限本页单选一张可核对首派凭据的未执行普通直派工单")}
             disabled={!target || !!changeNotice}
             onClick={() => setWithdrawing(target)}
           >
@@ -519,8 +567,8 @@ export function TaskList({
         />
       )}
       {adjustList && selection.length > 0 && !target && (
-        <p className="text-muted-foreground border-t px-4 py-2 text-xs" role="status">
-          请清空已选，在本页重新勾选一张可核对的工单。跨页选择、多选或工单已变化时不能撤派。
+        <p className="text-muted-foreground border-t px-4 py-2 text-sm" role="status">
+          撤派仅限本页单选一张可核对首派凭据的未执行普通直派工单。
         </p>
       )}
       {withdrawn && (

@@ -64,6 +64,14 @@ function defaults(mode: "create" | "review" | "history") {
   };
 }
 
+test("虚构新建清单只计更多筛选中的条件，重读后保留全部六项", () => {
+  const initial = defaults("create");
+  const read = (saved?: TaskSearch) => taskListQuery("create", true, tasks, initial, saved);
+  assert.equal(read().extraCount, 0);
+  assert.equal(read({ ...initial, period: { ...allDates, from: "2032-06-01" } }).extraCount, 1);
+  assert.equal(read(search).extraCount, 6);
+});
+
 test("虚构新建与审核清单重建后沿用手选年度、工作计划、标题和查询范围", () => {
   for (const mode of ["create", "review"] as const) {
     const current = taskListQuery(mode, true, tasks, defaults(mode), search);

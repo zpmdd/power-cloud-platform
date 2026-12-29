@@ -1,6 +1,6 @@
 import { type MouseEventHandler, type ReactElement, type ReactNode, useMemo, useRef, useState } from "react";
 
-import { Eye, Undo2 } from "lucide-react";
+import { Eye, Info, Undo2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -13,8 +13,7 @@ import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { ViewHint } from "../../_components/view-hint";
 import { WorkspaceLink } from "../../_components/workspace/workspace";
-import { ListTools, useTableRows } from "../../organization/list-tools";
-import { FilterGrid } from "../../plans/filter-grid";
+import { ListTools, RowInfo, useTableRows } from "../../organization/list-tools";
 import { ImportTasks } from "../../plans/import-tasks";
 import { dateProblem, type PlannedTask } from "../../plans/plan-dates";
 import { type RowAction, RowMore } from "../../plans/row-more";
@@ -26,7 +25,7 @@ import { OriginalItemsNotice, Timeline } from "./task-detail";
 import { hasTaskHistory, type TaskIssue, taskIssue } from "./task-history";
 import { canCheckWithdrawal, withdrawalTarget } from "./withdrawal";
 import { WithdrawalDialog } from "./withdrawal-dialog";
-import { type InspectionPosition, InspectionPositions, StationField, TaskFacts, WorkDialog } from "./work-fields";
+import { type InspectionPosition, InspectionPositions, TaskFacts, WorkDialog } from "./work-fields";
 import { useWorkSelection } from "./work-selection";
 import { WorkTabs } from "./work-tabs";
 import { workStatus, workTitle } from "./work-task";
@@ -36,7 +35,7 @@ function CreateActions({ reload }: { reload: () => void }) {
   const plans = useResource<Plan[]>(role, stationPath(station.id, "plans"));
   return (
     <>
-      <Button asChild variant="outline">
+      <Button asChild>
         <WorkspaceLink href="/dashboard/plans">从方案生成任务</WorkspaceLink>
       </Button>
       {plans.data ? (
@@ -367,7 +366,15 @@ export function WorkList({
           first();
         }}
         refresh={locked ? undefined : refresh}
-        summary={summaries[entry]}
+        summary={
+          <>
+            {summaries[entry]}{" "}
+            <RowInfo label="巡检筛选范围" icon={<Info aria-hidden />}>
+              未记任务年度时取计划开始年。计划期与查询日期有交集即计入，每单只列一次。
+              {withdrawalEntry && "撤派仅限本页单选一张可核对的未执行任务。"}
+            </RowInfo>
+          </>
+        }
         actions={
           <>
             {create && role === "operator" && <CreateActions reload={reload} />}
@@ -411,22 +418,16 @@ export function WorkList({
           </>
         }
       >
-        <FilterGrid>
-          <StationField />
-          {filters(first)}
-        </FilterGrid>
+        {filters(first)}
       </ListTools>
-      {withdrawalEntry && (
-        <p className="text-muted-foreground px-4 pb-3 text-xs">
-          {changeLocked
-            ? "请先处理未存内容或待核记录，待当前操作完成后再核对撤派。"
-            : "请在本页只勾选一张未执行的任务，再核对派发来源和历史引用。"}
-          {!create && "行末“更多”中的核对撤派只针对本行。"}
+      {withdrawalEntry && (changeLocked || (chosen.length > 0 && !targetOnPage)) && (
+        <p role="status" className="text-muted-foreground px-4 pb-3 text-sm">
+          {changeLocked ? "有未存内容或待核记录，暂不能撤派。" : "撤派仅限本页单选一张可核对的未执行任务。"}
         </p>
       )}
       {canBatch && (
         <p className="text-muted-foreground px-4 pb-3 text-xs">
-          勾选可审任务，最多 {reviewLimit} 张。未勾选时可在批量审核中选择。{excluded && `已排除：${excluded}。`}
+          每批最多 {reviewLimit} 张{excluded && ` · 已排除 ${excluded}`}
         </p>
       )}
       {notice && (

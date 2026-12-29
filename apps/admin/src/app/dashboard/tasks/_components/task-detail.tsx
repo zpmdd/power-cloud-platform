@@ -311,9 +311,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
   }, [actionable, track, task, dirty, preparing, busy, conflict]);
   const blocked = busy || conflict;
   const noteLength = Array.from(note.trim()).length;
-  let waiting = task.status === "submitted" ? "等待审核员处理。" : "等待运行员填报巡检结果。";
-  if (work && !actionable) waiting = "当前详情只读。";
-  if (task.status === "archived") waiting = "任务已归档，处理记录只读。";
+  const waiting = task.status === "submitted" ? "待审核" : "待填报";
   const last = issue?.historyIncomplete ? undefined : task.history.at(-1);
 
   function canPerform(action: TaskAction) {
@@ -495,10 +493,15 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
             />
             {pending && (
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" variant="outline" disabled={busy} onClick={() => perform(pending.action, true)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  aria-description="保留草稿，仅查询处理记录和本次提交的原图"
+                  disabled={busy}
+                  onClick={() => perform(pending.action, true)}
+                >
                   {read.busy ? "正在核对…" : "只读核对本次操作"}
                 </Button>
-                <span className="text-muted-foreground text-xs">保留本页草稿，仅查询处理记录和本次提交的原图。</span>
               </div>
             )}
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -565,7 +568,9 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
             </div>
           </>
         )}
-        {complete && !available.length && <p className="text-muted-foreground text-[0.8125rem]">{waiting}</p>}
+        {complete && !available.length && (
+          <p className="text-muted-foreground text-sm">{work || task.status === "archived" ? "只读" : waiting}</p>
+        )}
       </div>
       <Timeline task={task} />
       {discardDialog}

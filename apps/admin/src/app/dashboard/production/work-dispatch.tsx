@@ -95,7 +95,9 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
     setYear(month.slice(0, 4));
     setDates(initialDates);
   }
-  let notice = editable ? "本次填写只保存在新工单。" : "按所选方案生成任务。";
+  let notice: string | undefined;
+  if (editable && !currentProject) notice = "本站项目部暂未取得。";
+  else if (editable && plan && invalid) notice = "请核对年度、工作任务、执行周期和新增执行项。";
   if (!plans.length) notice = "本站暂无可新派的生产方案。";
   if (workTaskId && !selectedTask) notice = "原追加任务已不在当前编排，请重新选择。";
   if (plan && !plan.items.length) notice = "请先维护方案执行项。";
@@ -155,9 +157,9 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
                 </option>
               ))}
             </select>
-            <p className="text-muted-foreground text-xs">
-              仅本次直接下达选定任务，沿用该任务的月份及必填执行项。批量、导入和执行前预审使用主任务。
-            </p>
+            {selectedTask && (
+              <p className="text-muted-foreground text-sm">追加任务仅限本次直接下达，批量、导入和预审仍使用主任务。</p>
+            )}
           </div>
         )}
         <div className="col-span-full grid gap-4 @2xl:grid-cols-2 @4xl:grid-cols-4">
@@ -237,18 +239,16 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
         plan={plan}
         actions={
           editable && !planId ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-muted-foreground text-xs">请先选择工作计划</span>
-              <Button type="button" size="sm" disabled>
-                新增
-              </Button>
-            </div>
+            <Button type="button" size="sm" variant="outline" disabled title="请先选择工作计划">
+              新增执行项
+            </Button>
           ) : (
             editable &&
             plan && (
               <>
                 <Button
                   size="sm"
+                  variant="outline"
                   onClick={() => setRows([...rows, draft({ id: crypto.randomUUID(), label: "", type: "text" })])}
                 >
                   新增执行项
@@ -263,7 +263,7 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
       />
       {plan && rows.length > 0 && (
         <div className="px-4">
-          <p className="text-muted-foreground py-2 text-xs">以下执行项仅添加到本次任务。</p>
+          <h3 className="py-2 text-sm font-medium">本单附加执行项</h3>
           {rows.map((row, i) => (
             <ItemEditor
               key={row.id}
@@ -277,13 +277,13 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
         </div>
       )}
       <div className="flex flex-wrap items-center justify-center gap-3 border-t p-4">
-        <p className="text-muted-foreground w-full text-center text-xs">
-          {notice}
-          {editable && !currentProject && " 请等待站点档案提供项目部。"}
-          {editable && !!plan && invalid && currentProject && " 请核对年度、工作任务、执行周期和新增执行项。"}
-
-          {operator ? " 提交后先核对，确认后直接下达。" : " 只读"}
-        </p>
+        {notice && (
+          <p role="status" className="text-muted-foreground text-sm">
+            {notice}
+          </p>
+        )}
+        {!operator && <span className="text-muted-foreground text-sm">只读</span>}
+        {taskChanged && <span className="text-muted-foreground text-sm">本次修改不改变原方案</span>}
         {dirty && (
           <Button variant="outline" onClick={() => confirmDiscard(resetWork)}>
             重置本次修改
@@ -296,7 +296,7 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
             }
             onClick={() => setDialog("assign")}
           >
-            提交
+            核对下达
           </Button>
         )}
       </div>

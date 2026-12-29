@@ -63,10 +63,6 @@ export function DispatchDates({
   const error = scheduleError(dates) || (invalidDate(dates) && "请填写有效日期，年份限 1000 至 9999。");
   return (
     <section aria-label="统一填写计划日期" className="bg-muted/50 space-y-2 rounded-lg p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">统一填写计划日期</h3>
-        <span className="text-muted-foreground text-xs">仅覆盖已勾选行，应用后可逐行调整</span>
-      </div>
       <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
         {(["startDate", "endDate"] as const).map((key) => (
           <Label key={key} className="grid min-w-0 gap-1.5 text-xs">

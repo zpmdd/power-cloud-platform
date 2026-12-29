@@ -209,15 +209,16 @@ function ImportStep({
           </DialogDescription>
         </DialogHeader>
         <p className="rounded-lg bg-amber-500/10 p-3 text-sm font-medium text-amber-900 dark:text-amber-200">
-          直接下达，不走可选执行前预审。{checked ? "确认后按文件顺序生成工单。" : "预检不创建工单。"}
+          直接下达，不经执行前预审。{checked ? "确认后按文件顺序生成工单。" : "预检不创建工单。"}
         </p>
         {!checked && (
           <div className="min-w-0 space-y-3">
-            <p className="text-muted-foreground text-sm leading-6">
-              请使用本站任务样表，保留表头和方案版本。日期格式为 YYYY-MM-DD，开始日须在方案执行月份内。
-              本文件内，方案编号、开始日期和结束日期均相同的任务只能填写一次。方案清单不能作为任务样表导入。
-            </p>
-            <p className="text-sm">查重范围仅限本文件。重新导入同一文件并确认，可能再次下达相同任务。</p>
+            <p className="text-sm">仅在本文件内查重。重复确认导入可能再次下达。</p>
+            <details className="text-muted-foreground text-sm">
+              <summary className="w-fit cursor-pointer">CSV 填写要求</summary>
+              仅用本站可派主任务样表，保留表头和方案版本。日期格式
+              YYYY-MM-DD，开始日须在执行月份内。同一方案不能重复填写相同的起止日期。
+            </details>
             <SampleButton disabled={busy} />
             <div className="space-y-2 rounded-lg border border-dashed p-4">
               <input

@@ -42,15 +42,15 @@ export function CatalogTools({ count, actions, open, onOpenChange, filtered, pen
   const id = useId();
   return (
     <>
-      <div className="flex min-h-14 flex-wrap items-center gap-1.5 px-3 py-3">
-        <h2 className="panel-title">巡检标准{count !== undefined && ` · ${count}`}</h2>
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3 [&>button]:h-[36px]">
+        <h2 className="panel-title">标准目录{count !== undefined && ` · ${count}`}</h2>
         {actions}
         <div className="ml-auto flex items-center gap-1.5">
           <FilterToggle label="巡检标准" controls={id} open={open} onOpenChange={onOpenChange} />
           <CatalogRefresh label="刷新巡检标准" hint="刷新标准目录及所选标准的巡检项目" refresh={refresh} />
         </div>
         {!open && (filtered || pending) && (
-          <div className="flex basis-full flex-wrap gap-2 text-xs text-(--series-primary)" role="status">
+          <div className="flex flex-wrap gap-2 text-sm text-(--series-primary)" role="status">
             {filtered && <span>已筛选</span>}
             {pending && <span>关键字待查询</span>}
           </div>

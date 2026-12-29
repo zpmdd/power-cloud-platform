@@ -3,7 +3,7 @@
 import { type MouseEventHandler, type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, ChevronDown, ClipboardList, RotateCw } from "lucide-react";
+import { ArrowRight, ChevronDown, ClipboardList, Info, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,7 +19,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { WorkspaceLink } from "../_components/workspace/workspace";
-import { ListTools, useTableRows } from "../organization/list-tools";
+import { ListTools, RowInfo, useTableRows } from "../organization/list-tools";
 import { useStationBatch } from "../reports/owner-report";
 import { PlanAction, planStates } from "../standards/plan-editor";
 import { Items, Picker } from "../standards/shared";
@@ -28,7 +28,7 @@ import { StandardTable, WorkDialog } from "../tasks/_components/work-fields";
 import { useWorkSelection } from "../tasks/_components/work-selection";
 import { Assign } from "./assign";
 import { dispatchLabel } from "./dispatch-counts";
-import { FilterGrid } from "./filter-grid";
+import { FilterRow } from "./filter-grid";
 import { ImportTasks } from "./import-tasks";
 import {
   canAssign,
@@ -143,11 +143,9 @@ function Preview({ plan, reload }: PlanProps) {
       )}
       {!workspace && role === "operator" && (
         <p className="text-muted-foreground border-t p-4 text-xs leading-relaxed @xl:px-5">
-          点击「配置」可调整启停和周期。更新标准引用请在
           <WorkspaceLink className="text-(--series-primary) hover:underline" href="/dashboard/standards">
-            「巡检标准」
+            巡检标准与方案引用
           </WorkspaceLink>
-          中选择「巡检方案」。
         </p>
       )}
     </>
@@ -251,8 +249,8 @@ function PlanFields({
   if (!Object.hasOwn(options, filters.workPlan))
     options[filters.workPlan] = workPlanLabel(filters.workPlan.slice("value:".length));
   return (
-    <FilterGrid>
-      <div className="min-w-0 flex-1 basis-56 space-y-1.5" title={options[filters.workPlan]}>
+    <FilterRow layout={workspace ? "four" : "three"}>
+      <div className="grid min-w-0 gap-1" title={options[filters.workPlan]}>
         <span className="text-muted-foreground text-xs">生产工作计划</span>
         <Picker
           label="生产工作计划"
@@ -262,7 +260,7 @@ function PlanFields({
         />
       </div>
       {children}
-      <div className="min-w-0 basis-32 space-y-1.5">
+      <div className="grid min-w-0 gap-1">
         <span className="text-muted-foreground text-xs">{workspace ? "状态" : "派单状态"}</span>
         <Picker
           label="筛选方案状态"
@@ -277,7 +275,7 @@ function PlanFields({
           change={(enabled) => change({ ...filters, enabled })}
         />
       </div>
-      <div className="min-w-0 flex-1 basis-52 space-y-1.5">
+      <div className="grid min-w-0 gap-1">
         <Label className="text-muted-foreground text-xs font-normal" htmlFor="plan-search">
           {workspace ? "名称" : "方案名称"}
         </Label>
@@ -290,7 +288,7 @@ function PlanFields({
           onChange={(event) => change({ ...filters, name: event.target.value })}
         />
       </div>
-    </FilterGrid>
+    </FilterRow>
   );
 }
 
@@ -301,6 +299,14 @@ function revealSelection(node: HTMLButtonElement | null) {
   const bottom = node.offsetTop + node.offsetHeight;
   if (node.offsetTop < list.scrollTop) list.scrollTop = node.offsetTop;
   else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+}
+
+function ExecutionScope() {
+  return (
+    <RowInfo label="全期执行口径" icon={<Info aria-hidden />}>
+      计划数按周期填写，未填为 —。分站累计本方案各版本，有效任务含归档，提交计执行，退回重提不重复。
+    </RowInfo>
+  );
 }
 
 function Directory({
@@ -315,7 +321,7 @@ function Directory({
   return (
     <section className="panel min-w-0 overflow-hidden">
       <h2 className="panel-title p-4">
-        方案列表{" "}
+        方案列表 <ExecutionScope />
         <span className="text-muted-foreground ml-1 text-xs" aria-live="polite">
           {rows.length}
         </span>
@@ -350,9 +356,6 @@ function Directory({
           </button>
         ))}
       </div>
-      <p className="text-muted-foreground p-4 text-xs leading-relaxed">
-        计划执行数按周期填写。全期各版本按有效任务统计，提交过即计执行，退回重提只计一次。
-      </p>
     </section>
   );
 }
@@ -513,34 +516,31 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
   const canMaintain = role === "operator" && options.selectable(station.id);
   return (
     <div className="space-y-4">
-      <PageHeading
-        title="巡检方案"
-        detail={
-          canMaintain
-            ? `仅可在工作台电站「${options.label(station)}」新建、配置、移出方案和生成任务。其他电站仅供查看。`
-            : "按电站查阅巡检方案 · 只读"
-        }
-      >
+      <PageHeading title="巡检方案" detail={canMaintain ? sites.length > 1 && "仅可维护工作台当前站" : "只读"}>
         <RemovedPlans sites={sites} />
       </PageHeading>
       <section className="panel min-w-0 overflow-hidden">
         <ListTools
           label="巡检方案"
-          summary="方案目录"
+          summary={
+            <>
+              方案目录 <ExecutionScope />
+            </>
+          }
           filtering={stationId !== "" || filters.name !== "" || filters.workPlan !== "all" || filters.enabled !== "all"}
           reset={() => change(initialFilters, "")}
           refresh={refresh}
           actions={
             <>
-              {canMaintain && <PlanAction reload={refresh} saved={saved} />}
+              {canMaintain && (
+                <PlanAction secondary={!!picked && canAssign(role, picked)} reload={refresh} saved={saved} />
+              )}
               {role === "operator" && checked.length > 0 && (
                 <Button size="sm" variant="ghost" onClick={() => setChecked([])}>
                   清除已选（{checked.length}）
                 </Button>
               )}
-              {checked.length > 1 && (
-                <span className="text-muted-foreground text-xs">配置、移出和下达需逐条操作，请只选一个方案</span>
-              )}
+              {checked.length > 1 && <span className="text-muted-foreground text-sm">配置、移出和下达仅限单选</span>}
               {picked && role === "operator" && (
                 <>
                   <span className="text-muted-foreground min-w-0 text-xs wrap-anywhere">
@@ -632,12 +632,6 @@ function InspectionDirectory({ scope }: { scope: ReturnType<typeof useDirectoryS
           </div>
         )}
         {rows && table.pager}
-        <p className="text-muted-foreground border-t p-4 text-xs">
-          {role === "operator" &&
-            table.visible.some((row) => local(row) && !("legacy" in row)) &&
-            "在状态列停用方案后不再新派，已生成任务不受影响。"}
-          计划执行数按周期填写，未填显示为 —。按各站本方案全期统计，有效单含归档，提交过即计执行，退回重提只计一次。
-        </p>
       </section>
       {opened && active && (
         <WorkDialog
@@ -687,22 +681,22 @@ function StationPlans() {
     );
     return () => controller.abort();
   }, [role, station.id, request]);
-  const selected = visible.find((plan) => plan.id === selectedId) ?? visible[0];
+  const selected = visible.find((plan) => plan.id === selectedId) ?? visible.at(0);
   function filter(next: Filters) {
     const matches = filterRows(rows ?? [], next);
-    select(matches.find((row) => row.id === selected?.id)?.id ?? matches[0]?.id ?? "");
+    select(matches.find((row) => row.id === selected?.id)?.id ?? matches.at(0)?.id ?? "");
     setFilters(next);
   }
 
   return (
     <div className="space-y-5">
-      <PageHeading
-        title="巡检方案"
-        detail={`${station.name} · ${role === "operator" ? "选择方案，核对后生成巡检任务" : "只读"}`}
-        reload={() => reload()}
-      >
+      <PageHeading title="巡检方案" detail={role === "operator" ? null : "只读"} reload={() => reload()}>
         <RemovedPlans sites={[station]} />
-        <PlanAction reload={() => reload()} saved={({ id }) => reload(id)} />
+        <PlanAction
+          secondary={!!selected && canAssign(role, selected)}
+          reload={() => reload()}
+          saved={({ id }) => reload(id)}
+        />
         {role === "operator" && (
           <ImportTasks visibleIds={new Set(visible.map((row) => row.id))} reload={() => reload()} />
         )}

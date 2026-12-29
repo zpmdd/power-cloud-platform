@@ -7,7 +7,7 @@ import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty } from "../_components/state";
-import { FilterGrid } from "../plans/filter-grid";
+import { FilterRow } from "../plans/filter-grid";
 import { type ApprovalBatch, type BatchAction, batchEnabled, canIssue, pendingApproval } from "./approval-batch";
 import { ApprovalBatchDialog } from "./approval-batch-dialog";
 import { Filter, LocatedNumber, ProjectFilter, SearchField } from "./filters";
@@ -32,7 +32,11 @@ const tones = {
   approved: "bg-teal-500/10 text-(--series-secondary)",
 };
 
+type RequestFilters = Record<keyof typeof emptyRequestFilters, string>;
+
 type Props = {
+  filters: RequestFilters;
+  updateFilters: (filters: RequestFilters) => void;
   requests: ApprovalRequest[];
   currentProject?: string;
   production: Production;
@@ -45,13 +49,8 @@ type Props = {
   showPlans: () => void;
 };
 
-const scopeNotes = {
-  manager: "管理者只读",
-  reviewer: "审核员可处理待预审申请",
-  operator: "运行员可修改已退回申请并重送",
-};
 const destinations = { execute: "任务执行", review: "结果审核", history: "维护查询" };
-const clear = { query: "", project: "", planId: "", year: "", category: "", status: "" };
+export const emptyRequestFilters = { query: "", project: "", planId: "", year: "", category: "", status: "" };
 
 function startYear(row: ApprovalRequest) {
   return /^(\d{4})-\d{2}-\d{2}$/.exec(row.startDate)?.[1] ?? "未记录";
@@ -67,7 +66,7 @@ function categoryOption(row: ApprovalRequest) {
   return name === null ? "未记录" : `「${name}」`;
 }
 
-function requestOptions(requests: ApprovalRequest[]) {
+function requestOptions(requests: ApprovalRequest[], filters: RequestFilters) {
   // A plan may have been renamed since submission. Group the submitted names by ID.
   const plans = new Map<string, Set<string>>();
   const years = new Set<string>();
@@ -80,6 +79,9 @@ function requestOptions(requests: ApprovalRequest[]) {
     years.add(startYear(row));
     categories.add(categoryOption(row));
   }
+  if (filters.planId && !plans.has(filters.planId)) plans.set(filters.planId, new Set());
+  if (filters.category) categories.add(filters.category);
+  if (filters.year) years.add(filters.year);
   return {
     plans: Array.from(plans, ([id, names]): [string, string] => [
       id,
@@ -93,6 +95,8 @@ function requestOptions(requests: ApprovalRequest[]) {
 }
 
 export function RequestPanel({
+  filters,
+  updateFilters,
   requests,
   currentProject,
   production,
@@ -105,10 +109,9 @@ export function RequestPanel({
   showPlans,
 }: Props) {
   const { station, role } = useStation();
-  const [filters, updateFilters] = useState(clear);
   const [selection, setSelection] = useState<Set<ApprovalRequest>>(() => new Set());
   const [decision, setDecision] = useState<BatchAction | undefined>(undefined);
-  function setFilters(value: typeof clear) {
+  function setFilters(value: RequestFilters) {
     if (decision) return;
     updateFilters(value);
     setSelection(new Set());
@@ -116,7 +119,7 @@ export function RequestPanel({
   const { query, project, status, planId, year, category } = filters;
   const [selected, setSelected] = useState<ApprovalRequest>();
   const [task, setTask] = useState<ProductionTask>();
-  const options = requestOptions(requests);
+  const options = requestOptions(requests, filters);
   const needle = query.trim().replace(/^#/, "").toLowerCase();
   const filtering = Boolean(needle || status || project || planId || year || category);
   const rows = locatedId
@@ -150,12 +153,17 @@ export function RequestPanel({
     <section className="panel min-w-0 overflow-hidden">
       <div className="space-y-3 p-4 @xl:px-5">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2 className="panel-title">执行前预审</h2>
+          <h2 className="panel-title">预审申请</h2>
           <span role="status" className="text-muted-foreground text-xs tabular-nums">
             本站共 {requests.length} 条 · 待预审 {pending} · 已退回 {returned} · 已通过{" "}
             {requests.length - pending - returned}
             {(locatedId || filtering) && ` · 当前显示 ${rows.length} 条`}
           </span>
+          {!locatedId && filtering && (
+            <Button variant="outline" size="sm" onClick={() => setFilters(emptyRequestFilters)}>
+              重置
+            </Button>
+          )}
           <ListExport
             title="执行前预审"
             rows={rows.map((row) => ({
@@ -166,14 +174,11 @@ export function RequestPanel({
             }))}
           />
         </div>
-        <p className="text-muted-foreground text-xs leading-5">
-          {scopeNotes[role]} · 本机试用。仅统计选择预审的计划，通过后生成一张生产工单。任务类别按最近一次送审记录显示。
-        </p>
         {locatedId ? (
           <LocatedNumber kind="申请" id={locatedId} clear={clearLocation} />
         ) : (
-          requests.length > 0 && (
-            <FilterGrid>
+          (requests.length > 0 || filtering) && (
+            <FilterRow layout="three">
               <div className="grid gap-1">
                 <span className="text-muted-foreground text-xs font-medium">计划、任务或编号</span>
                 <SearchField
@@ -183,6 +188,7 @@ export function RequestPanel({
                 />
               </div>
               <ProjectFilter
+                retainValue
                 showLabel
                 current={currentProject}
                 rows={requests}
@@ -205,7 +211,7 @@ export function RequestPanel({
               />
               <Filter
                 showLabel
-                label="任务类别"
+                label="最近送审类别"
                 value={category}
                 change={(category) => setFilters({ ...filters, category })}
                 options={options.categories}
@@ -218,11 +224,11 @@ export function RequestPanel({
                 options={requestStates}
               />
               {filtering && (
-                <Button variant="outline" size="sm" onClick={() => setFilters(clear)}>
+                <Button variant="outline" size="sm" onClick={() => setFilters(emptyRequestFilters)}>
                   重置筛选
                 </Button>
               )}
-            </FilterGrid>
+            </FilterRow>
           )
         )}
         {batch && rows.length > 0 && (

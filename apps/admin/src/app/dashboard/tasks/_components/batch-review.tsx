@@ -318,7 +318,7 @@ function ReviewPanel({
           {station.name} ·{" "}
           {decision ? (
             <>
-              {returning ? "运行员须按退回意见补充后重新提交。" : "归档后任务将只读。"}
+              {returning ? "运行员须按退回意见补充后重新提交。" : "归档后只读，不能再退回。"}
               意见将写入每张任务。任一任务未通过校验，整批不生效。
               {unverifiedCount > 0 && (
                 <span className="mt-1 block text-amber-800 dark:text-amber-300">
@@ -330,7 +330,7 @@ function ReviewPanel({
             <>
               可审 {tasks.length} 张{keyword && `，当前匹配 ${visible.length} 张`}。
               {excluded && `已排除待审任务（${excluded}）。`}
-              请逐张核对，修改筛选将清空勾选。
+              修改筛选将清空勾选。
             </>
           )}
         </DialogDescription>
@@ -366,11 +366,11 @@ function ReviewPanel({
         )}
         {!decision && visible.length > reviewLimit && checked.size < reviewLimit && (
           <p className="text-muted-foreground text-xs">
-            匹配 {visible.length} 张任务，每批最多 {reviewLimit} 张。请逐张勾选或缩小筛选范围后全选。
+            匹配 {visible.length} 张任务，每批最多 {reviewLimit} 张。
           </p>
         )}
         {!decision && checked.size === reviewLimit && (
-          <p className="text-muted-foreground text-xs">已选满 {reviewLimit} 张，取消勾选后可更换任务。</p>
+          <p className="text-muted-foreground text-xs">已选满 {reviewLimit} 张。</p>
         )}
         <Failure
           failure={stale ? { message: "待审任务已变更，请重新加载后重选。", conflict: true } : failure}
