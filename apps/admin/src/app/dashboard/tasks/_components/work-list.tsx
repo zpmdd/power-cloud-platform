@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
-import type { Plan, Task } from "@/lib/power";
+import type { Plan, Role, Task } from "@/lib/power";
 
 import { restoreButtonFocus } from "../../_components/return-focus";
 import { useStation } from "../../_components/scope";
@@ -159,6 +159,64 @@ export function WorkActionButton({
   return showHint ? reviewHint(label, button) : button;
 }
 
+export function workRowAction(entry: WorkProps["entry"], role: Role, task: PlannedTask, issue: WorkProps["issue"]) {
+  let label: "查看" | "审核" | "补充" | "填报" = "查看";
+  if (entry === "inspection-review" && role === "reviewer" && task.status === "submitted" && !issue.has(task))
+    label = "审核";
+  if (entry === "inspection-maintain" && role === "operator" && !issue.has(task)) {
+    if (task.status === "returned") label = "补充";
+    if (task.status === "assigned") label = "填报";
+  }
+  return { entry, task, label };
+}
+
+export function workRowContent(
+  { entry, task, label }: ReturnType<typeof workRowAction>,
+  show: (task: Task, trigger: HTMLButtonElement) => void,
+  withdrawalBlocked: boolean,
+) {
+  const open: MouseEventHandler<HTMLButtonElement> = (event) => show(task, event.currentTarget);
+  return {
+    open,
+    reference: (
+      <p className="text-muted-foreground text-xs">
+        {task.workYear && `${task.workYear}年度 · `}#{task.id} · V{task.version}
+      </p>
+    ),
+    status: (
+      <td>
+        {workStatus(task)}
+        {withdrawalBlocked && (
+          <p className="text-muted-foreground text-xs">
+            {task.status === "assigned" ? "原单依据不全" : "已有办理记录"}，不可撤派
+          </p>
+        )}
+      </td>
+    ),
+    button: <WorkActionButton entry={entry} taskId={task.id} label={label} onClick={open} />,
+  };
+}
+
+export function workTabState(all: Task[], openIds: string[], activeId: string) {
+  const byId = new Map(all.map((task) => [task.id, task]));
+  const tabs = openIds.flatMap((id) => byId.get(id) ?? []);
+  return {
+    tabs,
+    current: activeId ? byId.get(activeId) : undefined,
+    open(tasks: Task[]) {
+      if (!tasks.length) return;
+      return { ids: [...new Set([...openIds, ...tasks.map((task) => task.id)])], active: tasks[0].id };
+    },
+    close(id: string) {
+      return {
+        task: byId.get(id),
+        ids: openIds.filter((value) => value !== id),
+        returnToList: id === activeId || (!activeId && tabs.length <= 1),
+      };
+    },
+  };
+}
+
 export function WorkList({
   entry,
   rows,
@@ -203,9 +261,7 @@ export function WorkList({
   const selected = editing && all.find((task) => task.id === editing.id);
   const [openIds, setOpenIds] = useState<string[]>([]);
   const [activeId, setActiveId] = useState("");
-  const byId = new Map(all.map((task) => [task.id, task]));
-  const tabs = openIds.flatMap((id) => byId.get(id) ?? []);
-  const current = activeId ? byId.get(activeId) : undefined;
+  const { tabs, current, open, close: closeTab } = workTabState(all, openIds, activeId);
   const list = useRef<HTMLElement>(null);
   const displayRows = useMemo(() => orderByPlannedStart(rows), [rows]);
   const table = useTableRows(displayRows, {}, useReviewPosition(review));
@@ -232,42 +288,39 @@ export function WorkList({
     setActiveId(id);
   }
   function showTabs(tasks: Task[], trigger?: HTMLButtonElement) {
-    if (locked || !tasks.length) return;
+    if (locked) return;
+    const next = open(tasks);
+    if (!next) return;
     for (const task of tasks) {
       if (trigger?.dataset.task === task.id) viewTriggers.set(task, trigger);
       else viewTriggers.delete(task);
     }
-    setOpenIds([...new Set([...openIds, ...tasks.map((task) => task.id)])]);
-    select(tasks[0].id);
+    setOpenIds(next.ids);
+    select(next.active);
   }
   function close(id: string) {
     if (locked) return;
-    const closing = byId.get(id);
+    const { task: closing, ids, returnToList } = closeTab(id);
     const trigger = closing && viewTriggers.get(closing);
     if (closing) {
       positions.delete(closing);
       viewTriggers.delete(closing);
     }
-    setOpenIds(openIds.filter((value) => value !== id));
-    if (id !== activeId && (activeId || tabs.length > 1)) return;
+    setOpenIds(ids);
+    if (!returnToList) return;
     select("");
     requestAnimationFrame(() => focusWorkEntry(list.current, id, trigger));
   }
   function show(task: Task, trigger: HTMLButtonElement) {
     if (locked) return;
-    const label = action(task);
+    const { label } = action(task);
     if (label === "填报" || label === "补充") {
       update({ taskId: task.id });
       edit({ id: task.id, trigger });
     } else showTabs([task], label === "查看" ? trigger : undefined);
   }
   function action(task: Task) {
-    if (review && role === "reviewer" && task.status === "submitted" && !issue.has(task)) return "审核";
-    if (!review && !create && role === "operator" && !issue.has(task)) {
-      if (task.status === "returned") return "补充";
-      if (task.status === "assigned") return "填报";
-    }
-    return "查看";
+    return workRowAction(entry, role, task, issue);
   }
   const noticeText = notice && (
     <p role="status" className="bg-amber-500/10 px-4 py-2 text-sm">
@@ -372,12 +425,14 @@ export function WorkList({
               </thead>
               <tbody>
                 {table.visible.map((task) => {
-                  const label = action(task);
+                  const row = action(task);
+                  const { label } = row;
                   const target =
                     entry === "inspection-maintain" && label === "填报" && canAdjustPlan(task, station.id)
                       ? task
                       : undefined;
                   const checkable = withdrawalEntry && canCheckWithdrawal(task, station.id) ? task : undefined;
+                  const content = workRowContent(row, show, withdrawalEntry && !checkable);
                   return (
                     <tr key={task.id} className={marked.has(task) ? "bg-muted/50" : undefined}>
                       {canSelect && <td>{checkbox(task, `选择任务 ${task.id}`)}</td>}
@@ -390,27 +445,18 @@ export function WorkList({
                           type="button"
                           data-task={label === "查看" || label === "审核" ? task.id : undefined}
                           className="text-left text-(--series-primary) hover:underline"
-                          onClick={(e) => show(task, e.currentTarget)}
+                          onClick={content.open}
                         >
                           {workTitle(task)}
                         </button>
-                        <p className="text-muted-foreground text-xs">
-                          {task.workYear && `${task.workYear}年度 · `}#{task.id} · V{task.version}
-                        </p>
+                        {content.reference}
                         <OriginalItemsNotice task={task} compact />
                         {issue.has(task) && <p className="text-xs">{issue.get(task)?.reason} · 只读</p>}
                         <span className="text-xs text-amber-800 dark:text-amber-300">{editLabel(task)}</span>
                       </td>
                       <td>{task.plannedDate || "未记录"}</td>
                       <td>{task.plannedEndDate ?? task.plannedDate ?? "未记录"}</td>
-                      <td>
-                        {workStatus(task)}
-                        {withdrawalEntry && !checkable && (
-                          <p className="text-muted-foreground text-xs">
-                            {task.status === "assigned" ? "原单依据不全" : "已有办理记录"}，不可撤派
-                          </p>
-                        )}
-                      </td>
+                      {content.status}
                       <td>
                         {entry === "inspection-maintain" && label !== "查看" && (
                           <WorkActionButton
@@ -429,12 +475,7 @@ export function WorkList({
                             onClick={(event) => adjust({ task: target, trigger: event.currentTarget })}
                           />
                         )}
-                        <WorkActionButton
-                          entry={entry}
-                          taskId={task.id}
-                          label={label}
-                          onClick={(e) => show(task, e.currentTarget)}
-                        />
+                        {content.button}
                         {entry === "inspection-maintain" && hasTaskHistory(task) && (
                           <Button
                             variant="ghost"
@@ -523,7 +564,7 @@ export function WorkList({
             editing.history
               ? "巡检处理记录"
               : { 填报: "填报巡检任务", 补充: "补充巡检任务", 查看: "查看详情", 审核: "巡检任务审核处理" }[
-                  action(selected)
+                  action(selected).label
                 ]
           }
           description={`${workTitle(selected)} · #${selected.id} · V${selected.version}`}

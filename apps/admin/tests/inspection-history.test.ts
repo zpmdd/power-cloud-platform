@@ -10,8 +10,15 @@ import {
   taskIssue,
 } from "../src/app/dashboard/tasks/_components/task-history";
 import { TaskFacts, TaskItems } from "../src/app/dashboard/tasks/_components/work-fields";
+import {
+  orderByPlannedStart,
+  workRowAction,
+  workRowContent,
+  workTabState,
+} from "../src/app/dashboard/tasks/_components/work-list";
 import { WorkTabs } from "../src/app/dashboard/tasks/_components/work-tabs";
 import { workStatus } from "../src/app/dashboard/tasks/_components/work-task";
+import { TooltipProvider } from "../src/components/ui/tooltip";
 import type { Answer, InspectionItem, Task } from "../src/lib/power";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -132,16 +139,41 @@ function checkedArchive() {
   return { next, history, archived };
 }
 
-test("虚构归档巡检的清单状态与已选详情签的单号、版次和原项目相符", () => {
+function renderAction(row: ReturnType<typeof workRowAction>, withdrawalBlocked: boolean) {
+  const { reference, status, button } = workRowContent(row, () => undefined, withdrawalBlocked);
+  return renderToStaticMarkup(createElement(TooltipProvider, null, reference, status, button));
+}
+
+function checkArchivedRow(entry: "inspection-create" | "inspection-maintain") {
   const { archived } = checkedArchive();
   assert.equal(hasWithdrawal(archived), false);
   assert.equal(workStatus(archived), "审核通过 · 已归档");
-  const inspection = checkItems(archived.inspectionItems, answerValues(archived.answers ?? []));
+  const all = [text, archived];
+  const [neighbor, row] = orderByPlannedStart(all).map((task) => {
+    const issue = taskIssue(task);
+    return workRowAction(entry, "operator", task, new Map(issue ? [[task, issue]] : []));
+  });
+  assert.equal(row.task.title, neighbor.task.title);
+  assert.equal(row.label, "查看");
+  const markup = renderAction(row, true);
+  assert.match(markup, /#sample-02 · V5<\/p>/);
+  assert.match(markup, /<td>审核通过 · 已归档/);
+  assert.match(markup, /<button[^>]*aria-label="查看 · sample-02"[^>]*data-task="sample-02"[^>]*>.*lucide-eye/);
+
+  const first = workTabState(all, [], "").open([neighbor.task]);
+  assert.ok(first);
+  const opened = workTabState(all, first.ids, first.active).open([row.task]);
+  assert.ok(opened);
+  assert.deepEqual(opened.ids, ["sample-01", "sample-02"]);
+  assert.equal(opened.active, "sample-02");
+  const { tabs, current, close } = workTabState(all, opened.ids, opened.active);
+  assert.equal(current, archived);
+  const inspection = checkItems(current.inspectionItems, answerValues(current.answers ?? []));
   const html = renderToStaticMarkup(
     createElement(WorkTabs, {
-      listTitle: "新建任务列表",
-      tabs: [text, archived],
-      current: archived,
+      listTitle: entry === "inspection-create" ? "新建任务列表" : "维护列表",
+      tabs,
+      current,
       locked: false,
       title: () => "查看详情",
       select: () => undefined,
@@ -150,8 +182,8 @@ test("虚构归档巡检的清单状态与已选详情签的单号、版次和�
       detail: createElement(
         Fragment,
         null,
-        createElement(TaskFacts, { task: archived, stationName: "虚构示例电站" }),
-        createElement(TaskItems, { task: archived, inspection, review: false }),
+        createElement(TaskFacts, { task: current, stationName: "虚构示例电站" }),
+        createElement(TaskItems, { task: current, inspection, review: false }),
       ),
     }),
   );
@@ -161,6 +193,29 @@ test("虚构归档巡检的清单状态与已选详情签的单号、版次和�
   assert.match(html, /任务状态<\/dt><dd[^>]*>审核通过 · 已归档<\/dd>/);
   assert.match(html, /巡检方案<\/dt><dd[^>]*>sample · V1<\/dd>/);
   assert.match(html, /虚构图卡标准 · V2<\/button>.*<td>4 \/ 4<\/td>/);
+  const closed = close(current.id);
+  assert.equal(closed.returnToList, true);
+  assert.equal(closed.task, row.task);
+  assert.deepEqual(closed.ids, ["sample-01"]);
+}
+
+test("虚构归档巡检的清单状态与已选详情签的单号、版次和原项目相符", () => {
+  checkArchivedRow("inspection-create");
+});
+
+test("虚构归档巡检从维护行查看同号详情并返回原行", () => {
+  checkArchivedRow("inspection-maintain");
+});
+
+test("虚构巡检审核行由已提交的图卡记录显示同号对钩和单一审核提示入口", () => {
+  const issue = taskIssue(form);
+  const row = workRowAction("inspection-review", "reviewer", form, new Map(issue ? [[form, issue]] : []));
+  const html = renderAction(row, false);
+  assert.match(html, /#sample-02 · V2<\/p>/);
+  assert.match(html, /<td>待审核<\/td>/);
+  assert.equal(html.match(/data-slot="tooltip-trigger"/g)?.length, 1);
+  assert.match(html, /<button[^>]*aria-label="审核 · sample-02"[^>]*>.*lucide-check.*审核<\/button>/);
+  assert.doesNotMatch(html, /\stitle=/);
 });
 
 test("已提交的每一次答案必须与派单项目一一对应，当前值必须与最后一次重提一致", () => {
