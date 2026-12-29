@@ -1,6 +1,6 @@
 import { type ReactElement, useRef, useState } from "react";
 
-import { ChevronDown, FolderTree, LayoutGrid, Pencil, UserPlus, UsersRound } from "lucide-react";
+import { ChevronDown, FolderTree, UserPlus, UsersRound } from "lucide-react";
 
 import { useBusinessView } from "@/app/dashboard/_components/workspace/business-view";
 import { Button } from "@/components/ui/button";
@@ -15,15 +15,15 @@ import {
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import { AccountTrial, useAccountTrial } from "./account-trial";
 import { catalogRows } from "./catalog-archive-model";
+import { DirectoryHint, DirectoryMore } from "./directory-actions";
 import { registrationTime } from "./directory-display";
-import { useDirectoryColumns, useDirectorySelection } from "./directory-tools";
+import { DirectoryField, useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools, useTableRows } from "./list-tools";
 import {
@@ -107,36 +107,10 @@ export function ProfileOverview({ data, user }: OverviewProps) {
   );
 }
 
-function ProfileHint({ text, children, endInset = 0 }: { text: string; children: ReactElement; endInset?: number }) {
-  return (
-    <Tooltip disableHoverableContent>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent
-        side="top"
-        sideOffset={4}
-        align={endInset ? "end" : "center"}
-        alignOffset={endInset}
-        collisionPadding={8}
-        className="pointer-events-none max-w-[min(20rem,var(--radix-tooltip-content-available-width))] data-closed:hidden"
-      >
-        {text}
-      </TooltipContent>
-    </Tooltip>
-  );
-}
-
-function ProfileInfo({ children, hint, ...props }: OverviewProps & { children: ReactElement; hint?: string }) {
-  const trigger = <PopoverTrigger asChild>{children}</PopoverTrigger>;
+function ProfileInfo({ children, ...props }: OverviewProps & { children: ReactElement }) {
   return (
     <Popover>
-      {/* 末个按钮与“操作”表头右对齐，给两字表头及间距留位。 */}
-      {hint ? (
-        <ProfileHint text={hint} endInset={36}>
-          {trigger}
-        </ProfileHint>
-      ) : (
-        trigger
-      )}
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent
         align="end"
         aria-label="档案与角色总览"
@@ -156,20 +130,20 @@ export function ProfileActions({
 }: Required<OverviewProps> & { editable: boolean; open: (target: ProfileTarget) => void }) {
   return (
     <>
-      <ProfileHint text={editable ? "修改虚构人员档案" : "查看虚构人员档案"}>
+      <DirectoryHint text={editable ? "修改虚构人员档案" : "查看虚构人员档案"}>
         <Button
           size="sm"
           variant="ghost"
           className="text-(--series-primary)"
-          aria-label={`${user.name}${editable ? "的档案与角色" : "的档案"} · ${user.id}`}
+          aria-label={`${editable ? "修改档案与角色" : "查看档案"} · ${user.name}（${user.id}）`}
+          aria-haspopup="dialog"
           onClick={(event) => open({ user, trigger: event.currentTarget })}
         >
-          {editable && <Pencil />}
-          {editable ? "档案与角色" : "查看档案"}
+          {editable ? "修改" : "查看档案"}
         </Button>
-      </ProfileHint>
+      </DirectoryHint>
       {editable && (
-        <ProfileHint text="分配角色（档案角色仅供试算）">
+        <DirectoryHint text="分配角色（档案角色仅供试算）">
           <Button
             type="button"
             size="sm"
@@ -180,18 +154,19 @@ export function ProfileActions({
           >
             分配角色
           </Button>
-        </ProfileHint>
+        </DirectoryHint>
       )}
-      <ProfileInfo data={data} user={user} hint="档案使用说明与用户角色菜单总览">
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          aria-label={`${user.name}（${user.id}）的档案说明与用户角色菜单总览`}
-        >
-          <LayoutGrid /> 档案说明
-        </Button>
-      </ProfileInfo>
+      <DirectoryMore
+        label={`${user.name}（${user.id}）的档案说明与用户角色菜单总览`}
+        hint="档案使用说明与用户角色菜单总览"
+        details={[
+          {
+            name: "档案说明与角色总览",
+            label: "档案说明与用户角色菜单总览",
+            content: <ProfileOverview data={data} user={user} />,
+          },
+        ]}
+      />
     </>
   );
 }
@@ -262,7 +237,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
     );
   }
   return (
-    <div className="grid items-start gap-4 @3xl:grid-cols-[14rem_minmax(0,1fr)]">
+    <div className="grid min-w-0 items-start gap-3 @3xl:grid-cols-[clamp(180px,20%,260px)_minmax(0,1fr)]">
       {trial && (
         <AccountTrial
           key={`${actorId}-${data.version}`}
@@ -296,7 +271,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
             </p>
           )}
         </div>
-        <div className="space-y-1 p-2">
+        <div className="max-h-[55dvh] space-y-1 overflow-auto p-2">
           <Button
             variant={department ? "ghost" : "secondary"}
             onClick={() => {
@@ -313,7 +288,11 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
           {visibleTree.map(({ item, parents, match }) => {
             const branch = !term && departments.some((d) => d.parentId === item.id);
             return (
-              <div key={item.id} style={{ paddingLeft: parents.length * 14 }} className="flex items-center">
+              <div
+                key={item.id}
+                style={{ paddingLeft: `min(${parents.length * 14}px, 30%)` }}
+                className="flex items-center"
+              >
                 {branch ? (
                   <Branch
                     name={choiceName(data.departments, item)}
@@ -337,7 +316,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
                   <span className={term && !match ? "text-muted-foreground" : undefined}>
                     {choiceName(data.departments, item)}
                   </span>
-                  <span className="text-muted-foreground text-xs tabular-nums">
+                  <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
                     {item.enabled ? members(data, item.id).length : "停用"}
                   </span>
                 </Button>
@@ -347,7 +326,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
         </div>
         <p className="text-muted-foreground border-t px-4 py-3 text-xs">含下级与兼职，同一人员只计一次。</p>
       </aside>
-      <section className={`panel overflow-hidden ${directoryFirst ? "order-first" : ""}`}>
+      <section className={`panel @container overflow-hidden ${directoryFirst ? "order-first" : ""}`}>
         <ListTools
           label="用户列表"
           summary={`${path} · ${rows.length} 人`}
@@ -374,11 +353,25 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
           }
           columns={picker}
         >
-          <SearchBox value={name} change={setName} label="姓名" />
-          {list && <SearchBox value={actorQuery} change={setActorQuery} label="演练账号编号（精确匹配）" />}
-          <SearchBox value={keyword} change={setKeyword} label="搜索姓名、档案号或角色" />
-          <Filter label="全部档案状态" value={state} change={setState} />
-          <Filter label="全部角色" value={assignedRole} change={setAssignedRole} options={roleOptions} quoteNames />
+          <div data-directory-fields="">
+            <DirectoryField label="姓名">
+              <SearchBox value={name} change={setName} label="姓名" />
+            </DirectoryField>
+            {list && (
+              <DirectoryField label="账号编号">
+                <SearchBox value={actorQuery} change={setActorQuery} label="演练账号编号（精确匹配）" />
+              </DirectoryField>
+            )}
+            <DirectoryField label="关键词">
+              <SearchBox value={keyword} change={setKeyword} label="搜索姓名、档案号或角色" />
+            </DirectoryField>
+            <DirectoryField label="档案状态">
+              <Filter label="全部档案状态" value={state} change={setState} />
+            </DirectoryField>
+            <DirectoryField label="档案角色">
+              <Filter label="全部角色" value={assignedRole} change={setAssignedRole} options={roleOptions} quoteNames />
+            </DirectoryField>
+          </div>
         </ListTools>
         {unavailable && (
           <p role="status" className="px-4 pb-3 text-sm">
@@ -420,7 +413,7 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
               {table.visible.map((item) => (
                 <tr key={item.id} className="has-checked:bg-(--series-primary)/8">
                   {selection.cell(item)}
-                  {shown("档案号") && <td className="text-muted-foreground text-xs">{item.id}</td>}
+                  {shown("档案号") && <td className="text-muted-foreground min-w-[4em] text-xs">{item.id}</td>}
                   {list && shown("演练账号编号") && (
                     <td className="text-xs">
                       {actors.has(item.id) ? (
@@ -449,27 +442,31 @@ export function Users({ data, department, select, save, refresh, readOnly, reloa
                           type="button"
                           variant="ghost"
                           size="sm"
+                          className="px-1 hover:underline"
                           title="在档案中修改状态"
                           aria-label={`${item.name}（${item.id}）的档案状态 · ${item.enabled ? "启用" : "停用"}，打开档案修改`}
                           aria-haspopup="dialog"
                           onClick={(event) => setCurrent({ user: item, focus: "status", trigger: event.currentTarget })}
                         >
                           <State enabled={item.enabled} />
-                          <Pencil />
                         </Button>
                       ) : (
                         <State enabled={item.enabled} />
                       )}
                     </td>
                   )}
-                  {shown("创建时间") && <td>{registrationTime(data.profileCreatedAt?.[item.id])}</td>}
+                  {shown("创建时间") && (
+                    <td className="w-[7.5em]">{registrationTime(data.profileCreatedAt?.[item.id])}</td>
+                  )}
                   {shown("档案角色") && (
                     <td>
-                      <div className="max-w-52 min-w-24 whitespace-normal">{names(data.roles, item.roleIds)}</div>
+                      <div className="max-w-52 min-w-[3em] whitespace-normal">{names(data.roles, item.roleIds)}</div>
                     </td>
                   )}
                   <td className="text-right">
-                    <ProfileActions data={data} user={item} editable={editable} open={setCurrent} />
+                    <div data-row-actions="">
+                      <ProfileActions data={data} user={item} editable={editable} open={setCurrent} />
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -560,7 +557,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
       }}
     >
       <DialogContent
-        className="h-[min(90dvh,60rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-3 overflow-y-auto sm:max-w-2xl"
+        className="h-[min(90dvh,60rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-3 overflow-y-auto wrap-anywhere sm:max-w-2xl"
         showCloseButton={!busy}
         onOpenAutoFocus={(event) => {
           if (!props.focus) return;
@@ -572,7 +569,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
         onCloseAutoFocus={(event) => restoreButtonFocus(props.trigger ?? null, event)}
       >
         <DialogHeader className="pr-6">
-          <DialogTitle>
+          <DialogTitle className="leading-snug">
             {user ? `${user.name} · ${editable ? "档案与角色" : "虚构档案"}` : "新增虚构人员档案"}
           </DialogTitle>
           <DialogDescription>
@@ -599,7 +596,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
               />
               {name && !body.name && <span className="text-destructive text-xs">请填写虚构名称</span>}
             </label>
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1.5">
               <span className="font-medium">主部门</span>
               <Select
                 value={primaryDepartmentId}
@@ -609,12 +606,17 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
                   setOthers((existing) => existing.filter((other) => other !== id));
                 }}
               >
-                <SelectTrigger aria-label="主部门" className="w-full">
+                <SelectTrigger aria-label="主部门" className="w-full *:data-[slot=select-value]:min-w-0">
                   <SelectValue placeholder="请选择主部门" />
                 </SelectTrigger>
-                <SelectContent position="popper">
+                <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
                   {departments.map((item) => (
-                    <SelectItem key={item.id} value={item.id} disabled={!item.enabled}>
+                    <SelectItem
+                      key={item.id}
+                      value={item.id}
+                      className="wrap-anywhere whitespace-pre-wrap"
+                      disabled={!item.enabled}
+                    >
                       {choiceName(data.departments, item)}
                       {!item.enabled && "（停用）"}
                     </SelectItem>
@@ -631,7 +633,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
                 <label className="inline-flex items-center gap-1.5" key={item.id}>
                   <input
                     type="checkbox"
-                    className="accent-primary size-4"
+                    className="accent-primary size-4 shrink-0"
                     checked={otherDepartmentIds.includes(item.id)}
                     onChange={() => setOthers(toggle(otherDepartmentIds, item.id))}
                   />
@@ -643,7 +645,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
             <input
               ref={status}
               type="checkbox"
-              className="accent-primary size-4"
+              className="accent-primary size-4 shrink-0"
               checked={enabled}
               disabled={locked}
               onChange={(e) => setEnabled(e.target.checked)}
@@ -662,7 +664,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
               >
                 <input
                   type="checkbox"
-                  className="accent-primary size-4"
+                  className="accent-primary size-4 shrink-0"
                   checked={roleIds.includes(item.id)}
                   disabled={locked || (!item.assignable && !initial.roleIds.includes(item.id))}
                   onChange={() => setRoleIds(toggle(roleIds, item.id))}

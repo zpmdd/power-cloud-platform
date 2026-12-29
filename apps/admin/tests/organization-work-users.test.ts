@@ -42,7 +42,7 @@ test("虚构人员档案总览显示所选档案号、主部门、角色及停�
   assert.match(html, /停用档案会保留历史、角色分配和原有关联/);
 });
 
-test("虚构人员档案同行三个浮签复用原按钮与总览触发器", () => {
+test("虚构人员档案同行保留三处浮签，档案总览从更多菜单进入", () => {
   const actions = createElement(ProfileActions, {
     user: {
       id: "DEMO-PROFILE",
@@ -67,9 +67,14 @@ test("虚构人员档案同行三个浮签复用原按钮与总览触发器", ()
     assert.match(button, /data-slot="tooltip-trigger"/);
     assert.doesNotMatch(button, /\stitle=/);
   }
-  assert.match(buttons[0], /aria-label="虚构成员的档案与角色 · DEMO-PROFILE"/);
+  assert.match(buttons[0], /aria-label="修改档案与角色 · 虚构成员（DEMO-PROFILE）"/);
   assert.match(buttons[1], /aria-label="为虚构成员（DEMO-PROFILE）分配角色，仅供试算"/);
   assert.match(buttons[1], /aria-haspopup="dialog"/);
-  assert.match(buttons[2], /aria-label="虚构成员（DEMO-PROFILE）的档案说明与用户角色菜单总览"/);
+  assert.match(buttons[2], /aria-label="更多操作 · 虚构成员（DEMO-PROFILE）的档案说明与用户角色菜单总览"/);
   assert.match(buttons[2], /aria-expanded="false"/);
+  assert.match(buttons[2], /aria-haspopup="menu"/);
+  assert.deepEqual(
+    Array.from(html.matchAll(/<button\b[^>]*>([^<]+)<\/button>/g), (match) => match[1]),
+    ["修改", "分配角色", "更多"],
+  );
 });

@@ -133,7 +133,7 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
       }}
     >
       <DialogContent
-        className="max-h-[90dvh] overflow-y-auto sm:max-w-md"
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-lg"
         showCloseButton={!busy}
         onOpenAutoFocus={(event) => {
           if (!focusAssignment || !assignment.current || assignment.current.disabled) return;
@@ -141,7 +141,7 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
           assignment.current.focus();
         }}
       >
-        <DialogHeader>
+        <DialogHeader className="pr-6">
           <DialogTitle>{item ? "修改虚构角色" : "新增虚构目录角色"}</DialogTitle>
           <DialogDescription>
             {item

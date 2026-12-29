@@ -64,8 +64,8 @@ export function LocalMenu({ layout, blocked }: { layout: MenuLayout; blocked: bo
       </div>
       {confirming && !blocked && (
         <Dialog open onOpenChange={setConfirming}>
-          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
-            <DialogHeader>
+          <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl">
+            <DialogHeader className="pr-6">
               <DialogTitle>确认将菜单 V{layout.version} 应用到本机？</DialogTitle>
               <DialogDescription className="[overflow-wrap:anywhere]">
                 {scope}

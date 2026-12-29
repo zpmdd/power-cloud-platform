@@ -188,7 +188,7 @@ export function Grants({
         />
       )}
       {discardDialog}
-      <div className="grid items-start gap-4 @4xl:grid-cols-[17rem_minmax(0,1fr)]">
+      <div className="grid min-w-0 items-start gap-3 @4xl:grid-cols-[clamp(240px,27%,340px)_minmax(0,1fr)]">
         <section className="panel">
           <div className="space-y-3 border-b p-4">
             <ToggleGroup
@@ -215,12 +215,15 @@ export function Grants({
             </ToggleGroup>
             <p className="text-muted-foreground text-xs leading-5">{hints[kind]}</p>
           </div>
-          <fieldset disabled={locked || stale || unavailable} className="min-w-0 space-y-1 p-2">
+          <fieldset
+            disabled={locked || stale || unavailable}
+            className="max-h-[60dvh] min-w-0 space-y-1 overflow-auto p-2"
+          >
             <legend className="sr-only">{station.name}授权对象</legend>
             {choices().map((item) => (
               <label
                 key={item.id}
-                style={{ paddingLeft: 10 + item.depth * 16 }}
+                style={{ paddingLeft: `min(${10 + item.depth * 16}px, 30%)` }}
                 className="has-checked:bg-muted/70 hover:has-enabled:bg-accent flex items-center gap-2.5 rounded-lg py-2 pr-2 has-enabled:cursor-pointer"
               >
                 <input
@@ -230,7 +233,7 @@ export function Grants({
                   checked={plan[kind].includes(item.id)}
                   onChange={() => edit({ ...plan, [kind]: toggle(plan[kind], item.id) })}
                 />
-                <span className="text-sm">
+                <span className="min-w-0 text-sm wrap-anywhere">
                   {item.name}
                   <span className="text-muted-foreground block text-xs">{item.description}</span>
                 </span>
@@ -297,7 +300,7 @@ function ImpactRow({ row, data }: { row: Impact; data: Directory }) {
   const { before, after } = row;
   const person = data.users.find((user) => user.id === row.userId);
   return (
-    <details className="group px-4 py-3">
+    <details className="group px-4 py-3 wrap-anywhere">
       <summary className="cursor-pointer text-[0.8125rem]">
         <span className="ml-1 inline-flex w-[calc(100%-1.5rem)] flex-wrap items-center justify-between gap-2 align-middle">
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">

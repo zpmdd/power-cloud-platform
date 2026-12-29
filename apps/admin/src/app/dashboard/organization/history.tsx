@@ -7,6 +7,7 @@ import { timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { DirectoryField } from "./directory-tools";
 import { Filter, SearchBox } from "./filters";
 import {
   type Adjustment,
@@ -89,20 +90,26 @@ export function History({ data }: { data: Directory }) {
   const rows = history.filter((entry) => matches(entry, kind, q, exactId));
   const options = departments ? choices : legacyChoices;
   return (
-    <section className="panel overflow-hidden">
+    <section className="panel @container overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 p-4">
         <h2 className="panel-title mr-auto">调整历史 · {rows.length} 条</h2>
-        <SearchBox label="搜索名称或编号" value={keyword} change={setKeyword} />
-        <Filter
-          label="全部调整"
-          options={data.roleCreation ? options : options.filter((option) => option.id !== "newRole")}
-          value={kind}
-          change={setKind}
-        />
+        <div data-directory-fields="" className="flex-1 basis-[480px]">
+          <DirectoryField label="关键词">
+            <SearchBox label="搜索名称或编号" value={keyword} change={setKeyword} />
+          </DirectoryField>
+          <DirectoryField label="调整类型">
+            <Filter
+              label="全部调整"
+              options={data.roleCreation ? options : options.filter((option) => option.id !== "newRole")}
+              value={kind}
+              change={setKind}
+            />
+          </DirectoryField>
+        </div>
         {(keyword || kind !== "all") && (
           <Button
             size="sm"
-            variant="ghost"
+            variant="outline"
             onClick={() => {
               setKeyword("");
               setKind("all");

@@ -1,0 +1,205 @@
+.directory {
+  --directory-body: max(14px, 0.8rem);
+  --directory-note: max(13px, 0.7rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+
+.directory h1 {
+  font-size: max(21px, 1.3rem);
+  line-height: 36px;
+}
+
+.directory [data-slot="tabs-list"] {
+  min-height: 38px;
+  height: auto;
+}
+
+.directory [data-slot="tabs-trigger"] {
+  min-height: 32px;
+  padding-inline: 10px;
+  font-size: var(--directory-body);
+}
+
+.directory [data-slot="tabs-trigger"][data-state="active"] {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.directory [data-slot="tabs-trigger"][data-state="active"]::after {
+  background: currentColor;
+}
+
+/* 只在目录内安排列表控件，不改变其它业务共用的筛选和分页组件。 */
+.directory table th button {
+  white-space: nowrap;
+}
+
+.directory form:has([data-directory-fields]) {
+  padding: 16px;
+}
+
+.directory form:has([data-directory-fields]) + div {
+  padding: 12px 16px;
+  gap: 8px;
+}
+
+.directory form:has([data-directory-fields]) + div [data-size="sm"] {
+  height: 36px;
+  font-size: var(--directory-body);
+}
+
+.directory [data-directory-fields] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 232px), 1fr));
+  align-items: center;
+  min-width: 0;
+  gap: 12px 16px;
+}
+
+.directory form [data-directory-fields] {
+  flex: 1 1 440px;
+}
+
+.directory [data-directory-field] {
+  display: grid;
+  grid-template-columns: max(4em, 64px) minmax(0, 1fr);
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  font-size: var(--directory-body);
+}
+
+.directory [data-directory-field] > span {
+  color: var(--muted-foreground);
+  text-align: right;
+  font-weight: 500;
+}
+
+.directory [data-directory-field] :is(div, input, [role="combobox"]),
+.directory div:has(> input[type="search"]) {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+
+.directory form:has([data-directory-fields]) + div > div:has(> button[aria-expanded]) {
+  gap: 6px;
+}
+
+.directory [data-directory-field] :is(input, [role="combobox"]),
+.directory input[type="search"],
+.directory [data-directory-fields] ~ button {
+  height: 36px;
+  padding-block: 0;
+  font-size: var(--directory-body);
+}
+
+.directory :has(> input[type="search"]) > svg {
+  top: 50%;
+  translate: 0 -50%;
+  width: 16px;
+  height: 16px;
+}
+
+.directory [data-directory-fields] ~ button {
+  align-self: end;
+  padding-inline: 14px;
+}
+
+.directory :is(form:has([data-directory-fields]) + div [data-size="icon-sm"], button[aria-label="刷新数据"]) {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+.directory [data-directory-fields] ~ button svg {
+  display: none;
+}
+
+.directory :is(form:has([data-directory-fields]) + div [data-size="icon-sm"], button[aria-label="刷新数据"]) svg {
+  width: 16px;
+  height: 16px;
+}
+
+.directory table {
+  font-size: var(--directory-body);
+  white-space: normal;
+}
+
+.directory table :is(th, td) {
+  padding: 8px clamp(6px, 0.9cqi, 14px);
+  line-height: 1.5;
+}
+
+.directory th {
+  min-width: 3em;
+  color: var(--foreground);
+  font-size: var(--directory-note);
+  text-wrap: balance;
+}
+
+.directory th:has([aria-label="按显示顺序排序"]) {
+  text-align: right;
+}
+
+.directory :is(td, th):has(> input[type="checkbox"]:only-child) {
+  min-width: 0;
+  width: 36px;
+  text-align: center;
+}
+
+.directory [data-row-actions] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.directory [data-row-actions] button {
+  height: 32px;
+  padding-inline: 5px;
+  color: var(--primary);
+  font-size: var(--directory-body);
+}
+
+.directory :is(button[data-size="icon-sm"], button[aria-label="刷新数据"]):is(:enabled:hover, [aria-expanded="true"]),
+.directory [data-row-actions] button:is(:enabled:hover, [aria-expanded="true"]) {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 36%, var(--border));
+  background-color: color-mix(in srgb, var(--primary) 8%, var(--card));
+}
+
+.directory :has(> select[aria-label="每页条数"]) {
+  justify-content: flex-start;
+  padding: 12px 16px;
+  font-size: var(--directory-note);
+}
+
+.directory select[aria-label="每页条数"] {
+  margin-right: auto;
+}
+
+@container (width < 640px) {
+  .directory form [data-directory-fields] {
+    flex-basis: 100%;
+  }
+
+  .directory [data-row-actions] {
+    flex-wrap: wrap;
+  }
+
+  .directory td:has([data-row-actions]) {
+    min-width: 7em;
+  }
+
+  .directory table:has(th:nth-child(6)) {
+    min-width: 620px;
+  }
+}

@@ -8,7 +8,7 @@ import { Empty } from "../_components/state";
 import { type BusinessView, businessEntries } from "../_components/workspace/business";
 import { useMenuApplication } from "../_components/workspace/menu-application";
 import { menuCreationTime } from "./directory-display";
-import { useDirectoryColumns } from "./directory-tools";
+import { DirectoryField, useDirectoryColumns } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
 import { ListTools } from "./list-tools";
 import type { LayoutNode } from "./menu-navigation";
@@ -129,7 +129,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
   const rows = visible([system, production].filter((root) => root.children.length));
   const all = branches.every((id) => expanded.includes(id));
   return (
-    <section className="panel overflow-hidden">
+    <section className="panel @container overflow-hidden">
       <ListTools
         label="工作台菜单列表"
         columns={picker}
@@ -151,8 +151,14 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
           </Button>
         }
       >
-        <SearchBox label="菜单名称" value={name} change={setName} />
-        <Filter label="全部菜单状态" value={status} change={setStatus} />
+        <div data-directory-fields="">
+          <DirectoryField label="菜单名称">
+            <SearchBox label="菜单名称" value={name} change={setName} />
+          </DirectoryField>
+          <DirectoryField label="菜单状态">
+            <Filter label="全部菜单状态" value={status} change={setStatus} />
+          </DirectoryField>
+        </div>
       </ListTools>
       <p className="text-muted-foreground px-4 pb-3 text-xs leading-5">
         标有“示例”的配置只供查看，不授予权限，不产生操作入口。组件路径相对于应用目录，页面地址对应工作台入口。
@@ -160,13 +166,13 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
         {filtering && "按节点自身状态筛选，保留上级路径。"}
       </p>
       <div className="max-h-[60dvh] overflow-auto">
-        <table className="data-table">
+        <table className="data-table" aria-label="工作台目录">
           <thead className="bg-background sticky top-0 z-10">
             <tr>
               <th>菜单名称</th>
               {shown("图标") && <th>图标</th>}
               {shown("排序") && (
-                <th aria-sort={descending ? "descending" : "ascending"}>
+                <th className="text-right" aria-sort={descending ? "descending" : "ascending"}>
                   <button type="button" aria-label="切换同级菜单排序" onClick={() => setDescending(!descending)}>
                     排序 {descending ? "↓" : "↑"}
                   </button>
@@ -176,7 +182,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
               {shown("组件路径") && <th>组件路径</th>}
               {shown("状态") && <th>状态</th>}
               {shown("创建时间") && <th>创建时间</th>}
-              <th>操作</th>
+              <th className="text-right">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -185,7 +191,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
               return (
                 <tr key={item.id}>
                   <td>
-                    <div className="flex items-center gap-1" style={{ paddingLeft: depth * 18 }}>
+                    <div className="flex min-w-[8em] items-center gap-1" style={{ paddingLeft: depth * 14 }}>
                       {item.children.length > 0 && !filtering ? (
                         <Branch
                           name={item.name}
@@ -193,7 +199,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
                           toggle={() => setExpanded(toggle(expanded, item.id))}
                         />
                       ) : (
-                        <span className="size-6" />
+                        <span className="size-6 shrink-0" />
                       )}
                       {item.name}
                       {context && <span className="text-muted-foreground text-xs">· {context}</span>}
@@ -203,12 +209,12 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
                   {shown("图标") && (
                     <td>{item.action || item.sample ? "—" : <Icon className="size-4" aria-hidden />}</td>
                   )}
-                  {shown("排序") && <td>{item.order ?? "—"}</td>}
+                  {shown("排序") && <td className="text-right">{item.order ?? "—"}</td>}
                   {shown("权限标识") && <td>{item.action ?? "—"}</td>}
                   {shown("组件路径") && (
                     <td>
                       {item.location ? (
-                        <dl className="text-muted-foreground grid max-w-sm min-w-56 grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-xs leading-5 wrap-anywhere whitespace-normal">
+                        <dl className="text-muted-foreground grid max-w-sm min-w-40 grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-xs leading-5 wrap-anywhere whitespace-normal">
                           <dt className="sr-only">组件路径</dt>
                           <dd className="text-foreground col-span-2 font-mono">{item.location.componentPath}</dd>
                           <dt>组件标识</dt>
@@ -223,7 +229,7 @@ export function WorkspaceMenu({ nodes, refresh }: { nodes: LayoutNode[]; refresh
                   )}
                   {shown("状态") && <td>{item.enabled === undefined ? "—" : <State enabled={item.enabled} />}</td>}
                   {shown("创建时间") && <td>{menuCreationTime(item.node)}</td>}
-                  <td />
+                  <td className="text-muted-foreground text-right">—</td>
                 </tr>
               );
             })}

@@ -20,6 +20,7 @@ import { Empty } from "../_components/state";
 import type { SiteProfile } from "../stations/profile";
 import { authorizedProfile } from "../stations/trial-station";
 import { catalogRows } from "./catalog-archive-model";
+import { DirectoryField } from "./directory-tools";
 import { Branch, SearchBox } from "./filters";
 import { ancestry, choiceName, type Directory, toggle } from "./organization";
 import { departmentTree } from "./organization-view";
@@ -66,7 +67,7 @@ export function StationTrial({
   if (!departments.some((item) => item.enabled)) return <Empty>本站暂无启用的部门，无法试选电站</Empty>;
 
   return (
-    <div className="grid items-start gap-4 @4xl:grid-cols-[17rem_minmax(0,1fr)]">
+    <div className="grid min-w-0 items-start gap-3 @4xl:grid-cols-[clamp(240px,27%,340px)_minmax(0,1fr)]">
       <section className="panel">
         <div className="space-y-2 border-b p-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -88,12 +89,12 @@ export function StationTrial({
             角色和用户入口前往本站授权草案，不带入部门选站。个人提议不计入预览。
           </p>
         </div>
-        <fieldset className="min-w-0 space-y-1 p-2">
+        <fieldset className="max-h-[55dvh] min-w-0 space-y-1 overflow-auto p-2">
           <legend className="sr-only">选择本站部门</legend>
           {visibleTree.map(({ item, parents, match }) => (
             <div
               key={item.id}
-              style={{ paddingLeft: parents.length * 14 }}
+              style={{ paddingLeft: `min(${parents.length * 14}px, 30%)` }}
               className="has-checked:bg-muted/70 flex items-center gap-1 rounded-lg"
             >
               {!term && departments.some((d) => d.parentId === item.id) ? (
@@ -180,7 +181,7 @@ function StationSave({
         </Button>
       </DialogTrigger>
       {input && (
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+        <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{input.stationIds.length ? "确认保存部门电站草案？" : "确认保存为空草案？"}</DialogTitle>
             <DialogDescription className="wrap-anywhere">
@@ -305,7 +306,11 @@ function StationChoices({
             </div>
           )}
         </div>
-        <SearchBox label="电站名称、编号、业主简称或地区" value={query} change={setQuery} />
+        <div className="max-w-lg">
+          <DirectoryField label="电站检索">
+            <SearchBox label="电站名称、编号、业主简称或地区" value={query} change={setQuery} />
+          </DirectoryField>
+        </div>
         <p className="text-muted-foreground text-xs leading-5">
           {supported
             ? "按本站和部门独立保存虚构草案，仅供核对，不改变所属部门或实际访问范围。"
@@ -355,13 +360,15 @@ function StationChoices({
               <th>电站名称</th>
               <th title="取自电站档案的业主别名">业主简称</th>
               <th>所在地区</th>
-              <th>所属部门（本站只读）</th>
+              <th className="text-center">
+                所属部门<span className="block">（本站只读）</span>
+              </th>
               <th>
                 <label className="flex items-center gap-1">
                   <input
                     type="checkbox"
                     aria-label="全选筛选结果"
-                    className="accent-primary size-4"
+                    className="accent-primary size-4 shrink-0"
                     disabled={!editable || !matches.length || pending}
                     checked={all}
                     onChange={() =>
@@ -391,7 +398,7 @@ function StationChoices({
                   </td>
                   <td>{aliases.has(site.id) ? (aliases.get(site.id) ?? "未提供") : "读取中…"}</td>
                   <td>{region(site) || "未提供"}</td>
-                  <td>
+                  <td className="text-center">
                     {site.id === station.id && owner ? (
                       <input
                         className="size-4"
@@ -409,7 +416,7 @@ function StationChoices({
                       <input
                         type="checkbox"
                         aria-label={`本次拟选${site.name} · ${site.id}`}
-                        className="accent-primary size-4"
+                        className="accent-primary size-4 shrink-0"
                         disabled={!editable}
                         checked={selected.includes(site.id)}
                         onChange={() => editor.change(toggle(selected, site.id))}
@@ -444,7 +451,7 @@ function StationChoices({
               {chosen.some((site) => !matches.includes(site)) && " · 含筛选外电站"}
             </h3>
             {editable && (
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Button variant="ghost" size="sm" disabled={!chosen.length} onClick={() => editor.change([])}>
                   清空全部拟选
                 </Button>

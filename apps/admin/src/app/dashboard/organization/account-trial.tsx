@@ -25,6 +25,7 @@ import {
   validTrialHistory,
 } from "./account-trial-model";
 import { namedId } from "./department-model";
+import { DirectoryAction, DirectoryMore } from "./directory-actions";
 import { State } from "./filters";
 import { names } from "./organization";
 
@@ -72,9 +73,15 @@ export function AccountTrial({ data, trial, refresh, readOnly }: Props) {
       </summary>
       <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-xs">
         <span className="text-muted-foreground">不含本人 · 一站组织 V{data.version} · 保存后请目标账号重新登录</span>
-        <Button variant="ghost" size="sm" onClick={refresh}>
-          <RefreshCw />
-          刷新目录
+        <Button
+          variant="outline"
+          size="icon"
+          className="size-[32px]"
+          aria-label="刷新目录"
+          title="刷新目录"
+          onClick={refresh}
+        >
+          <RefreshCw className="size-[16px]" />
         </Button>
       </div>
       {!list.accounts.length && <Empty>暂无其他虚构账号</Empty>}
@@ -109,10 +116,10 @@ export function AccountTrial({ data, trial, refresh, readOnly }: Props) {
                 {binding.profileId && <p>一站授权部门 · {names(data.departments, binding.departmentIds)}</p>}
                 <p className="text-muted-foreground">来源并集 · {names(data.departments, row.sourceIds)}</p>
               </div>
-              <div className="flex flex-wrap items-center gap-1">
+              <div data-row-actions="">
                 <Button
                   size="sm"
-                  variant="outline"
+                  variant="ghost"
                   aria-describedby={`trial-${row.actorId}`}
                   disabled={readOnly}
                   onClick={() => select({ row, mode: "accounts" })}
@@ -121,21 +128,20 @@ export function AccountTrial({ data, trial, refresh, readOnly }: Props) {
                 </Button>
                 <Button
                   size="sm"
-                  variant="outline"
+                  variant="ghost"
                   aria-describedby={`trial-${row.actorId}`}
                   disabled={readOnly}
                   onClick={() => select({ row, mode: "bindings" })}
                 >
                   档案绑定
                 </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-describedby={`trial-${row.actorId}`}
-                  onClick={() => select({ row, mode: "history" })}
-                >
-                  版本历史
-                </Button>
+                <DirectoryMore label={row.actorId}>
+                  <DirectoryAction
+                    name="版本历史"
+                    label={`版本历史 · ${row.actorId}`}
+                    select={() => select({ row, mode: "history" })}
+                  />
+                </DirectoryMore>
               </div>
             </li>
           );

@@ -40,9 +40,9 @@ export function MenuPosition({
   const dismiss = () => confirmDiscard(close);
   return (
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>调整位置 · {item.name}</DialogTitle>
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-md">
+        <DialogHeader className="pr-6">
+          <DialogTitle className="leading-snug">调整位置 · {item.name}</DialogTitle>
           <DialogDescription>
             位置按完整菜单方案计算，包含停用和筛选隐藏的节点。调整后需预览并确认保存。
           </DialogDescription>
@@ -57,10 +57,13 @@ export function MenuPosition({
                 setSort(id === item.parentId ? item.sort : 1);
               }}
             >
-              <SelectTrigger aria-label="所属分组" className="w-full">
+              <SelectTrigger aria-label="所属分组" className="w-full *:data-[slot=select-value]:min-w-0">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent position="popper">
+              <SelectContent
+                position="popper"
+                className="max-w-[min(30rem,90vw)] [&_[role=option]]:wrap-anywhere [&_[role=option]]:whitespace-normal"
+              >
                 {groups.map((group) => (
                   <SelectItem key={group.id} value={group.id}>
                     {group.name}
@@ -74,10 +77,13 @@ export function MenuPosition({
         <div className="space-y-1.5">
           <span>同级位置</span>
           <Select value={String(sort)} onValueChange={(value) => setSort(Number(value))}>
-            <SelectTrigger aria-label="同级位置" className="w-full">
+            <SelectTrigger aria-label="同级位置" className="w-full *:data-[slot=select-value]:min-w-0">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent position="popper">
+            <SelectContent
+              position="popper"
+              className="max-w-[min(30rem,90vw)] [&_[role=option]]:wrap-anywhere [&_[role=option]]:whitespace-normal"
+            >
               {siblings.map((node, index) => (
                 <SelectItem key={node.id} value={String(index + 1)}>
                   第 {index + 1} 位 · {node.name}之前

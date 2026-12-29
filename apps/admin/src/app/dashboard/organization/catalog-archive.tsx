@@ -1,6 +1,5 @@
 import { useId, useState } from "react";
 
-import { Trash2, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -34,6 +33,7 @@ import {
   validReason,
   verifiedArchive,
 } from "./catalog-archive-model";
+import { DirectoryAction } from "./directory-actions";
 import type { Department, Directory, Named, ProfileRole } from "./organization";
 
 export function ArchiveSwitch({ archived, change }: { archived: boolean; change: (value: boolean) => void }) {
@@ -71,22 +71,10 @@ export function ArchiveRow({
   if (!status || !item) return null;
   const restricted = readOnly || data.fictional !== true || archiveReasons(data, target).length > 0;
   const action = status.archived ? "原号还原" : "留档";
-  const description = restricted ? `仅查${action}限制与记录` : `${action}与记录`;
+  const name = restricted ? "留档记录" : `${action}与记录`;
+  const description = restricted ? `留档记录，仅查${action}限制与记录` : name;
   const label = `${description} · ${target.group === "roles" ? "角色" : "部门"}${item.name}（${item.id}）`;
-  return (
-    <Button
-      type="button"
-      size="sm"
-      variant="ghost"
-      aria-label={label}
-      aria-haspopup="dialog"
-      title={`${label} · 打开核对窗口`}
-      onClick={() => open(target)}
-    >
-      {status.archived ? <Undo2 aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
-      {description}
-    </Button>
-  );
+  return <DirectoryAction name={name} label={label} select={() => open(target)} />;
 }
 
 const labels = { archive: "留档", restore: "还原" };
@@ -251,7 +239,10 @@ export function CatalogArchive({ data, target, readOnly, close, replace, refresh
   const current = review?.latest && archiveStatus(review.latest, target);
   return (
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={false}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
+        showCloseButton={false}
+      >
         <DialogHeader>
           <DialogTitle>
             {group === "departments" ? "部门" : "目录角色"} · {status.archived ? "留档中" : "现行"}

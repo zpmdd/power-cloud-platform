@@ -26,7 +26,7 @@ export function DepartmentEditor(props: DepartmentProps) {
   return (
     <Dialog open onOpenChange={(open) => !open && editor.requestClose()}>
       <DialogContent
-        className="max-h-[90dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-y-auto sm:max-w-2xl"
+        className="max-h-[90dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-y-auto wrap-anywhere sm:max-w-2xl"
         showCloseButton={!busy}
       >
         <DialogHeader className="pr-6">

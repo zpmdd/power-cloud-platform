@@ -32,7 +32,7 @@ import type { Directory, Menu } from "./organization";
 export function MenuChanges({ before, after }: { before: LayoutNode[]; after: LayoutNode[] }) {
   return (
     <div className="overflow-x-auto rounded-lg border">
-      <table className="data-table">
+      <table className="data-table wrap-anywhere whitespace-normal">
         <thead>
           <tr>
             <th>节点</th>
@@ -154,8 +154,11 @@ export function MenuPreview({
       )}
       {draft && confirming && save && current && !unknown && (
         <Dialog open onOpenChange={(open) => !busy && !submitting.current && setConfirming(open)}>
-          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!busy}>
-            <DialogHeader>
+          <DialogContent
+            className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-2xl"
+            showCloseButton={!busy}
+          >
+            <DialogHeader className="pr-6">
               <DialogTitle>确认保存菜单方案？</DialogTitle>
               <DialogDescription>
                 {station.name} · 菜单 V{layout.version} → V{layout.version + 1}

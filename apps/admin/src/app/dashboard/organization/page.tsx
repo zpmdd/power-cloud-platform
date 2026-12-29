@@ -23,6 +23,7 @@ import { useListRefresh } from "./list-tools";
 import { MenuPanel } from "./menu-panel";
 import type { MenuState } from "./menu-save";
 import { actionNames, type Department, type Directory, type Plan } from "./organization";
+import styles from "./organization.module.css";
 import { organizationView } from "./organization-view";
 import type { StationEditState } from "./station-draft-editor";
 import { StationTrial } from "./station-trial";
@@ -171,7 +172,7 @@ export default function Page() {
     return <Pending error="组织目录的站点、版本或部门层级不符，请重新加载。" reload={reload} />;
   }
   return (
-    <div className="space-y-5" aria-busy={list.busy}>
+    <div className={styles.directory} aria-busy={list.busy}>
       <Suspense fallback={null}>
         <MenuDestination section="organization" current={tab} onSelect={changeTab} />
       </Suspense>
@@ -221,6 +222,7 @@ export default function Page() {
           <div className="overflow-x-auto border-b">
             <TabsList variant="line" aria-label="组织与授权" className="mb-0.5 gap-3">
               <TabsTrigger value="users">用户管理</TabsTrigger>
+              <TabsTrigger value="departments">部门管理</TabsTrigger>
               <TabsTrigger value="roles">角色管理</TabsTrigger>
               <TabsTrigger value="menus">
                 菜单管理
@@ -230,7 +232,6 @@ export default function Page() {
                   </span>
                 )}
               </TabsTrigger>
-              <TabsTrigger value="departments">部门管理</TabsTrigger>
               <TabsTrigger value="grants">
                 电站授权{drafting && <span className="text-xs text-(--series-primary)">未保存</span>}
               </TabsTrigger>
@@ -309,15 +310,17 @@ export default function Page() {
               onValueChange={(next) => leaveStation(() => setStationTab(next))}
               className="min-w-0 gap-4"
             >
-              <TabsList aria-label="电站授权视图">
-                <TabsTrigger value="draft" disabled={stationLocked}>
-                  本站授权草案{drafting && " · 未保存"}
-                </TabsTrigger>
-                <TabsTrigger value="trial" disabled={saving}>
-                  {data.stationDrafts === true ? "按部门选站" : "按部门试选电站"}
-                  {stationReview ? " · 待核对" : stationDirty && " · 未保存"}
-                </TabsTrigger>
-              </TabsList>
+              <div className="max-w-full overflow-x-auto">
+                <TabsList aria-label="电站授权视图">
+                  <TabsTrigger value="draft" disabled={stationLocked}>
+                    本站授权草案{drafting && " · 未保存"}
+                  </TabsTrigger>
+                  <TabsTrigger value="trial" disabled={saving}>
+                    {data.stationDrafts === true ? "按部门选站" : "按部门试选电站"}
+                    {stationReview ? " · 待核对" : stationDirty && " · 未保存"}
+                  </TabsTrigger>
+                </TabsList>
+              </div>
               <TabsContent value="draft" forceMount className="min-w-0 data-[state=inactive]:hidden">
                 <Grants
                   data={data}

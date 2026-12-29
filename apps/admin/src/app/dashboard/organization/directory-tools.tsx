@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { Grid2X2, Pencil } from "lucide-react";
 
@@ -7,6 +7,15 @@ import { Button } from "@/components/ui/button";
 import { useVisibleSelection } from "../training/shared";
 import { RowInfo } from "./list-tools";
 import { type Named, toggle } from "./organization";
+
+export function DirectoryField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div data-directory-field="">
+      <span>{label}</span>
+      {children}
+    </div>
+  );
+}
 
 export function useDirectoryColumns(label: string, columns: string[], identifiers = [columns[0]]) {
   const [hidden, setHidden] = useState<string[]>([]);

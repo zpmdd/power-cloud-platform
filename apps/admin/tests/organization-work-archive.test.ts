@@ -1,5 +1,6 @@
 import { createElement } from "react";
 
+import { DropdownMenu } from "radix-ui";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { ArchiveRow } from "../src/app/dashboard/organization/catalog-archive";
@@ -72,26 +73,43 @@ test("虚构目录按编号分列，停用项可在现行，留档项仍能解�
 
 function renderRow(directory: Directory, target: ArchiveTarget) {
   return renderToStaticMarkup(
-    createElement(ArchiveRow, { data: directory, target, readOnly: false, open: () => undefined }),
+    createElement(
+      DropdownMenu.Root,
+      { open: true },
+      createElement(
+        DropdownMenu.Content,
+        { forceMount: true },
+        createElement(ArchiveRow, { data: directory, target, readOnly: false, open: () => undefined }),
+      ),
+    ),
   );
 }
 
-test("虚构目录行以桶形标明留档与只查限制，原号还原使用回转图标", () => {
+test("虚构目录的更多菜单以文字区分留档、只读记录与原号还原", () => {
   const name = "虚构目录春季设备巡检计划编制与运行维护工作记录🌱";
   assert.equal([...name].length, 24);
   assert.ok(validRoleName(name));
   const directory = { ...data, roles: [{ ...entry, name }] };
   const role = renderRow(directory, { group: "roles", id: entry.id });
-  assert.match(role, /lucide-trash-2/);
-  assert.match(role, /<\/svg>留档与记录<\/button>/);
+  assert.match(role, />留档与记录<\/div>/);
   assert.ok(role.includes(`aria-label="留档与记录 · 角色${name}（${entry.id}）"`));
+  const currentRole = renderRow(
+    { ...directory, roles: [{ ...entry, name, assignable: true }] },
+    { group: "roles", id: entry.id },
+  );
+  assert.match(currentRole, />留档记录<\/div>/);
+  assert.ok(currentRole.includes(`aria-label="留档记录，仅查留档限制与记录 · 角色${name}（${entry.id}）"`));
   const department = renderRow(directory, { group: "departments", id: root.id });
-  assert.match(department, /lucide-trash-2/);
-  assert.match(department, /<\/svg>仅查留档限制与记录<\/button>/);
-  assert.match(department, /title="仅查留档限制与记录 · 部门虚构中心（DEMO-ROOT） · 打开核对窗口"/);
+  assert.match(department, />留档记录<\/div>/);
+  assert.match(department, /aria-label="留档记录，仅查留档限制与记录 · 部门虚构中心（DEMO-ROOT）"/);
   const archived = renderRow(directory, { group: "departments", id: leaf.id });
-  assert.match(archived, /lucide-undo-2/);
-  assert.match(archived, /<\/svg>原号还原与记录<\/button>/);
+  assert.match(archived, />原号还原与记录<\/div>/);
+  assert.ok(archived.includes(`aria-label="原号还原与记录 · 部门${leaf.name}（${leaf.id}）"`));
+  for (const html of [role, currentRole, department, archived]) {
+    assert.match(html, /role="menuitem"/);
+    assert.match(html, /aria-haspopup="dialog"/);
+    assert.doesNotMatch(html, /<svg|删除/);
+  }
 });
 
 test("虚构目录沿用只看留档选项时，旧版部门和角色仍按完整目录显示", () => {
@@ -99,7 +117,7 @@ test("虚构目录沿用只看留档选项时，旧版部门和角色仍按完�
   const legacy = { ...data, catalogArchive: undefined };
   assert.deepEqual(catalogView(legacy, "departments", true), { archived: false, rows: data.departments });
   assert.deepEqual(catalogView(legacy, "roles", true), { archived: false, rows: data.roles });
-  assert.equal(renderRow(legacy, { group: "roles", id: entry.id }), "");
+  assert.doesNotMatch(renderRow(legacy, { group: "roles", id: entry.id }), /role="menuitem"|留档记录/);
 });
 
 test("虚构部门的原号历史保留当时路径及原因，当前路径另读", () => {
