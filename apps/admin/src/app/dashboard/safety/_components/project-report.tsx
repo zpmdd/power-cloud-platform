@@ -7,7 +7,14 @@ import { useResource } from "@/hooks/use-resource";
 
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
-import { type ProjectData, ProjectTable, ReportBasis, ReportDownload, validProjectRows } from "./project-table";
+import {
+  type ProjectData,
+  ProjectHazards,
+  ProjectTable,
+  ReportBasis,
+  ReportDownload,
+  validProjectRows,
+} from "./project-table";
 import { reportQuery, reportWeek, safetyPath, weeksInMonth, weeksInYear } from "./safety";
 import { ProjectSelect } from "./scope-select";
 
@@ -192,6 +199,7 @@ export function ProjectReport({ week, department, project, projects, initialMont
       {!dirty && !report && <Pending error={error} reload={result.reload} />}
       {!dirty && report && (
         <>
+          <ProjectHazards rows={rows} />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-3">
             <h2 className="panel-title">项目分项</h2>
             <span className="text-muted-foreground text-sm tabular-nums">

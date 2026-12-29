@@ -1,5 +1,7 @@
 import { Button } from "@/components/ui/button";
 
+import { StatisticsChart } from "../_components/statistics-chart";
+import { statuses } from "./certificate-filters";
 import { choiceLabel } from "./shared";
 
 type Counts = {
@@ -19,6 +21,7 @@ export type Summary = {
   byPerson: (Counts & Holder)[];
 };
 
+const reviewStates = ["valid", "due", "expired"] as const;
 const groups = { byCategory: "证件类别", byDepartment: "部门", byPerson: "人员" };
 export type Group = keyof typeof groups;
 export const exportGroups = { byCategory: "category", byDepartment: "department", byPerson: "person" };
@@ -64,29 +67,38 @@ export function Statistics({
   const total = ledger.summary;
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-4">
-        <h3 className="panel-title">复审状态</h3>
-        <div className="bg-muted flex flex-wrap gap-1 rounded-lg p-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4">
+        <fieldset aria-label="统计分组" className="bg-muted flex min-w-0 flex-wrap gap-1 rounded-lg p-1">
           {(Object.keys(groups) as Group[]).map((key) => (
             <Button
               size="sm"
               key={key}
               aria-pressed={group === key}
-              variant={group === key ? "secondary" : "ghost"}
+              variant={group === key ? "default" : "ghost"}
               onClick={() => setGroup(key)}
             >
               按{groups[key]}
             </Button>
           ))}
-        </div>
-        <p className="text-muted-foreground text-sm">人数含持过期证件人员</p>
+        </fieldset>
+        {total.expired > 0 && <p className="text-muted-foreground text-sm">去重人数含持过期证件人员</p>}
       </div>
-      <div className="overflow-x-auto">
+      <div className="min-w-0 [&>figure]:rounded-none [&>figure]:border-0">
+        <StatisticsChart
+          key={group}
+          title="证件复审状态"
+          unit="份"
+          kind="horizontal"
+          series={reviewStates.map((key) => statuses[key])}
+          data={rows.map(({ label, counts }) => ({ label, values: reviewStates.map((key) => counts[key]) }))}
+        />
+      </div>
+      <div className="mb-4 overflow-x-auto border-b">
         <table className="data-table" aria-label={`按${groups[group]}统计持证情况`}>
           <thead>
             <tr>
               <th>{groups[group]}</th>
-              <th>证件占比</th>
+              <th className="text-right">证件占比</th>
               <th className="text-right">去重人数</th>
               <th className="text-right">证件份数</th>
               <th className="text-right">有效</th>
@@ -96,31 +108,21 @@ export function Statistics({
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ label, detail, counts, criteria }) => {
-              const share = (100 * counts.total) / total.total;
-              return (
-                <tr key={label}>
-                  <td className="max-w-56 min-w-24 font-medium wrap-anywhere whitespace-pre-wrap">
-                    {label}
-                    {detail && <p className="text-muted-foreground text-xs font-normal">{detail}</p>}
-                  </td>
-                  <td>
-                    <div className="flex items-center gap-2">
-                      <div className="bg-muted h-1.5 w-20 overflow-hidden rounded-full" aria-hidden="true">
-                        <div className="h-full bg-(--series-primary)" style={{ width: `${share}%` }} />
-                      </div>
-                      {(Math.round((1000 * counts.total) / total.total) / 10).toFixed(1)}%
-                    </div>
-                  </td>
-                  <Totals counts={counts} row={{ label, criteria }} open={open} />
-                </tr>
-              );
-            })}
+            {rows.map(({ label, detail, counts, criteria }) => (
+              <tr key={label}>
+                <td className="max-w-56 min-w-24 font-medium wrap-anywhere whitespace-pre-wrap">
+                  {label}
+                  {detail && <p className="text-muted-foreground text-sm font-normal">{detail}</p>}
+                </td>
+                <td className="text-right">{(Math.round((1000 * counts.total) / total.total) / 10).toFixed(1)}%</td>
+                <Totals counts={counts} row={{ label, criteria }} open={open} />
+              </tr>
+            ))}
           </tbody>
           <tfoot className="bg-muted/40 border-t font-medium">
             <tr>
               <td>合计</td>
-              <td>100%</td>
+              <td className="text-right">100%</td>
               <Totals counts={total} row={{ label: "合计", criteria: {} }} open={open} />
             </tr>
           </tfoot>
@@ -238,10 +240,10 @@ export function CertificateMatrix({
   return (
     <>
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 pb-3">
-        <h3 className="panel-title">持证分布</h3>
+        <h2 className="panel-title">持证分布</h2>
         <span className="text-muted-foreground text-sm">类别按份统计，人数按站内编号去重</span>
       </div>
-      <div className="mb-4 overflow-x-auto border-b">
+      <div className="overflow-x-auto">
         <table className="data-table" aria-label="部门和项目部持证情况">
           <thead>
             <tr>

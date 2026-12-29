@@ -9,6 +9,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { download, isSnapshot } from "@/lib/api";
 
 import { useStation } from "../../_components/scope";
+import { StatisticsChart } from "../../_components/statistics-chart";
 import { completionTime } from "./hazard-ledger";
 import { measures, type SafetyMetric } from "./report-metrics";
 import { type Report, safetyPath } from "./safety";
@@ -370,6 +371,23 @@ function BreakdownTable({ rows, ticketColumns }: Pick<ProjectData, "rows" | "tic
           </ul>
         </details>
       )}
+    </div>
+  );
+}
+
+const hazardMetrics = ["openAtStart", "hazardCount", "closedCount", "openAtEnd"] as const;
+
+export function ProjectHazards({ rows }: { rows: ProjectRow[] }) {
+  if (!rows.length) return null;
+  return (
+    <div className="min-w-0 border-b [&>figure]:rounded-none [&>figure]:border-0">
+      <StatisticsChart
+        title="项目部隐患变化"
+        kind={rows.length === 1 ? "horizontal" : "bar"}
+        unit={measures.hazardCount.unit}
+        series={hazardMetrics.map((key) => measures[key].title)}
+        data={rows.map((row) => ({ label: projectName(row), values: hazardMetrics.map((key) => row[key]) }))}
+      />
     </div>
   );
 }

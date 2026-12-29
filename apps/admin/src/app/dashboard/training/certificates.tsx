@@ -298,15 +298,15 @@ export function Certificates({ statistics }: { statistics: boolean }) {
             )}
             {statistics ? (
               <>
+                {ledger.summary.total > 0 && (
+                  <Statistics key={ledger.snapshot} ledger={ledger} group={group} setGroup={setGroup} open={setDrill} />
+                )}
                 <CertificateMatrix
                   items={ledger.certificates}
                   ledger={ledger}
                   categories={categories.filter((name) => !filters.category || filters.category === name)}
                   open={setDrill}
                 />
-                {ledger.summary.total > 0 && (
-                  <Statistics ledger={ledger} group={group} setGroup={setGroup} open={setDrill} />
-                )}
               </>
             ) : (
               <CertificateTable

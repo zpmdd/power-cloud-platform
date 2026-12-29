@@ -3,7 +3,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { createPreviewViewportRef, previewSize } from "../src/app/dashboard/training/image-preview";
-import { CertificateMatrix, certificateColumns, certificateMatrix } from "../src/app/dashboard/training/statistics";
+import {
+  CertificateMatrix,
+  certificateColumns,
+  certificateMatrix,
+  Statistics,
+} from "../src/app/dashboard/training/statistics";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -54,6 +59,29 @@ test("虚构横竖图按视口等比适配，旋转后按新方向缩放", () =>
 });
 
 const sample = { department: "虚构部门甲", project: "虚构项目甲", category: "虚构甲证", personId: "DEMO-01" };
+
+test("持证复审图随表格分组按份计数，去重人数与七天内复审仅在表中单列", () => {
+  const counts = { total: 3, people: 1, valid: 1, due: 2, urgent: 1, expired: 0 };
+  const ledger = {
+    summary: counts,
+    byCategory: [{ ...counts, category: sample.category }],
+    byDepartment: [{ ...counts, department: sample.department }],
+    byPerson: [{ ...counts, ...sample, person: "虚构人员" }],
+  };
+  for (const [group, label] of [
+    ["byCategory", "「虚构甲证」"],
+    ["byDepartment", "「虚构部门甲」"],
+    ["byPerson", "虚构人员 · DEMO-01"],
+  ] as const) {
+    const html = renderToStaticMarkup(
+      createElement(Statistics, { ledger, group, setGroup: () => undefined, open: () => undefined }),
+    );
+    assert.ok(html.includes(`aria-label="${label}，有效 1 份，即将到期 2 份，已过期 0 份"`));
+    assert.ok(html.includes(`${label} · 全部证件 3 证，查看明细`));
+    assert.ok(html.includes(`${label} · 7 天内复审 1 证，查看明细`));
+    assert.match(html, /去重人数<\/th>/);
+  }
+});
 
 test("持证统计按常用顺序显示空表，其他名称保留单独列", () => {
   const categories = certificateColumns(["调度证", "虚构甲证"]);

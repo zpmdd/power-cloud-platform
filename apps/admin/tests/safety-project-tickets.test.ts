@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { reportSearchMonth } from "../src/app/dashboard/safety/_components/project-report";
 import {
   type ProjectData,
+  ProjectHazards,
   type ProjectRow,
   ProjectTable,
   ReportBasis,
@@ -52,6 +53,23 @@ function table(data: ProjectData) {
   assert.ok(validProjectRows(data));
   return renderToStaticMarkup(createElement(ProjectTable, { data, rows: data.rows }));
 }
+
+test("项目隐患图按当前分项区分结转、发现、销号与期末实录零", () => {
+  const rows = [
+    { ...project, openAtStart: 2, hazardCount: 1, closedCount: 3 },
+    { ...project, project: "", ticketCounts: {}, snapshot: "c".repeat(64), hazardCount: 4, openAtEnd: 4 },
+  ];
+  assert.ok(validProjectRows({ ...week, rows }));
+  const chart = (items: ProjectRow[]) => renderToStaticMarkup(createElement(ProjectHazards, { rows: items }));
+  const first = "「虚构甲项目」，期初未销号 2 项，发现隐患 1 项，复查销号 3 项，期末未销号 0 项";
+  const all = chart(rows);
+  assert.ok(all.includes(first));
+  assert.match(all, /未填项目部，期初未销号 0 项，发现隐患 4 项，复查销号 0 项，期末未销号 4 项/);
+  const filtered = chart(rows.slice(0, 1));
+  assert.ok(filtered.includes(first));
+  assert.doesNotMatch(filtered, /未填项目部/);
+  assert.equal(chart([]), "");
+});
 
 test("安全报表搜索按所选月同步工作台，跨月周保留相交月，后续整周同步到周一所在月", () => {
   const weeks = weeksInYear("2026");

@@ -206,11 +206,16 @@ export default function SafetyPage() {
       )}
       <Tabs value={tab} onValueChange={tabs.onValueChange} className="panel gap-0 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1 @xl:px-4">
+          {reportFirst && (
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 py-2">
+              <h2 className="panel-title">检查与隐患台账</h2>
+              {project && <span className="text-muted-foreground text-sm wrap-anywhere">「{project}」</span>}
+            </div>
+          )}
           <TabsList variant="line" aria-label="安全管理台账">
             <TabsTrigger value="inspections">安全生产检查</TabsTrigger>
             <TabsTrigger value="hazards">隐患排查治理</TabsTrigger>
           </TabsList>
-          {reportFirst && <span className="text-muted-foreground px-1.5 text-sm">当前台账</span>}
         </div>
         {(["inspections", "hazards"] as const).map((kind) => {
           const resource = kind === "inspections" ? inspections : hazards;

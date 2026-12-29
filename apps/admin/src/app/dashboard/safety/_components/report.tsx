@@ -123,7 +123,7 @@ export function SafetyReport({
         <>
           {report.legacy ? (
             <p role="status" className="border-b px-4 py-2 text-sm @xl:px-5">
-              当前服务仅支持旧版查询，无法核对报表版本。仍可查阅统计和明细，升级服务后再导出报表。
+              旧版服务无法核对版本，仅可查看统计和明细，暂不支持导出。
             </p>
           ) : (
             <p className="text-muted-foreground border-b px-4 py-2 text-sm @xl:px-5">
@@ -236,14 +236,14 @@ function ReportSummary({
         <h3 className="text-foreground font-medium [overflow-wrap:anywhere]">
           检查与隐患 · {project ? `项目部「${project}」` : "本站全部项目"}
         </h3>
-        <span>按北京时间统计，点选指标查看明细</span>
+        <span>北京时间</span>
       </div>
       <div className="grid @sm:grid-cols-2 @4xl:grid-cols-4">
         {(["inspectionCount", "hazardCount", "submissionCount", "closedCount"] as const).map((metric) => (
           <MetricButton key={metric} metric={metric} count={data[metric]} onClick={() => view(metric)} />
         ))}
       </div>
-      <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-t px-2 py-1.5 text-[0.8125rem] tabular-nums @xl:px-3">
+      <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-t px-2 py-1.5 text-sm tabular-nums @xl:px-3">
         <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => view("openAtStart")}>
           期初未销号 {number(data.openAtStart)}
         </Button>
@@ -270,11 +270,11 @@ function ReportSummary({
         </Button>
       </div>
       <p className="text-muted-foreground px-4 pb-2.5 text-sm leading-relaxed @xl:px-5">
-        退回按退回日统计，重新提交另计一次。未填项目部的检查和隐患只计入全站。
+        退回按退回日计，重提另计。未填项目部的检查和隐患仅计入全站汇总。
       </p>
       {project ? (
         <div className="text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2 text-sm @xl:px-5">
-          <span>事件、两票档案和巡检派发仅按全站统计，已从本项目部的报表和导出中排除。</span>
+          <span>项目汇总与导出不含全站的事件、两票和巡检派发。</span>
           <Button variant="outline" size="sm" onClick={showStation}>
             查看全站
           </Button>
@@ -283,7 +283,7 @@ function ReportSummary({
         <section className="border-t">
           <div className="bg-muted/30 text-muted-foreground flex flex-wrap items-center justify-between gap-1 px-4 py-2 text-sm @xl:px-5">
             <h3 className="text-foreground font-medium">本站概览 · 含无项目归属记录</h3>
-            <span>报表和导出中的两票按归档日统计，含作废留档。无法据此判定审批结果或执行率。</span>
+            <span>两票按归档日计，含作废留档，不能据此判定审批结果或执行率。</span>
           </div>
           <StationOverview overview={overview} view={select} />
           <CompletionList report={data} />
