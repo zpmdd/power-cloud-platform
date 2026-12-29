@@ -146,7 +146,7 @@ function Equipment({ sites, profiles }: { sites: Station[]; profiles?: SiteProfi
     <section className={styles.panel}>
       <h3>
         <OverviewLink view="asset-statistics" label="设备概况" />
-        <small>{stats && `${sites.length} 站 · ${number(stats.total)} 条台账`}</small>
+        <small>{stats && `${sites.length} 站 · 接入台账 ${number(stats.total)} 条`}</small>
       </h3>
       <div className={styles.equipment}>
         {equipmentTypes.map(([label, Icon, unit]) => {
@@ -165,7 +165,7 @@ function Equipment({ sites, profiles }: { sites: Station[]; profiles?: SiteProfi
       <p>
         {stats ? (
           <>
-            {modules != null && `组件台账 ${number(modules)} 条 · `}
+            {modules != null && `组件接入台账 ${number(modules)} 条 · `}
             {profiles ? `组件块数已登记 ${blocks.reported}/${sites.length} 站，仅计已登记值。` : "组件块数未提供。"}
           </>
         ) : (
