@@ -31,14 +31,20 @@ const sites: SiteEnergy[] = [
   },
 ];
 
-test("虚构站发电卡标明上网月报和年报，多站只看本站时一并说明报表范围", () => {
-  function text({ content }: ReturnType<typeof overviewLinkContent>) {
-    return renderToStaticMarkup(content)
-      .replace(/<[^>]+>/g, " ")
-      .trim()
-      .replace(/\s+/g, " ");
-  }
+function text({ content }: ReturnType<typeof overviewLinkContent>) {
+  return renderToStaticMarkup(content)
+    .replace(/<[^>]+>/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
 
+test("虚构站任务概况链接说明统计页初始显示全年生产任务并可切换至巡检", () => {
+  const tasks = overviewLinkContent("execution", "任务执行情况统计", "任务概况");
+  assert.equal(text(tasks), "任务概况 统计页初始显示全年生产任务，可切换至巡检");
+  assert.equal(tasks.name, "任务概况，查看任务执行情况统计。统计页初始显示全年生产任务，可切换至巡检");
+});
+
+test("虚构站发电卡标明上网月报和年报，多站只看本站时一并说明报表范围", () => {
   const month = overviewLinkContent("generation-month", "生产电量月度统计", "月发电量");
   assert.equal(text(month), "月发电量 查看上网月报");
   assert.equal(month.name, "月发电量，查看上网月报，生产电量月度统计");

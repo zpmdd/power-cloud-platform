@@ -16,6 +16,18 @@ type Props = Pick<ComponentProps<"a">, "onKeyDown" | "onBlur"> & {
 };
 
 export function overviewLinkContent(view: BusinessView, title: string, label?: string, showReportScope = false) {
+  if (view === "execution" && label) {
+    const hint = "统计页初始显示全年生产任务，可切换至巡检";
+    return {
+      name: `${label}，查看${title}。${hint}`,
+      content: (
+        <span>
+          {label}
+          <small className="block text-balance">{hint}</small>
+        </span>
+      ),
+    };
+  }
   if (view !== "generation-month" && view !== "generation-year")
     return { name: label ? `${label}，查看${title}` : title, content: label ?? title };
   const action = view === "generation-month" ? "查看上网月报" : "查看上网年报";
