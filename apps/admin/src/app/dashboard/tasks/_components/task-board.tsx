@@ -57,6 +57,13 @@ function isWorkList(entry: BusinessView | undefined) {
   return entry === "inspection-create" || entry === "inspection-review" || entry === "inspection-maintain";
 }
 
+export function taskYearDescription(year: string, total: number, matches: number, reversed: boolean) {
+  const rule = "按任务年度筛选，未填写时按计划开始年筛选";
+  if (!total || matches || reversed) return rule;
+  const selected = /^value:(\d{4})$/.exec(year)?.[1];
+  return selected ? `${rule} · 当前筛选的任务年度为 ${selected}` : rule;
+}
+
 export function workPlanOptions(
   entry: BusinessView | undefined,
   tasks: readonly Pick<Task, "workPlan">[],
@@ -223,6 +230,7 @@ export function TaskBoard() {
     setEditing((previous) => new Map(Array.from(previous).filter(([task]) => !updated.has(task.id))));
   }
   if (isWorkList(entry)) {
+    const yearDescription = taskYearDescription(year, all.length, filtered.length, reversed);
     const modes = {
       "inspection-review": "review",
       "inspection-create": "view",
@@ -232,7 +240,7 @@ export function TaskBoard() {
       <div className="space-y-4">
         <PageHeading
           title="巡检任务"
-          detail={`${station.name} · ${role === "manager" ? "只读" : "切换电站将同步工作台"} · 按任务年度筛选，未填写时按计划开始年筛选`}
+          detail={`${station.name} · ${role === "manager" ? "只读" : "切换电站将同步工作台"} · ${yearDescription}`}
         />
         {wrongStation ? (
           <Pending error="有效任务列表与本站或留存范围不符，请重新加载。" reload={refresh} />

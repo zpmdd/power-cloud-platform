@@ -2,12 +2,13 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { PageHeading } from "../src/app/dashboard/_components/controls";
 import { inViewHint } from "../src/app/dashboard/_components/view-hint";
 import { ExecutionGrid } from "../src/app/dashboard/inspections/execution";
 import type { PlannedTask } from "../src/app/dashboard/plans/plan-dates";
 import { answerValues, checkItems } from "../src/app/dashboard/tasks/_components/answers";
 import { recordedPhotos, recordForSubmit } from "../src/app/dashboard/tasks/_components/inspection-record";
-import { PlanFilter, workPlanOptions } from "../src/app/dashboard/tasks/_components/task-board";
+import { PlanFilter, taskYearDescription, workPlanOptions } from "../src/app/dashboard/tasks/_components/task-board";
 import { TaskFacts, TaskItems } from "../src/app/dashboard/tasks/_components/work-fields";
 import { WorkActionButton, WorkStationCell } from "../src/app/dashboard/tasks/_components/work-list";
 import { workStatus } from "../src/app/dashboard/tasks/_components/work-task";
@@ -34,6 +35,13 @@ const task: PlannedTask = {
     { action: "submit", role: "operator", at: "2027-05-01T10:00:00+08:00", note: "正常" },
   ],
 };
+
+test("虚构巡检清单有有效任务但筛选无匹配时，页头标明所选任务年度并保留取年规则", () => {
+  const detail = taskYearDescription("value:2026", 11, 0, false);
+  const html = renderToStaticMarkup(createElement(PageHeading, { title: "虚构巡检任务", detail }));
+  assert.ok(html.includes("按任务年度筛选，未填写时按计划开始年筛选"));
+  assert.ok(html.includes("当前筛选的任务年度为 2026"));
+});
 
 test("巡检审核重读后保留所选工作计划全名，改选或重置只列当前候选", () => {
   const name = "虚构月计划:分区一";
