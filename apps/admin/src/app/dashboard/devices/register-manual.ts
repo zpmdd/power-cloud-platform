@@ -1,9 +1,9 @@
 import { stripServiceText } from "@/lib/service-text";
 
-import { runStates } from "./register-operating";
+import { runStates, validStoppedOn } from "./register-operating";
 import { type DraftSource, newDeviceFields } from "./register-rows";
 
-export { runStates };
+export { runStates, validStoppedOn };
 
 export const manualTextFields = [
   ["name", "设备名称", 80, true],
@@ -55,12 +55,6 @@ export function changeManualState(values: ManualValues, runState: ManualValues["
   if (values.runState === runState) return values;
   const { stoppedOn: _, ...fields } = values;
   return { ...fields, runState };
-}
-
-export function validStoppedOn(value?: string) {
-  if (typeof value !== "string" || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const day = new Date(value);
-  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value;
 }
 
 export function matchesManual(row: ManualValues, values: ManualValues) {

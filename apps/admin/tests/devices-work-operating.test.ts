@@ -1,4 +1,17 @@
-import { capacityText, connectedOperating } from "../src/app/dashboard/devices/register-operating";
+import { createElement } from "react";
+
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { RegisterFields } from "../src/app/dashboard/devices/register-details";
+import {
+  capacityText,
+  connectedOperating,
+  type Operating,
+  operatingRevision,
+  sameOperating,
+  validOperating,
+  validStoppedOn,
+} from "../src/app/dashboard/devices/register-operating";
 import { defaults, filterDevices, withCatalog } from "../src/app/dashboard/devices/register-rows";
 import type { RegisterRow } from "../src/app/dashboard/devices/registration";
 import assert from "node:assert/strict";
@@ -44,4 +57,35 @@ test("旧台账保留型号参考容量，投运日期与告警不代填登记�
   assert.equal(row.runState, "未登记");
   assert.equal(row.quantity, null);
   assert.equal(old.operating, undefined);
+});
+
+test("虚构接入台账仅改基础资料保留缺日旧版，补日和改日按版显示", () => {
+  const legacy = { ...old, version: 2, operating: { rated: "20 MVA", quantity: 2, runState: "停运" as const } };
+  assert.ok(validOperating(legacy.operating));
+  assert.equal(operatingRevision(legacy.operating, { ...legacy.operating, stoppedOn: "" }), undefined);
+
+  const dated = { ...legacy.operating, stoppedOn: "2028-02-29" };
+  const corrected = { ...dated, stoppedOn: "2028-03-01" };
+  assert.deepEqual(operatingRevision(legacy.operating, dated), dated);
+  assert.deepEqual(operatingRevision(dated, corrected), corrected);
+  const current = { ...legacy, version: 4, operating: corrected };
+  const detail = renderToStaticMarkup(createElement(RegisterFields, { row: current, showStoppedOn: true }));
+  assert.ok(detail.includes("停运日期") && detail.includes(corrected.stoppedOn));
+  for (const [row, day] of [
+    [current, corrected.stoppedOn],
+    [{ ...legacy, version: 3, operating: dated }, dated.stoppedOn],
+    [legacy, "未记录"],
+  ] as const) {
+    const html = renderToStaticMarkup(createElement(RegisterFields, { row, history: true }));
+    assert.ok(html.includes("停运日期") && html.includes(day));
+  }
+});
+
+test("虚构接入台账同版停运日随运行资料核对，恢复在运清除日期", () => {
+  const running: Operating = { rated: "", quantity: 1, runState: "在运" };
+  const stopped: Operating = { ...running, runState: "停运", stoppedOn: "2026-06-07" };
+  assert.ok(validStoppedOn(stopped.stoppedOn) && validOperating(stopped));
+  assert.ok(sameOperating(operatingRevision(running, stopped), { ...stopped }));
+  assert.equal(operatingRevision(stopped, { ...stopped }), undefined);
+  assert.deepEqual(operatingRevision(stopped, { ...stopped, runState: "在运" }), running);
 });

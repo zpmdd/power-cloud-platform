@@ -30,10 +30,12 @@ import { RegisterModel } from "./register-model";
 import {
   capacityText,
   type Operating,
+  operatingRevision,
   runStates,
   sameOperating,
   unrecorded,
   validOperating,
+  validStoppedOn,
 } from "./register-operating";
 import { type RegisterRow, sameConfirmation } from "./registration";
 
@@ -41,7 +43,15 @@ export type { RegisterRow } from "./registration";
 
 type Revision = RegisterRow & { at: string; role: Role; batchId: string | null };
 
-export function RegisterFields({ row, history = false }: { row: RegisterRow; history?: boolean }) {
+export function RegisterFields({
+  row,
+  history = false,
+  showStoppedOn = history,
+}: {
+  row: RegisterRow;
+  history?: boolean;
+  showStoppedOn?: boolean;
+}) {
   const saved = row.modelConfirmation;
   return (
     <dl className="space-y-2 text-[0.8125rem]">
@@ -55,6 +65,9 @@ export function RegisterFields({ row, history = false }: { row: RegisterRow; his
               ["登记容量/数量", capacityText(row.operating ?? unrecorded) || "未登记"],
               ["运行状态（台账）", row.operating?.runState ?? unrecorded.runState],
             ]
+          : []),
+        ...(showStoppedOn && row.operating?.runState === "停运"
+          ? [["停运日期", row.operating.stoppedOn ?? "未记录"]]
           : []),
         ["备注", row.note],
       ].map(([term, value]) => (
@@ -139,8 +152,14 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
   const [rated, setRated] = useState(initial.rated);
   const [quantity, setQuantity] = useState(initial.quantity?.toString() ?? "");
   const [runState, setRunState] = useState(initial.runState);
-  const operating = { rated: trimFormText(rated), quantity: quantity ? Number(quantity) : null, runState };
-  const operatingChanged = !sameOperating(initial, operating);
+  const [stoppedOn, setStoppedOn] = useState(initial.stoppedOn ?? "");
+  const operating = operatingRevision(initial, {
+    rated: trimFormText(rated),
+    quantity: quantity ? Number(quantity) : null,
+    runState,
+    stoppedOn,
+  });
+  const stoppedOnRequired = operating?.runState === "停运";
   const body = {
     version: row.version,
     assetCode: assetCode.trim(),
@@ -149,8 +168,7 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
     organization: organization.trim(),
     note: note.trim(),
   };
-  const changed =
-    operatingChanged || (Object.keys(body) as (keyof typeof body)[]).some((key) => body[key] !== row[key]);
+  const changed = !!operating || (Object.keys(body) as (keyof typeof body)[]).some((key) => body[key] !== row[key]);
   const needsReview = Boolean(failure?.conflict);
   const dirty = changed || needsReview;
   const { confirmDiscard, discardDialog } = useDiscardChanges(
@@ -161,7 +179,13 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
   );
   useScopeChangeNotice(dirty || busy ? "请先完成台账修订或取消本次修改。" : undefined, { navigation: true });
   const canSave =
-    role === "operator" && row.stationId === station.id && changed && body.assetCode && !busy && !needsReview;
+    role === "operator" &&
+    row.stationId === station.id &&
+    changed &&
+    body.assetCode &&
+    (!stoppedOnRequired || validStoppedOn(stoppedOn)) &&
+    !busy &&
+    !needsReview;
   const refresh = () => {
     close();
     reload();
@@ -176,7 +200,7 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
         role,
         stationPath(station.id, `assets/register/${encodeURIComponent(row.id)}`),
         signal,
-        { method: "PUT", body: operatingChanged ? { ...body, operating } : body },
+        { method: "PUT", body: operating ? { ...body, operating } : body },
       );
       if (
         updated?.stationId === station.id &&
@@ -187,7 +211,7 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
         updated.registeredAt === body.registeredAt &&
         updated.organization === body.organization &&
         updated.note === body.note &&
-        sameOperating(operatingChanged ? operating : row.operating, updated.operating) &&
+        sameOperating(operating ?? row.operating, updated.operating) &&
         sameConfirmation(row, updated)
       ) {
         return updated;
@@ -300,7 +324,10 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
                 <Select
                   value={runState}
                   disabled={busy || needsReview}
-                  onValueChange={(value: Operating["runState"]) => setRunState(value)}
+                  onValueChange={(value: Operating["runState"]) => {
+                    setRunState(value);
+                    if (value !== "停运") setStoppedOn("");
+                  }}
                 >
                   <SelectTrigger id="register-run-state" className="w-full">
                     <SelectValue />
@@ -314,6 +341,25 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
                   </SelectContent>
                 </Select>
               </div>
+              {runState === "停运" && (
+                <div className="min-w-0 space-y-2 sm:col-span-2">
+                  <Label htmlFor="register-stopped-on">停运日期{stoppedOnRequired && "（必填）"}</Label>
+                  <Input
+                    id="register-stopped-on"
+                    type="date"
+                    required={stoppedOnRequired}
+                    min="0001-01-01"
+                    max="9999-12-31"
+                    value={stoppedOn}
+                    onChange={(event) => setStoppedOn(event.target.value)}
+                  />
+                  {initial.runState === "停运" && !initial.stoppedOn && (
+                    <p className="text-muted-foreground text-xs">
+                      原台账未记录停运日期。仅改基础资料可留空，修改运行资料后仍为停运时须补填。
+                    </p>
+                  )}
+                </div>
+              )}
               <p className="text-muted-foreground text-xs leading-relaxed sm:col-span-2">
                 容量和数量均可留空，留空会清除对应登记值。运行状态仅供台账记录，不改变设备或投运状态，也不代表实时工况。
               </p>
@@ -376,7 +422,7 @@ export function RegisterDetails({
         <h3 className="text-sm font-medium">台账资料</h3>
         <span className="text-muted-foreground text-xs">V{row.version}</span>
       </div>
-      <RegisterFields row={row} />
+      <RegisterFields row={row} showStoppedOn />
       <RegisterModel
         row={row}
         device={device}
