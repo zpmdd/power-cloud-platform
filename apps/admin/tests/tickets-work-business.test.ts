@@ -47,6 +47,7 @@ test("两票完成起止日期和时刻成组，关键字与查询操作同属�
     }),
   };
   const html = renderToStaticMarkup(createElement(ListTools, toolbar));
+  assert.match(html, /<fieldset [^>]* aria-label="类型".*全部<\/button>.*工作票<\/button>.*操作票<\/button>/);
   assert.match(html, /data-period="completed".*完成起始日期.*完成起始时刻.*完成截止日期.*完成截止时刻/);
   assert.match(html, /value="2026-11-01".*value="09:30".*value="2026-11-30".*关键字.*搜索.*重置.*<\/form>/);
   assert.match(html, /收起两票清单筛选.*刷新两票清单/);

@@ -253,7 +253,7 @@ function StationFilter() {
         if (!changeNotice && selectable(id)) update({ stationId: id });
       }}
     >
-      <SelectTrigger aria-label="电站名称" title="切换当前授权电站" className="max-w-full">
+      <SelectTrigger data-station="" aria-label="电站名称" title={label(station)} className="max-w-full">
         <SelectValue>{label(station)}</SelectValue>
       </SelectTrigger>
       <SelectContent>
@@ -362,12 +362,13 @@ export function ArchiveFilters({
             </SelectContent>
           </Select>
         ) : (
-          <div className="bg-muted/70 inline-flex flex-wrap rounded-lg p-1">
+          <fieldset className="bg-muted/70 grid min-w-0 grid-cols-3 rounded-lg" aria-label="类型">
             {(["all", "work", "operation"] as const).map((value) => (
               <Button
                 key={value}
                 type="button"
                 size="sm"
+                className="h-[36px] px-1"
                 variant={type === value ? "outline" : "ghost"}
                 aria-pressed={type === value}
                 onClick={() => change({ ...filters, type: value })}
@@ -375,7 +376,7 @@ export function ArchiveFilters({
                 {value === "all" ? "全部" : types[value]}
               </Button>
             ))}
-          </div>
+          </fieldset>
         )}
       </div>
       <div data-field="">

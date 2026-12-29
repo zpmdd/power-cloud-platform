@@ -6,7 +6,6 @@ import { ClipboardList, Plus, RefreshCw, Wrench } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
@@ -212,81 +211,21 @@ export default function EquipmentPage() {
         </TabsList>
         <TabsContent key={kind} value={kind} className="panel overflow-hidden">
           <div id={filterId} hidden={!expanded[kind]}>
-            <form
-              data-filters=""
-              className="px-4 py-3.5 @xl:px-5"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!invalidRange) list.reload();
-              }}
-            >
-              <RecordFilters
-                scope={scope}
-                events={events}
-                incident={incident}
-                projects={projects}
-                supportsLoans={data?.supportsLoans}
-                current={current}
-                filter={filter}
-                invalidRange={invalidRange}
-                filtering={filtering}
-                reset={() => filter(blank)}
-              />
-            </form>
-            {events && (
-              <div data-filters="" className="px-4 pb-3.5 @xl:px-5">
-                <label htmlFor="found-from" data-field="">
-                  发现起始日期
-                  <Input
-                    id="found-from"
-                    type="date"
-                    aria-label="发现起始日期"
-                    aria-invalid={invalidRange}
-                    min="1000-01-01"
-                    max={current.foundTo || "9999-12-31"}
-                    value={current.foundFrom}
-                    onChange={(e) => filter({ foundFrom: e.target.value })}
-                  />
-                </label>
-                <label htmlFor="found-to" data-field="">
-                  发现结束日期
-                  <Input
-                    id="found-to"
-                    type="date"
-                    aria-label="发现结束日期"
-                    aria-invalid={invalidRange}
-                    min={current.foundFrom || "1000-01-01"}
-                    max="9999-12-31"
-                    value={current.foundTo}
-                    onChange={(e) => filter({ foundTo: e.target.value })}
-                  />
-                </label>
-                <div className="flex min-h-[36px] flex-wrap items-center gap-2 text-sm @min-[510px]:@max-[740px]:col-span-full @min-[980px]:col-span-2">
-                  <label className="has-disabled:text-muted-foreground flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      disabled={!byDiscovery}
-                      checked={allMonths}
-                      onChange={(e) => filter({ allMonths: e.target.checked })}
-                    />
-                    不限发生月{!byDiscovery && "（须选发现日期）"}
-                  </label>
-                  {byDiscovery && (
-                    <Button size="sm" variant="ghost" onClick={() => filter(blankDiscovery)}>
-                      清除发现日期
-                    </Button>
-                  )}
-                </div>
-                {invalidRange && (
-                  <p role="alert" className="text-destructive col-span-full text-sm">
-                    发现起始日期不能晚于结束日期。
-                  </p>
-                )}
-                {byDiscovery && !invalidRange && (
-                  <p className="text-muted-foreground col-span-full text-sm">已排除发现日期未知的事件</p>
-                )}
-              </div>
-            )}
+            <RecordFilters
+              scope={scope}
+              events={events}
+              incident={incident}
+              projects={projects}
+              supportsLoans={data?.supportsLoans}
+              current={current}
+              filter={filter}
+              byDiscovery={byDiscovery}
+              clearDiscovery={() => filter(blankDiscovery)}
+              search={list.reload}
+              invalidRange={invalidRange}
+              filtering={filtering}
+              reset={() => filter(blank)}
+            />
           </div>
           {data && !events && !data.supportsLoans && (
             <p className="text-muted-foreground px-4 pb-3 text-sm @xl:px-5">当前服务未提供领还演练。</p>

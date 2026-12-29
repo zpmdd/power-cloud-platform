@@ -17,6 +17,19 @@
   font-size: var(--work-body);
 }
 
+.panel form[id] [data-station] {
+  height: auto;
+  padding-block: 4px;
+}
+
+.panel [data-station] [data-slot="select-value"] {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: start;
+}
+
 @container management (width < 440px) {
   .panel form[id] > div {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -71,6 +84,9 @@
 
 @container management (width >= 1080px) {
   .panel form[id] [data-filters="options"] {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(
+        0,
+        1fr
+      );
   }
 }

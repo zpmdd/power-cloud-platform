@@ -7,7 +7,7 @@ import { EditRecord } from "../src/app/dashboard/equipment/record-table";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-test("虚构事件查询在默认和已填条件下均保留查询标签和自述类别及搜索顺序", () => {
+test("虚构事件查询先列全部条件，末尾搜索仍关联关键字表单", () => {
   const station = { id: "demo", name: "虚构电站", capacityMW: 1 };
   const project = "虚构项目部";
   for (const filled of [false, true]) {
@@ -24,9 +24,15 @@ test("虚构事件查询在默认和已填条件下均保留查询标签和自�
           q: filled ? "虚构标牌" : "",
           accidentType: "",
           loanStatus: "",
+          foundFrom: filled ? "2026-11-01" : "",
+          foundTo: filled ? "2026-11-30" : "",
+          allMonths: filled,
         },
         filter: () => undefined,
         filtering: filled,
+        byDiscovery: filled,
+        clearDiscovery: () => undefined,
+        search: () => undefined,
         invalidRange: false,
         reset: () => undefined,
       }),
@@ -48,8 +54,13 @@ test("虚构事件查询在默认和已填条件下均保留查询标签和自�
           : "项目部全部项目部电站名称虚构电站类型全部类型状态全部状态",
       ),
     );
-    assert.ok(text.includes("关键字搜索重置事故类别（自述）全部事故类别（自述）"));
-    if (filled) assert.ok(html.includes('value="虚构标牌"'));
+    assert.match(text, /关键字事故类别（自述）全部事故类别（自述）发现起始日期发现结束日期不限发生月/);
+    const formId = html.match(/<form id="([^"]+)"/)?.[1];
+    assert.ok(formId && html.includes(`form="${formId}" type="submit"`));
+    assert.match(html, /type="search".*<\/form>.*type="date".*type="date".*type="checkbox".*搜索.*重置/);
+    if (filled) {
+      assert.match(html, /value="虚构标牌".*value="2026-11-01".*value="2026-11-30".*清除发现日期.*搜索.*重置/);
+    }
   }
 });
 
