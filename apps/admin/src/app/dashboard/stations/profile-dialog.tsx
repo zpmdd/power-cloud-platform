@@ -276,9 +276,9 @@ export function ProfileDialog({
                     />
                   </div>
                   {access === "details" ? (
-                    <div className="space-y-2 text-sm">
-                      <p className="font-medium">测试站状态</p>
-                      <p>已启用</p>
+                    <div className="grid grid-rows-[auto_1fr] gap-2 text-sm">
+                      <p className="leading-none font-medium">测试站状态</p>
+                      <p className="self-center">已启用</p>
                     </div>
                   ) : (
                     <div className="space-y-2">
