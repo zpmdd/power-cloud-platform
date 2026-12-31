@@ -23,6 +23,7 @@ import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { readSample } from "../devices/register-import-file";
 import { RowInfo } from "../organization/list-tools";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 
 type Target = { deviceId?: string; disabled?: boolean; onSaved?: () => void };
 type Receipt = { stationId: string; deviceId: string; version: number; previewId: string };
@@ -52,10 +53,15 @@ function isChange(row: Partial<Change> | null, version: number): row is Change {
   );
 }
 
-function PreviewTable({ report }: { report: Preview }) {
+export function ComponentImportPreview({ report }: { report: Preview }) {
   return (
     <div className="min-w-0 space-y-2">
-      <p role="status">
+      <p
+        ref={resumeTaskFocus}
+        tabIndex={-1}
+        role="status"
+        className="focus-visible:outline-ring focus-visible:outline-2 focus-visible:outline-offset-2"
+      >
         共 {report.changes.length} 项变更 · 参数版本 v{report.version} → v{report.version + 1}
       </p>
       <div className="max-h-[40dvh] overflow-auto rounded-lg border">
@@ -208,6 +214,7 @@ function ImportDialog({
               </RowInfo>
             </div>
             <Input
+              ref={resumeTaskFocus}
               type="file"
               id="component-csv"
               accept=".csv"
@@ -216,7 +223,7 @@ function ImportDialog({
             />
           </>
         )}
-        {checked && <PreviewTable report={checked.report} />}
+        {checked && <ComponentImportPreview report={checked.report} />}
         <Failure failure={failure} />
         {checked && failure && <p>请先核对设备详情中的登记版本和参数值，避免重复导入。</p>}
         <DialogFooter className="flex-wrap">
