@@ -21,6 +21,7 @@ import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { type ManualRow, runStates, validManual } from "../devices/register-manual";
+import { focusDirectoryTitle } from "../organization/directory-actions";
 import { LineArchive } from "./plant-line-archive";
 import {
   type LineRecord,
@@ -81,10 +82,11 @@ function LineEditor({
       <DialogContent
         showCloseButton={!busy}
         className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-2xl"
+        onOpenAutoFocus={focusDirectoryTitle}
         onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
       >
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle tabIndex={-1}>
             {row.profile ? "修订" : "登记"}线路本体 · {row.lineName}
           </DialogTitle>
           <DialogDescription>
