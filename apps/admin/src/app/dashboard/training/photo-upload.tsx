@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Plus, X } from "lucide-react";
 import { toast } from "sonner";
@@ -11,6 +11,7 @@ import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { Originals, PhotoInfo } from "./photo-originals";
 import { type PhotoSession, photoSession } from "./photo-requests";
+import { resumeOriginalFocus } from "./return-focus";
 import {
   canAppendOriginals,
   canMaintainLesson,
@@ -38,6 +39,11 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
   const [session] = useState(() => photoSession(role, station.id));
   const input = useRef<HTMLInputElement>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
+  const photoButton = useRef<HTMLButtonElement>(null);
+  const pdfButton = useRef<HTMLButtonElement>(null);
+  const stepButton = useRef<HTMLButtonElement>(null);
+  const returnTo = useRef<HTMLButtonElement>(null);
+  const confirmationId = useId();
   const active = useRef<AbortController | null>(null);
   const mounted = useRef<boolean>(false);
   const [files, setFiles] = useState<PendingPhoto[]>([]);
@@ -45,6 +51,13 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
   const [batch, setBatch] = useState<ReturnType<PhotoSession["batch"]>>();
   const [busy, setBusy] = useState("");
   const [failure, setFailure] = useState("");
+  useLayoutEffect(() => {
+    if (busy || !returnTo.current) return;
+    const button = returnTo.current;
+    returnTo.current = null;
+    resumeOriginalFocus(button, stepButton.current);
+  });
+
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
@@ -98,6 +111,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
       return;
     }
     void run("正在读取原始文件并计算摘要…", async (signal) => {
+      returnTo.current = pdf ? pdfButton.current : photoButton.current;
       const next: PendingPhoto[] = [];
       try {
         for (const file of additions) {
@@ -184,6 +198,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
                   }}
                 />
                 <Button
+                  ref={photoButton}
                   size="sm"
                   variant="outline"
                   disabled={!!busy || selectingPdf || files.length === photoLimit}
@@ -208,6 +223,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
                       }}
                     />
                     <Button
+                      ref={pdfButton}
                       size="sm"
                       variant="outline"
                       disabled={!!busy || !!files.length}
@@ -239,6 +255,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
                       disabled={!!busy}
                       aria-label={`移除第 ${i + 1} 份${file.name}`}
                       onClick={() => {
+                        returnTo.current = selectingPdf ? pdfButton.current : photoButton.current;
                         setFiles(files.filter((row) => row !== file));
                         setFailure("");
                       }}
@@ -262,7 +279,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
             </p>
           )}
           {step === "confirm" && (
-            <p className="text-sm">
+            <p id={confirmationId} className="text-sm">
               本站培训号 {item.id} · V{item.version}。核对顺序与摘要后整批追加，不能删除或替换。
             </p>
           )}
@@ -270,9 +287,11 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
             <div className="flex flex-wrap justify-end gap-2">
               {step === "edit" && (
                 <Button
+                  ref={stepButton}
                   size="sm"
                   disabled={!!busy}
                   onClick={() => {
+                    returnTo.current = stepButton.current;
                     setFailure("");
                     setBatch(session.batch(item, files));
                     setStep("confirm");
@@ -284,10 +303,13 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
               {step === "confirm" && (
                 <>
                   <Button
+                    ref={stepButton}
+                    aria-describedby={confirmationId}
                     size="sm"
                     variant="outline"
                     disabled={!!busy}
                     onClick={() => {
+                      returnTo.current = stepButton.current;
                       setStep("edit");
                       setBatch(undefined);
                     }}

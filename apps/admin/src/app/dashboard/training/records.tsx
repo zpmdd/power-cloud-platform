@@ -1,4 +1,4 @@
-import { type MouseEventHandler, type PropsWithChildren, useState } from "react";
+import { type MouseEventHandler, type PropsWithChildren, useEffect, useRef, useState } from "react";
 
 import { CircleStop, Pencil, Plus } from "lucide-react";
 
@@ -30,7 +30,7 @@ import { RowCommand, RowMore } from "../safety/_components/row-more";
 import { Materials } from "./materials";
 import { detailPath } from "./photo-requests";
 import { usePhotos } from "./photo-upload";
-import { useTrainingOpener } from "./return-focus";
+import { resumeTrainingEdit, useTrainingOpener } from "./return-focus";
 import { ChoiceInput, choiceLabel, Editor, Field, TrainingPeriod, useVisibleSelection } from "./shared";
 import { canCheckTermination } from "./termination";
 import { TerminationDialog } from "./termination-dialog";
@@ -150,7 +150,7 @@ export function RecordViewButton({ onClick }: { onClick: MouseEventHandler<HTMLB
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="sm" className="text-(--series-primary)" onClick={onClick}>
+        <Button data-training-view="" variant="ghost" size="sm" className="text-(--series-primary)" onClick={onClick}>
           {label}
         </Button>
       </TooltipTrigger>
@@ -166,6 +166,8 @@ export function Records() {
   const [mode, setMode] = useState<ProjectMode>("projectExact");
   const [filters, setFilters] = useState(emptyFilters);
   const [editor, setEditor] = useState<{ entry?: Lesson } | undefined>(undefined);
+  const list = useRef<HTMLDivElement>(null);
+  const savedEdit = useRef<string | undefined>(undefined);
   const initialWorkStatus = editor?.entry?.workStatus;
   const [detail, setDetail] = useState<{ record: Lesson; workStatuses?: WorkStatuses }>();
   const detailOpener = useTrainingOpener(!!detail);
@@ -183,6 +185,14 @@ export function Records() {
       !matchesReport(report.data) ||
       report.data.records.some((row) => row.stationId !== station.id || (titleExact && row.title !== titleExact)));
   const data = mismatch ? undefined : report.data;
+  // 保存后重读会卸载原行，等本次清单返回再按培训号找当前页入口。
+  useEffect(() => {
+    if (!savedEdit.current || (!report.data && !report.error && !invalidRange)) return;
+    const id = savedEdit.current;
+    savedEdit.current = undefined;
+    if (data && list.current) resumeTrainingEdit(list.current, id);
+  }, [data, invalidRange, report.data, report.error]);
+
   const table = useTableRows(data?.records ?? [], {});
   const canEdit = (item: Lesson) => canMaintainLesson(role, !!work, item.workStatus, item.terminated);
   const selection = useVisibleSelection(table.visible.filter(canEdit), "选择本页全部可修改记录");
@@ -302,7 +312,7 @@ export function Records() {
           <MonthSelect />
         )}
       </TrainingPeriod>
-      <TabsContent value="records" className="panel min-w-0 overflow-hidden">
+      <TabsContent ref={list} value="records" className="panel min-w-0 overflow-hidden">
         <ListTools
           label="培训记录"
           summary={
@@ -340,7 +350,7 @@ export function Records() {
               />
               {editable && (
                 <>
-                  <Button disabled={invalidRange} onClick={() => setEditor({})}>
+                  <Button data-training-new="" disabled={invalidRange} onClick={() => setEditor({})}>
                     <Plus />
                     新增培训
                   </Button>
@@ -523,7 +533,7 @@ export function Records() {
               </thead>
               <tbody>
                 {table.visible.map((item) => (
-                  <tr key={item.id}>
+                  <tr key={item.id} data-training-id={item.id}>
                     {editable && <td>{canEdit(item) && selection.checkbox(item, `${item.date} ${item.title}`)}</td>}
                     <td className="max-w-48 min-w-16 wrap-anywhere whitespace-normal" title={item.project}>
                       {item.project}
@@ -553,7 +563,13 @@ export function Records() {
                         }}
                       />
                       {canEdit(item) && (
-                        <Button size="sm" variant="ghost" title="修改" onClick={() => setEditor({ entry: item })}>
+                        <Button
+                          data-training-edit=""
+                          size="sm"
+                          variant="ghost"
+                          title="修改"
+                          onClick={() => setEditor({ entry: item })}
+                        >
                           修改
                         </Button>
                       )}
@@ -602,6 +618,7 @@ export function Records() {
           close={() => setEditor(undefined)}
           refresh={refresh}
           saved={() => {
+            savedEdit.current = editor.entry?.id;
             table.first();
             setFilters({ ...emptyFilters, dateFrom, dateTo });
             setMode("projectExact");
