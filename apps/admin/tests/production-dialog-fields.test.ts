@@ -3,7 +3,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { draft, ItemEditor } from "../src/app/dashboard/production/plan-editor";
-import { ArchiveConfirmation } from "../src/app/dashboard/production/task-dialog";
+import { RequestNote } from "../src/app/dashboard/production/request-dialog";
+import { ArchiveConfirmation, ExecutionItems } from "../src/app/dashboard/production/task-dialog";
+import { rescheduleHint } from "../src/app/dashboard/production/task-operations";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -30,4 +32,40 @@ test("单条生产任务归档提示可接收焦点，先列取消再列确认",
     ["取消归档", "确认归档"],
   );
   assert.doesNotMatch(html, /autofocus/i);
+});
+
+test("单张预审核对时意见原文只读并保留键盘入口", () => {
+  const note = "虚构样例意见\n第二行";
+  const html = renderToStaticMarkup(
+    createElement(RequestNote, { confirm: true, locked: false, note, change: () => undefined }),
+  );
+  assert.match(html, /<label[^>]*for="proposal-note"[^>]*>预审意见（退回必填）/);
+  assert.match(html, /<textarea(?=[^>]*id="proposal-note")(?=[^>]*readonly="")[^>]*>/i);
+  assert.doesNotMatch(html, /<textarea[^>]*\s(?:disabled=|tabindex="-1")/i);
+  assert.ok(html.includes(note));
+});
+
+test("生产调期首次打开无提示，先填原因后提示更改日期", () => {
+  const reason = "虚构计划调整";
+  assert.equal(rescheduleHint(true, ""), "");
+  assert.equal(rescheduleHint(true, reason), "请更改开始或结束日期。");
+  assert.equal(rescheduleHint(false, reason), "保存后保留原日期和调整原因。");
+});
+
+test("生产执行项在组名标一次必填，保留单项文本和多项中的零值", () => {
+  const item = { type: "text" as const, id: "summary", label: "虚构记录" };
+  const fields = { input: { summary: "虚构内容", count: "0" }, disabled: false, change: () => undefined };
+  const single = renderToStaticMarkup(createElement(ExecutionItems, { ...fields, items: [item] }));
+  assert.match(single, /执行项（必填）/);
+  assert.equal(single.match(/<textarea/g)?.length, 1);
+  assert.match(single, /虚构内容/);
+  const multiple = renderToStaticMarkup(
+    createElement(ExecutionItems, {
+      ...fields,
+      items: [item, { type: "integer", id: "count", label: "虚构次数", min: 0, max: 10 }],
+    }),
+  );
+  assert.match(multiple, /<legend[^>]*>执行项（全部必填）<\/legend>/);
+  assert.equal(multiple.match(/必填/g)?.length, 1);
+  assert.match(multiple, /<input[^>]*value="0"/);
 });

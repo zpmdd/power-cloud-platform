@@ -128,6 +128,34 @@ function ItemField({
   );
 }
 
+export function ExecutionItems({
+  items,
+  input,
+  disabled,
+  change,
+}: {
+  items: Item[];
+  input: Record<string, string>;
+  disabled: boolean;
+  change: (id: string, value: string) => void;
+}) {
+  if (!items.length) return null;
+  return (
+    <fieldset className="min-w-0 space-y-3">
+      <legend className="mb-2 font-medium">{items.length === 1 ? "执行项（必填）" : "执行项（全部必填）"}</legend>
+      {items.map((item) => (
+        <ItemField
+          key={item.id}
+          item={item}
+          disabled={disabled}
+          value={input[item.id]}
+          change={(value) => change(item.id, value)}
+        />
+      ))}
+    </fieldset>
+  );
+}
+
 export function Report({ items, values, note }: { items: Item[]; values: Results; note: string }) {
   const duplicate = items.length === 1 && items[0].type === "text" && values[items[0].id] === note;
   return (
@@ -560,15 +588,12 @@ function TaskContent({
           </div>
         )}
         {editing ? (
-          items.map((item) => (
-            <ItemField
-              key={item.id}
-              item={item}
-              disabled={blocked}
-              value={input[item.id]}
-              change={(value) => setInput((old) => ({ ...old, [item.id]: value }))}
-            />
-          ))
+          <ExecutionItems
+            items={items}
+            input={input}
+            disabled={blocked}
+            change={(id, value) => setInput((old) => ({ ...old, [id]: value }))}
+          />
         ) : (
           <>
             {invalidItems && (

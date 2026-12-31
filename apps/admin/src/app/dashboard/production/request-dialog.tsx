@@ -171,6 +171,38 @@ export function RequestDialog(props: Props) {
   );
 }
 
+export function RequestNote({
+  formLabel,
+  confirm,
+  locked,
+  note,
+  change,
+}: {
+  formLabel?: string;
+  confirm: boolean;
+  locked: boolean;
+  note: string;
+  change: (note: string) => void;
+}) {
+  const editing = formLabel !== undefined;
+  return (
+    <div className="space-y-2">
+      <Label htmlFor="proposal-note">{formLabel ?? "预审意见（退回必填）"}</Label>
+      <Textarea
+        form={editing ? "production-proposal" : undefined}
+        id="proposal-note"
+        required={editing}
+        disabled={locked}
+        readOnly={confirm}
+        className={confirm && !locked ? "text-foreground!" : undefined}
+        value={note}
+        maxLength={1000}
+        onChange={(event) => change(event.target.value)}
+      />
+    </div>
+  );
+}
+
 function RequestContent({
   dialogSteps,
   source,
@@ -201,7 +233,8 @@ function RequestContent({
   const [pending, setPending] = useState<PendingRequest>();
   const { busy, failure, execute } = useOperation();
   const blocked = busy || Boolean(failure?.conflict) || pending === "resubmit" || pending === "return";
-  const frozen = blocked || Boolean(pending) || confirm;
+  const locked = blocked || Boolean(pending);
+  const frozen = locked || confirm;
   const invalid = !plan || Boolean(scheduleError(dates, plan.months)) || !trimFormText(note);
   const latest = request?.history?.at(-1);
   const dirty =
@@ -349,18 +382,13 @@ function RequestContent({
           </form>
         )}
         {(editing || access?.review) && (
-          <div className="space-y-2">
-            <Label htmlFor="proposal-note">{editing ? formNote : "预审意见（退回必填）"}</Label>
-            <Textarea
-              form={editing ? "production-proposal" : undefined}
-              id="proposal-note"
-              required={editing}
-              disabled={frozen}
-              value={note}
-              maxLength={1000}
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </div>
+          <RequestNote
+            formLabel={editing ? formNote : undefined}
+            confirm={confirm}
+            locked={locked}
+            note={note}
+            change={setNote}
+          />
         )}
         {request && <RequestHistory request={request} />}
         {busy && access?.review && <p role="status">正在保存预审结果…</p>}

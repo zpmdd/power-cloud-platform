@@ -31,6 +31,11 @@ import { checkTaskReceipt, Report, useTaskForm } from "./task-dialog";
 
 type Callbacks = { stale: boolean; close: () => void; refresh: () => void };
 
+export function rescheduleHint(unchanged: boolean, reason: string) {
+  if (!unchanged) return "保存后保留原日期和调整原因。";
+  return reason.trim() ? "请更改开始或结束日期。" : "";
+}
+
 export function RescheduleDialog({
   task,
   stale,
@@ -48,6 +53,7 @@ export function RescheduleDialog({
   const form = useTaskForm({ stale, dirty: !unchanged || !!reason, label: "计划日期和调期原因", close, refresh });
   const { busy, blocked } = form;
   const valid = !blocked && !taskIssues(task) && !unchanged && !scheduleError(dates) && Boolean(reason.trim());
+  const hint = rescheduleHint(unchanged, reason);
   return (
     <Dialog
       open
@@ -89,6 +95,7 @@ export function RescheduleDialog({
             <Label htmlFor="production-reschedule-note">调整原因（必填）</Label>
             <Textarea
               id="production-reschedule-note"
+              aria-describedby={hint ? "production-reschedule-hint" : undefined}
               value={reason}
               disabled={busy}
               readOnly={form.reload}
@@ -96,7 +103,11 @@ export function RescheduleDialog({
               required
               onChange={(event) => setReason(event.target.value)}
             />
-            {!unchanged && <p className="text-muted-foreground">保存后保留原日期和调整原因。</p>}
+            {hint && (
+              <p id="production-reschedule-hint" role="status" className="text-muted-foreground">
+                {hint}
+              </p>
+            )}
           </div>
           {form.error}
         </form>
