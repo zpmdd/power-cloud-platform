@@ -302,8 +302,12 @@ export function HistorySheet({ item, refresh, open, onOpenChange }: SheetProps) 
         <div className="min-w-0 sm:flex sm:flex-col">
           <SheetDescription className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 px-4 leading-relaxed max-sm:pt-3 sm:border-b sm:pr-12 sm:pb-4">
             <span>{station.name}</span>
-            <span>任务编号 {item.id}</span>
-            <span>方案 {item.planId}</span>
+            <span className="max-sm:grid max-sm:w-full max-sm:grid-cols-[4.5em_1fr]">
+              任务编号 <span className="max-sm:text-balance max-sm:break-all">{item.id}</span>
+            </span>
+            <span className="max-sm:grid max-sm:w-full max-sm:grid-cols-[4.5em_1fr]">
+              方案 <span className="max-sm:text-balance max-sm:break-all">{item.planId}</span>
+            </span>
           </SheetDescription>
           <div className="p-4 sm:min-h-[6rem] sm:overflow-y-auto">
             <HistoryDetail item={item} refresh={refresh} />
