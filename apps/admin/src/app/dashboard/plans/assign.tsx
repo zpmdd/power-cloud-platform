@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -17,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useOperation } from "@/hooks/use-resource";
 
+import { useDiscardChanges } from "../_components/discard-changes";
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { useWorkspace } from "../_components/workspace/workspace";
@@ -25,6 +27,10 @@ import { taskYear } from "../tasks/_components/work-task";
 import { DispatchValue } from "./dispatch-value";
 import { canAssign, createTask, type PlanRow } from "./plan-data";
 import { assignmentFields, dateProblem, matchesPeriod, periodLabel } from "./plan-dates";
+
+export function hasAssignmentDraft(open: boolean, start: string, end: string, year: string, occurrence: string) {
+  return open && Boolean(start || end || year || occurrence);
+}
 
 export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) {
   const { role, station, update } = useStation();
@@ -35,6 +41,10 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
   const [end, setEnd] = useState("");
   const [year, setYear] = useState("");
   const [occurrence, setOccurrence] = useState("");
+  const { confirmDiscard, discardDialog } = useDiscardChanges(
+    hasAssignmentDraft(open, start, end, year, occurrence),
+    "关闭后将丢失本次填写的计划日期、年度和次数。",
+  );
   const { fields, issue: fieldIssue } = assignmentFields(year.trim(), occurrence.trim());
   const issue = dateProblem(start, end) ?? fieldIssue;
   const blocked = busy || Boolean(failure?.conflict);
@@ -44,13 +54,12 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
       open={open}
       onOpenChange={(show) => {
         if (busy) return;
-        if (show) {
-          setStart("");
-          setEnd("");
-          setYear("");
-          setOccurrence("");
-        }
-        setOpen(show);
+        if (!show) return confirmDiscard(() => setOpen(false));
+        setStart("");
+        setEnd("");
+        setYear("");
+        setOccurrence("");
+        setOpen(true);
       }}
     >
       <DialogTrigger asChild>
@@ -187,16 +196,19 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
             </>
           )}
         </form>
-        <Failure failure={failure} onRefresh={reload} />
+        <Failure failure={failure} onRefresh={() => confirmDiscard(reload)} />
         <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>
-            取消
-          </Button>
+          <DialogClose asChild>
+            <Button type="button" variant="outline" disabled={busy}>
+              取消
+            </Button>
+          </DialogClose>
           <Button type="submit" form="create-inspection" disabled={blocked || Boolean(issue)}>
             {busy ? "正在生成…" : "确认生成"}
           </Button>
         </DialogFooter>
       </DialogContent>
+      {discardDialog}
     </Dialog>
   );
 }

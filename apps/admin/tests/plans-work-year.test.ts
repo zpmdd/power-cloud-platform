@@ -2,6 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { hasAssignmentDraft } from "../src/app/dashboard/plans/assign";
 import { assignmentFields, type PlannedTask } from "../src/app/dashboard/plans/plan-dates";
 import { overlapsPeriod } from "../src/app/dashboard/tasks/_components/plan-period";
 import { TaskFacts } from "../src/app/dashboard/tasks/_components/work-fields";
@@ -21,6 +22,15 @@ const task: PlannedTask = {
   result: "",
   history: [{ action: "assign", role: "operator", at: "2027-01-01T10:00:00+08:00", note: "" }],
 };
+
+test("虚构巡检任务仅在生成窗打开且仍有临填日期、年度或次数时确认放弃", () => {
+  assert.equal(hasAssignmentDraft(true, "", "", "", ""), false);
+  assert.ok(hasAssignmentDraft(true, "2027-01-02", "", "", ""));
+  assert.ok(hasAssignmentDraft(true, "", "2027-01-03", "", ""));
+  assert.ok(hasAssignmentDraft(true, "", "", "2026", ""));
+  assert.ok(hasAssignmentDraft(true, "", "", "", "2"));
+  assert.equal(hasAssignmentDraft(false, "2027-01-02", "2027-01-03", "2026", "2"), false);
+});
 
 test("同日两次任务按录入年度和次数检索，详情页签保留各自的次数与编号", () => {
   const first = { ...task, ...assignmentFields("2026", "1").fields };
