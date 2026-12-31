@@ -46,13 +46,19 @@ const icons: Record<string, LucideIcon> = {
   system: UsersRound,
 };
 
-function revealHeading(scroller: HTMLElement, heading: HTMLButtonElement) {
+function firstEntry(heading: HTMLButtonElement) {
+  return heading.nextElementSibling?.querySelector<HTMLElement>("a, button");
+}
+
+function revealGroup(scroller: HTMLElement, heading: HTMLButtonElement, focusFirst: boolean) {
   const { top, bottom } = scroller.getBoundingClientRect();
   const box = heading.getBoundingClientRect();
-  // 展开时尽量也露出首项。空间不足先保住组头，避免滚动工作台正文。
-  const end = heading.nextElementSibling?.querySelector("a, button")?.getBoundingClientRect().bottom ?? box.bottom;
+  const first = firstEntry(heading);
+  // 普通展开优先保住组头，方向键进入时等子项挂载后再移焦。
+  const end = first?.getBoundingClientRect().bottom ?? box.bottom;
   const delta = Math.min(box.top - top, Math.max(0, end - bottom));
   if (delta) scroller.scrollTop += delta;
+  if (focusFirst) first?.focus();
 }
 
 export function NavMain() {
@@ -61,7 +67,7 @@ export function NavMain() {
   const { open, setOpenMobile, isMobile } = useSidebar();
   const compact = !open && !isMobile;
   const menu = useRef<HTMLElement>(null);
-  const toggled = useRef<HTMLButtonElement | null>(null);
+  const toggled = useRef<{ heading: HTMLButtonElement; focusFirst: boolean } | null>(null);
   const previous = useRef<{ location: string; compact: boolean } | null>(null);
   const [popup, setPopup] = useState<string>();
   const location = JSON.stringify([path, current?.url, ...parents.map(({ id }) => id)]);
@@ -81,12 +87,12 @@ export function NavMain() {
     const scroller = nav?.parentElement;
     if (!nav || !scroller) return;
     const target = nav.querySelector<HTMLElement>('[data-selected="true"]');
-    const heading = toggled.current;
+    const pending = toggled.current;
     toggled.current = null;
     const changed = previous.current?.location !== tree.location || previous.current.compact !== tree.compact;
     previous.current = { location: tree.location, compact: tree.compact };
-    if (heading && nav.contains(heading)) {
-      revealHeading(scroller, heading);
+    if (pending && nav.contains(pending.heading)) {
+      revealGroup(scroller, pending.heading, pending.focusFirst);
     } else if (changed && target) {
       const { top, bottom } = scroller.getBoundingClientRect();
       const box = target.getBoundingClientRect();
@@ -161,6 +167,15 @@ export function NavMain() {
         </Popover>
       );
     }
+    function toggle(heading: HTMLButtonElement, focusFirst = false) {
+      toggled.current = { heading, focusFirst };
+      setTree({
+        ...tree,
+        expanded: expanded ? tree.expanded.filter((item) => item !== id) : [...tree.expanded, id],
+      });
+      if (expanded !== folded.includes(id)) toggleGroup(id);
+    }
+
     return (
       <div key={id} className={styles.group}>
         <button
@@ -170,13 +185,12 @@ export function NavMain() {
           data-path={active}
           aria-expanded={expanded}
           aria-current={active && !expanded ? "location" : undefined}
-          onClick={(event) => {
-            toggled.current = event.currentTarget;
-            setTree({
-              ...tree,
-              expanded: expanded ? tree.expanded.filter((item) => item !== id) : [...tree.expanded, id],
-            });
-            if (expanded !== folded.includes(id)) toggleGroup(id);
+          onClick={(event) => toggle(event.currentTarget)}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowRight" || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            event.preventDefault();
+            if (expanded) firstEntry(event.currentTarget)?.focus();
+            else toggle(event.currentTarget, true);
           }}
         >
           <Icon aria-hidden="true" />
