@@ -54,6 +54,8 @@
 }
 
 :root {
+  --radius: 6px;
+  --work-row-height: 48px;
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --chart-1: var(--primary);
@@ -204,12 +206,6 @@
     color: var(--sidebar-accent-foreground);
     background-color: var(--sidebar-accent);
   }
-}
-
-:root.dark :is([data-slot="popover-content"], [data-slot="select-content"], [data-slot="dialog-content"]) {
-  box-shadow:
-    0 0 0 1px var(--border),
-    0 10px 32px #050a1166;
 }
 
 @layer base {

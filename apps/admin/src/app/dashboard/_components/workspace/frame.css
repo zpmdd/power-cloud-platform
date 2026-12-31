@@ -254,51 +254,8 @@
 [data-workspace-details] button[data-size="icon-sm"] {
   width: 30px;
 }
-html[data-theme-preset="spruce-green"] .workbench-strip {
-  background: transparent;
-  box-shadow: inset 0 -1px var(--border);
-}
-html[data-theme-preset="spruce-green"] .workbench-tab[data-active="true"] {
-  background: transparent;
-}
-
-/* 在窄工作区里保留两行。宽度足够时，曜石蓝将同一条页签嵌入顶栏。 */
-@container workbench (width >= 960px) {
-  html[data-theme-preset="obsidian-blue"] .workbench-toolbar {
-    grid-template-areas: "location tabs context actions";
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-    grid-template-rows: 60px;
-  }
-  html[data-theme-preset="obsidian-blue"] .workbench-location {
-    gap: 0;
-  }
-  html[data-theme-preset="obsidian-blue"] .workbench-path {
-    position: absolute;
-    clip-path: inset(50%);
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-  }
-  html[data-theme-preset="obsidian-blue"] .workbench-strip {
-    background: transparent;
-    box-shadow: none;
-    padding-inline: 8px;
-  }
-  html[data-theme-preset="obsidian-blue"] .workbench-tab {
-    border-radius: var(--radius);
-  }
-  html[data-theme-preset="obsidian-blue"] .workbench-tab[data-active="true"] {
-    background: var(--row-selected);
-  }
-  html[data-theme-preset="obsidian-blue"] .workbench-context {
-    max-width: min(24cqi, 320px);
-  }
-}
 @container workbench (width < 1250px) {
   .workbench-name {
-    display: none;
-  }
-  html[data-theme-preset="obsidian-blue"] .workbench-all-label {
     display: none;
   }
 }

@@ -1,4 +1,4 @@
-import { indexedRoot, sidebarSections } from "../src/app/dashboard/_components/sidebar/sidebar-sections";
+import { expandPath, sidebarSections } from "../src/app/dashboard/_components/sidebar/sidebar-sections";
 import { businessHref } from "../src/app/dashboard/_components/workspace/business";
 import { accountGroups, visibleWorkspace } from "../src/app/dashboard/_components/workspace/menu-apply";
 import {
@@ -59,14 +59,14 @@ test("首页独立，九组二级目录的名称、次序和直达入口固定",
   }
 });
 
-test("每个旧地址的侧栏、面包屑和分栏都定位到唯一的可见主入口", () => {
+test("每个旧地址的侧栏和面包屑都定位到唯一的可见主入口", () => {
   for (const page of workspacePages) {
     const section = sidebarSections(workspaceDefaults, page);
     assert.equal(section.current?.id, page.alternateOf ?? page.id);
     if (page.id === "work-home") continue;
     assert.equal(section.parents.length, 1);
     assert.equal(section.contextFor(page), page.group);
-    assert.equal(indexedRoot(section.roots, section.parents)?.label, page.group);
+    assert.equal(section.parents[0].label, page.group);
   }
   const destinations = {
     assets: "operations",
@@ -217,8 +217,8 @@ test("定制导航按已应用分组和目标分栏定位，同名也不合并",
   assert.equal(section.current, available[1]);
   assert.equal(section.related, undefined);
   assert.equal(section.contextFor(available[1]), "users");
-  assert.equal(indexedRoot(section.roots, section.parents)?.id, "users");
-  assert.equal(indexedRoot(section.roots, section.parents, "roles")?.children[0], available[0]);
+  assert.equal(section.parents[0].id, "users");
+  assert.equal(section.roots[0].children[0], available[0]);
   assert.equal(section.contextFor(available[0]), "roles");
 });
 
@@ -237,19 +237,14 @@ test("43 个已开页签保留首页、固定项、顺序及最近关闭的入�
   assert.equal(new Set(sections.flatMap(({ items }) => items)).size, 43);
 });
 
-test("未调宽的三种工作台匹配各自目录宽度，已有手动宽度跨主题保留", () => {
-  const defaults = PREFERENCE_DEFAULTS.sidebar_width;
-  assert.equal(sidebarWidth("haiyue-blue", defaults), 240);
-  assert.equal(sidebarWidth("spruce-green", defaults), 64 + 184);
-  assert.equal(sidebarWidth("obsidian-blue", defaults), 216);
-  for (const preset of ["haiyue-blue", "spruce-green", "obsidian-blue"]) {
-    assert.equal(sidebarWidth(preset, 320), 320);
-    assert.equal(sidebarWidth(preset, 212), 212);
-    assert.equal(sidebarWidth(preset, 116), 208);
-  }
+test("侧栏默认宽度统一为 240，已有手动宽度在可读范围内保留", () => {
+  assert.equal(sidebarWidth(PREFERENCE_DEFAULTS.sidebar_width), 240);
+  assert.equal(sidebarWidth(320), 320);
+  assert.equal(sidebarWidth(212), 212);
+  assert.equal(sidebarWidth(116), 208);
 });
 
-test("拖动或方向键经过原宽度默认值时不会退回当前主题的起点", () => {
+test("拖动或方向键经过原宽度默认值时不会退回默认宽度", () => {
   const width = PREFERENCE_DEFAULTS.sidebar_width;
   assert.ok(resizeWidth(width + 12, width) < width);
   assert.ok(resizeWidth(width - 12, width) > width);
@@ -257,24 +252,16 @@ test("拖动或方向键经过原宽度默认值时不会退回当前主题的�
   assert.equal(resizeWidth(216, 42), 60);
 });
 
-test("云杉青分栏允许浏览其他分组，路径与授权归属不随浏览改变", () => {
+test("切页展开当前目录，保留手动打开的分组和各自的授权入口", () => {
   const { roots, parents, current } = sidebarSections(workspaceDefaults, pageFor(businessHref("stations")));
   const [operations, models, power] = roots;
-  const system = roots.at(-1);
-  assert.ok(system);
-  assert.equal(indexedRoot(roots, []), operations);
-  assert.equal(indexedRoot(roots, parents, system.id), system);
-  assert.equal(indexedRoot(roots, parents, power.id), power);
+  const expanded = expandPath([operations.id, power.id], parents);
+  assert.deepEqual(expanded, [operations.id, power.id, models.id]);
+  assert.deepEqual(expandPath(expanded, parents), expanded);
   assert.deepEqual(
-    roots.flatMap(({ id }) => {
-      const root = indexedRoot(roots, parents, id);
-      assert.ok(root);
-      return root.children;
-    }),
+    roots.flatMap(({ children }) => children),
     workspacePages.slice(1).filter((page) => !page.alternateOf),
   );
   assert.equal(parents[0], models);
   assert.equal(current?.url, businessHref("stations"));
-  assert.equal(indexedRoot([system], parents, power.id), system);
-  assert.equal(indexedRoot([], parents), undefined);
 });

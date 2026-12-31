@@ -1,8 +1,6 @@
 /* 海岳蓝 */
 :root,
 :root[data-theme-preset="haiyue-blue"] {
-  --radius: 6px;
-  --work-row-height: 48px;
   --background: #f4f6f8;
   --foreground: #203448;
   --card: #ffffff;

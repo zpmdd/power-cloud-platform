@@ -16,21 +16,19 @@ import { ResizeHandle } from "./resize-handle";
 import styles from "./sidebar.module.css";
 
 export function AppSidebar() {
-  const { variant, collapsible, indexed } = usePreferencesStore(
+  const { variant, collapsible } = usePreferencesStore(
     useShallow(({ values }) => ({
       variant: values.sidebar_variant,
-      indexed: String(values.theme_preset) === "spruce-green",
       collapsible: values.sidebar_collapsible,
     })),
   );
-  const { isMobile, setOpenMobile, open } = useSidebar();
-  const split = indexed && (isMobile || open);
+  const { isMobile, setOpenMobile } = useSidebar();
   const { setSearchOpen } = useWorkspace();
   const menu = useMenuApplication();
 
   return (
     <NavigationSidebar label="电力云平台导航" variant={variant} collapsible={collapsible}>
-      <div className={styles.panel} data-index={split}>
+      <div className={styles.panel}>
         <SidebarHeader className={`${styles.section} gap-0 p-0 pb-2`}>
           <div className="flex items-center">
             <WorkspaceLink
@@ -74,7 +72,7 @@ export function AppSidebar() {
             <kbd className={styles.long}>⌘ K</kbd>
           </Button>
         </SidebarHeader>
-        <NavMain split={split} />
+        <NavMain />
         {menu?.status?.stored && (
           <SidebarFooter className={`${styles.section} border-t p-0 pb-2`}>
             <Button

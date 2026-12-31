@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import {
   CalendarDays,
@@ -19,7 +19,6 @@ import {
 
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { SidebarContent, useSidebar } from "@/components/ui/sidebar";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 import { useMenuWorkspace } from "../workspace/menu-application";
 import type { Page } from "../workspace/navigation";
@@ -27,7 +26,7 @@ import { WorkspaceLink } from "../workspace/workspace";
 import { useSidebarSections } from "./section-navigation";
 import styles from "./sidebar.module.css";
 import { resizeOffset } from "./sidebar-scroll";
-import { type Directory, expandPath, indexedRoot } from "./sidebar-sections";
+import { type Directory, expandPath } from "./sidebar-sections";
 
 const icons: Record<string, LucideIcon> = {
   "work-operations": Wrench,
@@ -56,29 +55,24 @@ function revealHeading(scroller: HTMLElement, heading: HTMLButtonElement) {
   if (delta) scroller.scrollTop += delta;
 }
 
-export function NavMain({ split }: { split: boolean }) {
-  const indexId = useId();
+export function NavMain() {
   const { path, folded, toggleGroup } = useMenuWorkspace();
   const { home, current, roots, parents } = useSidebarSections();
   const { open, setOpenMobile, isMobile } = useSidebar();
   const compact = !open && !isMobile;
   const menu = useRef<HTMLElement>(null);
-  const rail = useRef<HTMLElement>(null);
-  const focusIndex = useRef<boolean>(false);
   const toggled = useRef<HTMLButtonElement | null>(null);
-  const previous = useRef<{ location: string; compact: boolean; index?: string } | null>(null);
+  const previous = useRef<{ location: string; compact: boolean } | null>(null);
   const [popup, setPopup] = useState<string>();
   const location = JSON.stringify([path, current?.url, ...parents.map(({ id }) => id)]);
   const [tree, setTree] = useState(() => ({
     location,
     compact,
-    browsing: undefined as string | undefined,
     expanded: expandPath([], parents),
   }));
-  const index = split ? indexedRoot(roots, parents, tree.browsing) : undefined;
   if (tree.location !== location || tree.compact !== compact) {
     const expanded = tree.location === location ? tree.expanded : expandPath(tree.expanded, parents);
-    setTree({ location, compact, expanded, browsing: undefined });
+    setTree({ location, compact, expanded });
     setPopup(undefined);
   }
 
@@ -89,24 +83,9 @@ export function NavMain({ split }: { split: boolean }) {
     const target = nav.querySelector<HTMLElement>('[data-selected="true"]');
     const heading = toggled.current;
     toggled.current = null;
-    const switched = previous.current?.index !== index?.id;
-    const changed =
-      switched || previous.current?.location !== tree.location || previous.current.compact !== tree.compact;
-    previous.current = { location: tree.location, compact: tree.compact, index: index?.id };
-    if (switched) {
-      scroller.scrollTop = 0;
-      const strip = rail.current;
-      const selected = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
-      if (strip && selected) {
-        const { top, bottom } = strip.getBoundingClientRect();
-        const box = selected.getBoundingClientRect();
-        strip.scrollTop += Math.min(0, box.top - top) + Math.max(0, box.bottom - bottom);
-      }
-    }
-    if (focusIndex.current) {
-      focusIndex.current = false;
-      nav.querySelector<HTMLElement>("[data-index-content] :is(a, button)")?.focus();
-    } else if (heading && nav.contains(heading)) {
+    const changed = previous.current?.location !== tree.location || previous.current.compact !== tree.compact;
+    previous.current = { location: tree.location, compact: tree.compact };
+    if (heading && nav.contains(heading)) {
       revealHeading(scroller, heading);
     } else if (changed && target) {
       const { top, bottom } = scroller.getBoundingClientRect();
@@ -125,7 +104,7 @@ export function NavMain({ split }: { split: boolean }) {
     });
     observer.observe(scroller);
     return () => observer.disconnect();
-  }, [tree, index?.id]);
+  }, [tree]);
 
   function entry(node: Page) {
     const selected = node.url === current?.url;
@@ -210,62 +189,16 @@ export function NavMain({ split }: { split: boolean }) {
   }
 
   return (
-    <>
-      {index && (
-        <nav ref={rail} className={styles.rail} aria-label="功能分组">
-          {roots.map(({ id, label }) => {
-            const Icon = icons[id] ?? FolderTree;
-            return (
-              <Tooltip key={id} delayDuration={200}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className={styles.compact}
-                    aria-label={label}
-                    aria-controls={indexId}
-                    aria-pressed={index.id === id}
-                    aria-current={parents[0]?.id === id ? "location" : undefined}
-                    onClick={(event) => {
-                      focusIndex.current = event.detail === 0;
-                      setTree({ ...tree, browsing: id });
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.altKey || event.metaKey || event.ctrlKey) return;
-                      if (event.key === "ArrowRight") {
-                        event.preventDefault();
-                        event.currentTarget.click();
-                      }
-                    }}
-                  >
-                    <Icon aria-hidden="true" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="right" sideOffset={10}>
-                  {label}
-                </TooltipContent>
-              </Tooltip>
-            );
-          })}
-        </nav>
-      )}
-      <SidebarContent className={`${styles.section} overflow-x-hidden! overflow-y-auto!`}>
-        <nav ref={menu} className={styles.menu} aria-label="工作台导航" id={indexId}>
-          {!compact && home && entry(home)}
-          {index ? (
-            <div className={styles.index} data-index-content>
-              <h2>{index.label}</h2>
-              {index.children.map(entry)}
-            </div>
-          ) : (
-            roots.map(directory)
-          )}
-          {!compact && !roots.length && (
-            <span role="status" className="text-muted-foreground block p-2 text-xs [overflow-wrap:anywhere]">
-              {home ? "当前导航仅有首页" : "正在核对本机导航…"}
-            </span>
-          )}
-        </nav>
-      </SidebarContent>
-    </>
+    <SidebarContent className={`${styles.section} overflow-x-hidden! overflow-y-auto!`}>
+      <nav ref={menu} className={styles.menu} aria-label="工作台导航">
+        {!compact && home && entry(home)}
+        {roots.map(directory)}
+        {!compact && !roots.length && (
+          <span role="status" className="text-muted-foreground block p-2 text-xs [overflow-wrap:anywhere]">
+            {home ? "当前导航仅有首页" : "正在核对本机导航…"}
+          </span>
+        )}
+      </nav>
+    </SidebarContent>
   );
 }

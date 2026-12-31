@@ -1,7 +1,5 @@
 /* 曜石蓝 */
 :root[data-theme-preset="obsidian-blue"] {
-  --radius: 4px;
-  --work-row-height: 44px;
   --background: #111820;
   --foreground: #f0f5fa;
   --card: #1c2632;

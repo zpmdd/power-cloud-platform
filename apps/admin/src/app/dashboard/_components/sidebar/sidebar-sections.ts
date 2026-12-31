@@ -34,12 +34,6 @@ export function sidebarSections(groups: PageGroup[], page?: Page, detail?: strin
   };
 }
 
-// 分栏可以浏览非当前页的目录。授权变化后只在剩余分组中选择。
-export function indexedRoot(roots: Directory[], parents: Directory[], browsing?: string) {
-  const find = (id?: string) => roots.find((root) => root.id === id);
-  return find(browsing) ?? find(parents[0]?.id) ?? roots[0];
-}
-
 // 仅换页时自动展开当前路径，保留手动打开的其他目录。
 export function expandPath(open: string[], parents: Directory[]) {
   return [...new Set([...open, ...parents.map(({ id }) => id)])];

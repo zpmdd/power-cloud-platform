@@ -202,9 +202,6 @@ div:has(> .panel) {
   font-size: max(15px, 0.825rem);
   font-weight: 630;
 }
-.index .target {
-  padding-inline: 8px 4px;
-}
 .menu > .group > .children > .target {
   padding-left: 36px;
 }
@@ -249,118 +246,15 @@ div:has(> .panel) {
   background: var(--nav-active);
   font-weight: 670;
 }
-html[data-theme-preset="haiyue-blue"] .panel {
-  --nav-current: #fff;
-  --nav-active: #3b688c;
-}
-html[data-theme-preset="obsidian-blue"] .panel {
-  --nav-current: var(--primary);
-  --nav-active: var(--row-selected);
-}
-:where(html[data-theme-preset="obsidian-blue"]) .panel .brand {
-  height: 60px;
-}
-:where(html[data-theme-preset="obsidian-blue"]) .panel .menu .children .target {
-  min-height: 34px;
-}
-:where(html[data-theme-preset="obsidian-blue"]) .menu .group .heading {
-  min-height: 38px;
-}
-
-/* 云杉青将分组与页内目录并列，收起后仍可从原有浮层进入每个分组。 */
-.panel[data-index="true"] {
-  padding-left: 64px;
-  background: linear-gradient(to right, var(--sidebar) 64px, #f2f5f0 64px);
-  --nav-line: #d5e0d9;
-  --nav-text: #1e302f;
-  --nav-heading: #1e302f;
-  --nav-hover: #e5ede7;
-  --nav-current: #00695e;
-  --nav-active: var(--row-selected, #dcede7);
-  --nav-focus: #00695e;
-}
-.panel[data-index="true"] .brand {
-  padding-inline: 16px 0;
-}
-.panel[data-index="true"] .brand .mark {
-  position: absolute;
-  left: 16px;
-  color: white;
-  background: #00695e;
-}
-.panel[data-index="true"] .find {
-  margin: 6px 10px 0;
-  padding-inline: 8px;
-  gap: 6px;
-}
-.panel[data-index="true"] .menu {
-  padding-inline: 4px;
-}
-.rail {
-  position: absolute;
-  inset: 64px auto 0 0;
-  width: 64px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  overscroll-behavior: contain;
-  --nav-text: var(--sidebar-foreground);
-  --nav-hover: var(--sidebar-field, var(--sidebar-accent));
-  --nav-focus: var(--sidebar-ring);
-}
-.rail .compact {
-  position: relative;
-  margin-bottom: 12px;
-  color: var(--sidebar-foreground);
-}
-.rail .compact[aria-pressed="true"] {
-  background: var(--sidebar-accent);
-  color: var(--sidebar-accent-foreground);
-}
-.rail .compact svg {
-  width: 21px;
-  height: 21px;
-  color: currentColor;
-}
 .panel .menu [data-selected="true"] svg {
   color: currentColor;
 }
-.rail .compact[aria-current]::before {
-  content: "";
-  position: absolute;
-  left: -8px;
-  width: 3px;
-  height: 20px;
-  border-radius: 2px;
-  background: var(--sidebar-foreground);
-}
-.index {
-  padding-top: 12px;
-  margin-top: 6px;
-  border-top: 1px solid var(--nav-line);
-}
-.index h2 {
-  padding: 0 8px 8px;
-  color: var(--nav-current);
-  font-size: max(15px, 0.85rem);
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-.index .target[data-selected="true"] {
-  box-shadow: inset 3px 0 var(--nav-current);
-}
 @container nav (width < 224px) {
-  .panel[data-index="true"] .find kbd {
-    display: none;
-  }
   .menu {
     padding-inline: 8px;
   }
   .menu > .group > .children > .target {
     padding-inline: 32px 4px;
-  }
-  .panel[data-index="true"] .brand {
-    padding-left: 8px;
-    font-size: 0.9rem;
   }
 }
 @container nav (width < 180px) {
@@ -394,7 +288,6 @@ html[data-theme-preset="obsidian-blue"] .panel {
 @media (max-width: 767px), (pointer: coarse) {
   .panel .menu > .target,
   .panel .menu .children .target,
-  .panel .menu .index > .target,
   .panel .menu .group .heading,
   .flyout :is(.target, .heading) {
     min-height: 44px;

@@ -1,7 +1,5 @@
 /* 云杉青 */
 :root[data-theme-preset="spruce-green"] {
-  --radius: 4px;
-  --work-row-height: 52px;
   --background: #f2f5f0;
   --foreground: #1e302f;
   --card: #fffefb;
