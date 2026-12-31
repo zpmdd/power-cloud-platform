@@ -19,17 +19,37 @@ import { useStation } from "../_components/scope";
 import { focusDialogTitle } from "./dialog-focus";
 import {
   type ProductionTask,
+  projectName,
   type Review,
   reschedule,
   reviewTasks,
   scheduleError,
   taskIssues,
-  taskLabel,
 } from "./production";
 import { ScheduleFields } from "./schedule-fields";
 import { checkTaskReceipt, Report, useTaskForm } from "./task-dialog";
 
 type Callbacks = { stale: boolean; close: () => void; refresh: () => void };
+
+export function TaskSummary({ task }: { task: Pick<ProductionTask, "id" | "startDate" | "endDate" | "project"> }) {
+  return (
+    <p className="text-muted-foreground flex flex-wrap items-baseline gap-x-3 tabular-nums">
+      <span className="whitespace-nowrap">工单 #{task.id.slice(-10)}</span>
+      <span>
+        <time className="whitespace-nowrap" dateTime={task.startDate}>
+          {task.startDate}
+        </time>{" "}
+        <span className="whitespace-nowrap">
+          至 <time dateTime={task.endDate}>{task.endDate}</time>
+        </span>
+      </span>
+      <span className="flex min-w-0 items-baseline gap-x-1">
+        <span className="whitespace-nowrap">项目部</span>
+        <span className="wrap-anywhere whitespace-pre-wrap">{projectName(task)}</span>
+      </span>
+    </p>
+  );
+}
 
 export function rescheduleHint(unchanged: boolean, reason: string) {
   if (!unchanged) return "保存后保留原日期和调整原因。";
@@ -61,16 +81,20 @@ export function RescheduleDialog({
         if (!open) form.requestClose();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
+      <DialogContent
+        onOpenAutoFocus={focusDialogTitle}
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-md"
+        showCloseButton={!busy}
+      >
         <DialogHeader>
-          <DialogTitle>调整计划日期</DialogTitle>
+          <DialogTitle tabIndex={-1}>调整计划日期</DialogTitle>
           <DialogDescription>
             {station.name} · 待填报 · V{task.version}
           </DialogDescription>
         </DialogHeader>
         <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-sm">
           <p className="font-medium [overflow-wrap:anywhere]">{task.title}</p>
-          <p className="text-muted-foreground wrap-anywhere tabular-nums">{taskLabel(task)}</p>
+          <TaskSummary task={task} />
         </div>
         <form
           id="production-reschedule"
@@ -190,7 +214,7 @@ export function ReviewDialog({
               <p className="font-medium">
                 {index + 1}. {task.title} · V{task.version}
               </p>
-              <p className="text-muted-foreground wrap-anywhere tabular-nums">{taskLabel(task)}</p>
+              <TaskSummary task={task} />
               {issues[index] ? (
                 <p className="text-destructive" role="alert">
                   {issues[index]}，请关闭后重新核对。

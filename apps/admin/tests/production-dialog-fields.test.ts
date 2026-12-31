@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { draft, ItemEditor } from "../src/app/dashboard/production/plan-editor";
 import { RequestNote } from "../src/app/dashboard/production/request-dialog";
 import { ArchiveConfirmation, ExecutionItems } from "../src/app/dashboard/production/task-dialog";
-import { rescheduleHint } from "../src/app/dashboard/production/task-operations";
+import { rescheduleHint, TaskSummary } from "../src/app/dashboard/production/task-operations";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -43,6 +43,21 @@ test("单张预审核对时意见原文只读并保留键盘入口", () => {
   assert.match(html, /<textarea(?=[^>]*id="proposal-note")(?=[^>]*readonly="")[^>]*>/i);
   assert.doesNotMatch(html, /<textarea[^>]*\s(?:disabled=|tabindex="-1")/i);
   assert.ok(html.includes(note));
+});
+
+test("生产工单摘要按短号、日期和项目部分组，长名称可单独折行", () => {
+  const task = {
+    id: "sample-1234567890",
+    startDate: "2027-03-31",
+    endDate: "2027-04-01",
+    project: "虚构示例项目部  设备资料整理小组",
+  };
+  const html = renderToStaticMarkup(createElement(TaskSummary, { task }));
+  assert.match(html, /<span class="whitespace-nowrap">工单 #1234567890<\/span>/);
+  assert.match(html, /<time[^>]*whitespace-nowrap[^>]*>2027-03-31<\/time>/);
+  assert.match(html, /<span class="whitespace-nowrap">至 <time[^>]*>2027-04-01<\/time><\/span>/);
+  assert.match(html, /<span class="whitespace-nowrap">项目部<\/span>/);
+  assert.ok(html.includes(`class="wrap-anywhere whitespace-pre-wrap">${task.project}</span>`));
 });
 
 test("生产调期首次打开无提示，先填原因后提示更改日期", () => {
