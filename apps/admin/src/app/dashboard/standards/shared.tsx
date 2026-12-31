@@ -19,6 +19,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { InspectionObject, Plan } from "@/lib/power";
 
+import { useDiscardChanges } from "../_components/discard-changes";
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import type { DispatchCounts } from "../plans/dispatch-counts";
@@ -322,11 +323,17 @@ function matchesPlan(record: Configuration | null, expected: ExpectedPlan, stati
   );
 }
 
+// 退出时比较原始输入，提交时仍使用去空白、转数值后的配置。
+export function configurationDraft(body: Record<string, unknown>, reason: string, rawFields?: Record<string, string>) {
+  return JSON.stringify({ ...body, ...rawFields, reason });
+}
+
 export function SaveDialog({
   title,
   detail,
   path,
   body,
+  rawFields,
   expectedPlan,
   children,
   close,
@@ -341,6 +348,7 @@ export function SaveDialog({
   detail: ReactNode;
   path: string;
   body: Record<string, unknown>;
+  rawFields?: Record<string, string>;
   expectedPlan?: ExpectedPlan;
   children: ReactNode;
   canSave?: boolean;
@@ -351,6 +359,10 @@ export function SaveDialog({
   const { busy, failure, execute } = useOperation();
   const createPlan = path === "standards/plans";
   const create = path === "standards" || createPlan;
+  const [reasonInput, setReasonInput] = useState(create ? title : "");
+  const draft = configurationDraft(body, reasonInput, rawFields);
+  const [initialDraft] = useState(draft);
+  const { confirmDiscard, discardDialog } = useDiscardChanges(draft !== initialDraft);
   const [takenName, setTakenName] = useState<string>();
   const duplicate = createPlan && takenName === body.name;
   const allowed = role === "operator" && canSave && !busy && !failure?.conflict && !duplicate;
@@ -395,7 +407,7 @@ export function SaveDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open && !busy) confirmDiscard(close);
       }}
     >
       <DialogContent
@@ -458,7 +470,14 @@ export function SaveDialog({
             {children}
             <div className="space-y-1.5">
               <Label htmlFor="change-reason">变更说明（必填）</Label>
-              <Input id="change-reason" required maxLength={200} name="reason" defaultValue={create ? title : ""} />
+              <Input
+                id="change-reason"
+                required
+                maxLength={200}
+                name="reason"
+                value={reasonInput}
+                onChange={(event) => setReasonInput(event.target.value)}
+              />
             </div>
           </fieldset>
         </form>
@@ -470,10 +489,10 @@ export function SaveDialog({
           )}
           {failure && (
             <div className="w-full">
-              <Failure failure={failure} onRefresh={reload} />
+              <Failure failure={failure} onRefresh={() => confirmDiscard(reload)} />
             </div>
           )}
-          <Button type="button" variant="outline" disabled={busy} onClick={close}>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => confirmDiscard(close)}>
             取消
           </Button>
           <Button type="submit" form="save-configuration" disabled={!allowed}>
@@ -481,6 +500,7 @@ export function SaveDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      {discardDialog}
     </Dialog>
   );
 }

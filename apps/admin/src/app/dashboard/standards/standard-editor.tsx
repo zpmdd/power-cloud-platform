@@ -280,6 +280,7 @@ export function StandardEditor({
       title={title}
       initialFocusId={target ? `inspection-${target.index}-${target.remove ? "remove" : "target"}` : "standard-name"}
       body={body}
+      rawFields={{ name, groupName, inspectionType, inspectionAreas: areas, sortOrder: order }}
       canSave={Boolean(deviceType) && invalidIndex === -1 && !unmatched}
       path={current ? `standards/${current.id}` : "standards"}
       detail={
