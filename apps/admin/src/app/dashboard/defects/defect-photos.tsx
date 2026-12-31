@@ -9,6 +9,7 @@ import type { PhotoRef } from "@/lib/power";
 
 import { maxPhotoBytes, maxPhotos, preparePhoto, supportedImage } from "../tasks/_components/photo-files";
 import { PhotoGallery } from "../tasks/_components/photo-gallery";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 
 export type StepImage = { name: string; dataUrl: string };
 export type StoredStepImage = { id: string; name: string; mime: string; size: number };
@@ -63,6 +64,12 @@ function SelectedPhoto({ photo, remove, disabled }: { photo: StepImage; remove: 
   );
 }
 
+export function resumePhotoFocus(picker: HTMLElement) {
+  // 每次增删后需要重新确认，满额时只剩照片行的移除按钮。
+  const confirm = picker.querySelector<HTMLInputElement>('input[type="checkbox"]');
+  resumeTaskFocus(confirm ?? picker.querySelector<HTMLButtonElement>("li:last-child button"));
+}
+
 export function DefectPhotoPicker({
   photos,
   onChange,
@@ -75,6 +82,8 @@ export function DefectPhotoPicker({
   onPreparing: (busy: boolean) => void;
 }) {
   const chooser = useRef<HTMLInputElement>(null);
+  const picker = useRef<HTMLElement>(null);
+  const focusAfterChange = useRef<StepImage[] | null>(null);
   const sequence = useRef(0);
   const active = useRef<{ photos: StepImage[]; release: () => void } | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -96,6 +105,18 @@ export function DefectPhotoPicker({
       pending.release();
     };
   }, [photos, disabled]);
+
+  // 只接回本选图区发起的变化，切换步骤或清空整单草稿时不定位。
+  useLayoutEffect(() => {
+    if (focusAfterChange.current !== photos || preparing || confirmed) return;
+    focusAfterChange.current = null;
+    if (!disabled && picker.current) resumePhotoFocus(picker.current);
+  }, [photos, disabled, preparing, confirmed]);
+
+  function changePhotos(next: StepImage[]) {
+    focusAfterChange.current = next;
+    onChange(next);
+  }
 
   async function add(files: (File | undefined)[]) {
     if (blocked || active.current || !confirmed || !files.length) return;
@@ -127,7 +148,7 @@ export function DefectPhotoPicker({
         while (next.some((photo) => photo.name === name)) name = `虚构消缺样例-${++sequence.current}.${ext}`;
         next.push({ name, dataUrl: prepared.dataUrl });
       }
-      onChange(next);
+      changePhotos(next);
     } catch (reason) {
       if (active.current !== pending) return;
       const message = reason instanceof Error && !(reason instanceof DOMException) ? reason.message : "无法读取图片";
@@ -142,7 +163,7 @@ export function DefectPhotoPicker({
   }
 
   return (
-    <section className="min-w-0 space-y-2 text-sm" aria-label="本步附图">
+    <section ref={picker} className="min-w-0 space-y-2 text-sm" aria-label="本步附图">
       <p role="status" className="text-muted-foreground tabular-nums">
         选填 · {photos.length} / {maxPhotos} 张
         {remaining > 0 && <> · PNG 或 JPEG，本机重命名并压缩至每张 {maxPhotoBytes / 1024} KiB 以内</>}
@@ -154,7 +175,7 @@ export function DefectPhotoPicker({
               key={photo.name}
               photo={photo}
               disabled={blocked}
-              remove={() => onChange(photos.filter((_, i) => i !== index))}
+              remove={() => changePhotos(photos.filter((_, i) => i !== index))}
             />
           ))}
         </ul>
