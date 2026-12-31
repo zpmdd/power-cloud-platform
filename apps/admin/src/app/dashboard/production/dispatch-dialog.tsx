@@ -372,7 +372,6 @@ function DispatchForm({
                     )}
                     {batch && row.checked && !row.extra && (
                       <Button type="button" variant="ghost" size="sm" onClick={() => repeat(row, index)}>
-                        <Plus />
                         另加日期
                       </Button>
                     )}
