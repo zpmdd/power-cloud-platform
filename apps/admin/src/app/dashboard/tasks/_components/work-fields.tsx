@@ -1,5 +1,6 @@
 import { createContext, type ReactNode, useContext, useRef, useState } from "react";
 
+import { cn } from "cn";
 import { ChevronRight, Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -118,15 +119,19 @@ export function TaskFacts({ task, stationName }: { task: PlannedTask; stationNam
     ["实际结束时间", record?.end?.replace("T", " ")],
     ["任务状态", workStatus(task)],
     ["执行周期", task.cycle],
-    ["巡检方案", task.planId + (task.planVersion ? ` · V${task.planVersion}` : "")],
+    [
+      "巡检方案",
+      task.planId + (task.planVersion ? ` · V${task.planVersion}` : ""),
+      "col-span-full break-all @3xl:col-span-2",
+    ],
   ];
   return (
-    <section className="space-y-3">
+    <section className="@container space-y-3">
       <h3 className="panel-title">任务详情</h3>
-      <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
-        {fields.map(([name, value]) => (
-          <div key={name} className="min-w-0 wrap-anywhere">
-            <dt className="text-muted-foreground text-xs">{name}</dt>
+      <dl className="grid grid-cols-1 gap-x-4 gap-y-3 text-sm @lg:grid-cols-2 @3xl:grid-cols-3">
+        {fields.map(([name, value, layout]) => (
+          <div key={name} className={cn("min-w-0 wrap-anywhere", layout)}>
+            <dt className="text-muted-foreground">{name}</dt>
             <dd className="mt-1 whitespace-pre-wrap">{value?.trim() || "未记录"}</dd>
           </div>
         ))}

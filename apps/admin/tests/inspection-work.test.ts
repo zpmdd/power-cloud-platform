@@ -146,6 +146,14 @@ function renderFacts(current: PlannedTask, expectedStatus: string) {
   return html;
 }
 
+test("虚构巡检长方案号与版本占满详情末行余列，窄屏允许折行", () => {
+  const planId = `demo-P-${"1234abcd".repeat(4)}`;
+  const html = renderFacts({ ...task, planId, planVersion: 12 }, "待审核");
+  const cell = html.match(/<div class="([^"]*)"><dt[^>]*>巡检方案<\/dt>/)?.[1];
+  assert.ok(cell?.includes("col-span-full") && cell.includes("@3xl:col-span-2") && cell.includes("break-all"));
+  assert.ok(html.includes(`>${planId} · V12</dd>`));
+});
+
 test("巡检详情使用任务所存的计划年度、起止日期和状态", () => {
   const record = recordForSubmit("2027-05-01T09:30", "2027-05-01T09:45:08", [null, "sample-meter"]);
   const photo = { id: "sample-a", name: "虚构全景", mime: "image/png" as const, size: 30 };

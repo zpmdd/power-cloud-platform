@@ -69,6 +69,8 @@ test("虚构派单按标准版本和明确归属各登记一次，保持首项�
     createElement(ObjectCompletion, { items, values: choices, change: () => undefined }),
   );
   assert.equal(form.match(/<select /g)?.length, 4);
+  assert.match(form, /aria-label="子对象登记规则"/);
+  assert.doesNotMatch(form, /退回后须重选/);
   assert.match(form, /选填.*sample-panel.*已完成.*V2.*selected="">未完成.*sample-second.*selected="">未登记/);
 });
 
@@ -162,4 +164,5 @@ test("虚构重提保留时间和照片对应关系，新一轮未登记时省�
     createElement(ObjectCompletion, { items, values: completionValues(latestRecord(task)) }),
   );
   assert.equal(html.match(/未登记/g)?.length, 4);
+  assert.doesNotMatch(html, /选填|子对象登记规则|<select /);
 });
