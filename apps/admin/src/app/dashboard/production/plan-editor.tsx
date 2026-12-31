@@ -236,6 +236,17 @@ export function PlanEditor(props: Props) {
   return <PlanForm key={JSON.stringify([station.id, plan?.id, plan?.version])} {...props} />;
 }
 
+export function PlanRecordNumber({ id, label }: { id: string; label?: string }) {
+  const number = <span className="min-w-0 text-balance break-all">{id}</span>;
+  if (!label) return number;
+  return (
+    <span className="flex min-w-0 items-baseline gap-x-2">
+      <span className="whitespace-nowrap">{label}</span>
+      {number}
+    </span>
+  );
+}
+
 function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props) {
   const { role, station, month } = useStation();
   const { busy, failure, execute } = useOperation();
@@ -336,9 +347,10 @@ function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props)
       >
         <DialogHeader>
           <DialogTitle>{plan ? `${editTitle} · V${plan.version}` : createTitle}</DialogTitle>
-          <DialogDescription className="[overflow-wrap:anywhere]">
-            {station.name} · {approval ? approvalHint : planHint}
-            {selected && ` 任务编号 ${selected.id}`}
+          <DialogDescription className="flex flex-wrap items-baseline gap-x-3">
+            <span className="text-balance">{station.name}</span>
+            <span className="text-pretty">{approval ? approvalHint : planHint}</span>
+            {selected && <PlanRecordNumber label="任务编号" id={selected.id} />}
           </DialogDescription>
         </DialogHeader>
         {rejection && (

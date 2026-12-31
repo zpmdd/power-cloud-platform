@@ -27,7 +27,7 @@ import { ImportDialog } from "./import-dialog";
 import { readablePlan } from "./new-plan-approval";
 import { type DirectoryFilters, directoryRows, dispatchStatus, inspectionSnapshot, workPlanId } from "./plan-directory";
 import { DirectoryExport, useInspectionDirectory } from "./plan-directory-actions";
-import { PlanEditor } from "./plan-editor";
+import { PlanEditor, PlanRecordNumber } from "./plan-editor";
 import { PlanWorkItems } from "./plan-work-items";
 import type { ApprovalRequest } from "./preapproval";
 import {
@@ -471,6 +471,31 @@ export function PlanScope({
   );
 }
 
+export function RevisionTask({ item, main }: { item: WorkTask; main: boolean }) {
+  return (
+    <div className="space-y-1 border-t pt-2">
+      <p className="text-muted-foreground text-xs">
+        {main ? "主任务" : <PlanRecordNumber label="任务编号" id={item.id} />}
+      </p>
+      <p className="flex flex-wrap items-baseline gap-x-3 whitespace-pre-wrap">
+        <span>
+          {item.title} · {item.category}
+        </span>
+        <span className="text-balance">
+          {item.cycle} · <span className="inline-block max-w-full text-balance">{monthsOf(item)}</span>
+        </span>
+      </p>
+      <ul className="text-muted-foreground space-y-1 text-xs">
+        {item.items.map((field) => (
+          <li key={field.id}>
+            {field.label} · {instruction(field)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function PlanHistory({ plan, initialVersion }: { plan: Plan; initialVersion?: number }) {
   const { role, station } = useStation();
   const [open, setOpen] = useState(false);
@@ -516,8 +541,10 @@ function PlanHistory({ plan, initialVersion }: { plan: Plan; initialVersion?: nu
       >
         <DialogHeader>
           <DialogTitle tabIndex={-1}>方案版本记录</DialogTitle>
-          <DialogDescription>
-            {station.name} · {plan.name} · {plan.id}
+          <DialogDescription className="flex flex-wrap items-baseline gap-x-3">
+            <span className="text-balance">{station.name}</span>
+            <span className="text-balance">{plan.name}</span>
+            <PlanRecordNumber id={plan.id} />
           </DialogDescription>
         </DialogHeader>
         {history === undefined && <Pending {...resource} />}
@@ -539,33 +566,31 @@ function PlanHistory({ plan, initialVersion }: { plan: Plan; initialVersion?: nu
                   V{entry.version} · {entry.plan.name}
                   {entry.plan.enabled === false && " · 已停止新派"}
                 </summary>
-                <p className="text-muted-foreground text-xs">
-                  {entry.role ? roles[entry.role].name : "初始版本"}
-                  {entry.at && ` · ${timestamp(entry.at)}`}
+                <p className="text-muted-foreground flex flex-wrap items-baseline gap-x-3 text-xs">
+                  <span>{entry.role ? roles[entry.role].name : "初始版本"}</span>
+                  {entry.at && (
+                    <time className="whitespace-nowrap tabular-nums" dateTime={entry.at}>
+                      {timestamp(entry.at)}
+                    </time>
+                  )}
                 </p>
                 {entry.reason && <p className="whitespace-pre-wrap">{entry.reason}</p>}
                 {!!entry.plan.retiredWorkTaskIds?.length && (
-                  <p>已退出编排　{entry.plan.retiredWorkTaskIds.join("、")}</p>
+                  <p className="flex flex-wrap items-baseline gap-x-3">
+                    {entry.plan.retiredWorkTaskIds.map((id, index) => (
+                      <PlanRecordNumber key={id} id={id} label={index === 0 ? "已退出编排" : undefined} />
+                    ))}
+                  </p>
                 )}
                 <p className="whitespace-pre-wrap">
                   方案说明　{entry.plan.description ? entry.plan.description : "未记录"}
                 </p>
                 {[entry.plan, ...(entry.plan.workTasks ?? [])].map((item) => (
-                  <div key={item === entry.plan ? "main" : `task:${item.id}`} className="space-y-1 border-t pt-2">
-                    <p className="text-muted-foreground text-xs">
-                      {item === entry.plan ? "主任务" : `任务编号　${item.id}`}
-                    </p>
-                    <p className="whitespace-pre-wrap">
-                      {item.title} · {item.category} · {item.cycle} · {monthsOf(item)}
-                    </p>
-                    <ul className="text-muted-foreground space-y-1 text-xs">
-                      {item.items.map((field) => (
-                        <li key={field.id}>
-                          {field.label} · {instruction(field)}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                  <RevisionTask
+                    key={item === entry.plan ? "main" : `task:${item.id}`}
+                    item={item}
+                    main={item === entry.plan}
+                  />
                 ))}
               </details>
             ))}

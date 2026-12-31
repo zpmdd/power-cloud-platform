@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { directoryRows } from "../src/app/dashboard/production/plan-directory";
-import { PlanScope } from "../src/app/dashboard/production/plan-panel";
+import { PlanRecordNumber } from "../src/app/dashboard/production/plan-editor";
+import { PlanScope, RevisionTask } from "../src/app/dashboard/production/plan-panel";
 import {
   matchesPlanChange,
   retireTarget,
@@ -62,6 +63,22 @@ const original: Plan = {
   months: [2],
   items: [{ id: "demo-item", type: "text", label: "虚构说明" }],
 };
+
+test("虚构方案与追加任务长号保留连续原文，主任务周期与月份成组", () => {
+  const suffix = "0123456789abcdef".repeat(2);
+  const id = `prod-plan-${suffix}`;
+  const plan = renderToStaticMarkup(createElement(PlanRecordNumber, { id }));
+  assert.ok(plan.includes(`text-balance break-all">${id}</span>`));
+
+  const item = { ...original, id: `work-${suffix}`, months: [11] };
+  const extra = renderToStaticMarkup(createElement(RevisionTask, { item, main: false }));
+  assert.match(extra, /whitespace-nowrap">任务编号<\/span>/);
+  assert.ok(extra.includes(`text-balance break-all">${item.id}</span>`));
+  const main = renderToStaticMarkup(createElement(RevisionTask, { item: { ...original, months: [11] }, main: true }));
+  assert.match(main, /主任务/);
+  assert.match(main, /每月 · <span class="inline-block max-w-full text-balance">11 月<\/span>/);
+  assert.ok(main.includes(original.items[0].label));
+});
 
 test("虚构追加任务按所选和本行原号退出，整案影响与跨月待审分列，旧版执行项可查", () => {
   const first: WorkTask = {
