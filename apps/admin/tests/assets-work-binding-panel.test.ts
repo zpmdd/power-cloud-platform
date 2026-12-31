@@ -2,7 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { BindingPreview } from "../src/app/dashboard/assets/binding-panel";
+import { BindingPreview, focusBindingTarget } from "../src/app/dashboard/assets/binding-panel";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -22,4 +22,32 @@ test("虚构设备核对绑定时易混分类各自带编号，保留原因和�
   }
   assert.match(html, /变更原因.*分类归属和对应统计，型号、位置和锁定状态不变/);
   assert.doesNotMatch(html, /<button|<select|<textarea/);
+});
+
+test("虚构分类撤销后从正文或弹窗容器回到目标分类，保留用户的新焦点", () => {
+  const body = {};
+  const dialog = {};
+  const doc = { body, activeElement: body };
+  const target = {
+    isConnected: true,
+    ownerDocument: doc,
+    closest: (selector: string) => (selector === '[role="dialog"]' ? dialog : null),
+    focus() {
+      doc.activeElement = this;
+    },
+  };
+  const form = {
+    querySelector: (selector: string) => (selector === "button#asset-target" ? target : null),
+  } as unknown as HTMLFormElement;
+  focusBindingTarget(form);
+  assert.equal(doc.activeElement, target);
+
+  doc.activeElement = dialog;
+  focusBindingTarget(form);
+  assert.equal(doc.activeElement, target);
+
+  const reason = { name: "变更原因" };
+  doc.activeElement = reason;
+  focusBindingTarget(form);
+  assert.equal(doc.activeElement, reason);
 });

@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import { ArrowRight, History } from "lucide-react";
 import { toast } from "sonner";
@@ -19,8 +19,8 @@ import { bindingChange, bindingClass, bindingReceipt, validBindingHistory } from
 import { classLabels, validCatalog } from "./class-catalog";
 import { ClassPicker } from "./class-picker";
 
-function focusTarget(field: HTMLDivElement | null) {
-  resumeTaskFocus(field?.querySelector<HTMLButtonElement>('button[role="combobox"]') ?? null);
+export function focusBindingTarget(scope: HTMLElement | null) {
+  resumeTaskFocus(scope?.querySelector<HTMLButtonElement>("button#asset-target") ?? null);
 }
 
 export function BindingPreview({
@@ -80,6 +80,7 @@ export function BindingPanel({
   const [target, setTarget] = useState("");
   const [reason, setReason] = useState("");
   const [preview, setPreview] = useState(false);
+  const undoForm = useRef<HTMLFormElement>(null);
   const { execute, busy, failure } = useOperation();
   const review = Boolean(failure?.conflict);
   const devicePath = stationPath(station.id, `assets/${encodeURIComponent(device.id)}`);
@@ -125,7 +126,11 @@ export function BindingPanel({
   });
 
   useLayoutEffect(() => {
-    if (!dirty && !busy) return;
+    if (!dirty && !busy) {
+      focusBindingTarget(undoForm.current);
+      undoForm.current = null;
+      return;
+    }
     setBlocked(true);
     return () => setBlocked(false);
   }, [dirty, busy, setBlocked]);
@@ -194,7 +199,7 @@ export function BindingPanel({
             />
           ) : (
             <>
-              <div ref={focusTarget} className="space-y-1.5">
+              <div ref={focusBindingTarget} className="space-y-1.5">
                 <Label htmlFor="asset-target">目标分类</Label>
                 <ClassPicker
                   id="asset-target"
@@ -233,11 +238,13 @@ export function BindingPanel({
                 type="button"
                 variant="outline"
                 disabled={busy}
-                onClick={() => {
+                onClick={(event) => {
                   if (review) {
                     confirmDiscard(reload);
                     return;
                   }
+                  // 核对页撤销时选择框会重新挂载，编辑页撤销时原框仍在。
+                  if (!preview) undoForm.current = event.currentTarget.form;
                   setTarget("");
                   setReason("");
                   setPreview(false);
