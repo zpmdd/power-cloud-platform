@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
 import { Info } from "lucide-react";
 
@@ -170,6 +170,12 @@ function Snapshot({ label, data }: { label: string; data: EventSnapshot }) {
       </p>
     </div>
   );
+}
+
+export function initialAnalysisNotice(event: Pick<Incident, "status" | "actions">) {
+  if (event.status === "reported" && event.actions.length === 1 && event.actions[0] === "analyze") {
+    return { label: actionLabels.analyze, hint: "记录初步分析后，不能再更正基本资料。" };
+  }
 }
 
 export function EventTracking({ event, retention = false }: { event: IncidentDetail; retention?: boolean }) {
@@ -464,6 +470,7 @@ export function RecordDialog({
 }: DialogProps) {
   const { station, role } = useStation();
   const heading = useRef<HTMLHeadingElement>(null);
+  const analysisHintId = useId();
   const [requestedEdit, setEditing] = useState(startEditing || !!inspection);
   const [retirement, setRetirement] = useState(initialRetirement);
   const [reason, setReason] = useState("");
@@ -517,7 +524,8 @@ export function RecordDialog({
     !targetIssue && (editing || (!id && role === "operator") || (!retention && Boolean(event?.actions.length)));
   const disabled = busy || !!failure?.conflict;
   const saveDisabled = disabled || (!!retirement && (!confirmed || !reason.trim() || length > 1000));
-  let saveLabel = editing && event ? "保存更正" : "保存记录";
+  const analysis = event && !editing && !retention ? initialAnalysisNotice(event) : undefined;
+  let saveLabel = editing && event ? "保存更正" : (analysis?.label ?? "保存记录");
   let title = kind === "events" ? "登记不安全事件" : "新增安全工器具";
   if (id) title = kind === "events" ? "事件详情与跟踪" : "查看工器具";
   if (retention) title = "事件留存";
@@ -676,6 +684,11 @@ export function RecordDialog({
             </fieldset>
             <Failure failure={failure} onRefresh={() => confirmDiscard(refresh)} />
             <DialogFooter>
+              {analysis && (
+                <p id={analysisHintId} className="basis-full font-medium">
+                  {analysis.hint}
+                </p>
+              )}
               <Button type="button" variant="outline" disabled={busy} onClick={dismiss}>
                 {canSave ? "取消" : "关闭"}
               </Button>
@@ -685,7 +698,7 @@ export function RecordDialog({
                 </Button>
               )}
               {canSave && (
-                <Button type="submit" disabled={saveDisabled}>
+                <Button type="submit" disabled={saveDisabled} aria-describedby={analysis ? analysisHintId : undefined}>
                   {busy ? "正在保存…" : saveLabel}
                 </Button>
               )}

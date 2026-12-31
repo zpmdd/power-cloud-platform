@@ -2,11 +2,19 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { EventTracking } from "../src/app/dashboard/equipment/record-dialog";
+import { EventTracking, initialAnalysisNotice } from "../src/app/dashboard/equipment/record-dialog";
 import { EventRetention, eventTarget } from "../src/app/dashboard/equipment/record-table";
 import type { EventSnapshot, Incident, IncidentDetail } from "../src/app/dashboard/equipment/records";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("虚构已登记事件首次处理时标明初步分析和更正限制", () => {
+  assert.deepEqual(initialAnalysisNotice({ status: "reported", actions: ["analyze"] }), {
+    label: "记录初步分析",
+    hint: "记录初步分析后，不能再更正基本资料。",
+  });
+  assert.equal(initialAnalysisNotice({ status: "analyzed", actions: ["investigate"] }), undefined);
+});
 
 test("虚构事件单选留存按原号展示首笔说明、跨月更正依据和当前状态", () => {
   const before: EventSnapshot = {
