@@ -35,12 +35,14 @@ import {
   members,
   names,
   type Profile,
+  type ProfileRole,
   same,
   scopes,
   toggle,
 } from "./organization";
 import { departmentTree } from "./organization-view";
 import { type ProfileProps, useProfileSave } from "./profile-save";
+import { roleScope } from "./role-catalog";
 import { PreviewStatus } from "./use-preview";
 
 type UsersProps = EditorProps & { department: string; select: (id: string) => void; reloadList?: () => void };
@@ -50,20 +52,17 @@ type OverviewProps = { data: Pick<Directory, "roles" | "departments" | "menus">;
 function ProfileMenus({
   data,
   roleIds,
-  collapsible,
+  mode = "overview",
 }: {
   data: OverviewProps["data"];
   roleIds: string[];
-  collapsible?: boolean;
+  mode?: "overview" | "view" | "edit";
 }) {
   const codes = new Set(data.roles.filter((r) => roleIds.includes(r.id)).flatMap((r) => r.permissions));
   const content = (
     <>
-      {codes.size > 0 ? (
-        <p className="text-muted-foreground mt-2">角色配置不代表本站授权。</p>
-      ) : (
-        <p className="mt-2">暂无菜单动作</p>
-      )}
+      {codes.size > 0 && mode !== "view" && <p className="text-muted-foreground mt-2">角色配置不代表本站授权。</p>}
+      {!codes.size && <p className="mt-2">暂无菜单动作</p>}
       {data.menus.map((menu) => {
         const actions = Object.entries(menu.actions).filter(([code]) => codes.has(code));
         if (!actions.length) return null;
@@ -75,12 +74,96 @@ function ProfileMenus({
       })}
     </>
   );
-  if (!collapsible) return content;
+  if (mode === "overview") return content;
   return (
     <details className="bg-muted/50 rounded-lg p-3">
-      <summary className="cursor-pointer">所选角色的菜单与动作（{codes.size}）</summary>
+      <summary className="cursor-pointer">
+        {mode === "view" ? "档案角色" : "所选角色"}的菜单与动作（{codes.size}）
+      </summary>
       {content}
     </details>
+  );
+}
+
+function ProfileRoleTable({ roles, title }: { roles: ProfileRole[]; title: string }) {
+  return (
+    <table
+      className="w-full table-fixed text-left wrap-anywhere [&_:is(th,td)]:py-1.5 [&_:is(th,td)]:pr-2"
+      aria-label={title}
+    >
+      <thead className="text-muted-foreground [&_th]:font-medium">
+        <tr>
+          <th scope="col">
+            {title}（{roles.length}）
+          </th>
+          <th scope="col">权限字符</th>
+          <th scope="col">数据范围</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y border-t">
+        {roles.map((role) => (
+          <tr key={role.id} className="align-top">
+            <th scope="row" className="font-medium whitespace-pre-wrap">
+              {role.name}
+              {!role.assignable && <span className="text-muted-foreground inline-block">（已停用）</span>}
+            </th>
+            <td>{role.code}</td>
+            <td>{roleScope(role)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function ProfileReadout({ data, user }: { data: Directory; user: Profile }) {
+  const departments = catalogRows(data, "departments");
+  const roles = catalogRows(data, "roles");
+  const assigned = roles.filter((role) => user.roleIds.includes(role.id));
+  const unassigned = roles.filter((role) => !user.roleIds.includes(role.id));
+  const remaining = departments.filter(
+    (item) => item.id !== user.primaryDepartmentId && !user.otherDepartmentIds.includes(item.id),
+  );
+  const labels = new Map(
+    departments.map((item) => [item.id, choiceName(data.departments, item) + (item.enabled ? "" : "（停用）")]),
+  );
+  const departmentName = (id: string) => labels.get(id) ?? "当前目录未列出";
+  return (
+    <>
+      <dl className="[&_dt]:text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 [&_dd]:whitespace-pre-wrap">
+        <dt>档案状态</dt>
+        <dd>
+          <State enabled={user.enabled} />
+          {!user.enabled && " · 不计入站点预览"}
+        </dd>
+        <dt>主部门</dt>
+        <dd>{departmentName(user.primaryDepartmentId)}</dd>
+        <dt>兼职部门</dt>
+        <dd>{user.otherDepartmentIds.map(departmentName).join("、") || "无"}</dd>
+      </dl>
+      <section className="space-y-2 border-t pt-2">
+        {assigned.length > 0 && <ProfileRoleTable roles={assigned} title="档案角色" />}
+        {!user.roleIds.length && <p>暂无档案角色</p>}
+        {assigned.length < user.roleIds.length && (
+          <p>当前目录未列出 {user.roleIds.length - assigned.length} 个已分配角色。</p>
+        )}
+        <p className="text-muted-foreground">档案角色仅供试算，不代表实际权限。</p>
+        {assigned.length > 0 && <ProfileMenus data={data} roleIds={assigned.map((role) => role.id)} mode="view" />}
+      </section>
+      {(remaining.length > 0 || unassigned.length > 0) && (
+        <details className="space-y-2 border-t pt-3">
+          <summary className="cursor-pointer font-medium">
+            未分配项（部门 {remaining.length} · 角色 {unassigned.length}）
+          </summary>
+          {remaining.length > 0 && (
+            <p className="whitespace-pre-wrap">
+              其他部门 · {remaining.map((item) => departmentName(item.id)).join("、")}
+            </p>
+          )}
+          {unassigned.length > 0 && <ProfileRoleTable roles={unassigned} title="未分配角色" />}
+        </details>
+      )}
+    </>
   );
 }
 
@@ -528,8 +611,6 @@ const newProfile: Omit<Profile, "id"> = {
 
 function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean }) {
   const { data, user, trigger } = props;
-  const departments = catalogRows(data, "departments");
-  const available = catalogRows(data, "roles");
   const { station, role } = useStation();
   const status = useRef<HTMLInputElement>(null);
   const roles = useRef<HTMLLegendElement>(null);
@@ -541,6 +622,9 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
   const [enabled, setEnabled] = useState(initial.enabled);
   const [roleIds, setRoleIds] = useState(initial.roleIds);
   const editable = role === "operator" && !props.readOnly;
+  const viewing = user && !editable;
+  const departments = viewing ? [] : catalogRows(data, "departments");
+  const available = viewing ? [] : catalogRows(data, "roles");
   const otherDepartments = departments.filter((item) => item.id !== primaryDepartmentId && item.enabled);
   const body = { version, name: name.trim(), primaryDepartmentId, otherDepartmentIds, enabled, roleIds };
   const changed =
@@ -589,123 +673,135 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
         onCloseAutoFocus={trigger ? (event) => restoreButtonFocus(trigger, event) : undefined}
       >
         <DialogHeader>
-          <DialogTitle tabIndex={-1}>
+          <DialogTitle tabIndex={-1} className={viewing ? "whitespace-pre-wrap" : undefined}>
             {user ? `${editable ? "修改人员档案" : "查看人员档案"} · ${user.name}` : "新增人员档案"}
           </DialogTitle>
           <DialogDescription>
-            {station.name} · {user ? `档案号 ${user.id}。${impact}` : "仅建虚构档案，不创建登录账号或授予权限。"}
+            {station.name} · {user ? `档案号 ${user.id}` : "仅建虚构档案，不创建登录账号或授予权限。"}
+            {user && editable && `。${impact}`}
+            {viewing && props.linked && " · 已关联本机虚构账号"}
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 [scrollbar-gutter:stable] space-y-3 overflow-y-auto overscroll-contain px-1 py-1">
-          <div className="grid items-start gap-3 sm:grid-cols-2">
-            <label htmlFor="org-profile-name" className="grid gap-1.5">
-              <span className="font-medium">用户名称</span>
-              <Input
-                id="org-profile-name"
-                value={name}
-                maxLength={24}
-                required
-                disabled={locked}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="请输入名称"
-                aria-invalid={Boolean(name && !body.name)}
-              />
-              {name && !body.name && (
-                <span role="alert" className="text-destructive">
-                  请填写名称
-                </span>
-              )}
-            </label>
-            <div className="min-w-0 space-y-1.5">
-              <span className="block font-medium">主部门</span>
-              <Select
-                value={primaryDepartmentId}
-                disabled={locked}
-                onValueChange={(id) => {
-                  setPrimary(id);
-                  setOthers((existing) => existing.filter((other) => other !== id));
-                }}
-              >
-                <SelectTrigger aria-label="主部门" aria-required="true" className={directorySelectClass}>
-                  <SelectValue placeholder="请选择主部门" />
-                </SelectTrigger>
-                <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
-                  {departments.map((item) => (
-                    <SelectItem
-                      key={item.id}
-                      value={item.id}
-                      className="wrap-anywhere whitespace-pre-wrap"
-                      disabled={!item.enabled}
-                    >
-                      {choiceName(data.departments, item)}
-                      {!item.enabled && "（停用）"}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          {otherDepartments.length > 0 && (
-            <fieldset className="flex flex-wrap gap-x-4 gap-y-2" disabled={locked}>
-              <legend className="mb-2 font-medium">兼职部门</legend>
-              {otherDepartments.map((item) => (
-                <label className="inline-flex items-center gap-1.5" key={item.id}>
-                  <input
-                    type="checkbox"
-                    className="accent-primary size-4 shrink-0"
-                    checked={otherDepartmentIds.includes(item.id)}
-                    onChange={() => setOthers(toggle(otherDepartmentIds, item.id))}
+          {viewing ? (
+            <ProfileReadout data={data} user={user} />
+          ) : (
+            <>
+              <div className="grid items-start gap-3 sm:grid-cols-2">
+                <label htmlFor="org-profile-name" className="grid gap-1.5">
+                  <span className="font-medium">用户名称</span>
+                  <Input
+                    id="org-profile-name"
+                    value={name}
+                    maxLength={24}
+                    required
+                    disabled={locked}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="请输入名称"
+                    aria-invalid={Boolean(name && !body.name)}
                   />
-                  {choiceName(data.departments, item)}
+                  {name && !body.name && (
+                    <span role="alert" className="text-destructive">
+                      请填写名称
+                    </span>
+                  )}
                 </label>
-              ))}
-            </fieldset>
-          )}
-          <label className="flex items-center gap-2 font-medium">
-            <input
-              ref={status}
-              type="checkbox"
-              className="accent-primary size-4 shrink-0"
-              checked={enabled}
-              disabled={locked}
-              onChange={(e) => setEnabled(e.target.checked)}
-            />
-            启用档案
-          </label>
-          {user && !enabled && (
-            <p className="text-muted-foreground">
-              站点预览不计入此人。{props.linked && "历史、角色分配和账号关联保留。"}
-            </p>
-          )}
-          <fieldset className="grid gap-2 sm:grid-cols-2">
-            <legend ref={roles} tabIndex={-1} className="focus-visible:ring-ring mb-2 font-medium focus-visible:ring-2">
-              {editable ? "分配角色" : "档案角色"}（{roleIds.length}）· 仅供试算
-            </legend>
-            {!available.length && <p className="text-muted-foreground">暂无档案角色</p>}
-            {available.map((item) => (
-              <label
-                key={item.id}
-                className="has-checked:border-primary/40 has-checked:bg-muted/40 flex items-center gap-2 rounded-lg border p-2.5"
-              >
+                <div className="min-w-0 space-y-1.5">
+                  <span className="block font-medium">主部门</span>
+                  <Select
+                    value={primaryDepartmentId}
+                    disabled={locked}
+                    onValueChange={(id) => {
+                      setPrimary(id);
+                      setOthers((existing) => existing.filter((other) => other !== id));
+                    }}
+                  >
+                    <SelectTrigger aria-label="主部门" aria-required="true" className={directorySelectClass}>
+                      <SelectValue placeholder="请选择主部门" />
+                    </SelectTrigger>
+                    <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
+                      {departments.map((item) => (
+                        <SelectItem
+                          key={item.id}
+                          value={item.id}
+                          className="wrap-anywhere whitespace-pre-wrap"
+                          disabled={!item.enabled}
+                        >
+                          {choiceName(data.departments, item)}
+                          {!item.enabled && "（停用）"}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              {otherDepartments.length > 0 && (
+                <fieldset className="flex flex-wrap gap-x-4 gap-y-2" disabled={locked}>
+                  <legend className="mb-2 font-medium">兼职部门</legend>
+                  {otherDepartments.map((item) => (
+                    <label className="inline-flex items-center gap-1.5" key={item.id}>
+                      <input
+                        type="checkbox"
+                        className="accent-primary size-4 shrink-0"
+                        checked={otherDepartmentIds.includes(item.id)}
+                        onChange={() => setOthers(toggle(otherDepartmentIds, item.id))}
+                      />
+                      {choiceName(data.departments, item)}
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              <label className="flex items-center gap-2 font-medium">
                 <input
+                  ref={status}
                   type="checkbox"
                   className="accent-primary size-4 shrink-0"
-                  checked={roleIds.includes(item.id)}
-                  disabled={locked || (!item.assignable && !initial.roleIds.includes(item.id))}
-                  onChange={() => setRoleIds(toggle(roleIds, item.id))}
+                  checked={enabled}
+                  disabled={locked}
+                  onChange={(e) => setEnabled(e.target.checked)}
                 />
-                <span>
-                  {item.name}
-                  <span className="text-muted-foreground block">
-                    {item.code} · {item.assignable ? scopes[item.scope] : "已停用，不再新分配"}
-                  </span>
-                </span>
+                启用档案
               </label>
-            ))}
-          </fieldset>
-          {initial.roleIds.some(
-            (id) => !roleIds.includes(id) && data.roles.some((item) => item.id === id && !item.assignable),
-          ) && <p className="text-destructive">将撤销已停用的角色，保存后无法重新分配。</p>}
+              {user && !enabled && (
+                <p className="text-muted-foreground">
+                  站点预览不计入此人。{props.linked && "历史、角色分配和账号关联保留。"}
+                </p>
+              )}
+              <fieldset className="grid gap-2 sm:grid-cols-2">
+                <legend
+                  ref={roles}
+                  tabIndex={-1}
+                  className="focus-visible:ring-ring mb-2 font-medium focus-visible:ring-2"
+                >
+                  {editable ? "分配角色" : "档案角色"}（{roleIds.length}）· 仅供试算
+                </legend>
+                {!available.length && <p className="text-muted-foreground">暂无档案角色</p>}
+                {available.map((item) => (
+                  <label
+                    key={item.id}
+                    className="has-checked:border-primary/40 has-checked:bg-muted/40 flex items-center gap-2 rounded-lg border p-2.5"
+                  >
+                    <input
+                      type="checkbox"
+                      className="accent-primary size-4 shrink-0"
+                      checked={roleIds.includes(item.id)}
+                      disabled={locked || (!item.assignable && !initial.roleIds.includes(item.id))}
+                      onChange={() => setRoleIds(toggle(roleIds, item.id))}
+                    />
+                    <span>
+                      {item.name}
+                      <span className="text-muted-foreground block">
+                        {item.code} · {item.assignable ? scopes[item.scope] : "已停用，不再新分配"}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+              {initial.roleIds.some(
+                (id) => !roleIds.includes(id) && data.roles.some((item) => item.id === id && !item.assignable),
+              ) && <p className="text-destructive">将撤销已停用的角色，保存后无法重新分配。</p>}
+            </>
+          )}
           {(effective || proposed || form.trial.pending || form.trial.failure) && (
             <section className="space-y-1 rounded-lg border p-3" aria-live="polite">
               <h3 className="font-medium">试算结果 · {data.draft ? "已存草案" : "样例基准"}</h3>
@@ -735,7 +831,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
               )}
             </section>
           )}
-          {roleIds.length > 0 && <ProfileMenus data={data} roleIds={roleIds} collapsible />}
+          {!viewing && roleIds.length > 0 && <ProfileMenus data={data} roleIds={roleIds} mode="edit" />}
         </div>
         <DialogFooter className="flex-col flex-nowrap sm:flex-col">
           {form.error}
