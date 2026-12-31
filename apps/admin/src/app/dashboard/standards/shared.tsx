@@ -23,6 +23,8 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import type { DispatchCounts } from "../plans/dispatch-counts";
+import { RowMore } from "../plans/row-more";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 
 export const inputTypes = { choice: "单选", multiChoice: "多选", number: "数值", text: "文本" };
 export const displayTypes = { check: "勾选", dropdown: "下拉" };
@@ -145,27 +147,65 @@ export function Picker({
   );
 }
 
+const moreButton = 'button[aria-haspopup="menu"]';
+
+export function adjacentOrderButton(form: HTMLFormElement, index: number) {
+  const buttons = form.querySelectorAll<HTMLButtonElement>(`[data-order-actions] ${moreButton}`);
+  return buttons[index + 1] ?? buttons[index - 1] ?? form.querySelector<HTMLButtonElement>("[data-add-project]");
+}
+
+function followOrderButton(button: HTMLButtonElement) {
+  requestAnimationFrame(() => {
+    // 移到首尾后原方向会禁用，仍在同一行续接。
+    const target = button.disabled ? button.parentElement?.querySelector<HTMLButtonElement>("button:enabled") : button;
+    if (!target) return;
+    resumeTaskFocus(target);
+    if (target.ownerDocument.activeElement === target) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+}
+
 export function OrderButtons<T>({
   removeId,
+  removeHint = "保存后生效。",
   label,
   rows,
   index,
   update,
 }: {
   removeId?: string;
+  removeHint?: string;
   label: string;
   rows: T[];
   index: number;
   update: (rows: T[]) => void;
 }) {
-  function move(offset: number) {
+  function move(offset: number, button: HTMLButtonElement) {
     const next = [...rows];
     const [entry] = next.splice(index, 1);
     next.splice(index + offset, 0, entry);
     update(next);
+    followOrderButton(button);
+  }
+  function remove(trigger: HTMLButtonElement) {
+    // 先把焦点交给仍保留的邻行。最后一条引用移除后由方案编辑器接焦。
+    const target = trigger.form && adjacentOrderButton(trigger.form, index);
+    target?.focus({ preventScroll: true });
+    update(rows.filter((_, i) => i !== index));
+    if (target) followOrderButton(target);
   }
   return (
-    <div className="flex flex-wrap items-center gap-1">
+    <fieldset
+      data-order-actions=""
+      aria-label={`${label}排序与移除`}
+      id={removeId}
+      tabIndex={removeId ? -1 : undefined}
+      onFocus={(event) => {
+        // 从外层“移除”进入时，保留原定位点和菜单自身的无障碍关联。
+        if (event.currentTarget === event.target)
+          event.currentTarget.querySelector<HTMLButtonElement>(moreButton)?.focus();
+      }}
+      className="text-primary flex min-w-0 flex-wrap items-center gap-1 [&_button]:px-2"
+    >
       <Button
         type="button"
         size="sm"
@@ -173,7 +213,7 @@ export function OrderButtons<T>({
         title="上移"
         aria-label={`上移${label}`}
         disabled={index === 0}
-        onClick={() => move(-1)}
+        onClick={(event) => move(-1, event.currentTarget)}
       >
         上移
       </Button>
@@ -184,23 +224,12 @@ export function OrderButtons<T>({
         title="下移"
         aria-label={`下移${label}`}
         disabled={index === rows.length - 1}
-        onClick={() => move(1)}
+        onClick={(event) => move(1, event.currentTarget)}
       >
         下移
       </Button>
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        id={removeId}
-        title="移除"
-        aria-label={`移除${label}`}
-        className="text-destructive"
-        onClick={() => update(rows.filter((_, i) => i !== index))}
-      >
-        移除
-      </Button>
-    </div>
+      <RowMore row={label} actions={[{ label: "移除", name: `移除${label}`, hint: removeHint, select: remove }]} />
+    </fieldset>
   );
 }
 

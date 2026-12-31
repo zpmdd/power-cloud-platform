@@ -415,6 +415,7 @@ export function StandardEditor({
         ))}
         <Button
           type="button"
+          data-add-project=""
           variant="outline"
           disabled={rows.length >= 30}
           onClick={() => {

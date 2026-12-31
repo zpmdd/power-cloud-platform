@@ -252,7 +252,13 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
                   </span>
                 )
               )}
-              <OrderButtons label={ref.name} rows={standards} index={index} update={setStandards} />
+              <OrderButtons
+                label={`第 ${index + 1} 条引用 · ${ref.name}`}
+                removeHint={stopped || latest?.referenceStopped ? "保存后无法重新引用此标准。" : undefined}
+                rows={standards}
+                index={index}
+                update={setStandards}
+              />
               <details className="min-w-0 basis-full">
                 <summary className="text-primary w-fit cursor-pointer text-sm">预览巡视项目</summary>
                 <Items standard={ref} />
