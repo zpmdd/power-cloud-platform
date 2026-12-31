@@ -29,17 +29,17 @@ import {
   ticketStatus,
 } from "./report-metrics";
 import type { Report } from "./safety";
-import { SourceRecord } from "./source-record";
+import { SourceRecord, useReportSource } from "./source-record";
 
 export function TicketTable({
   title,
   rows,
-  select,
+  rowAction,
   byCompletion = false,
 }: {
   title: string;
   rows: TicketRow[];
-  select: (row: TicketRow) => void;
+  rowAction: ReturnType<typeof useReportSource>["rowAction"];
   byCompletion?: boolean;
 }) {
   const completed = "完成时间（东八区）";
@@ -75,7 +75,7 @@ export function TicketTable({
                   variant="ghost"
                   className="text-(--series-primary)"
                   aria-label={`查看${types[row.type]}档案详情 ${row.id}`}
-                  onClick={() => select(row)}
+                  {...rowAction(row)}
                 >
                   查看档案
                 </Button>
@@ -115,7 +115,7 @@ function completionIssue(rows: TicketArchive[], stationId: string, type: TicketT
 function CompletionDetails({ report }: { report: Report }) {
   const { station, role } = useStation();
   const [type, setType] = useState<TicketType | "all">("all");
-  const [source, select] = useState<TicketRow>();
+  const { source, rowAction, back, fallback } = useReportSource<HTMLButtonElement>();
   // 完成时间与归档日可以跨期。查询和导出都只限定完成时间和票种。
   const query = new URLSearchParams({ completedFrom: report.startDate, completedTo: report.endDate });
   if (type !== "all") query.set("type", type);
@@ -129,7 +129,7 @@ function CompletionDetails({ report }: { report: Report }) {
   if (source)
     return (
       <>
-        <Button variant="outline" size="sm" className="justify-self-start" onClick={() => select(undefined)}>
+        <Button variant="outline" size="sm" className="justify-self-start" {...back}>
           <ArrowLeft />
           返回清单
         </Button>
@@ -144,6 +144,7 @@ function CompletionDetails({ report }: { report: Report }) {
           {(["all", "work", "operation"] as const).map((value) => (
             <Button
               key={value}
+              ref={type === value ? fallback : undefined}
               size="sm"
               aria-pressed={type === value}
               variant={type === value ? "outline" : "ghost"}
@@ -183,7 +184,7 @@ function CompletionDetails({ report }: { report: Report }) {
           title="按完成时间核对两票"
           byCompletion
           rows={rows.map((row) => ({ ...row, kind: "tickets", date: row.archivedOn }))}
-          select={select}
+          rowAction={rowAction}
         />
       )}
     </>

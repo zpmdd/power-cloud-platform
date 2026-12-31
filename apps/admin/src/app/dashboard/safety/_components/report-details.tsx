@@ -21,14 +21,13 @@ import {
   measures,
   missingTicketFields,
   type SafetyItem,
-  type StationItem,
   searchFields,
   statusText,
   ticketState,
 } from "./report-metrics";
 import { TicketTable } from "./report-tickets";
 import { type Kind, type Report, safetyPath } from "./safety";
-import { SourceRecord } from "./source-record";
+import { SourceRecord, useReportSource } from "./source-record";
 
 type Props = {
   target: Breakdown;
@@ -42,8 +41,9 @@ type Props = {
 export function ReportDetails({ target, report, project, query, close, openRecord }: Props) {
   const { station, role } = useStation();
   const [keyword, setKeyword] = useState("");
-  const [source, select] = useState<StationItem | undefined>(undefined);
+  const { source, rowAction, back, fallback } = useReportSource<HTMLInputElement>();
   const { title, date, unit } = measures[target.metric];
+  const stationScope = "rows" in target ? "全站（含未填项目部）" : "本站全部项目";
   const request = useResource<SafetyItem[]>(
     role,
     "count" in target ? safetyPath(station.id, `stats/details?${query}&metric=${target.metric}`) : null,
@@ -73,14 +73,13 @@ export function ReportDetails({ target, report, project, query, close, openRecor
             {title} · {count} {unit}
           </DialogTitle>
           <DialogDescription className="text-sm leading-relaxed wrap-anywhere tabular-nums">
-            {project ? `项目部「${project}」` : "本站全部项目"} · {report.startDate} 至 {report.endDate}（北京时间）
-            {"count" in target && " · 当前记录"}
+            {project ? `项目部「${project}」` : stationScope} · {report.startDate} 至 {report.endDate}（北京时间）
           </DialogDescription>
         </DialogHeader>
         {scopeMismatch && <Pending error="明细与所选项目部不符，请重试。" reload={request.reload} />}
         {!scopeMismatch && source && (
           <>
-            <Button variant="outline" size="sm" className="justify-self-start" onClick={() => select(undefined)}>
+            <Button variant="outline" size="sm" className="justify-self-start" {...back}>
               <ArrowLeft />
               返回明细
             </Button>
@@ -93,6 +92,7 @@ export function ReportDetails({ target, report, project, query, close, openRecor
               <div className="relative min-w-0 flex-auto basis-48 sm:max-w-80">
                 <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
                 <Input
+                  ref={fallback}
                   type="search"
                   className="pl-8"
                   value={keyword}
@@ -109,14 +109,11 @@ export function ReportDetails({ target, report, project, query, close, openRecor
             </div>
             {action && <p className="text-muted-foreground text-sm">按次列出操作版本，状态和详情取当前记录。</p>}
             {balance && <p className="text-muted-foreground text-sm">当时未销号的隐患含往期结转，状态取当前记录。</p>}
-            {"rows" in target && (
+            {"rows" in target && target.metric !== "events" && (
               <p className="text-muted-foreground text-sm">
-                含未填项目部的记录。
-                {ticket && "按归档日列示，含作废留档。完成时间可能在其他周期。"}
-                {target.metric === "events" && "按业务日期列示，状态取当前记录。"}
-                {target.metric === "patrols" && "按首次派发日列示有效巡检单，含已归档。"}
-                {target.metric === "withdrawnPatrols" &&
-                  "按首次派发日列示已核撤派原号和留存版本。仅供回查，不计入有效巡检。"}
+                {ticket && "按归档日统计，含作废留档，完成时间可能跨期。"}
+                {target.metric === "patrols" && "含已归档巡检单。"}
+                {target.metric === "withdrawnPatrols" && "已核撤派原号和留存版本仅供回查，不计入有效巡检。"}
                 {ticket &&
                   target.rows.some((row) => row.kind === "tickets" && missingTicketFields(row)) &&
                   " 当前接口未完整提供项目部、状态或完成时间。"}
@@ -142,7 +139,7 @@ export function ReportDetails({ target, report, project, query, close, openRecor
               </Empty>
             )}
             {ticket && results && results.length > 0 && (
-              <TicketTable title={title} rows={results.filter((row) => row.kind === "tickets")} select={select} />
+              <TicketTable title={title} rows={results.filter((row) => row.kind === "tickets")} rowAction={rowAction} />
             )}
             {!ticket && results && results.length > 0 && (
               <div className="max-h-[58dvh] overflow-auto rounded-lg border">
@@ -181,11 +178,9 @@ export function ReportDetails({ target, report, project, query, close, openRecor
                               variant="ghost"
                               className="text-(--series-primary)"
                               aria-label={`查看${title}详情 ${row.id}${version ? ` V${version}` : ""}`}
-                              onClick={() =>
-                                row.kind === "inspections" || row.kind === "hazards"
-                                  ? openRecord(row.kind, row.id)
-                                  : select(row)
-                              }
+                              {...(row.kind === "inspections" || row.kind === "hazards"
+                                ? { onClick: () => openRecord(row.kind, row.id) }
+                                : rowAction(row))}
                             >
                               详情
                             </Button>

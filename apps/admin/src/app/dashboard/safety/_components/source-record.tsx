@@ -1,7 +1,10 @@
+import { useLayoutEffect, useRef, useState } from "react";
+
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { type InspectionReading, roles, statusNames, timestamp } from "@/lib/power";
 
+import { restoreButtonFocus } from "../../_components/return-focus";
 import { useStation } from "../../_components/scope";
 import { Pending } from "../../_components/state";
 import { actionLabels, eventStatuses, eventTypes, type IncidentDetail } from "../../equipment/records";
@@ -20,6 +23,39 @@ import {
 } from "./report-metrics";
 
 type Archive = TicketArchive & { attachment: TicketAttachment };
+
+export function sameSource(row: StationItem, origin: StationItem) {
+  if (row.id !== origin.id || row.kind !== origin.kind) return false;
+  if (row.kind === "tickets" && origin.kind === "tickets") return row.type === origin.type;
+  if (row.kind === "patrols" && origin.kind === "patrols") return row.version === origin.version;
+  return true;
+}
+
+export function useReportSource<T extends HTMLElement>() {
+  const [view, setView] = useState<{ row: StationItem; open: boolean } | undefined>(undefined);
+  const focus = useRef<HTMLButtonElement>(null);
+  const fallback = useRef<T>(null);
+
+  // 只在同窗切换时交接焦点，来源加载完成、搜索和票种切换不参与。
+  useLayoutEffect(() => {
+    if (!view) return;
+    const target = focus.current ?? fallback.current;
+    restoreButtonFocus(target);
+    if (target && target.ownerDocument.activeElement === target) {
+      target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [view]);
+
+  return {
+    source: view?.open ? view.row : undefined,
+    fallback,
+    back: { ref: focus, onClick: () => view && setView({ row: view.row, open: false }) },
+    rowAction: (row: StationItem) => ({
+      ref: view && sameSource(row, view.row) ? focus : undefined,
+      onClick: () => setView({ row, open: true }),
+    }),
+  };
+}
 
 const taskActions = {
   assign: "派发",
