@@ -2,9 +2,9 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { StandardDiff, StoppedReferences } from "../src/app/dashboard/standards/changes";
+import { Issued, StandardDiff, StoppedReferences } from "../src/app/dashboard/standards/changes";
 import { referenceChoices } from "../src/app/dashboard/standards/plan-editor";
-import { referenceUpdates } from "../src/app/dashboard/standards/preview";
+import { referenceUpdates, SnapshotCount } from "../src/app/dashboard/standards/preview";
 import type { Catalog, PlanImpact, Standard } from "../src/app/dashboard/standards/shared";
 import { StandardTree } from "../src/app/dashboard/standards/standard-tables";
 import assert from "node:assert/strict";
@@ -76,6 +76,35 @@ test("虚构目录分开新选与原方案恢复，停止版和空框架均保�
   );
   assert.match(html, /已停止新引用 · 原号只读/);
   assert.match(html, /空框架 · 暂不可引用/);
+});
+
+test("虚构方案全期零单只显示一次，有历史时区分本版快照、零单和未提供", () => {
+  const impact: PlanImpact = {
+    plan,
+    previous: null,
+    updates: [],
+    taskCount: 0,
+    versionTaskCount: 0,
+    unversionedTaskCount: 0,
+    referenceCounts: plan.bindings.map((ref) => ({ ...ref, taskCount: 0 })),
+  };
+  const summary = renderToStaticMarkup(createElement(Issued, { impact })).replace(/<[^>]+>/g, "");
+  assert.match(summary, /全期各版本累计已派 0 单 · 状态未分列 · 仅影响后续派单/);
+  assert.equal(summary.match(/0 单/g)?.length, 1);
+  const detail = renderToStaticMarkup(createElement(Issued, { impact, readOnly: true })).replace(/<[^>]+>/g, "");
+  assert.equal(detail, "全期各版本累计已派 0 单 · 状态未分列");
+  const snapshot = (row: PlanImpact, standard: Standard) =>
+    renderToStaticMarkup(createElement(SnapshotCount, { impact: row, standard }));
+  for (const standard of plan.standards) assert.equal(snapshot(impact, standard), "");
+
+  const history = {
+    ...impact,
+    taskCount: 4,
+    referenceCounts: [{ ...plan.bindings[0], taskCount: 2 }, impact.referenceCounts[1]],
+  };
+  assert.match(snapshot(history, original), /全期含标准 V1 项目快照 2 单/);
+  assert.match(snapshot(history, other), /项目快照 0 单/);
+  assert.match(snapshot({ ...history, referenceCounts: [] }, original), /项目快照 未提供/);
 });
 
 test("虚构方案启用前提示沿用原版，留存方案分列历史，标准改版显示引用状态", () => {

@@ -17,20 +17,54 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { currentPlan, type RemovedPlan } from "../plans/plan-data";
 import { Issued, PlanDiff, StandardDiff, StoppedReferences } from "./changes";
-import { type EditorActions, Items, Picker, type PlanImpact, type Revision, SaveDialog, type Standard } from "./shared";
+import {
+  type EditorActions,
+  Items,
+  Picker,
+  type PlanImpact,
+  type Reference,
+  type Revision,
+  SaveDialog,
+  type Standard,
+} from "./shared";
 
 export type PreviewTarget = { id: string; name: string; kind: "standard" | "plan"; history: boolean };
 type PlanRevision = Revision & Pick<PlanImpact["plan"], "bindings" | "stationId" | "removed">;
 
-function StandardSection({ standard, index }: { standard: Standard; index?: number }) {
+export function SnapshotCount({ impact, standard }: { impact: PlanImpact; standard: Reference }) {
+  const { referenceCounts = [], taskCount } = impact;
+  const count = referenceCounts.find((ref) => ref.id === standard.id && ref.version === standard.version)?.taskCount;
+  if (taskCount === 0 && count === 0) return null;
+  return (
+    <span className="text-muted-foreground text-sm tabular-nums">
+      全期含标准 V{standard.version} 项目快照 {count == null ? "未提供" : `${count} 单`}
+    </span>
+  );
+}
+
+function StandardSection({
+  standard,
+  index,
+  impact,
+  historical,
+}: {
+  standard: Standard;
+  index?: number;
+  impact?: PlanImpact;
+  historical?: boolean;
+}) {
   return (
     <section className="overflow-hidden rounded-lg border">
       <div className="space-y-1 p-3 [overflow-wrap:anywhere]">
-        <h3 className="font-medium">
-          {index !== undefined && `${index + 1}. `}
-          {standard.name} · V{standard.version}
-        </h3>
-        <p className="text-muted-foreground text-xs">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <h3 className="font-medium">
+            {index !== undefined && `${index + 1}. `}
+            {standard.name} · V{standard.version}
+          </h3>
+          {impact && <SnapshotCount impact={impact} standard={standard} />}
+        </div>
+        <p className="text-muted-foreground text-sm">
+          {historical && `标准编号 ${standard.id} · `}
           {standard.groupName && `${standard.groupName} · `}
           {standard.deviceType} · {standard.inspectionType} · 排序 {standard.sortOrder} · {standard.items.length} 项
         </p>
@@ -63,7 +97,7 @@ function UpdateDialog({ impact, ...actions }: EditorActions & { impact: PlanImpa
     <SaveDialog
       {...actions}
       title="确认更新标准引用"
-      detail={`${plan.name} · 方案 V${plan.version} → V${plan.version + 1}。仅替换勾选的标准版本，顺序和其他配置不变。`}
+      detail={`${plan.name} · 方案 V${plan.version} → V${plan.version + 1}。仅更新勾选的引用，顺序和其他配置不变。`}
       path={`standards/plans/${plan.id}/references`}
       body={{ version: plan.version, bindings }}
       expectedPlan={{
@@ -79,27 +113,24 @@ function UpdateDialog({ impact, ...actions }: EditorActions & { impact: PlanImpa
       {updates.map((latest) => {
         const current = plan.standards.find((row) => row.id === latest.id);
         if (!current) return null;
-        const count = impact.referenceCounts.find(
-          (ref) => ref.id === current.id && ref.version === current.version,
-        )?.taskCount;
         return (
           <section key={latest.id} className="space-y-2">
-            <label className="flex items-start gap-2 font-medium [overflow-wrap:anywhere]">
-              <input
-                type="checkbox"
-                className="accent-primary mt-0.5 size-4 shrink-0"
-                disabled={!latest.items.length}
-                checked={chosen.includes(latest.id)}
-                onChange={(event) =>
-                  setChosen(event.target.checked ? [...chosen, latest.id] : chosen.filter((id) => id !== latest.id))
-                }
-              />
-              {current.name} · V{current.version} → V{latest.version}
-            </label>
-            <p className="text-muted-foreground text-sm">
-              全期留有标准 V{current.version} 快照的任务 {count ?? "—"} 单。
-              {!latest.items.length && "最新版没有项目，暂不可更新。"}
-            </p>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+              <label className="flex items-start gap-2 font-medium [overflow-wrap:anywhere]">
+                <input
+                  type="checkbox"
+                  className="accent-primary mt-0.5 size-4 shrink-0"
+                  disabled={!latest.items.length}
+                  checked={chosen.includes(latest.id)}
+                  onChange={(event) =>
+                    setChosen(event.target.checked ? [...chosen, latest.id] : chosen.filter((id) => id !== latest.id))
+                  }
+                />
+                {current.name} · V{current.version} → V{latest.version}
+              </label>
+              <SnapshotCount impact={impact} standard={current} />
+            </div>
+            {!latest.items.length && <p className="text-muted-foreground text-sm">最新版没有项目，暂不可更新。</p>}
             <StandardDiff before={current} after={latest} />
           </section>
         );
@@ -127,12 +158,12 @@ function PlanContents({ impact, historical, update }: { impact: PlanImpact; hist
           {plan.enabled ? "启用" : "停用"}
         </span>
       </div>
-      <Issued impact={impact} />
+      <Issued impact={impact} readOnly />
       <StoppedReferences impact={impact} />
-      {!historical && plan.standards.length > 0 && (
+      {!historical && plan.standards.length > 0 && updates.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-muted-foreground text-sm">
-            {available ? `${available} 项标准可更新引用。` : "暂无可更新的引用。"}
+            {available > 0 && `${available} 项标准可更新引用。`}
             {updates.length > available && `${updates.length - available} 项新版为空框架，仅可对比。`}
             {!plan.enabled && available > 0 && "方案已停用，更新引用不会重新启用。"}
           </span>
@@ -153,16 +184,9 @@ function PlanContents({ impact, historical, update }: { impact: PlanImpact; hist
       {plan.standards.map((standard, index) => {
         const prior = previous?.standards.find((row) => row.id === standard.id);
         const latest = updates.find((row) => row.id === standard.id);
-        const count = impact.referenceCounts.find(
-          (ref) => ref.id === standard.id && ref.version === standard.version,
-        )?.taskCount;
         return (
           <div key={standard.id} className="space-y-2">
-            <StandardSection standard={standard} index={index} />
-            <p className="text-muted-foreground text-xs wrap-anywhere">
-              {historical && `标准编号 ${standard.id} · `}
-              本方案全期历史中，{count ?? "—"} 单留有该标准 V{standard.version} 的项目快照。
-            </p>
+            <StandardSection standard={standard} index={index} impact={impact} historical={historical} />
             {prior && prior.version !== standard.version && (
               <details className="space-y-2">
                 <summary className="cursor-pointer text-(--series-primary)">
@@ -248,7 +272,7 @@ export function Preview({
           <DialogDescription>
             {removed?.stationName ?? station.name} · {target.id}
             {removed && ` · V${removed.version} 已移出目录，仅供查阅`}
-            {!target.history && " · 按启用方案及其引用版本手动派单"}
+            {!target.history && " · 启用后按引用版本手动派单"}
           </DialogDescription>
         </DialogHeader>
         {target.history && !history.data && <Pending {...history} />}
