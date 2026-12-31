@@ -50,7 +50,7 @@ import {
   type LineSelection,
   rememberDeviceTab,
 } from "./device-tabs";
-import { focusDevicePicker } from "./map-device-picker";
+import { focusLocatedDevice } from "./map-device-picker";
 import { overviewOperationsHref, takeOverviewStation } from "./overview-station";
 import { PlantDirectory, plantDirectory } from "./plant-directory";
 import { LineArchive } from "./plant-line-archive";
@@ -155,7 +155,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   const activeTab = standalone && detailTabId(dialog);
   const opener = useRef<HTMLButtonElement | null>(null);
   const currentView = useRef<HTMLButtonElement>(null);
-  const mapPanel = useRef<HTMLDivElement>(null);
+  const pendingLocation = useRef<{ id: string; view: "map" | "positions" } | null>(null);
   const memberHeading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<(HTMLButtonElement | null)[]>([]);
   const [modelRevision, setModelRevision] = useState(0);
@@ -178,6 +178,17 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
       for (const button of targets) restoreButtonFocus(button);
     }
   }, [dialog]);
+
+  // 关窗并切到目标页后只接续一次。清单晚到时不再移动用户的焦点。
+  useEffect(() => {
+    const target = pendingLocation.current;
+    if (!target) return;
+    pendingLocation.current = null;
+    if (dialog || view !== target.view || selected !== target.id) return;
+    const tab = currentView.current;
+    const frame = requestAnimationFrame(() => focusLocatedDevice(tab, target.id));
+    return () => cancelAnimationFrame(frame);
+  }, [dialog, view, selected]);
 
   const areas = useResource<Area>(role, comparing ? null : `${base}/areas`);
   const wholeQuery = assetQuery(station.id, emptyFilters);
@@ -320,6 +331,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
 
   function locate(id: string, target: "map" | "positions" = "positions") {
     if (!canLeavePosition()) return;
+    pendingLocation.current = { id, view: target };
     setShowNeighbors(Boolean(directoryTitle && target === "map"));
     setDialog(undefined);
     setSelected(id);
@@ -329,9 +341,6 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
       zoom: directoryTitle && target === "map" ? Math.max(200, previous.zoom) : previous.zoom,
     }));
     setView(target);
-    requestAnimationFrame(() => {
-      if (mapPanel.current) focusDevicePicker(mapPanel.current, id, currentView.current);
-    });
   }
 
   const root = areas.data;
@@ -735,11 +744,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               </TabsContent>
             )}
             {mapModes.map((mode) => (
-              <TabsContent
-                key={mode}
-                value={mode === "map" && view === "geography" ? "geography" : mode}
-                ref={mode === view ? mapPanel : undefined}
-              >
+              <TabsContent key={mode} value={mode === "map" && view === "geography" ? "geography" : mode}>
                 {!devices && <Pending {...list} />}
                 {devices && !current && !selected && <Empty>该区域没有符合筛选条件的设备</Empty>}
                 {devices && !current && selected && (

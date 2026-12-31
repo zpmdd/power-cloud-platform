@@ -20,14 +20,25 @@ import type { Asset } from "./assets";
 
 type SearchState = { devices: Asset[]; query: string; page: number };
 
-// 换设备时编辑器会重建。只接回空闲焦点，切页后清单仍在读取时先落到当前页签。
-export function focusDevicePicker(panel: Element, id: string, tab?: HTMLButtonElement | null) {
-  const picker = panel.querySelector<HTMLButtonElement>("button[data-device-picker]");
-  if (picker && picker.dataset.devicePicker !== id) return;
-  const target = picker ?? tab;
-  if (!target || target.ownerDocument.activeElement !== target.ownerDocument.body) return;
-  restoreButtonFocus(target);
-  if (target.ownerDocument.activeElement === target) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+// 面板切换时外层节点可能一直挂载。按当前页签关联的面板找选择框。
+export function focusLocatedDevice(tab: HTMLButtonElement | null, id: string) {
+  if (!tab?.isConnected || tab.getAttribute("aria-selected") !== "true") return;
+  const panelId = tab.getAttribute("aria-controls");
+  focusDevicePicker(panelId ? tab.ownerDocument.getElementById(panelId) : null, id, tab);
+}
+
+export function focusDevicePicker(panel: Element | null, id: string, tab?: HTMLButtonElement | null) {
+  const picker = panel?.querySelector<HTMLButtonElement>("button[data-device-picker]");
+  for (const target of [picker?.dataset.devicePicker === id ? picker : null, tab]) {
+    if (!target) continue;
+    const doc = target.ownerDocument;
+    if (doc.activeElement !== doc.body) return;
+    restoreButtonFocus(target);
+    if (doc.activeElement === target) {
+      target.scrollIntoView({ block: "nearest", inline: "nearest" });
+      return;
+    }
+  }
 }
 
 type PickerProps = {

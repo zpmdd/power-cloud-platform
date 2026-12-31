@@ -1,7 +1,7 @@
 import { restoreButtonFocus } from "../src/app/dashboard/_components/return-focus";
 import { bindingTarget, withBindingTrigger } from "../src/app/dashboard/assets/asset-details";
 import { detailTabId, deviceReturnTargets, rememberDeviceTab } from "../src/app/dashboard/assets/device-tabs";
-import { focusDevicePicker } from "../src/app/dashboard/assets/map-device-picker";
+import { focusDevicePicker, focusLocatedDevice } from "../src/app/dashboard/assets/map-device-picker";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -96,4 +96,46 @@ test("虚构设备定位后接回同号选择器，读取中先回页签，保�
   doc.activeElement = button("台账详情");
   focusDevicePicker(panel, "虚构设备丙", tab);
   assert.deepEqual(visible, ["虚构设备乙", "位置标注"]);
+});
+
+test("虚构台账详情关窗后按所选页签找到同号设备，地图已有焦点时保持原位", () => {
+  const body = {};
+  const id = "虚构设备丙";
+  const panels = new Map<string, HTMLButtonElement>();
+  const doc = {
+    body,
+    activeElement: body,
+    getElementById: (key: string) => ({ querySelector: () => panels.get(key) }),
+  };
+  function button(panelId?: string) {
+    return {
+      ownerDocument: doc,
+      isConnected: true,
+      dataset: { devicePicker: id },
+      closest: () => null,
+      getAttribute(key: string) {
+        if (key === "aria-selected") return "true";
+        assert.equal(key, "aria-controls");
+        return panelId;
+      },
+      focus() {
+        doc.activeElement = this;
+      },
+      scrollIntoView() {
+        assert.equal(doc.activeElement, this);
+      },
+    } as unknown as HTMLButtonElement;
+  }
+  const position = button();
+  panels.set("positions", position);
+  focusLocatedDevice(button("positions"), id);
+  assert.equal(doc.activeElement, position);
+
+  const mapTab = button("map");
+  doc.activeElement = body;
+  focusLocatedDevice(mapTab, id);
+  assert.equal(doc.activeElement, mapTab);
+  panels.set("map", button());
+  focusLocatedDevice(mapTab, id);
+  assert.equal(doc.activeElement, mapTab);
 });
