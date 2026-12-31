@@ -31,6 +31,29 @@ import {
   validStoppedOn,
 } from "./register-manual";
 
+export function DraftDescription({ station, draft }: { station: string; draft: Draft }) {
+  const { edit, copy } = draft;
+  const device = edit ?? copy;
+  return (
+    <DialogDescription className="flex flex-wrap items-baseline gap-x-3">
+      <span className="max-sm:w-full">{station}</span>
+      {copy && (
+        <span>
+          复制自 <bdi>{copy.name}</bdi>
+        </span>
+      )}
+      {device && (
+        <span className="flex min-w-0 items-baseline gap-x-1.5">
+          <span className="shrink-0">设备编号</span>
+          <bdi className="min-w-0 text-balance break-all select-all">{device.id}</bdi>
+          {edit && <span className="shrink-0">V{edit.version}</span>}
+        </span>
+      )}
+      <span className="w-full text-balance">仅填虚构资料，不接入采集或告警。</span>
+    </DialogDescription>
+  );
+}
+
 export function RegisterDraft({
   draft,
   close,
@@ -130,12 +153,7 @@ export function RegisterDraft({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{edit ? "修改手工台账" : createTitle}</DialogTitle>
-          <DialogDescription className="wrap-anywhere">
-            {station.name}
-            {edit && ` · ${edit.id} · V${edit.version}`}
-            {copy && ` · 复制自 ${copy.name}（${copy.id}）`}
-            <span className="block">仅填虚构资料，手工台账不接入采集或告警。</span>
-          </DialogDescription>
+          <DraftDescription station={station.name} draft={draft} />
         </DialogHeader>
         <Failure failure={failure} />
         {loading ? (
