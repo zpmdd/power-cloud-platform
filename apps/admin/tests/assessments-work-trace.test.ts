@@ -69,6 +69,18 @@ test("虚构同名考核项按选中笔核对原月和版次，仅携带本笔�
   const html = renderToStaticMarkup(createElement(TraceDetails, { trace, allowItemName: true }));
   for (const text of ["人工初登", row.month, selected.id, row.itemName, "2.45 元", registration.note])
     assert.ok(html.includes(text));
+  assert.ok(html.includes(`初登原值 V1　${row.itemName} · 2 次 · 奖励 2.45 元`));
+  assert.doesNotMatch(html, /撤回后/);
+});
+
+test("虚构单笔核对只列一组初登读数，奖励合计的减少额和单位另列", () => {
+  const eligible = withdrawalBlock(trace, row, "operator", true) === undefined;
+  const html = renderToStaticMarkup(createElement(TraceDetails, { trace, allowItemName: true, eligible }));
+  assert.ok(html.includes(`记录号　${row.id} · 人工初登原值 V1 · 有效记录`));
+  for (const text of [row.itemName, "2 次", registration.note]) assert.equal(html.split(text).length - 1, 1);
+  assert.match(html, /奖励金额<\/dt><dd[^>]*>2\.45 元<\/dd>/);
+  assert.match(html, /奖励合计减少 <strong class="[^"]*whitespace-nowrap[^"]*">2\.45 元<\/strong>/);
+  assert.ok(html.includes("明细、年度汇总和导出均不再计入。保留原号，不自动重录。"));
 });
 
 test("虚构原号保留初登及退出事件，撤回前阶段与有效范围分开呈现", () => {

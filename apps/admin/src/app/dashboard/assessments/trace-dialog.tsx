@@ -25,15 +25,25 @@ import { RecordDetails } from "./assessment-dialog";
 import { type Assessment, kinds, yuan } from "./assessments";
 import { matchesTrace, type RecordTrace, withdrawalBlock, withdrawalRecorded, withdrawalRequest } from "./record-trace";
 
-export function TraceDetails({ trace, allowItemName }: { trace: RecordTrace; allowItemName: boolean }) {
+export function TraceDetails({
+  trace,
+  allowItemName,
+  eligible = false,
+}: {
+  trace: RecordTrace;
+  allowItemName: boolean;
+  eligible?: boolean;
+}) {
   const { record, initial, active, registration, withdrawal } = trace;
   return (
     <div className="space-y-3 text-sm wrap-anywhere">
-      <p>
-        {trace.month} · {trace.source === "manual" ? "人工初登" : "来源未核明"} ·{" "}
-        {active ? "有效记录" : "已撤回，仅留存，不计入有效汇总"}
-      </p>
-      {initial && (
+      {!eligible && (
+        <p>
+          {trace.month} · {trace.source === "manual" ? "人工初登" : "来源未核明"} ·{" "}
+          {active ? "有效记录" : "已撤回，仅留存，不计入有效汇总"}
+        </p>
+      )}
+      {!eligible && initial && (
         <p>
           初登原值 V{initial.version}　{initial.itemName} · {number(initial.value)} {initial.unit} ·{" "}
           {kinds[initial.kind]} {yuan(initial.amountFen)} 元
@@ -41,7 +51,14 @@ export function TraceDetails({ trace, allowItemName }: { trace: RecordTrace; all
       )}
       {!registration && <p>缺少初登记录。</p>}
       {withdrawal && <p>退出版本 V{withdrawal.version}，原号与初登信息保留。</p>}
-      <RecordDetails record={record} originalView allowItemName={allowItemName} />
+      <RecordDetails record={record} originalView allowItemName={allowItemName} verifiedInitial={eligible} />
+      {eligible && (
+        <p className="bg-destructive/5 border-destructive/40 rounded-md border p-3">
+          撤回后，该站 {trace.month} 的{kinds[record.kind]}有效记录减少一笔，{kinds[record.kind]}合计减少{" "}
+          <strong className="font-semibold whitespace-nowrap tabular-nums">{yuan(record.amountFen)} 元</strong>。
+          明细、年度汇总和导出均不再计入。保留原号，不自动重录。
+        </p>
+      )}
     </div>
   );
 }
@@ -161,7 +178,7 @@ export function TraceDialog(props: Props) {
             reload={source.reload}
           />
         )}
-        {trace && site && <TraceDetails trace={trace} allowItemName={site.allowItemName} />}
+        {trace && site && <TraceDetails trace={trace} allowItemName={site.allowItemName} eligible={eligible} />}
         {blocked && (
           <p role="status" className="rounded-md border p-3 text-sm">
             {blocked}
@@ -169,10 +186,6 @@ export function TraceDialog(props: Props) {
         )}
         {eligible && trace && (
           <div className="space-y-3 text-sm wrap-anywhere">
-            <p className="bg-destructive/5 border-destructive/40 rounded-md border p-3">
-              撤回后，该站 {trace.month} 的{kinds[trace.record.kind]}有效记录减少一笔，{kinds[trace.record.kind]}
-              合计减少 {yuan(trace.record.amountFen)} 元。明细、年度汇总和导出均不再计入。保留原号，不自动重录。
-            </p>
             <div className="space-y-2">
               <Label htmlFor="withdrawal-reason">撤回原因（必填）</Label>
               <Textarea

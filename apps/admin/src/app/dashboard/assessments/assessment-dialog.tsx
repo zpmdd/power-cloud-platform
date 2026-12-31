@@ -68,17 +68,19 @@ export function RecordDetails({
   record,
   originalView,
   allowItemName,
+  verifiedInitial,
 }: {
   record: Detail;
   originalView?: boolean;
   allowItemName: boolean;
+  verifiedInitial?: boolean;
 }) {
   const original = record.supplement?.original && originalForService(record.supplement.original, allowItemName);
   const withdrawn = record.history.some((event) => event.action === "withdraw");
   return (
     <div className="space-y-4">
       <p className="text-sm wrap-anywhere">
-        记录号　{record.id} · V{record.version}
+        记录号　{record.id} · {verifiedInitial ? `人工初登原值 V${record.version} · 有效记录` : `V${record.version}`}
       </p>
       <dl className="bg-muted/60 grid grid-cols-2 gap-3 rounded-lg p-3 text-sm wrap-anywhere tabular-nums">
         {[
