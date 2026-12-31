@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
@@ -16,11 +16,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { CaseDetail, type KnowledgeCase, recorded, sourceLabel, Timing } from "./case-info";
 
 type Action = { stationId: string; shared: boolean; items: KnowledgeCase[]; filters?: Record<string, string> };
+type Preview = Action & { trigger: HTMLButtonElement | null };
 type TableProps = { rows: KnowledgeCase[]; manage: boolean; refresh: () => void; filters?: Record<string, string> };
 const pageSize = 10;
 
@@ -36,9 +38,11 @@ function references(rows: KnowledgeCase[]) {
 export function useSharePreview(filters?: Record<string, string>) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
-  const [action, setAction] = useState<Action>();
+  const [action, setAction] = useState<Preview>();
 
   function preview(shared: boolean, chosen: KnowledgeCase[]) {
+    // 核对期间按钮会暂时禁用，打开预览时已无法读到原焦点。
+    const trigger = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
     void execute(async (signal) => {
       const result = await jsonRequest<Action>(role, stationPath(station.id, "knowledge/shares/preview"), signal, {
         method: "POST",
@@ -52,7 +56,7 @@ export function useSharePreview(filters?: Record<string, string>) {
       ) {
         throw new ApiError("预览与本页所选案例不一致，请刷新后重新选择。", 409);
       }
-      return { ...result, filters };
+      return { ...result, filters, trigger };
     }, setAction);
   }
   return { busy, failure, action, setAction, preview };
@@ -268,11 +272,12 @@ function ShareStatus({ shared }: { shared: boolean }) {
   );
 }
 
-export function ShareDialog({ action, close, refresh }: { action: Action; close: () => void; refresh: () => void }) {
+export function ShareDialog({ action, close, refresh }: { action: Preview; close: () => void; refresh: () => void }) {
   const { station, role } = useStation();
   const { busy, failure, execute } = useOperation();
   const [note, setNote] = useState("");
   const noteId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
   const label = action.shared ? "共享至本站知识库" : "取消共享";
 
   function save() {
@@ -299,9 +304,17 @@ export function ShareDialog({ action, close, refresh }: { action: Action; close:
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto wrap-anywhere sm:max-w-xl" showCloseButton={!busy}>
-        <DialogHeader className="pr-6">
-          <DialogTitle>
+      <DialogContent
+        className="wrap-anywhere sm:max-w-2xl"
+        showCloseButton={!busy}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          heading.current?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={action.trigger ? (event) => restoreButtonFocus(action.trigger, event) : undefined}
+      >
+        <DialogHeader>
+          <DialogTitle ref={heading} tabIndex={-1}>
             {label}预览 · {action.items.length} 条
           </DialogTitle>
           <DialogDescription>
@@ -309,27 +322,25 @@ export function ShareDialog({ action, close, refresh }: { action: Action; close:
             {action.shared ? "共享后，本站授权角色可在知识中心查阅。" : "案例将从本站知识中心移除，原记录保留。"}
           </DialogDescription>
         </DialogHeader>
-        <ul className="min-w-0 divide-y text-[0.8125rem] [overflow-wrap:anywhere]">
+        <ul className="min-w-0 divide-y text-sm">
           {action.items.map((row) => (
-            <li key={row.id} className="space-y-1 py-2">
+            <li key={row.id} className="space-y-2 py-4 first:pt-0 last:pb-0">
               <div className="font-medium">
                 {row.deviceName} · {row.categoryName}
               </div>
-              <p className="text-muted-foreground text-xs">
-                {sourceLabel(row)} · 共享 V{row.version} · {row.location || "位置未登记"}
+              <p className="text-muted-foreground">
+                {sourceLabel(row)} · 共享 V{row.version} · 案例编号 {row.id}
               </p>
-              <p className="text-muted-foreground text-xs">案例编号 {row.id}</p>
-              <div className="text-muted-foreground flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+              <p>位置 · {row.location || "未登记"}</p>
+              <div className="text-muted-foreground grid gap-x-3 gap-y-1 tabular-nums sm:grid-cols-2">
                 <span>发现 {recorded(row.discoveredAt, "未知")}</span>
                 <span>恢复 {recorded(row.recoveredAt)}</span>
                 <span>报缺 {recorded(row.reportedAt)}</span>
                 <span>归档 {recorded(row.archivedAt)}</span>
               </div>
-              <p className="whitespace-pre-wrap">{row.description || "描述未记录"}</p>
+              <p className="whitespace-pre-wrap">故障描述 · {row.description || "未记录"}</p>
               <p className="whitespace-pre-wrap">处理结果 · {row.result || "未记录"}</p>
-              <div className="text-xs">
-                <Timing row={row} />
-              </div>
+              <Timing row={row} />
             </li>
           ))}
         </ul>

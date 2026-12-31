@@ -9,12 +9,14 @@ import {
   LossInput,
   Timeline,
 } from "../src/app/dashboard/defects/defect-detail";
+import { DefectPhotoPicker } from "../src/app/dashboard/defects/defect-photos";
 import {
   changeDefect,
   type Detail,
   lossForReview,
   parseLossInput,
   reportDefect,
+  reportDetails,
   saveCategory,
 } from "../src/app/dashboard/defects/defects";
 import { Dialog } from "../src/components/ui/dialog";
@@ -77,6 +79,21 @@ const first = submit(original, 17);
 const returned = append(first, { action: "return", role: "reviewer", status: "returned" });
 const failure = (status: number) => (error: unknown) => error instanceof ApiError && error.status === status;
 const noop = () => assert.fail("仅静态渲染");
+
+test("虚构报缺与处理初始选填项留空，附图保留样例确认", () => {
+  assert.deepEqual(reportDetails("", "", "", ""), {});
+  const loss = renderToStaticMarkup(
+    createElement(LossInput, { role: "operator", item: original, value: "", onChange: noop, disabled: false }),
+  );
+  const photos = renderToStaticMarkup(
+    createElement(DefectPhotoPicker, { photos: [], onChange: noop, disabled: false, onPreparing: noop }),
+  );
+  assert.match(loss, /补报损失电量（选填，kWh）/);
+  assert.match(photos, /PNG 或 JPEG/);
+  assert.match(photos, /仅添加虚构样例图片/);
+  assert.match(photos, /<button[^>]+disabled=""[^>]*>.*选择样例图片/);
+  assert.doesNotMatch(loss + photos, /aria-invalid="true"|role="alert"/);
+});
 
 test("仅运行员可在未报的普通单和航巡单提交时补报，未知、零值和非法输入有别", () => {
   const field = (item: Detail, role: Role = "operator", value = "") =>

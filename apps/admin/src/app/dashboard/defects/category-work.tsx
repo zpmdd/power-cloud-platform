@@ -183,7 +183,9 @@ export function CategoryList({
   reload: (result?: CategoryRemovalResult) => void;
 }) {
   const [checked, setChecked] = useState(new Set<string>());
-  const [view, setView] = useState<CategoryView | { mode: "remove"; item: ManagedCategory } | undefined>(undefined);
+  const [view, setView] = useState<
+    CategoryView | { mode: "remove"; item: ManagedCategory; trigger?: HTMLButtonElement } | undefined
+  >(undefined);
   const managed = managedCatalog(categories) ? categories : undefined;
   const writable = !readOnly && !!managed;
   const counts = new Map<string, number>();
@@ -195,8 +197,8 @@ export function CategoryList({
   );
   const { visible, pager, first } = useTableRows(rows, {});
   const { items, selected, single } = categoryTargets(visible, checked, managed);
-  function remove(item: ManagedCategory) {
-    if (writable && !view) setView({ mode: "remove", item });
+  function remove(item: ManagedCategory, trigger?: HTMLButtonElement) {
+    if (writable && !view) setView({ mode: "remove", item, trigger });
   }
   function toggle(rows: Category[], value: boolean) {
     const next = new Set(checked);
@@ -270,7 +272,7 @@ export function CategoryList({
                   disabled={!single || !!view}
                   aria-label="将所选类别移出目录"
                   title="勾选本页一个类别后移出目录"
-                  onClick={() => single && remove(single)}
+                  onClick={(event) => single && remove(single, event.currentTarget)}
                 >
                   <FolderMinus />
                   移出目录
@@ -388,6 +390,7 @@ export function CategoryList({
       {view?.mode === "remove" && writable && (
         <CategoryRemoval
           item={view.item}
+          trigger={view.trigger}
           close={close}
           reload={(result) => {
             close();

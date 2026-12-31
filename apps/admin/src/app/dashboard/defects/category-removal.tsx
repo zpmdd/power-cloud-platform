@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -15,6 +15,7 @@ import { useOperation } from "@/hooks/use-resource";
 import type { Station } from "@/lib/power";
 
 import { useDiscardChanges } from "../_components/discard-changes";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import {
   type CategoryRemovalResult,
@@ -43,14 +44,17 @@ export function RemovalSummary({ station, item }: { station: Pick<Station, "id" 
 
 export function CategoryRemoval({
   item,
+  trigger,
   close,
   reload,
 }: {
   item: ManagedCategory;
+  trigger?: HTMLButtonElement;
   close: () => void;
   reload: (result?: CategoryRemovalResult) => void;
 }) {
   const { station, role, actorId } = useStation();
+  const heading = useRef<HTMLHeadingElement>(null);
   const [source] = useState(station);
   const [reason, setReason] = useState("");
   const [confirmed, setConfirmed] = useState(false);
@@ -68,32 +72,44 @@ export function CategoryRemoval({
 
   return (
     <Dialog open onOpenChange={(open) => !open && cancel()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
+      <DialogContent
+        className="sm:max-w-lg"
+        showCloseButton={!busy}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          heading.current?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={trigger ? (event) => restoreButtonFocus(trigger, event) : undefined}
+      >
         <DialogHeader>
-          <DialogTitle>移出缺陷类别</DialogTitle>
+          <DialogTitle ref={heading} tabIndex={-1}>
+            移出缺陷类别
+          </DialogTitle>
           <DialogDescription>
-            移出后该类别退出现行目录，新报缺不可再选。已有工单的办理和统计不受影响，可在“已移出”中按原编号查阅历版和工单。
+            新报缺将无法选用此类别，原工单办理及统计不受影响。历版与工单保留在“已移出”。
           </DialogDescription>
         </DialogHeader>
         <RemovalSummary station={source} item={item} />
-        <Label htmlFor="category-removal-reason">移出原因（必填，最多 1000 字）</Label>
-        <Textarea
-          id="category-removal-reason"
-          value={reason}
-          required
-          maxLength={1000}
-          disabled={blocked}
-          onChange={(event) => setReason(event.target.value)}
-        />
-        <Label className="items-start leading-5">
+        <div className="space-y-2">
+          <Label htmlFor="category-removal-reason">移出原因（必填，最多 1000 字）</Label>
+          <Textarea
+            id="category-removal-reason"
+            value={reason}
+            required
+            maxLength={1000}
+            disabled={blocked}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </div>
+        <Label className="items-start leading-relaxed">
           <input
             type="checkbox"
-            className="mt-1"
+            className="accent-primary mt-1 size-4 shrink-0"
             checked={confirmed}
             disabled={blocked}
             onChange={(event) => setConfirmed(event.target.checked)}
           />
-          我已核对以上类别和版本，确认移出目录。移出后不可恢复，原编号不再复用。
+          已核对类别和版本，确认移出后不可恢复，原编号不再复用。
         </Label>
         {failure && (
           <p role="alert" className="text-destructive text-sm">

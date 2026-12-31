@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { type Role, roles } from "@/lib/power";
@@ -96,8 +96,8 @@ export function ShareHistory({ id }: { id: string }) {
     <section className="min-w-0 space-y-2 border-t pt-3">
       <h3 className="text-sm font-semibold">共享记录</h3>
       {!history.data && <Pending {...history} />}
-      {history.data?.length === 0 && <p className="text-muted-foreground text-xs">暂无可追溯的共享操作。</p>}
-      <ol className="divide-y text-xs">
+      {history.data?.length === 0 && <p className="text-muted-foreground text-sm">暂无共享记录。</p>}
+      <ol className="divide-y text-sm">
         {history.data?.map((change) => (
           <li key={change.version} className="space-y-1 py-2">
             <div className="flex flex-wrap items-center justify-between gap-1">
@@ -130,6 +130,7 @@ export function CaseDetail({
   allowOriginal?: boolean;
 }) {
   const { station, role } = useStation();
+  const heading = useRef<HTMLHeadingElement>(null);
   const prefix = manage ? "knowledge/shares/" : "knowledge/";
   const path = stationPath(station.id, prefix + encodeURIComponent(id));
   const detail = useResource<KnowledgeCase>(role, path);
@@ -154,24 +155,30 @@ export function CaseDetail({
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-3xl">
-        <DialogHeader className="min-w-0 pr-6">
-          <DialogTitle className="leading-snug [overflow-wrap:anywhere]">
-            {row ? `${row.deviceName} · ${row.categoryName}` : "案例详情"}
+      <DialogContent
+        className="grid-rows-[auto_minmax(0,1fr)_auto] wrap-anywhere sm:max-w-3xl"
+        aria-describedby={undefined}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          heading.current?.focus({ preventScroll: true });
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle ref={heading} tabIndex={-1}>
+            案例详情
           </DialogTitle>
-          <DialogDescription>
-            {station.name}
-            {row && ` · ${sourceLabel(row)}`}
-          </DialogDescription>
         </DialogHeader>
         {!row && <Pending reload={reload} error={error()} />}
         {row && (
-          <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-1">
+          <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-1">
             <dl className="grid min-w-0 gap-x-5 gap-y-3 leading-relaxed text-[length:var(--work-body)] sm:grid-cols-2">
               {[
-                ["案例编号", row.id],
+                ["设备名称", row.deviceName],
+                ["故障类别", row.categoryName],
                 ["设备类型", row.deviceType],
                 ["设备编号", row.deviceId],
+                ["案例编号", row.id],
+                ["案例来源", sourceLabel(row)],
                 ["站内位置", row.location || "未登记"],
                 ["故障描述", row.description || "未记录"],
                 ["处理结果", row.result || "未记录"],
@@ -188,7 +195,7 @@ export function CaseDetail({
               ].map(([name, value]) => (
                 <div
                   key={name}
-                  className={`grid grid-cols-[5em_minmax(0,1fr)] gap-2 ${name === "故障描述" || name === "处理结果" ? "bg-muted/30 col-span-full border-y py-3" : ""}`}
+                  className={`grid grid-cols-[5em_minmax(0,1fr)] gap-2 ${["站内位置", "故障描述", "处理结果"].includes(name) ? "col-span-full" : ""}`}
                 >
                   <dt className="text-muted-foreground">{name}</dt>
                   <dd className="whitespace-pre-wrap tabular-nums">{value}</dd>
@@ -204,7 +211,7 @@ export function CaseDetail({
                 <dt className="text-muted-foreground">共享状态</dt>
                 <dd>
                   {row.shared ? "本站已共享" : "未共享"} · V{row.version}
-                  {row.changedAt && <p className="text-muted-foreground text-xs">最近变更 {recorded(row.changedAt)}</p>}
+                  {row.changedAt && <p className="text-muted-foreground text-sm">最近变更 {recorded(row.changedAt)}</p>}
                 </dd>
               </div>
             </dl>
@@ -222,6 +229,7 @@ export function CaseDetail({
             {manage && <ShareHistory id={row.id} />}
           </div>
         )}
+        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );

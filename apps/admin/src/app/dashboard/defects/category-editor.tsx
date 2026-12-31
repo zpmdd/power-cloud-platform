@@ -52,12 +52,14 @@ export function CategoryEditor({
   const operation = toggle ? toggleLabel : editLabel;
   const limitHours = Number(hours);
   const validHours = /^\d+$/.test(hours) && limitHours >= 1 && limitHours <= 8760;
-  const duplicate = [...categories, ...removedCategories].some(
-    (other) =>
-      other.id !== item?.id &&
-      other.deviceType === deviceType &&
-      other.name.toLowerCase() === name.trim().toLowerCase(),
-  );
+  const duplicate =
+    !!name.trim() &&
+    [...categories, ...removedCategories].some(
+      (other) =>
+        other.id !== item?.id &&
+        other.deviceType === deviceType &&
+        other.name.toLowerCase() === name.trim().toLowerCase(),
+    );
   const unchanged = item && item.name === name.trim() && item.limitHours === limitHours && item.enabled === enabled;
   const blocked = busy || Boolean(failure?.conflict);
   const canSave =
@@ -77,12 +79,10 @@ export function CategoryEditor({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
+      <DialogContent className="wrap-anywhere sm:max-w-md" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{operation}缺陷类别</DialogTitle>
-          <DialogDescription>
-            {station.name} · {item ? `${item.deviceType} · V${item.version}` : "新增后默认启用，仅限本站使用。"}
-          </DialogDescription>
+          <DialogDescription>{item ? `${item.deviceType} · V${item.version}` : "新增后在本站启用。"}</DialogDescription>
         </DialogHeader>
         <form
           id="defect-category"
@@ -131,7 +131,7 @@ export function CategoryEditor({
               <p className="text-muted-foreground">
                 {enabled
                   ? "启用后可再次选择此类别报缺。"
-                  : "停用后不能再选择此类别报缺。类别变更历史保留，已有工单沿用原类别名称，仍可查询和处理。"}
+                  : "停用后不可用于新报缺。保留变更历史，已有工单沿用原名，仍可查询和处理。"}
               </p>
             </div>
           ) : (
@@ -145,11 +145,12 @@ export function CategoryEditor({
                   disabled={blocked}
                   value={name}
                   aria-invalid={duplicate}
+                  aria-describedby={duplicate ? "category-name-error" : undefined}
                   placeholder="同一设备类型下名称唯一"
                   onChange={(event) => setName(event.target.value)}
                 />
                 {duplicate && (
-                  <p className="text-destructive text-xs" role="alert">
+                  <p id="category-name-error" className="text-destructive text-sm" role="alert">
                     此设备类型已有同名类别，请检查现行目录及移出记录。
                   </p>
                 )}
@@ -164,27 +165,27 @@ export function CategoryEditor({
                   value={hours}
                   placeholder="1 至 8760 的整数"
                   aria-invalid={Boolean(hours) && !validHours}
+                  aria-describedby={hours && !validHours ? "category-hours-error" : undefined}
                   onChange={(event) => setHours(event.target.value)}
                 />
                 {hours && !validHours && (
-                  <p className="text-destructive text-xs" role="alert">
+                  <p id="category-hours-error" className="text-destructive text-sm" role="alert">
                     请输入 1 至 8760 的整数。
                   </p>
                 )}
               </div>
-              {item && <p className="text-muted-foreground text-xs">修改不影响历史工单保存的类别名称。</p>}
+              {item && <p className="text-muted-foreground text-sm">历史工单保留原类别名称。</p>}
             </>
           )}
           {item && (
             <div className="space-y-2">
-              <Label htmlFor="category-reason">变更原因</Label>
+              <Label htmlFor="category-reason">变更原因（必填）</Label>
               <Textarea
                 id="category-reason"
                 required
                 maxLength={1000}
                 value={reason}
                 disabled={blocked}
-                placeholder={`请填写${operation}原因`}
                 onChange={(event) => setReason(event.target.value)}
               />
             </div>

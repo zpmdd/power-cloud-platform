@@ -1,12 +1,13 @@
 import { useState } from "react";
 
-import { ArrowLeft, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -58,15 +59,16 @@ export function CategoryHistory({
           {source?.name ?? "原单电站不可用"} · {item.deviceType} · {item.name} · #{item.id}
         </DialogDescription>
       </DialogHeader>
-      {back && (
-        <Button className="w-fit" variant="outline" size="sm" onClick={back}>
-          <ArrowLeft />
-          返回类别列表
-        </Button>
-      )}
-      {stationId && <p className="text-muted-foreground text-xs">原单未记录类别版本与时限。</p>}
+      {stationId && <p className="text-muted-foreground text-sm">原单未记录类别版本与时限。</p>}
       {source && !history.data && <Pending {...history} />}
       {history.data && <CategoryVersions rows={history.data} />}
+      <DialogFooter showCloseButton={!back}>
+        {back && (
+          <Button variant="outline" onClick={back}>
+            返回类别列表
+          </Button>
+        )}
+      </DialogFooter>
     </>
   );
 }
@@ -80,7 +82,7 @@ export function CategoryVersions({ rows }: { rows: CategoryRevision[] }) {
         .reverse()
         .map((event) => (
           <li key={event.version} className="space-y-1.5 py-3 first:pt-0">
-            <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            <div className="text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
               <span className="font-medium text-(--series-primary)">
                 V{event.version} · {events[event.action]}
               </span>
@@ -238,7 +240,7 @@ export function CategoryDialog({
   select: (category: Category) => void;
   reload: () => void;
 }) {
-  const { role, station } = useStation();
+  const { role } = useStation();
   const [deviceType, setType] = useState("");
   const [keyword, setKeyword] = useState("");
   const [enabled, setEnabled] = useState("");
@@ -253,23 +255,6 @@ export function CategoryDialog({
       item.name.toLowerCase().includes(keyword.trim().toLowerCase()),
   );
 
-  if (view && view.mode !== "history" && canWrite) {
-    return (
-      <CategoryEditor
-        item={view.mode === "create" ? undefined : view.item}
-        toggle={view.mode === "toggle"}
-        types={types}
-        categories={managed}
-        removedCategories={removedCategories}
-        close={back}
-        reload={() => {
-          back();
-          reload();
-        }}
-      />
-    );
-  }
-
   return (
     <Dialog
       open
@@ -277,24 +262,21 @@ export function CategoryDialog({
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] min-w-0 grid-cols-1 overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="sm:max-w-3xl" {...(view?.mode !== "history" && { "aria-describedby": undefined })}>
         {view?.mode === "history" ? (
           <CategoryHistory item={view.item} back={back} />
         ) : (
           <>
             <DialogHeader>
               <DialogTitle>缺陷类别{canWrite ? "管理" : "查询"}</DialogTitle>
-              <DialogDescription>
-                {station.name}
-                {categories && (managed ? " · 现行目录" : " · 仅可查询启用类别")}
-              </DialogDescription>
+              {categories && !managed && <p className="text-muted-foreground text-sm">仅显示已启用类别</p>}
             </DialogHeader>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="w-36">
+            <div className="flex flex-wrap items-center gap-2 [&_[role=combobox]]:h-[40px] [&_input]:h-[40px] [&>button]:h-[40px]">
+              <div className="min-w-0 flex-[1_1_10rem]">
                 <Choice label="设备类型" options={types} value={deviceType} onChange={setType} />
               </div>
               {managed && (
-                <div className="w-32">
+                <div className="min-w-0 flex-[1_1_9rem]">
                   <Choice
                     label="启用状态"
                     options={[
@@ -311,7 +293,7 @@ export function CategoryDialog({
                 aria-label="搜索类别名称"
                 placeholder="搜索类别名称"
                 maxLength={80}
-                className="flex-[1_1_10rem]"
+                className="flex-[2_1_11rem]"
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
               />
@@ -370,9 +352,24 @@ export function CategoryDialog({
                 </table>
               </div>
             )}
+            <DialogFooter showCloseButton />
           </>
         )}
       </DialogContent>
+      {view && view.mode !== "history" && canWrite && (
+        <CategoryEditor
+          item={view.mode === "create" ? undefined : view.item}
+          toggle={view.mode === "toggle"}
+          types={types}
+          categories={managed}
+          removedCategories={removedCategories}
+          close={back}
+          reload={() => {
+            back();
+            reload();
+          }}
+        />
+      )}
     </Dialog>
   );
 }

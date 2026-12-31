@@ -68,17 +68,19 @@ export function HistoricalResultFields({
   value,
   onChange,
   disabled,
+  missingSource,
 }: {
   value: Draft;
   onChange: (next: Draft) => void;
   disabled: boolean;
+  missingSource?: boolean;
 }) {
   return (
-    <details className="bg-background space-y-2 rounded-md border p-3">
+    <details className="bg-background space-y-3 rounded-md border p-3">
       <summary className="cursor-pointer font-medium">补录虚构历史资料（选填）</summary>
-      <p className="text-muted-foreground text-xs leading-relaxed">
+      <p className="text-muted-foreground text-sm leading-relaxed">
         {notice}
-        合格和逾期两项一并更新，单独登记部门标记不改变前两项。各取本轮最近一次摘录，退回后须重新登记，旧版仍可回看。
+        合格和逾期同步更新，单记部门标记不影响两项结果。以本轮最新摘录为准，退回后须重录，旧版保留。
       </p>
       <div className="grid gap-3 @sm:grid-cols-2">
         {fields.map(({ key, label, yes, no }) => (
@@ -121,17 +123,21 @@ export function HistoricalResultFields({
             onChange({ ...value, departmentMark: next === "skip" ? undefined : mark });
           }}
         />
-        <p className="text-muted-foreground text-xs">{markNotice}“本次不摘录”保留本轮标记，选择“未登记”后显示“—”。</p>
+        <p className="text-muted-foreground text-sm">{markNotice}“本次不摘录”保留原值，“未登记”记为“—”。</p>
       </div>
-      <Label htmlFor="defect-source-note">虚构原始资料来源说明（补录时必填）</Label>
-      <Textarea
-        id="defect-source-note"
-        value={value.sourceNote}
-        disabled={disabled}
-        maxLength={1000}
-        placeholder="请注明虚构原件及对应条目，勿填实际资料"
-        onChange={(event) => onChange({ ...value, sourceNote: event.target.value })}
-      />
+      <div className="space-y-2">
+        <Label htmlFor="defect-source-note">来源说明（补录时必填）</Label>
+        <Textarea
+          id="defect-source-note"
+          aria-invalid={missingSource}
+          aria-describedby={missingSource ? "defect-source-error" : undefined}
+          value={value.sourceNote}
+          disabled={disabled}
+          maxLength={1000}
+          placeholder="请注明虚构原件及对应条目，勿填实际资料"
+          onChange={(event) => onChange({ ...value, sourceNote: event.target.value })}
+        />
+      </div>
     </details>
   );
 }

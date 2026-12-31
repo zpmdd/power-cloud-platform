@@ -32,7 +32,7 @@ export function ShareNoteDialog({
   trigger: HTMLButtonElement;
   close: () => void;
 }) {
-  const { role, station } = useStation();
+  const { role } = useStation();
   const { path, current, error, reload } = useShareNotes(row);
   const { busy, failure, execute } = useOperation();
   const noteId = useId();
@@ -82,90 +82,97 @@ export function ShareNoteDialog({
   return (
     <Dialog open onOpenChange={(open) => !open && cancel()}>
       <DialogContent
-        className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
+        className="sm:max-w-xl"
         showCloseButton={!busy}
         onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
       >
-        <DialogHeader className="min-w-0 pr-6">
+        <DialogHeader>
           <DialogTitle>修改共享说明</DialogTitle>
           <DialogDescription className="wrap-anywhere">
-            {station.name} · 仅供本站管理查阅，不改变共享状态、案例正文或原单。
+            说明仅限本站管理查阅，不改变共享状态、案例正文或原单。
           </DialogDescription>
         </DialogHeader>
         <div className="bg-muted space-y-1 rounded-md p-3 text-sm wrap-anywhere">
+          <p className="font-medium">
+            {row.deviceName} · {row.categoryName}
+          </p>
           <p>
             {sourceLabel(row)} · 案例编号 {row.id}
           </p>
           <p>
-            {row.deviceName} · {row.categoryName}
-          </p>
-          <p>
             {row.shared ? "已共享" : "未共享"} · 共享 V{row.version}
           </p>
-          {current && (
-            <p className="whitespace-pre-wrap">
-              原说明 · V{current.noteVersion} · {current.note ?? "未登记"}
-            </p>
-          )}
+          {current &&
+            (current.note ? (
+              <details>
+                <summary className="text-primary w-fit cursor-pointer">原说明 · V{current.noteVersion}</summary>
+                <p className="mt-2 whitespace-pre-wrap">{current.note}</p>
+              </details>
+            ) : (
+              <p>原说明 · V{current.noteVersion} · 未登记</p>
+            ))}
         </div>
         {!current && <Pending error={error} reload={reload} />}
         {current && (
-          <form
-            className="space-y-4 text-sm"
-            onSubmit={(event) => {
-              event.preventDefault();
-              save();
-            }}
-          >
-            <label className="grid gap-2" htmlFor={noteId}>
-              共享说明
-              <Textarea
-                id={noteId}
-                required
-                maxLength={1000}
-                value={value}
-                disabled={busy}
-                onChange={(event) => {
-                  setDraft(event.target.value);
-                  setConfirmed(false);
-                }}
-              />
-            </label>
-            <label className="grid gap-2" htmlFor={reasonId}>
-              变更原因
-              <Textarea
-                id={reasonId}
-                required
-                maxLength={1000}
-                value={reason}
-                disabled={busy}
-                onChange={(event) => {
-                  setReason(event.target.value);
-                  setConfirmed(false);
-                }}
-              />
-            </label>
-            <label className="flex items-start gap-2">
-              <input
-                type="checkbox"
-                className="mt-1 accent-(--series-primary)"
-                checked={confirmed}
-                disabled={busy}
-                onChange={(event) => setConfirmed(event.target.checked)}
-              />
-              已核对案例和原说明，确认仅修改本站共享说明
-            </label>
-            <Failure failure={failure} />
-            {failure && <p>请先保留输入，关闭后刷新列表并核对说明修订记录。不会自动重发。</p>}
+          <>
+            <form
+              id={`${noteId}-form`}
+              className="space-y-4 text-sm"
+              onSubmit={(event) => {
+                event.preventDefault();
+                save();
+              }}
+            >
+              <label className="grid gap-2" htmlFor={noteId}>
+                共享说明（必填）
+                <Textarea
+                  id={noteId}
+                  required
+                  maxLength={1000}
+                  value={value}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setDraft(event.target.value);
+                    setConfirmed(false);
+                  }}
+                />
+              </label>
+              <label className="grid gap-2" htmlFor={reasonId}>
+                变更原因（必填）
+                <Textarea
+                  id={reasonId}
+                  required
+                  maxLength={1000}
+                  value={reason}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setReason(event.target.value);
+                    setConfirmed(false);
+                  }}
+                />
+              </label>
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-1 size-4 shrink-0 accent-(--series-primary)"
+                  checked={confirmed}
+                  disabled={busy}
+                  onChange={(event) => setConfirmed(event.target.checked)}
+                />
+                已核对案例和原说明，确认仅修改本站共享说明
+              </label>
+              <Failure failure={failure} />
+              {failure && <p>请先保留输入，关闭后刷新列表并核对说明修订记录。不会自动重发。</p>}
+            </form>
             <DialogFooter>
               <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
                 取消
               </Button>
-              <Button type="submit" disabled={!ready}>
+              <Button type="submit" form={`${noteId}-form`} disabled={!ready}>
                 {busy ? "正在保存…" : "保存说明"}
               </Button>
             </DialogFooter>
-          </form>
+          </>
         )}
         {discardDialog}
       </DialogContent>

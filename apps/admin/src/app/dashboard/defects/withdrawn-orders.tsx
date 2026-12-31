@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { History } from "lucide-react";
 
@@ -7,6 +7,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -20,6 +21,10 @@ import { Empty, Pending } from "../_components/state";
 import { useTableRows } from "../organization/list-tools";
 import { type Defect, detailPath, type OrderDetail, queryFor, timeText } from "./defects";
 import { WithdrawnRecord } from "./withdrawal-record";
+
+function focusBack(button: HTMLButtonElement | null) {
+  button?.focus({ preventScroll: true });
+}
 
 function Original({ row }: { row: Defect }) {
   const { station, role, actorId } = useStation();
@@ -37,6 +42,7 @@ export function WithdrawnOrders({ sourceId }: { sourceId?: string }) {
   const { station, role, actorId } = useStation();
   const [input, setInput] = useState("");
   const [selected, select] = useState<Defect>();
+  const returnTo = useRef<Defect | null>(null);
   const id = input.trim().replace(/^#/, "");
   const path = stationPath(station.id, "defects/withdrawn");
   const search = useResource<Defect[]>(role, sourceId ? path + queryFor({ id: sourceId }) : path, actorId);
@@ -72,42 +78,69 @@ export function WithdrawnOrders({ sourceId }: { sourceId?: string }) {
   if (selected)
     return (
       <>
-        <Button variant="outline" size="sm" onClick={() => select(undefined)}>
-          返回已撤回清单
-        </Button>
         <Original row={selected} />
+        <DialogFooter showCloseButton>
+          <Button
+            ref={focusBack}
+            variant="outline"
+            onClick={() => {
+              returnTo.current = selected;
+              select(undefined);
+            }}
+          >
+            返回已撤回清单
+          </Button>
+        </DialogFooter>
       </>
     );
   return (
     <>
-      <Input
-        type="search"
-        aria-label="已撤回原单完整单号"
-        placeholder="按完整单号查询，可带 #"
-        value={input}
-        onChange={(event) => {
-          setInput(event.target.value);
-          first();
-        }}
-      />
+      <div className="grid gap-2">
+        <label className="font-medium" htmlFor="withdrawn-order-id">
+          原单编号
+        </label>
+        <Input
+          id="withdrawn-order-id"
+          type="search"
+          aria-label="已撤回原单完整单号"
+          placeholder="完整单号，可带 #"
+          value={input}
+          onChange={(event) => {
+            setInput(event.target.value);
+            first();
+          }}
+        />
+      </div>
       {!rows && <Pending {...search} />}
       {rows && !results.length && <Empty>{id ? "未找到该单号的撤回记录。" : "本站暂无已撤回原单。"}</Empty>}
       {visible.map((row) => (
         <div key={row.id} className="flex flex-wrap items-center gap-2 border-b pb-3 text-sm">
-          <div className="min-w-0 flex-1 basis-56 wrap-anywhere">
+          <div className="min-w-0 flex-1 basis-56 wrap-anywhere tabular-nums">
             <p>
               {row.deviceName} · #{row.id} · V{row.version}
             </p>
-            <p className="text-muted-foreground text-xs">
+            <p className="text-muted-foreground text-sm">
               报缺 {timeText(row.reportedAt)} · 已撤回 {timeText(row.withdrawal?.at)}
             </p>
           </div>
-          <Button variant="ghost" size="sm" aria-label={`查看已撤回原单 ${row.id}`} onClick={() => select(row)}>
+          <Button
+            ref={(button) => {
+              if (button && returnTo.current === row) {
+                returnTo.current = null;
+                button.focus();
+              }
+            }}
+            variant="ghost"
+            size="sm"
+            aria-label={`查看已撤回原单 ${row.id}`}
+            onClick={() => select(row)}
+          >
             查原单
           </Button>
         </div>
       ))}
       {results.length > 0 && pager}
+      <DialogFooter showCloseButton />
     </>
   );
 }
@@ -121,11 +154,11 @@ export function WithdrawnDialog({ stationName }: { stationName: string }) {
           已撤回原单
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>已撤回原单</DialogTitle>
           <DialogDescription className="wrap-anywhere whitespace-pre-wrap">
-            {stationName} · 全部撤回记录 · 只读 · 东八区
+            {stationName} · 只读 · 东八区
           </DialogDescription>
         </DialogHeader>
         <WithdrawnOrders />

@@ -1,14 +1,7 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -114,16 +107,16 @@ export function ReportDialog({
       }}
     >
       <DialogContent
-        className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] overflow-y-auto sm:max-w-3xl"
+        aria-describedby={undefined}
+        className="grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-3xl"
         showCloseButton={!busy}
       >
         <DialogHeader>
           <DialogTitle>设备报缺</DialogTitle>
-          <DialogDescription>{station.name} · 仅限虚构样例</DialogDescription>
         </DialogHeader>
         <form
           id="defect-report"
-          className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-1 wrap-anywhere [&_[role=combobox]]:h-9 [&_input:not([type=checkbox])]:h-9"
+          className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-1 wrap-anywhere [&_[role=combobox]]:h-[40px] [&_input:not([type=checkbox])]:h-[40px]"
           onSubmit={(event) => {
             event.preventDefault();
             if (!canSave) return;
@@ -183,7 +176,7 @@ export function ReportDialog({
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="min-w-0 space-y-2">
-              <Label htmlFor="report-device">所属设备</Label>
+              <Label htmlFor="report-device">所属设备（必填）</Label>
               <Choice
                 id="report-device"
                 label="设备"
@@ -202,7 +195,7 @@ export function ReportDialog({
               />
             </div>
             <div className="min-w-0 space-y-2">
-              <Label htmlFor="report-category">缺陷类别</Label>
+              <Label htmlFor="report-category">缺陷类别（必填）</Label>
               <Choice
                 id="report-category"
                 label="缺陷类别"
@@ -215,9 +208,9 @@ export function ReportDialog({
                   setCategoryError("");
                 }}
               />
-              {category && <p className="text-muted-foreground text-xs">示例消缺时限 {category.limitHours} 小时</p>}
+              {category && <p className="text-muted-foreground text-sm">示例消缺时限 {category.limitHours} 小时</p>}
               {categoryError && (
-                <p role="alert" className="text-destructive text-xs">
+                <p role="alert" className="text-destructive text-sm">
                   {categoryError}
                 </p>
               )}
@@ -228,28 +221,42 @@ export function ReportDialog({
                 />
               )}
               {legacy && options && (
-                <p role="status" className="text-muted-foreground text-xs">
-                  旧服务无法核对类别版本。名称或时限有变化时，请重新选择后再报缺。
+                <p role="status" className="text-muted-foreground text-sm">
+                  旧服务无法核对类别版本，名称或时限变化后请重选。
                 </p>
               )}
               {options?.length === 0 && (
-                <p className="text-muted-foreground text-xs">该设备暂无启用类别，可在类别管理中新增或启用。</p>
+                <p className="text-muted-foreground text-sm">该设备暂无启用类别，请先新增或启用类别。</p>
               )}
             </div>
           </div>
-          {allowDiscovery && (
-            <div className="space-y-2">
-              <Label htmlFor="report-discovered">发现时间（选填，东八区）</Label>
+          <div className="grid gap-4 md:grid-cols-2">
+            {allowDiscovery && (
+              <div className="min-w-0 space-y-2">
+                <Label htmlFor="report-discovered">发现时间（东八区）</Label>
+                <Input
+                  id="report-discovered"
+                  type="datetime-local"
+                  step={1}
+                  value={discoveredAt}
+                  disabled={busy}
+                  onChange={(event) => setDiscoveredAt(event.target.value)}
+                />
+              </div>
+            )}
+            <div className="space-y-2 only:col-span-full">
+              <Label htmlFor="report-discoverer">发现人</Label>
               <Input
-                id="report-discovered"
-                type="datetime-local"
-                step={1}
-                value={discoveredAt}
+                id="report-discoverer"
+                value={discoveredBy}
                 disabled={busy}
-                onChange={(event) => setDiscoveredAt(event.target.value)}
+                maxLength={224}
+                autoComplete="off"
+                placeholder="仅填写虚构称呼"
+                onChange={(event) => setDiscoveredBy(event.target.value)}
               />
             </div>
-          )}
+          </div>
           <div className="space-y-2">
             <Label htmlFor="report-description">缺陷描述（必填）</Label>
             <Textarea
@@ -276,7 +283,7 @@ export function ReportDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="report-location">缺陷位置（选填）</Label>
+              <Label htmlFor="report-location">缺陷位置</Label>
               <Input
                 id="report-location"
                 value={location}
@@ -287,19 +294,7 @@ export function ReportDialog({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="report-discoverer">发现人（选填）</Label>
-              <Input
-                id="report-discoverer"
-                value={discoveredBy}
-                disabled={busy}
-                maxLength={224}
-                autoComplete="off"
-                placeholder="仅填写虚构称呼"
-                onChange={(event) => setDiscoveredBy(event.target.value)}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="report-power">影响发电功率（kW，选填）</Label>
+              <Label htmlFor="report-power">影响发电功率（kW）</Label>
               <Input
                 id="report-power"
                 inputMode="decimal"
@@ -311,7 +306,7 @@ export function ReportDialog({
                 onChange={(event) => setPower(event.target.value)}
               />
               {invalidPower && (
-                <p id="report-power-error" role="alert" className="text-destructive text-xs">
+                <p id="report-power-error" role="alert" className="text-destructive text-sm">
                   请输入非负数，整数部分最多 12 位，最多三位小数。
                 </p>
               )}
@@ -324,28 +319,29 @@ export function ReportDialog({
                 value={loss}
                 disabled={busy}
                 aria-invalid={!validLoss}
+                aria-describedby={!validLoss ? "report-loss-error" : undefined}
                 placeholder="未知请留空，无损失填 0"
                 onChange={(event) => setLoss(event.target.value)}
               />
               {!validLoss && (
-                <p role="alert" className="text-destructive text-xs">
+                <p id="report-loss-error" role="alert" className="text-destructive text-sm">
                   请输入 0 至 1,000,000,000 的整数。
                 </p>
               )}
             </div>
-            <Label className="self-center sm:mt-5">
-              <input
-                type="checkbox"
-                className="accent-primary size-4"
-                checked={shutdown}
-                disabled={busy}
-                onChange={(event) => setShutdown(event.target.checked)}
-              />
-              设备已停机
-            </Label>
           </div>
+          <Label className="w-fit cursor-pointer">
+            <input
+              type="checkbox"
+              className="accent-primary size-4"
+              checked={shutdown}
+              disabled={busy}
+              onChange={(event) => setShutdown(event.target.checked)}
+            />
+            设备已停机
+          </Label>
           <div className="space-y-2">
-            <Label htmlFor="report-review-type">审核类型（原单摘录，选填）</Label>
+            <Label htmlFor="report-review-type">审核类型（原单摘录）</Label>
             <Textarea
               id="report-review-type"
               rows={1}
@@ -365,7 +361,7 @@ export function ReportDialog({
             )}
           </div>
           <div className="space-y-2">
-            <Label htmlFor="report-safety">安全措施（选填）</Label>
+            <Label htmlFor="report-safety">安全措施</Label>
             <Textarea
               id="report-safety"
               value={measures}

@@ -58,7 +58,7 @@ export function WithdrawalDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && cancel()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!busy}>
+      <DialogContent className="sm:max-w-2xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>撤回误报</DialogTitle>
           <DialogDescription className="wrap-anywhere whitespace-pre-wrap">
@@ -70,22 +70,24 @@ export function WithdrawalDialog({
         {item && current && (
           <>
             <p className="bg-muted rounded-md p-3 text-sm">
-              当前状态为待消缺。确认后退出待办和有效缺陷统计，不能再处理。原单和全部履历保留，可在“已撤回原单”中按号查阅。
+              撤回后退出待办和有效缺陷统计，不能再处理。原单及全部履历保留在“已撤回原单”。
             </p>
             <OriginalReport item={item} />
             <details className="space-y-3 text-sm">
               <summary className="cursor-pointer">首报及订正履历（{item.history.length}） · 东八区</summary>
               <Timeline defectId={item.id} history={item.history} />
             </details>
-            <Label htmlFor="withdraw-reason">撤回原因（必填）</Label>
-            <Textarea
-              id="withdraw-reason"
-              maxLength={1000}
-              required
-              value={reason}
-              disabled={busy || !!failure}
-              onChange={(event) => setReason(event.target.value)}
-            />
+            <div className="space-y-2">
+              <Label htmlFor="withdraw-reason">撤回原因（必填）</Label>
+              <Textarea
+                id="withdraw-reason"
+                maxLength={1000}
+                required
+                value={reason}
+                disabled={busy || !!failure}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </div>
             {failure && (
               <p role="alert" className="text-destructive text-sm">
                 {failure.conflict ? failure.message : "未能核对撤回结果。"}{" "}
@@ -98,6 +100,7 @@ export function WithdrawalDialog({
               </Button>
               <Button
                 type="button"
+                variant="destructive"
                 disabled={!why || busy || !!failure}
                 onClick={() => {
                   if (!why || busy || failure) return;

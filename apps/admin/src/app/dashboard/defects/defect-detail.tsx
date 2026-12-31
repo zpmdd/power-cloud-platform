@@ -90,12 +90,12 @@ export function LossInput({
         onChange={(event) => onChange(event.target.value)}
       />
       {invalid ? (
-        <p id="defect-loss-help" role="alert" className="text-destructive text-xs">
+        <p id="defect-loss-help" role="alert" className="text-destructive text-sm">
           请输入 0 至 1,000,000,000 的整数。
         </p>
       ) : (
-        <p id="defect-loss-help" className="text-muted-foreground text-xs leading-relaxed">
-          仅随本次处理结果提交，审核员确认归档前不计入演示月报。
+        <p id="defect-loss-help" className="text-muted-foreground text-sm leading-relaxed">
+          随处理结果提交，确认归档前不计入演示月报。
         </p>
       )}
     </div>
@@ -234,7 +234,7 @@ function Processing({
     recoveredAt && item.discoveredAt != null && (earliest === null || Date.parse(`${recoveredAt}+08:00`) < earliest),
   );
   const discardMessage = submitting
-    ? "继续操作将清除当前工单未保存的文字、历史资料、恢复时刻、补报电量和选图。请先留存需要的内容。"
+    ? "将清除本单未保存的文字、历史资料、恢复时刻、补报电量和选图。"
     : "继续操作将清除当前工单未提交的审核意见。";
 
   function clearProgress() {
@@ -302,13 +302,13 @@ function Processing({
           </p>
           <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{returned.note}</p>
           {previous && "recoveredAt" in previous && (
-            <p className="text-xs leading-relaxed">
-              上次提交的恢复时刻 {timeText(previous.recoveredAt)}。修订时需重新确认，留空不沿用。
+            <p className="text-sm leading-relaxed">
+              上次提交的恢复时刻 {timeText(previous.recoveredAt)}。本次留空不沿用。
             </p>
           )}
           {previous && previous.proposedLostKwh !== undefined && (
-            <p className="text-xs leading-relaxed">
-              上次补报 {lossText(previous.proposedLostKwh)} 已退回。本次如需补报，请重新填写，留空不沿用。
+            <p className="text-sm leading-relaxed">
+              上次补报 {lossText(previous.proposedLostKwh)} 已退回，本次留空不沿用。
             </p>
           )}
         </div>
@@ -350,7 +350,7 @@ function Processing({
               </div>
               {progress !== null && (
                 <div className="bg-muted/30 space-y-2 rounded-lg border p-3">
-                  <Label htmlFor="defect-progress">本次处理进展</Label>
+                  <Label htmlFor="defect-progress">本次处理进展（必填）</Label>
                   <Textarea
                     id="defect-progress"
                     maxLength={1000}
@@ -359,9 +359,14 @@ function Processing({
                     placeholder="填写检查情况或已完成的处理步骤"
                     onChange={(event) => setProgress(event.target.value)}
                   />
-                  <HistoricalResultFields value={original} onChange={setOriginal} disabled={blocked} />
+                  <HistoricalResultFields
+                    value={original}
+                    onChange={setOriginal}
+                    disabled={blocked}
+                    missingSource={missingSource}
+                  />
                   <fieldset className="min-w-0 space-y-2">
-                    <legend className="sr-only">本次进展附图</legend>
+                    <legend className="text-sm font-medium">本次进展附图</legend>
                     <DefectPhotoPicker
                       photos={progressPhotos}
                       onChange={setProgressPhotos}
@@ -371,7 +376,7 @@ function Processing({
                   </fieldset>
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     {missingSource && (
-                      <span className="text-destructive mr-auto text-sm" role="alert">
+                      <span id="defect-source-error" className="text-destructive mr-auto text-sm" role="alert">
                         请补充虚构历史资料的来源说明。
                       </span>
                     )}
@@ -405,7 +410,7 @@ function Processing({
           >
             <Label htmlFor="defect-note">
               {returned && "修订"}
-              {submitting ? "消缺措施与处理结果" : "审核意见（退回必填，归档选填）"}
+              {submitting ? "消缺措施与处理结果（必填）" : "审核意见（退回必填，归档选填）"}
             </Label>
             <Textarea
               id="defect-note"
@@ -415,7 +420,6 @@ function Processing({
               value={note}
               className="min-h-20"
               onChange={(event) => setNote(event.target.value)}
-              placeholder={submitting ? "措施和复测结果" : undefined}
             />
             {submitting && "recoveredAt" in item && (
               <div className="space-y-2">
@@ -429,11 +433,12 @@ function Processing({
                   value={recoveredAt}
                   disabled={blocked}
                   aria-invalid={earlyRecovery}
+                  aria-describedby={earlyRecovery ? "defect-recovered-error" : undefined}
                   aria-description="归档不自动补记恢复时刻"
                   onChange={(event) => setRecoveredAt(event.target.value)}
                 />
                 {earlyRecovery && (
-                  <p role="alert" className="text-destructive text-xs">
+                  <p id="defect-recovered-error" role="alert" className="text-destructive text-sm">
                     {earliest === null
                       ? "原发现时间或时区不明，请核对或留空恢复时间。"
                       : `恢复时刻不能早于 ${recoveryMin?.replace("T", " ")}。`}
@@ -456,7 +461,9 @@ function Processing({
           </form>
           {hasDraft && !saving && (
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-muted-foreground text-sm leading-relaxed">当前工单有未保存的草稿。</p>
+              <p role="status" className="text-muted-foreground">
+                草稿未保存
+              </p>
               <Button type="button" size="sm" variant="outline" onClick={() => setDiscard("all")}>
                 放弃草稿
               </Button>
@@ -485,7 +492,7 @@ function Processing({
                 <Button variant="outline" onClick={cancelDiscard}>
                   返回表单
                 </Button>
-                <Button disabled={saving} onClick={discardDraft}>
+                <Button variant="destructive" disabled={saving} onClick={discardDraft}>
                   {discardProgress ? "放弃进展" : "放弃并继续"}
                 </Button>
               </DialogFooter>
@@ -512,7 +519,7 @@ function Processing({
                   审核归档
                 </Button>
                 <Dialog open={confirming} onOpenChange={setConfirming}>
-                  <DialogContent>
+                  <DialogContent className="sm:max-w-md">
                     <DialogHeader>
                       <DialogTitle>确认归档这条缺陷？</DialogTitle>
                       <ArchiveDescription item={item} />
@@ -619,6 +626,7 @@ export function DefectSummary({
   currentCategory?: ManagedCategory;
   history?: Detail["history"];
 }) {
+  const historyTitle = useRef<HTMLHeadingElement>(null);
   const unknownLoss = item.status === "archived" ? "未知（未报）" : "初报未知";
   const fields = [
     ["所属设备", `${item.deviceName || "设备名未记录"} · ${item.deviceId?.trim() ? item.deviceId : "编号未记录"}`],
@@ -655,14 +663,23 @@ export function DefectSummary({
                 历次记录（{history.length}）
               </Button>
             </DialogTrigger>
-            <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+            <DialogContent
+              className="sm:max-w-2xl"
+              onOpenAutoFocus={(event) => {
+                event.preventDefault();
+                historyTitle.current?.focus({ preventScroll: true });
+              }}
+            >
               <DialogHeader>
-                <DialogTitle>历次处理与审核记录</DialogTitle>
+                <DialogTitle ref={historyTitle} tabIndex={-1}>
+                  历次处理与审核记录
+                </DialogTitle>
                 <DialogDescription className="[overflow-wrap:anywhere]">
                   {item.deviceName} · {item.categoryName} · #{item.id} · 东八区
                 </DialogDescription>
               </DialogHeader>
               <Timeline defectId={item.id} history={history} newestFirst />
+              <DialogFooter showCloseButton />
             </DialogContent>
           </Dialog>
         )}

@@ -142,13 +142,11 @@ export function DefectPhotoPicker({
   }
 
   return (
-    <section className="min-w-0 space-y-2 text-[0.8125rem]" aria-label="本步附图">
-      <div className="flex flex-wrap items-center gap-2">
-        <h4 className="font-medium">本步附图</h4>
-        <span role="status" className="text-muted-foreground text-[length:var(--work-note)] tabular-nums">
-          选填 · {photos.length} / {maxPhotos} 张
-        </span>
-      </div>
+    <section className="min-w-0 space-y-2 text-sm" aria-label="本步附图">
+      <p role="status" className="text-muted-foreground tabular-nums">
+        选填 · {photos.length} / {maxPhotos} 张
+        {remaining > 0 && <> · PNG 或 JPEG，本机重命名并压缩至每张 {maxPhotoBytes / 1024} KiB 以内</>}
+      </p>
       {photos.length > 0 && (
         <ul className="space-y-1.5">
           {photos.map((photo, index) => (
@@ -163,9 +161,6 @@ export function DefectPhotoPicker({
       )}
       {remaining > 0 && (
         <>
-          <p className="text-muted-foreground leading-relaxed text-[length:var(--work-note)]">
-            仅限虚构 PNG 或 JPEG，本机重命名并压缩至每张 {maxPhotoBytes / 1024} KiB 以内。
-          </p>
           <label className="flex cursor-pointer items-start gap-2 leading-relaxed">
             <input
               type="checkbox"
@@ -177,7 +172,7 @@ export function DefectPhotoPicker({
                 setConfirmed(event.target.checked);
               }}
             />
-            我确认即将添加的图片均为虚构样例
+            我确认仅添加虚构样例图片
           </label>
           <div className="flex flex-wrap items-center gap-2">
             <input

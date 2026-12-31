@@ -71,7 +71,7 @@ export function CorrectionDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && cancel()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
+      <DialogContent className="sm:max-w-xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>修改缺陷原单</DialogTitle>
           <DialogDescription className="wrap-anywhere">
@@ -81,62 +81,73 @@ export function CorrectionDialog({
         {!item && <Pending {...detail} />}
         {item && !current && <Pending error="原单已变更，请刷新清单后重新选择。" reload={refresh} />}
         {item && current && (
-          <form
-            className="space-y-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!canSave) return;
-              void execute(
-                (signal) => correctDefect(role, item, signal, after, why, actorId),
-                (saved) => {
-                  refresh();
-                  toast.success("订正已保存", { description: `#${saved.id} · V${saved.version} · 待消缺` });
-                },
-              );
-            }}
-          >
-            <p className="text-muted-foreground text-sm">仅可订正描述和位置，变更记入原单履历。</p>
-            <fieldset className="space-y-2" disabled={locked}>
-              <Label htmlFor="correct-description">缺陷描述（必填）</Label>
-              <Textarea
-                id="correct-description"
-                required
-                maxLength={1000}
-                value={description}
-                onChange={(event) => setDescription(event.target.value)}
-              />
-              <Label htmlFor="correct-location">缺陷位置（选填）</Label>
-              <Textarea
-                id="correct-location"
-                maxLength={1000}
-                value={location}
-                onChange={(event) => setLocation(event.target.value)}
-              />
-              <Label htmlFor="correct-reason">订正原因（必填）</Label>
-              <Textarea
-                id="correct-reason"
-                required
-                maxLength={1000}
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-              />
-            </fieldset>
-            <CorrectionValues before={item} after={after} />
-            {changes.length > 0 && (
-              <p className="text-muted-foreground text-sm" role="status">
-                本次修改 · {changes.join("、")}
-              </p>
-            )}
-            <Failure failure={failure} onRefresh={() => confirmDiscard(refresh)} />
+          <>
+            <form
+              id="correct-defect"
+              className="space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!canSave) return;
+                void execute(
+                  (signal) => correctDefect(role, item, signal, after, why, actorId),
+                  (saved) => {
+                    refresh();
+                    toast.success("订正已保存", { description: `#${saved.id} · V${saved.version} · 待消缺` });
+                  },
+                );
+              }}
+            >
+              <p className="text-muted-foreground text-sm">订正将记入原单履历。</p>
+              <fieldset className="min-w-0 space-y-4" disabled={locked}>
+                <div className="space-y-2">
+                  <Label htmlFor="correct-description">缺陷描述（必填）</Label>
+                  <Textarea
+                    id="correct-description"
+                    required
+                    maxLength={1000}
+                    value={description}
+                    onChange={(event) => setDescription(event.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="correct-location">缺陷位置（选填）</Label>
+                  <Textarea
+                    id="correct-location"
+                    maxLength={1000}
+                    value={location}
+                    onChange={(event) => setLocation(event.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="correct-reason">订正原因（必填）</Label>
+                  <Textarea
+                    id="correct-reason"
+                    required
+                    maxLength={1000}
+                    value={reason}
+                    onChange={(event) => setReason(event.target.value)}
+                  />
+                </div>
+              </fieldset>
+              {changes.length > 0 && (
+                <section>
+                  <p className="font-medium" role="status">
+                    本次修改 · {changes.join("、")}
+                  </p>
+                  <CorrectionValues before={item} after={after} />
+                </section>
+              )}
+              <Failure failure={failure} onRefresh={() => confirmDiscard(refresh)} />
+            </form>
             <DialogFooter>
               <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
                 取消
               </Button>
-              <Button type="submit" disabled={!canSave}>
+              <Button type="submit" form="correct-defect" disabled={!canSave}>
                 {busy ? "正在保存…" : "确认保存订正"}
               </Button>
             </DialogFooter>
-          </form>
+          </>
         )}
         {discardDialog}
       </DialogContent>
