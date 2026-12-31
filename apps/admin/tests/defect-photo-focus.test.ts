@@ -2,7 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { restoreDiscardFocus } from "../src/app/dashboard/defects/defect-detail";
+import { restoreDiscardFocus, resumeProgressFocus } from "../src/app/dashboard/defects/defect-detail";
 import { DefectPhotoPicker, resumePhotoFocus } from "../src/app/dashboard/defects/defect-photos";
 import { maxPhotos } from "../src/app/dashboard/tasks/_components/photo-files";
 import assert from "node:assert/strict";
@@ -71,6 +71,24 @@ test("虚构进展附图增删后只接回本区丢失的焦点，不打断结�
   result.focus();
   resumePhotoFocus(picker);
   assert.equal(doc.activeElement, result);
+});
+
+test("虚构消缺单初次显示不抢焦，主动展开进展与空白取消各接焦一次", () => {
+  const { body, doc, control } = focusControls();
+  const record = control() as unknown as HTMLButtonElement;
+  const field = control() as unknown as HTMLTextAreaElement;
+  const request = { current: false };
+  resumeProgressFocus(request, false, null, record);
+  assert.equal(doc.activeElement, body);
+  request.current = true;
+  resumeProgressFocus(request, true, field, null);
+  assert.equal(doc.activeElement, field);
+  assert.equal(request.current, false);
+  doc.activeElement = body;
+  request.current = true;
+  resumeProgressFocus(request, false, null, record);
+  assert.equal(doc.activeElement, record);
+  assert.equal(request.current, false);
 });
 
 test("虚构消缺单取消放弃回到原按钮，放弃选图草稿或本次进展后回到对应控件", () => {

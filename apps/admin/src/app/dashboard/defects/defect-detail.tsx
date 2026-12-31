@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Archive, Clock, CornerUpLeft, History, NotebookPen, Send } from "lucide-react";
 import { toast } from "sonner";
@@ -176,6 +176,17 @@ export function restoreDiscardFocus(
   resumeTaskFocus(target === "progress" ? recordProgress : note);
 }
 
+export function resumeProgressFocus(
+  request: RefObject<boolean>,
+  open: boolean,
+  field: HTMLTextAreaElement | null,
+  button: HTMLButtonElement | null,
+) {
+  if (!request.current) return;
+  request.current = false;
+  resumeTaskFocus(open ? field : button);
+}
+
 function Processing({
   item,
   update,
@@ -209,6 +220,12 @@ function Processing({
   const discardFocus = useRef<DiscardFocus | null>(null);
   const noteField = useRef<HTMLTextAreaElement>(null);
   const recordProgress = useRef<HTMLButtonElement>(null);
+  const progressField = useRef<HTMLTextAreaElement>(null);
+  const focusOnToggle = useRef(false);
+  const progressOpen = progress !== null;
+  useLayoutEffect(() => {
+    resumeProgressFocus(focusOnToggle, progressOpen, progressField.current, recordProgress.current);
+  }, [progressOpen]);
   const discardProgress = discard === "progress";
   const [recoveredAt, setRecoveredAt] = useState("");
   const [loss, setLoss] = useState("");
@@ -261,6 +278,13 @@ function Processing({
     setProgress(null);
     setOriginal(emptyResult);
     setProgressPhotos([]);
+  }
+
+  function toggleProgress() {
+    if (progressOpen && hasProgress) return setDiscard("progress");
+    focusOnToggle.current = true;
+    if (progressOpen) clearProgress();
+    else setProgress("");
   }
 
   function cancelDiscard() {
@@ -362,24 +386,19 @@ function Processing({
                     记录开始处理
                   </Button>
                 )}
-                {progress === null && (
-                  <Button
-                    ref={recordProgress}
-                    size="sm"
-                    variant="outline"
-                    disabled={blocked}
-                    onClick={() => setProgress("")}
-                  >
+                {!progressOpen && (
+                  <Button ref={recordProgress} size="sm" variant="outline" disabled={blocked} onClick={toggleProgress}>
                     <NotebookPen />
                     记录进展
                   </Button>
                 )}
                 {hasProgress && <span className="text-muted-foreground text-sm">进展尚未保存</span>}
               </div>
-              {progress !== null && (
+              {progressOpen && (
                 <div className="bg-muted/30 space-y-2 rounded-lg border p-3">
                   <Label htmlFor="defect-progress">本次处理进展（必填）</Label>
                   <Textarea
+                    ref={progressField}
                     id="defect-progress"
                     maxLength={1000}
                     value={progress}
@@ -408,12 +427,7 @@ function Processing({
                         请补充虚构历史资料的来源说明。
                       </span>
                     )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={blocked}
-                      onClick={() => (hasProgress ? setDiscard("progress") : clearProgress())}
-                    >
+                    <Button size="sm" variant="ghost" disabled={blocked} onClick={toggleProgress}>
                       取消
                     </Button>
                     <Button
