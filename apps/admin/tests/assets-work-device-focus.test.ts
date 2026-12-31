@@ -1,6 +1,7 @@
 import { restoreButtonFocus } from "../src/app/dashboard/_components/return-focus";
 import { bindingTarget, withBindingTrigger } from "../src/app/dashboard/assets/asset-details";
 import { detailTabId, deviceReturnTargets, rememberDeviceTab } from "../src/app/dashboard/assets/device-tabs";
+import { focusDevicePicker } from "../src/app/dashboard/assets/map-device-picker";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -59,4 +60,40 @@ test("虚构设备详情按各自入口回焦，原行离开清单后回当前�
   visible.delete("甲设备查看");
   close("demo-a");
   assert.deepEqual(focused, ["乙设备查看", "甲设备查看", "设备清单"]);
+});
+
+test("虚构设备定位后接回同号选择器，读取中先回页签，保留用户的新焦点", () => {
+  const body = {};
+  const doc = { body, activeElement: body };
+  const visible: string[] = [];
+  function button(label: string) {
+    return {
+      dataset: { devicePicker: label },
+      ownerDocument: doc,
+      isConnected: true,
+      closest: () => null,
+      focus(options: FocusOptions) {
+        assert.equal(options.preventScroll, true);
+        doc.activeElement = this;
+      },
+      scrollIntoView(options: ScrollIntoViewOptions) {
+        assert.deepEqual(options, { block: "nearest", inline: "nearest" });
+        visible.push(label);
+      },
+    } as unknown as HTMLButtonElement;
+  }
+  const tab = button("位置标注");
+  let picker: HTMLButtonElement | null = button("虚构设备乙");
+  const panel = { querySelector: () => picker } as unknown as Element;
+  focusDevicePicker(panel, "虚构设备乙");
+  assert.equal(doc.activeElement, picker);
+
+  doc.activeElement = body;
+  picker = null;
+  focusDevicePicker(panel, "虚构设备丙", tab);
+  assert.equal(doc.activeElement, tab);
+  picker = button("虚构设备丙");
+  doc.activeElement = button("台账详情");
+  focusDevicePicker(panel, "虚构设备丙", tab);
+  assert.deepEqual(visible, ["虚构设备乙", "位置标注"]);
 });

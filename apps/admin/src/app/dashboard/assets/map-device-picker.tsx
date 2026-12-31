@@ -13,11 +13,22 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { devicePageSize, searchDevicePage } from "./asset-device-page";
 import { RunState } from "./asset-run-state";
 import type { Asset } from "./assets";
 
 type SearchState = { devices: Asset[]; query: string; page: number };
+
+// 换设备时编辑器会重建。只接回空闲焦点，切页后清单仍在读取时先落到当前页签。
+export function focusDevicePicker(panel: Element, id: string, tab?: HTMLButtonElement | null) {
+  const picker = panel.querySelector<HTMLButtonElement>("button[data-device-picker]");
+  if (picker && picker.dataset.devicePicker !== id) return;
+  const target = picker ?? tab;
+  if (!target || target.ownerDocument.activeElement !== target.ownerDocument.body) return;
+  restoreButtonFocus(target);
+  if (target.ownerDocument.activeElement === target) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
 
 type PickerProps = {
   label: string;
@@ -45,7 +56,6 @@ export function MapDevicePicker({
 
   function choose(id: string) {
     if (disabled) return;
-    // 换设备会重建编辑器，关闭后从原页签找新触发按钮。
     const panel = trigger.current?.closest('[role="tabpanel"]');
     if (!allowAll && panel && id !== asset.id) pending.current = { panel, id };
     setSearch(undefined);
@@ -87,11 +97,8 @@ export function MapDevicePicker({
             const target = pending.current;
             if (!target) return;
             pending.current = null;
-            const next = target.panel.querySelector<HTMLButtonElement>("button[data-device-picker]");
-            if (next?.dataset.devicePicker === target.id) {
-              event.preventDefault();
-              next.focus({ preventScroll: true });
-            }
+            event.preventDefault();
+            focusDevicePicker(target.panel, target.id);
           }}
         >
           <DialogHeader>

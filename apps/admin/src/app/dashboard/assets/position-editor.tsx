@@ -55,7 +55,7 @@ import {
   positionLabel,
   savePosition,
 } from "./assets";
-import { MapDevicePicker } from "./map-device-picker";
+import { focusDevicePicker, MapDevicePicker } from "./map-device-picker";
 import { focusMapDevice, MapGroup } from "./map-groups";
 import { SketchBackground } from "./map-sketch";
 import { PositionHistory } from "./position-history";
@@ -658,6 +658,12 @@ function DeviceBar({
 }: Pick<GridProps, "mode" | "devices" | "select"> &
   Pick<Actions, "open" | "switchMap"> & { asset: Asset; disabled?: boolean; verified?: boolean }) {
   const reading = mode === "map";
+  const trigger = useRef<HTMLButtonElement>(null);
+  function choose(id: string) {
+    const panel = trigger.current?.closest('[role="tabpanel"]');
+    select(id);
+    if (panel) requestAnimationFrame(() => focusDevicePicker(panel, id));
+  }
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
@@ -671,8 +677,13 @@ function DeviceBar({
             select={select}
           />
         ) : (
-          <Select value={asset.id} onValueChange={select} disabled={disabled}>
-            <SelectTrigger aria-label={reading ? "选择地图设备" : "选择标注设备"} className="max-w-full">
+          <Select value={asset.id} onValueChange={choose} disabled={disabled}>
+            <SelectTrigger
+              ref={trigger}
+              data-device-picker={asset.id}
+              aria-label={reading ? "选择地图设备" : "选择标注设备"}
+              className="max-w-full"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper" collisionPadding={8} className="max-w-[calc(100vw-2rem)]">

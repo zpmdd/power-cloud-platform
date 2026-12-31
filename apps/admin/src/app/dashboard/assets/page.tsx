@@ -50,6 +50,7 @@ import {
   type LineSelection,
   rememberDeviceTab,
 } from "./device-tabs";
+import { focusDevicePicker } from "./map-device-picker";
 import { overviewOperationsHref, takeOverviewStation } from "./overview-station";
 import { PlantDirectory, plantDirectory } from "./plant-directory";
 import { LineArchive } from "./plant-line-archive";
@@ -154,6 +155,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   const activeTab = standalone && detailTabId(dialog);
   const opener = useRef<HTMLButtonElement | null>(null);
   const currentView = useRef<HTMLButtonElement>(null);
+  const mapPanel = useRef<HTMLDivElement>(null);
   const memberHeading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<(HTMLButtonElement | null)[]>([]);
   const [modelRevision, setModelRevision] = useState(0);
@@ -327,6 +329,9 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
       zoom: directoryTitle && target === "map" ? Math.max(200, previous.zoom) : previous.zoom,
     }));
     setView(target);
+    requestAnimationFrame(() => {
+      if (mapPanel.current) focusDevicePicker(mapPanel.current, id, currentView.current);
+    });
   }
 
   const root = areas.data;
@@ -730,7 +735,11 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               </TabsContent>
             )}
             {mapModes.map((mode) => (
-              <TabsContent key={mode} value={mode === "map" && view === "geography" ? "geography" : mode}>
+              <TabsContent
+                key={mode}
+                value={mode === "map" && view === "geography" ? "geography" : mode}
+                ref={mode === view ? mapPanel : undefined}
+              >
                 {!devices && <Pending {...list} />}
                 {devices && !current && !selected && <Empty>该区域没有符合筛选条件的设备</Empty>}
                 {devices && !current && selected && (
