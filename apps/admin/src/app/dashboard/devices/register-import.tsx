@@ -182,6 +182,18 @@ const confirmationReasons = new Map([
   ["导入结果无法核对，请查询导入记录。", "导入回执与预检不符。"],
 ]);
 
+// 文件框锁定时，原生选择器可能还没交出焦点。等本轮 change 结束后只接续一次。
+export function focusPreviewAfterSelection(button: HTMLButtonElement | null) {
+  const view = button?.ownerDocument.defaultView;
+  if (!button || !view) return;
+  const frame = view.requestAnimationFrame(() => {
+    const picker = button.closest('[role="dialog"]')?.querySelector<HTMLInputElement>("#register-sample:disabled");
+    if (picker && picker === button.ownerDocument.activeElement) picker.blur();
+    resumeTaskFocus(button);
+  });
+  return () => view.cancelAnimationFrame(frame);
+}
+
 function ImportDialog({ disabled, close, reset, showBatches, onCloseAutoFocus }: ImportProps) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
@@ -363,7 +375,7 @@ function ImportDialog({ disabled, close, reset, showBatches, onCloseAutoFocus }:
           )}
           {!report && (
             <Button
-              ref={file ? resumeTaskFocus : undefined}
+              ref={file ? focusPreviewAfterSelection : undefined}
               disabled={!file || busy || failure?.conflict}
               onClick={preview}
             >
