@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,6 +56,7 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
   const [changes, setChanges] = useState<Partial<Pick<Plan, "title" | "category" | "cycle">>>({});
   const [remark, setRemark] = useState("");
   const [rows, setRows] = useState<ReturnType<typeof draft>[]>([]);
+  const addItemButton = useRef<HTMLButtonElement>(null);
   const extraItems = rows.map(readDraft).filter((item): item is Item => typeof item !== "string");
   const title = changes.title ?? plan?.title ?? "";
   const category = changes.category ?? plan?.category ?? "";
@@ -250,6 +251,7 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
             plan && (
               <>
                 <Button
+                  ref={addItemButton}
                   size="sm"
                   variant="outline"
                   onClick={() => setRows([...rows, draft({ id: crypto.randomUUID(), label: "", type: "text" })])}
@@ -273,6 +275,7 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
               row={row}
               position={plan.items.length + i + 1}
               disabled={!editable}
+              addButton={addItemButton}
               change={(patch) => setRows(rows.map((r) => (r.id === row.id ? { ...r, ...patch } : r)))}
               remove={() => setRows(rows.filter((r) => r.id !== row.id))}
             />

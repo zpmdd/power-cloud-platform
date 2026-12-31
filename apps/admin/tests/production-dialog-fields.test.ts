@@ -2,7 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { draft, ItemEditor } from "../src/app/dashboard/production/plan-editor";
+import { draft, focusRemainingItem, ItemEditor } from "../src/app/dashboard/production/plan-editor";
 import { RequestNote } from "../src/app/dashboard/production/request-dialog";
 import { ArchiveConfirmation, ExecutionItems } from "../src/app/dashboard/production/task-dialog";
 import { rescheduleHint, TaskSummary } from "../src/app/dashboard/production/task-operations";
@@ -14,12 +14,54 @@ test("新增执行项初始不报错，已有整数项的上下限带独立标�
     renderToStaticMarkup(createElement(ItemEditor, { row, position: 1, change: () => undefined, disabled: false }));
 
   const empty = render(draft({ id: "sample-text", label: "", type: "text" }));
-  assert.match(empty, /aria-label="第 1 个执行项名称"/);
+  assert.match(empty, /<input(?=[^>]*data-item-name)(?=[^>]*aria-label="第 1 个执行项名称")/);
   assert.doesNotMatch(empty, /请填写执行项名称|text-destructive|role="alert"|aria-invalid="true"/);
 
   const numeric = render(draft({ id: "sample-count", label: "虚构示例次数", type: "integer", min: 0, max: 15 }));
   assert.match(numeric, /<label[^>]*>下限<input[^>]*aria-label="第 1 个执行项下限"[^>]*value="0"/);
   assert.match(numeric, /<label[^>]*>上限<input[^>]*aria-label="第 1 个执行项上限"[^>]*value="15"/);
+});
+
+test("移除虚构执行项后接续本组邻行名称，最后一项附加内容移除后回到新增按钮", () => {
+  const frames: FrameRequestCallback[] = [];
+  const doc = {
+    activeElement: {},
+    defaultView: { requestAnimationFrame: (frame: FrameRequestCallback) => frames.push(frame) },
+  };
+  const visible: string[] = [];
+  const control = (label: string) => ({
+    ownerDocument: doc,
+    focus() {
+      doc.activeElement = this;
+    },
+    scrollIntoView() {
+      visible.push(label);
+    },
+  });
+  const previous = control("上行名称");
+  const next = control("下行名称");
+  const add = control("新增执行项") as unknown as HTMLButtonElement;
+  const sibling = (input?: object) => ({
+    querySelector: (selector: string) => (selector === "input[data-item-name]:enabled" ? input : null),
+  });
+  function removeButton(before?: object, after?: object) {
+    const row = { previousElementSibling: sibling(before), nextElementSibling: sibling(after) };
+    return { closest: (selector: string) => (selector === "fieldset" ? row : null) } as unknown as HTMLButtonElement;
+  }
+  focusRemainingItem(removeButton(previous, next));
+  assert.equal(doc.activeElement, next);
+  frames.shift()?.(0);
+
+  focusRemainingItem(removeButton(previous));
+  assert.equal(doc.activeElement, previous);
+  next.focus();
+  frames.shift()?.(0);
+  assert.equal(doc.activeElement, next);
+
+  focusRemainingItem(removeButton(), add);
+  assert.equal(doc.activeElement, add);
+  frames.shift()?.(0);
+  assert.deepEqual(visible, ["下行名称", "新增执行项"]);
 });
 
 test("单条生产任务归档提示可接收焦点，先列取消再列确认", () => {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type RefObject, useState } from "react";
 
 import { Plus, Send } from "lucide-react";
 
@@ -74,17 +74,34 @@ export function readDraft(row: Draft): Item | string {
   return { ...base, type: "choice", options };
 }
 
+export function focusRemainingItem(button: HTMLButtonElement, addButton?: HTMLButtonElement | null) {
+  const row = button.closest("fieldset");
+  const name = "input[data-item-name]:enabled";
+  const target =
+    row?.nextElementSibling?.querySelector<HTMLInputElement>(name) ??
+    row?.previousElementSibling?.querySelector<HTMLInputElement>(name) ??
+    addButton;
+  if (!target) return;
+  // 移除按钮卸载前先交接焦点，等邻行上移后只滚动仍有焦点的控件。
+  target.focus({ preventScroll: true });
+  target.ownerDocument.defaultView?.requestAnimationFrame(() => {
+    if (target.ownerDocument.activeElement === target) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+}
+
 export function ItemEditor({
   row,
   position,
   change,
   remove,
+  addButton,
   disabled,
 }: {
   row: Draft;
   position: number;
   change: (patch: Partial<Draft>) => void;
   remove?: () => void;
+  addButton?: RefObject<HTMLButtonElement | null>;
   disabled: boolean;
 }) {
   const name = `第 ${position} 个执行项`;
@@ -94,6 +111,7 @@ export function ItemEditor({
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
         <span className="text-muted-foreground text-sm tabular-nums">{position}</span>
         <Input
+          data-item-name=""
           required
           className="col-span-2 sm:col-span-1"
           aria-label={`${name}名称`}
@@ -126,7 +144,11 @@ export function ItemEditor({
           size="sm"
           disabled={!remove || disabled}
           aria-label={`移除${name}`}
-          onClick={remove}
+          onClick={(event) => {
+            if (!remove) return;
+            focusRemainingItem(event.currentTarget, addButton?.current);
+            remove();
+          }}
         >
           移除
         </Button>
