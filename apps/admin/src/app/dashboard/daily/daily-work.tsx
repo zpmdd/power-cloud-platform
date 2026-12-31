@@ -202,6 +202,13 @@ export function DailyStationCell({ name }: { name: string }) {
   );
 }
 
+export function focusSavedDay(period: string, edits: Iterable<HTMLButtonElement>, add: HTMLButtonElement | null) {
+  const target = Array.from(edits).find((button) => button.dataset.dailyEdit === period) ?? add;
+  if (!target || target.ownerDocument.activeElement !== target.ownerDocument.body) return;
+  restoreButtonFocus(target);
+  if (target.ownerDocument.activeElement === target) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 function ProductionList() {
   const { role, station, stations, month, update } = useStation();
   const options = stationOptions(stations);
@@ -215,6 +222,8 @@ function ProductionList() {
   const [lastDay, setLastDay] = useState<string | undefined>(undefined);
   const [dialog, setDialog] = useState<Reading | Edit>();
   const addButton = useRef<HTMLButtonElement>(null);
+  const rows = useRef<HTMLTableSectionElement>(null);
+  const savedDay = useRef<{ stationId: string; query: string; period: string } | null>(null);
   const detail = dialog && "date" in dialog ? dialog : undefined;
   const edit = dialog && "kind" in dialog ? dialog : undefined;
   const error = rangeError(filters);
@@ -228,6 +237,18 @@ function ProductionList() {
   const timing = useDailyTimes(query, data?.snapshot);
   const days = data?.days.slice().reverse() ?? [];
   const { visible, pager, first } = useTableRows(days, {});
+  // 普通保存后原入口会随列表卸载。只在同一查询返回时找回本页同日入口。
+  useLayoutEffect(() => {
+    const saved = savedDay.current;
+    if (!saved) return;
+    const sameList = writable && saved.stationId === station.id && saved.query === query;
+    if (sameList && !data && !result.error && !mismatch) return;
+    savedDay.current = null;
+    if (sameList && data) {
+      const edits = rows.current?.querySelectorAll<HTMLButtonElement>("button[data-daily-edit]") ?? [];
+      focusSavedDay(saved.period, edits, addButton.current);
+    }
+  }, [data, mismatch, query, result.error, station.id, writable]);
   const selectedRow = selected.length === 1 ? selected[0] : undefined;
   const single = selectedRow && visible.includes(selectedRow) ? selectedRow : undefined;
   const summary = selected.length
@@ -469,7 +490,7 @@ function ProductionList() {
                       <th data-row-actions="">操作</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody ref={rows}>
                     {visible.map((row) => (
                       <tr key={row.date} data-state={selected.includes(row) ? "selected" : undefined}>
                         <td>
@@ -507,6 +528,7 @@ function ProductionList() {
                           />
                           {writable && (
                             <Button
+                              data-daily-edit={row.date}
                               aria-label={`${row.version === null ? "补录" : "修订"} ${row.date} 独立日报`}
                               size="sm"
                               variant="ghost"
@@ -534,6 +556,9 @@ function ProductionList() {
           target={edit}
           list={list}
           availableDates={edit.availableDates}
+          onDailySaved={(period) => {
+            savedDay.current = { stationId: station.id, query, period };
+          }}
           onCloseAutoFocus={edit.availableDates ? (event) => restoreButtonFocus(addButton.current, event) : undefined}
           unit={unit}
           close={() => setDialog(undefined)}

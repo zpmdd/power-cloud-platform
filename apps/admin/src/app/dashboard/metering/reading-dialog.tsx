@@ -136,6 +136,7 @@ export function ChangeList({
 type DialogProps = {
   target: Target;
   onCloseAutoFocus?: (event: Event) => void;
+  onDailySaved?: (period: string) => void;
   availableDates?: string[];
   list?: DailyListCheck;
   checkPlan?: PlanCheck;
@@ -159,6 +160,7 @@ export function ReadingDialog(props: DialogProps) {
 function ReadingForm({
   target,
   onCloseAutoFocus,
+  onDailySaved,
   availableDates,
   list,
   unit,
@@ -338,6 +340,7 @@ function ReadingForm({
                 },
                 () => {
                   toast.success(`${period} ${name}已${action}`);
+                  if (!isPlan) onDailySaved?.(period);
                   refresh();
                 },
               );
