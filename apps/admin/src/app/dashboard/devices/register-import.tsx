@@ -22,6 +22,7 @@ import { ApiError, download, jsonRequest, stationPath } from "@/lib/api";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 import { type Batch, RegisterBatches } from "./register-batches";
 import {
   checkPreview,
@@ -305,6 +306,7 @@ function ImportDialog({ disabled, close, reset, showBatches, onCloseAutoFocus }:
               <Label htmlFor="register-sample">Excel 或 CSV 样表（最多 100 行）</Label>
               <Input
                 id="register-sample"
+                className="disabled:text-foreground! disabled:file:text-muted-foreground disabled:opacity-100!"
                 aria-describedby="import-scope sample-format"
                 type="file"
                 accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -360,7 +362,11 @@ function ImportDialog({ disabled, close, reset, showBatches, onCloseAutoFocus }:
             </Button>
           )}
           {!report && (
-            <Button disabled={!file || busy || failure?.conflict} onClick={preview}>
+            <Button
+              ref={file ? resumeTaskFocus : undefined}
+              disabled={!file || busy || failure?.conflict}
+              onClick={preview}
+            >
               {busy ? "预检中…" : "开始预检"}
             </Button>
           )}
