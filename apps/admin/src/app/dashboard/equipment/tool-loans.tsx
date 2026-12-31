@@ -22,8 +22,20 @@ import { timestamp } from "@/lib/power";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 import { type Tool, type ToolDetail, toolStatuses } from "./records";
 import { demoRule, type LoanRow, loanActions, loanRequest, matchesReceipt, validRecords } from "./tool-loan";
+
+export function focusLoanEntry(list: HTMLElement, toolId: string) {
+  const rows = list.querySelectorAll<HTMLTableRowElement>("tr[data-tool-id]");
+  const row = Array.from(rows).find((item) => item.dataset.toolId === toolId);
+  // 归还后可能已到期，保留同件查看入口。筛选移除该行时再回到领还记录。
+  const entry = row
+    ? (row.querySelector<HTMLButtonElement>("[data-loan-action]") ??
+      row.querySelector<HTMLButtonElement>("[data-tool-view]"))
+    : list.closest('[role="tabpanel"]')?.querySelector<HTMLButtonElement>("[data-loan-records]");
+  resumeTaskFocus(entry ?? list);
+}
 
 export function LoanCell({ tool, reload }: { tool: Tool; reload: () => void }) {
   const { role } = useStation();
@@ -41,7 +53,14 @@ export function LoanCell({ tool, reload }: { tool: Tool; reload: () => void }) {
           {borrowed && ` · ${loan.borrower}`}
         </span>
         {role === "operator" && (
-          <Button size="sm" variant="outline" aria-label={`${action} ${tool.code}`} onClick={() => setOpen(true)}>
+          <Button
+            data-loan-action=""
+            size="sm"
+            variant="outline"
+            aria-haspopup="dialog"
+            aria-label={`${action} ${tool.code}`}
+            onClick={() => setOpen(true)}
+          >
             {action}
           </Button>
         )}
@@ -102,18 +121,17 @@ function LoanDialog({ tool, close, reload }: { tool: Tool; close: () => void; re
         <DialogContent showCloseButton={!busy} className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{label}工器具</DialogTitle>
-            <DialogDescription>
-              {demoRule}
-              {!returning && "仅在库、已登记校验且下次校验日期晚于今天才可领用。"}
-            </DialogDescription>
+            <DialogDescription>{demoRule}</DialogDescription>
           </DialogHeader>
           <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
             <p className="font-medium">
               {tool.name} · {tool.code} · V{tool.version}
             </p>
             <p>{tool.project}</p>
-            <p>
-              台账{toolStatuses[tool.status]} · 下次校验 {tool.nextCheckDate ?? "未登记"}
+            <p className="flex flex-wrap gap-x-3 gap-y-1">
+              <span>台账{toolStatuses[tool.status]}</span>
+              {!returning && <span className="whitespace-nowrap">上次校验 {tool.lastCheckDate ?? "未登记"}</span>}
+              <span className="whitespace-nowrap">下次校验 {tool.nextCheckDate ?? "未登记"}</span>
             </p>
             {returning && (
               <>
@@ -170,7 +188,7 @@ export function LoanRecords() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+      <Button data-loan-records="" aria-haspopup="dialog" size="sm" variant="outline" onClick={() => setOpen(true)}>
         <History />
         领还记录
       </Button>

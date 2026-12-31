@@ -5,6 +5,7 @@ import {
   type ReactNode,
   useId,
   useLayoutEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -32,7 +33,7 @@ import {
   toolStatuses,
 } from "./records";
 import { CheckDue, EventStatus } from "./status";
-import { LoanCell } from "./tool-loans";
+import { focusLoanEntry, LoanCell } from "./tool-loans";
 
 export type ToolView = {
   id: string;
@@ -293,6 +294,15 @@ function RecordTable<T extends Tool | Incident>({
   const tableId = useId();
   const { visible, heading, pager } = useTableRows(rows, fields);
   const [picked, setPicked] = useState<T[]>([]);
+  const list = useRef<HTMLElement>(null);
+  const pendingLoan = useRef<string | null>(null);
+  // 重读时行和原按钮都会卸载，只在本次清单重新挂载后接续一次。
+  useLayoutEffect(() => {
+    if (!data || !list.current || pendingLoan.current === null) return;
+    const id = pendingLoan.current;
+    pendingLoan.current = null;
+    focusLoanEntry(list.current, id);
+  }, [data]);
   const operator = role === "operator";
   const editable = (item: T) => operator && ("code" in item || !!eventTarget(item));
   const available = visible.filter(editable);
@@ -325,6 +335,7 @@ function RecordTable<T extends Tool | Incident>({
         </div>
       )}
       <section
+        ref={list}
         aria-label={kind === "events" ? "不安全事件表格，可横向滚动" : "安全工器具台账表格，可横向滚动"}
         className="overflow-x-auto"
         // biome-ignore lint/a11y/noNoninteractiveTabindex: 键盘可聚焦表格滚动区，横向查看完整列。
@@ -373,7 +384,7 @@ function RecordTable<T extends Tool | Incident>({
               const tracking = "actions" in item && item.actions.length > 0;
               const checked = selected.includes(item);
               return (
-                <tr key={item.id}>
+                <tr key={item.id} data-tool-id={kind === "tools" ? item.id : undefined}>
                   {operator && (
                     <td className="text-center">
                       <input
@@ -401,9 +412,18 @@ function RecordTable<T extends Tool | Incident>({
                       <CheckDue tool={item} />
                     </td>
                   )}
-                  {loans && "code" in item && <LoanCell tool={item} reload={reload} />}
+                  {loans && "code" in item && (
+                    <LoanCell
+                      tool={item}
+                      reload={() => {
+                        pendingLoan.current = item.id;
+                        reload();
+                      }}
+                    />
+                  )}
                   <td className="border-l text-right">
                     <RecordAction
+                      data-tool-view={kind === "tools" ? "" : undefined}
                       kind={kind}
                       label={label}
                       variant="ghost"
