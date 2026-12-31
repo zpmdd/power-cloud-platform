@@ -2,7 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { planKwhText } from "../src/app/dashboard/metering/plan-change";
+import { PlanWithdrawalMonth, planKwhText } from "../src/app/dashboard/metering/plan-change";
 import { PlanVersions } from "../src/app/dashboard/metering/plan-detail";
 import { matchesPlanYear, selectedPlan } from "../src/app/dashboard/metering/plan-list";
 import { type PlanKind, planLines, planTable } from "../src/app/dashboard/metering/plan-rows";
@@ -91,11 +91,16 @@ test("虚构年表本页单选定位发电零计划，最后一月留痕保留�
   assert.equal(incomplete[0].annualNote?.note, "虚构年度备注");
 });
 
+function withdrawalSummary(trace: PlanTrace) {
+  return renderToStaticMarkup(createElement(PlanWithdrawalMonth, { trace })).replace(/<[^>]+>/g, "");
+}
+
 test("虚构月计划仅合并同一版摘要，修订回首版电量仍分列", () => {
   const history = original("generation");
   const render = () =>
     renderToStaticMarkup(createElement(PlanVersions, { history, unit: "kWh" })).replace(/<[^>]+>/g, "");
   const initial = render();
+  assert.equal(withdrawalSummary(history), "当月 V1（本段首版） 0\u00a0kWh → 未填");
   assert.match(initial, /当前 V1 · 本段首版.*已建零计划.*原始首版.*虚构首录/);
   assert.equal(initial.match(/0 kWh/g)?.length, 2);
   history.versions.push(
@@ -103,6 +108,7 @@ test("虚构月计划仅合并同一版摘要，修订回首版电量仍分列",
     { ...first, version: 3, reason: "虚构回调" },
   );
   history.latestVersion = history.activeVersion = 3;
+  assert.equal(withdrawalSummary(history), "当月 V3（本段首版 V1） 0\u00a0kWh → 未填");
   assert.match(render(), /当前 V3.*本段首版 V1 · 0 kWh.*虚构回调.*1,234,567 kWh.*虚构调整.*虚构首录/);
 });
 
@@ -151,6 +157,7 @@ test("虚构上网原月同值重录承接撤回版，按新段首版展示实�
     versions: [first, { ...entry, values: event.after }],
   };
   assert.equal(confirmedPlanChange(before, { action: "reentry", kwh: 0 }, entry.reason, receipt, after), true);
+  assert.equal(withdrawalSummary(after), "当月 V2（本段首版） 0\u00a0kWh → 未填");
   const html = renderToStaticMarkup(createElement(PlanVersions, { history: after, unit: "kWh" }));
   assert.match(html, /重录首版（承接 V1 撤回）/);
   assert.match(html, /当前 V2 · 本段首版.*已建零计划/);

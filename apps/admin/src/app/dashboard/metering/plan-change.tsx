@@ -52,6 +52,19 @@ export function planKwhText(kwh: number | null) {
   return `${amount(kwh, "kWh")}\u00a0kWh`;
 }
 
+export function PlanWithdrawalMonth({ trace }: { trace: PlanTrace }) {
+  const { activeVersion, firstVersion, activeKwh } = trace;
+  const first = firstVersion === activeVersion ? "本段首版" : `本段首版 V${firstVersion}`;
+  return (
+    <p className="text-balance tabular-nums">
+      <span className="whitespace-nowrap">当月 V{activeVersion}</span>
+      <span className="whitespace-nowrap">（{first}）</span>{" "}
+      <span className="whitespace-nowrap">{planKwhText(activeKwh)}</span>{" "}
+      <span className="whitespace-nowrap">→ 未填</span>
+    </p>
+  );
+}
+
 export function PlanChangeForm({
   trace,
   unit,
@@ -104,11 +117,8 @@ export function PlanChangeForm({
       <div className="bg-muted space-y-2 rounded-md p-3">
         {withdraw && line && line.total !== null && trace.activeKwh !== null ? (
           <>
-            <p className="tabular-nums">
-              当月 V{version} · <span className="whitespace-nowrap">{planKwhText(trace.activeKwh)}</span>{" "}
-              <span className="whitespace-nowrap">→ 未填。</span>本段首版 V{trace.firstVersion}。
-            </p>
-            <p className="tabular-nums">
+            <PlanWithdrawalMonth trace={trace} />
+            <p className="text-balance tabular-nums">
               年合计 <span className="whitespace-nowrap">{planKwhText(line.total)}</span>{" "}
               <span className="whitespace-nowrap">
                 → {lastMonth ? "未填" : planKwhText(line.total - trace.activeKwh)}
@@ -127,7 +137,11 @@ export function PlanChangeForm({
             <p className="wrap-anywhere whitespace-pre-wrap">原撤回原因　{trace.lastWithdrawal?.reason}</p>
           </>
         )}
-        <p>仅变更本月该项计划，保留实绩、其他计划、年度备注和原月历史。</p>
+        <p className="text-balance">
+          仅变更本月该项计划。
+          <br />
+          实绩、其他计划、年度备注和原月历史均保留。
+        </p>
         <details>
           <summary className="cursor-pointer">查看原月版本和依据</summary>
           <PlanVersions history={trace} unit="kWh" />
