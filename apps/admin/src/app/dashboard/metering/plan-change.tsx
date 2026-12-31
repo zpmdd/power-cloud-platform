@@ -102,9 +102,6 @@ export function PlanChangeForm({
       }}
     >
       <div className="bg-muted space-y-2 rounded-md p-3">
-        <strong>
-          {stationId} · {period} · {planTypes[source]}
-        </strong>
         {withdraw && line && line.total !== null && trace.activeKwh !== null ? (
           <>
             <p className="tabular-nums">
@@ -121,6 +118,9 @@ export function PlanChangeForm({
           </>
         ) : (
           <>
+            <strong>
+              {stationId} · {period} · {planTypes[source]}
+            </strong>
             <p>
               原 V{trace.reentryOf} 已撤回，本次从空白起填，重录为 V{version + 1}。
             </p>
