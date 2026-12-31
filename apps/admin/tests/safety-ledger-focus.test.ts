@@ -1,4 +1,6 @@
 import { restoreLedgerFocus } from "../src/app/dashboard/safety/_components/records";
+import { restoreMetricFocus } from "../src/app/dashboard/safety/_components/report";
+import { reportQuery } from "../src/app/dashboard/safety/_components/safety";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -31,6 +33,22 @@ test("虚构台账联查退出优先回原入口，保留用户已选的焦点",
   doc.activeElement = archive;
   assert.equal(restoreLedgerFocus(title, false, add, tab), "done");
   assert.equal(doc.activeElement, archive);
+});
+
+test("虚构周月报来源退出回原指标，已移到另一指标时保留选择", () => {
+  const { button, doc } = ledger();
+  const inspection = button("安全生产检查");
+  const hazard = button("发现隐患");
+  const month = reportQuery("2030-04", "", "");
+  const week = reportQuery("2030-04", "2030-W14", "");
+  restoreMetricFocus(inspection, month, month);
+  assert.equal(doc.activeElement, inspection);
+  doc.activeElement = doc.body;
+  restoreMetricFocus(hazard, week, week);
+  assert.equal(doc.activeElement, hazard);
+  inspection.focus();
+  restoreMetricFocus(hazard, week, week);
+  assert.equal(doc.activeElement, inspection);
 });
 
 test("虚构检查台账重读后回新挂载的新增，无新增入口时回当前页签", () => {

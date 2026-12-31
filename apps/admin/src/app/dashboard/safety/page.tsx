@@ -21,7 +21,7 @@ import { activePlans } from "./_components/inspection-cancellation";
 import { CancelInspectionDialog, InspectionArchive } from "./_components/inspection-dialogs";
 import { ProjectReport } from "./_components/project-report";
 import { Records, restoreLedgerFocus } from "./_components/records";
-import { ReportPeriod, SafetyReport } from "./_components/report";
+import { ReportPeriod, restoreMetricFocus, SafetyReport } from "./_components/report";
 import {
   type DialogState,
   type Hazard,
@@ -35,7 +35,7 @@ import { ProjectSelect } from "./_components/scope-select";
 import { useSafetyReport } from "./_components/use-safety-report";
 import styles from "./management.module.css";
 
-type LedgerEntry = { trigger: HTMLButtonElement; stationId: string; tab: string };
+type LedgerEntry = { trigger: HTMLButtonElement; stationId: string; tab: string; reportQuery?: string };
 
 export default function SafetyPage() {
   const { station, role, month, update } = useStation();
@@ -93,9 +93,9 @@ export default function SafetyPage() {
     ),
   ];
 
-  // 仅从台账打开时记入口。联查和原号查阅替换弹窗时沿用第一次的按钮。
-  function openLedger(next: DialogState, trigger?: HTMLButtonElement) {
-    ledgerEntry.current = trigger ? { trigger, stationId: station.id, tab } : null;
+  // 从台账或报表进入时记住首次入口，联查替换弹窗时沿用它。
+  function openLedger(next: DialogState, trigger?: HTMLButtonElement, reportQuery?: string) {
+    ledgerEntry.current = trigger ? { trigger, stationId: station.id, tab, reportQuery } : null;
     setDialog(next);
   }
 
@@ -113,10 +113,15 @@ export default function SafetyPage() {
     if (!origin) return;
     pendingReturn.current = null;
     if (dialog || origin.stationId !== station.id || origin.tab !== tab) return;
+    // 明细窗已被来源详情替换。只回同一报表的原指标，不转到台账工具栏。
+    if (origin.reportQuery !== undefined) {
+      restoreMetricFocus(origin.trigger, origin.reportQuery, report.query);
+      return;
+    }
     if (restoreLedgerFocus(origin.trigger, loading, addButton.current, activeTab.current) === "waiting") {
       pendingReturn.current = origin;
     }
-  }, [dialog, loading, station.id, tab]);
+  }, [dialog, loading, station.id, tab, report.query]);
 
   function refresh() {
     setRevision((value) => value + 1);
@@ -146,7 +151,7 @@ export default function SafetyPage() {
       changeWeek={setSelectedWeek}
       project={project}
       showStation={() => setProject("")}
-      openRecord={(kind, id) => setDialog({ type: "detail", kind, id })}
+      openRecord={(kind, id, trigger) => openLedger({ type: "detail", kind, id }, trigger, report.query)}
     />
   );
   if (tabs.pending) return tabs.pending;

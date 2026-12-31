@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type MouseEventHandler, useState } from "react";
 
 import { CalendarDays, ChevronRight, Info } from "lucide-react";
 
@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { number } from "@/lib/power";
 
 import { FileButton, MonthSelect } from "../../_components/controls";
+import { restoreButtonFocus } from "../../_components/return-focus";
 import { useStation } from "../../_components/scope";
 import { Pending } from "../../_components/state";
 import { inspectionScope } from "../../inspections/inspection";
@@ -20,11 +21,15 @@ import type { useSafetyReport } from "./use-safety-report";
 type ReportScope = {
   project: string;
   showStation: () => void;
-  openRecord: (kind: Kind, id: string) => void;
+  openRecord: (kind: Kind, id: string, trigger?: HTMLButtonElement) => void;
 };
 
 type ReportResource = ReturnType<typeof useSafetyReport>;
 type ReportOverview = ReportResource["overview"];
+
+export function restoreMetricFocus(trigger: HTMLButtonElement, originalQuery: string, currentQuery: string) {
+  if (originalQuery === currentQuery) restoreButtonFocus(trigger);
+}
 
 // 限制文件名长度，替换路径符和控制字符。短版本号同时区分清理或截短后同名的项目部。
 function reportFilename(stationId: string, title: string, period: string, project: string, version?: string) {
@@ -143,7 +148,15 @@ export function SafetyReport({
   );
 }
 
-function MetricButton({ metric, count, onClick }: { metric: Metric; count: number; onClick: () => void }) {
+function MetricButton({
+  metric,
+  count,
+  onClick,
+}: {
+  metric: Metric;
+  count: number;
+  onClick: MouseEventHandler<HTMLButtonElement>;
+}) {
   const { title, date, unit } = measures[metric];
   return (
     <button
@@ -229,9 +242,9 @@ function ReportSummary({
   query,
   overview,
 }: ReportScope & { data: Report; query: string; overview: ReportOverview }) {
-  const [selected, select] = useState<Breakdown | undefined>(undefined);
-  function view(metric: SafetyMetric) {
-    select({ metric, count: data[metric] });
+  const [selected, select] = useState<Breakdown & { trigger?: HTMLButtonElement }>();
+  function view(metric: SafetyMetric): MouseEventHandler<HTMLButtonElement> {
+    return (event) => select({ metric, count: data[metric], trigger: event.currentTarget });
   }
 
   return (
@@ -244,11 +257,11 @@ function ReportSummary({
       </div>
       <div className="grid @sm:grid-cols-2 @4xl:grid-cols-4">
         {(["inspectionCount", "hazardCount", "submissionCount", "closedCount"] as const).map((metric) => (
-          <MetricButton key={metric} metric={metric} count={data[metric]} onClick={() => view(metric)} />
+          <MetricButton key={metric} metric={metric} count={data[metric]} onClick={view(metric)} />
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-x-1 gap-y-1 border-t px-2 py-1.5 text-sm tabular-nums @xl:px-3">
-        <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => view("openAtStart")}>
+        <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={view("openAtStart")}>
           期初未销号 {number(data.openAtStart)}
         </Button>
         <span>
@@ -259,17 +272,11 @@ function ReportSummary({
           size="sm"
           className="text-(--series-primary)"
           aria-haspopup="dialog"
-          onClick={() => view("openAtEnd")}
+          onClick={view("openAtEnd")}
         >
           期末未销号 {number(data.openAtEnd)} 项<ChevronRight />
         </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="ml-auto"
-          aria-haspopup="dialog"
-          onClick={() => view("returnCount")}
-        >
+        <Button variant="ghost" size="sm" className="ml-auto" aria-haspopup="dialog" onClick={view("returnCount")}>
           复查退回 {number(data.returnCount)} 次<ChevronRight />
         </Button>
       </div>
@@ -298,7 +305,7 @@ function ReportSummary({
           close={() => select(undefined)}
           openRecord={(kind, id) => {
             select(undefined);
-            openRecord(kind, id);
+            openRecord(kind, id, selected.trigger);
           }}
         />
       )}
