@@ -12,6 +12,7 @@ import {
   type SiteProfile,
   selectStations,
 } from "../src/app/dashboard/stations/profile";
+import { ProfileActions, type ProfileTarget } from "../src/app/dashboard/stations/profile-actions";
 import { StationFilters } from "../src/app/dashboard/stations/station-filters";
 import { StationNameCell } from "../src/app/dashboard/stations/station-name-cell";
 import {
@@ -61,6 +62,28 @@ const profile: SiteProfile = {
   role: "seed",
   at: "2026-01-01T00:00:00+08:00",
 };
+
+test("虚构电站卡片和测试站先查看档案，修改入口单独记录模式和回焦按钮", () => {
+  for (const manageTrial of [false, true]) {
+    const selected: ProfileTarget[] = [];
+    const props = { profile, manageTrial, open: (target: ProfileTarget) => selected.push(target) };
+    const actions = ProfileActions({ ...props, editable: true });
+    const html = renderToStaticMarkup(actions);
+    assert.equal(html.replace(/<[^>]*>/g, ""), manageTrial ? "查看档案修改与启停" : "档案详情修改");
+    assert.equal(html.match(/aria-haspopup="dialog"/g)?.length, 2);
+    const [view, edit] = actions.props.children;
+    const viewButton = { name: "查看档案" };
+    const editButton = { name: "修改档案" };
+    view.props.onClick({ currentTarget: viewButton });
+    edit.props.onClick({ currentTarget: editButton });
+    assert.deepEqual(selected, [
+      { id: profile.stationId, readOnly: true, trigger: viewButton },
+      { id: profile.stationId, readOnly: false, trigger: editButton },
+    ]);
+    const read = renderToStaticMarkup(ProfileActions({ ...props, editable: false }));
+    assert.equal(read.replace(/<[^>]*>/g, ""), manageTrial ? "查看档案" : "档案详情");
+  }
+});
 
 test("虚构站按业主、电站、调度名称和四项分类联查，服务状态独立于档案启停", () => {
   const filters = {

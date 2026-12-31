@@ -1,7 +1,23 @@
 import { restoreButtonFocus } from "../src/app/dashboard/_components/return-focus";
-import { deviceReturnTargets, rememberDeviceTab } from "../src/app/dashboard/assets/device-tabs";
+import { bindingTarget, withBindingTrigger } from "../src/app/dashboard/assets/asset-details";
+import { detailTabId, deviceReturnTargets, rememberDeviceTab } from "../src/app/dashboard/assets/device-tabs";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("虚构设备从详情打开分类窗保留原签和回焦入口，清单直开独立查看", () => {
+  const device = { kind: "device", id: "虚构设备甲", section: "parameters" } as const;
+  const button = { name: "分类绑定与历史" } as HTMLButtonElement;
+  const nested = withBindingTrigger(device, button);
+  assert.equal(nested.kind, "device");
+  assert.equal(detailTabId(nested), detailTabId(device));
+  assert.deepEqual(bindingTarget(nested), { id: device.id, trigger: button });
+  const returned = withBindingTrigger(nested);
+  assert.equal(returned.kind, "device");
+  assert.equal(bindingTarget(returned), undefined);
+  assert.equal(returned.section, "parameters");
+  assert.equal(detailTabId(returned), detailTabId(device));
+  assert.deepEqual(bindingTarget({ kind: "binding", id: device.id }), { id: device.id });
+});
 
 test("虚构设备详情按各自入口回焦，原行离开清单后回当前视图", () => {
   const body = {};

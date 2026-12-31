@@ -10,6 +10,7 @@ import { stationPath } from "@/lib/api";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { capacity, statusNames } from "./profile";
+import { ProfileActions, type ProfileTarget } from "./profile-actions";
 import { ProfileDialog } from "./profile-dialog";
 import { CreateTrial } from "./trial-create";
 import { trialCatalog } from "./trial-station";
@@ -24,7 +25,7 @@ export function TrialWorkbench({
   const { role, stations, reload } = useStation();
   const list = useResource<unknown>(role, stationPath("S1", "sites/trials"));
   const [creating, setCreating] = useState<HTMLButtonElement>();
-  const [selected, setSelected] = useState<{ id: string; trigger: HTMLButtonElement }>();
+  const [selected, setSelected] = useState<ProfileTarget>();
   if (list.error)
     return (
       <Pending
@@ -65,14 +66,7 @@ export function TrialWorkbench({
                 {site.projectId === "PROJECT-S1" ? "与一站共用" : "独立项目部"} · {site.project} · {site.projectId}
               </p>
             </div>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={(event) => setSelected({ id: site.stationId, trigger: event.currentTarget })}
-              aria-label={`${editable ? "修改与启停" : "查看档案"} · ${site.name}`}
-            >
-              {editable ? "修改与启停" : "查看档案"}
-            </Button>
+            <ProfileActions profile={site} editable={editable} manageTrial open={setSelected} />
           </li>
         ))}
       </ul>
@@ -82,6 +76,7 @@ export function TrialWorkbench({
           key={`${current.stationId}:${current.version}`}
           profile={current}
           manageTrial
+          readOnly={selected.readOnly}
           returnFocus={selected.trigger}
           close={() => setSelected(undefined)}
           refresh={reload}

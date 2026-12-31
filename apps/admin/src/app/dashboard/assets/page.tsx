@@ -22,7 +22,7 @@ import type { BusinessView } from "../_components/workspace/business";
 import { WorkspaceDetails } from "../_components/workspace/workspace-tabs";
 import { RowInfo } from "../organization/list-tools";
 import { areaOutlines, validPositions } from "./area-frames";
-import { AssetDetails, type Selection } from "./asset-details";
+import { AssetDetails, bindingTarget, type Selection, withBindingTrigger } from "./asset-details";
 import { AreaTree, AssetFilters, ClassTree } from "./asset-filters";
 import { AssetStats } from "./asset-stats";
 import { DeviceTable, Models, Parts } from "./asset-tables";
@@ -162,7 +162,8 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   const [positionNotice, setPositionNotice] = useState<string>();
   const bindingNotice =
     role === "operator" ? "请先完成或撤销分类绑定并关闭弹窗，再切换站点。" : "请先关闭分类绑定详情，再切换站点。";
-  const switchNotice = dialog?.kind === "binding" ? bindingNotice : positionNotice;
+  const bindingOpen = !!bindingTarget(dialog);
+  const switchNotice = bindingOpen ? bindingNotice : positionNotice;
   useScopeChangeNotice(switchNotice, { navigation: Boolean(positionNotice) });
 
   // 仅正常关闭请求回焦，详情间跳转和主动定位不打断新目标。
@@ -215,7 +216,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
   const supportsClasses =
     devices?.some((item) => item.binding !== undefined) === true ||
     stats.data?.byModelClass !== undefined ||
-    dialog?.kind === "binding";
+    bindingOpen;
   useEffect(() => {
     if (supportsClasses) setHasCatalog(true);
   }, [supportsClasses]);
@@ -794,7 +795,7 @@ function AssetsWorkspace({ business, pick }: { business?: BusinessView; pick: (i
               settings={settings}
               root={root}
               catalog={catalog}
-              binding={(id) => setDialog({ kind: "binding", id })}
+              binding={(trigger) => setDialog(withBindingTrigger(dialog, trigger))}
               refresh={refreshAssignments}
               open={open}
               close={close}

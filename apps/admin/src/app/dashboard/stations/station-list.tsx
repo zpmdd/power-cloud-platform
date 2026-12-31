@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 
-import { ArrowRight, ChevronRight, Factory, FlaskConical, Grid2X2, List, RefreshCw } from "lucide-react";
+import { ArrowRight, Factory, FlaskConical, Grid2X2, List, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -30,15 +30,17 @@ import {
   type SiteProfile,
   statusNames,
 } from "./profile";
+import { ProfileActions, type ProfileTarget } from "./profile-actions";
 import { ProfileDialog } from "./profile-dialog";
 import { StationFilters } from "./station-filters";
 import { finishTableRefresh, initialTableQuery, rememberTableQuery } from "./station-refresh";
 import { StationTable } from "./station-table";
 import styles from "./stations.module.css";
-import { authorizedProfile, trialAccess, trialStation } from "./trial-station";
+import { authorizedProfile, profileAccess, trialAccess, trialStation } from "./trial-station";
 import { TrialWorkbench } from "./trial-workbench";
 
-function ProfileSummary({ profile, open }: { profile: SiteProfile; open: (button: HTMLButtonElement) => void }) {
+function ProfileSummary({ profile, open }: { profile: SiteProfile; open: (target: ProfileTarget) => void }) {
+  const { role, station } = useStation();
   const facts = [
     ["项目部", profile.project],
     ["业主别名", profile.ownerAlias],
@@ -57,15 +59,11 @@ function ProfileSummary({ profile, open }: { profile: SiteProfile; open: (button
           </span>
           <span className="text-muted-foreground text-sm">{profile.energyType}</span>
         </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="text-primary"
-          onClick={(event) => open(event.currentTarget)}
-          aria-label={`查看${profile.name}档案详情`}
-        >
-          档案详情 <ChevronRight />
-        </Button>
+        <ProfileActions
+          profile={profile}
+          editable={profileAccess(localIdentity, station.id, role, profile, false) !== "read"}
+          open={open}
+        />
       </div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
         <div className="col-span-full">
@@ -163,7 +161,7 @@ function StationCard({
     role,
     stationPath(site.id, `energy?month=${month}&includeGeneration=1`),
   );
-  const [trigger, setTrigger] = useState<HTMLButtonElement>();
+  const [dialog, setDialog] = useState<ProfileTarget>();
   const selected = station.id === site.id;
   const { openPage } = useWorkspace();
   function go(path: string) {
@@ -196,7 +194,7 @@ function StationCard({
       </div>
       <div className="grid grow @2xl/card:grid-cols-2">
         <div className="min-w-0 border-b p-4 @xl/card:px-5 @2xl/card:border-r @2xl/card:border-b-0">
-          {record ? <ProfileSummary profile={record} open={setTrigger} /> : pending}
+          {record ? <ProfileSummary profile={record} open={setDialog} /> : pending}
         </div>
         <div className="min-w-0 self-center p-4 @xl/card:px-5">
           {energy ? (
@@ -219,20 +217,21 @@ function StationCard({
           <ExportButton site={site.id} snapshot={snapshot} disabled={!energy?.days.length} />
         </div>
       </div>
-      {trigger && record && (
+      {dialog && record && dialog.id === record.stationId && (
         <ProfileDialog
           key={`${role}:${record.stationId}:${record.version}`}
           profile={record}
-          returnFocus={trigger}
-          close={() => setTrigger(undefined)}
+          readOnly={dialog.readOnly}
+          returnFocus={dialog.trigger}
+          close={() => setDialog(undefined)}
           saved={(next) => {
-            setTrigger(undefined);
+            setDialog(undefined);
             if (next.trial) reloadStations();
             else profile.replace(next);
             toast.success(`${site.name}档案已保存 · V${next.version}`);
           }}
           refresh={() => {
-            setTrigger(undefined);
+            setDialog(undefined);
             refreshProfile();
           }}
         />

@@ -12,6 +12,7 @@ import { timestamp } from "@/lib/power";
 
 import { FileButton } from "../_components/controls";
 import { PreviewDialog } from "../_components/preview-dialog";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { useSidebarSections } from "../_components/sidebar/section-navigation";
 import { Empty, Pending } from "../_components/state";
@@ -39,15 +40,28 @@ import { classLabels } from "./class-catalog";
 import { ComponentImport } from "./component-import";
 import { ComponentExample, ComponentRows } from "./component-specs";
 import { DeviceDefects } from "./device-defects";
+import type { LineSelection } from "./device-tabs";
 import { ModelFiles } from "./model-files";
 import { ModelLinkedDevices } from "./model-linked-devices";
 import { registeredNameText, registrationFor, type SettingsResource } from "./model-registration";
 import { ModelSettingsPanel } from "./model-settings-panel";
 
 export type Selection =
-  | { kind: "device"; id: string; section?: DeviceSection }
+  | { kind: "device"; id: string; section?: DeviceSection; bindingTrigger?: HTMLButtonElement }
   | { kind: "binding"; id: string }
   | { kind: "model"; id: string; row: Model };
+
+export function withBindingTrigger(selection: Selection, bindingTrigger?: HTMLButtonElement): Selection {
+  return selection.kind === "device" ? { ...selection, bindingTrigger } : selection;
+}
+
+export function bindingTarget(selection?: Selection | LineSelection) {
+  if (selection?.kind === "binding") return { id: selection.id };
+  if (selection?.kind === "device" && selection.bindingTrigger) {
+    return { id: selection.id, trigger: selection.bindingTrigger };
+  }
+  return undefined;
+}
 
 function matchesModel(row: Model, detail: Model, conflict: boolean) {
   // The list may be filtered to one area. Details include all devices of this model at the station.
@@ -305,7 +319,7 @@ function DeviceDetails({
   root: Area;
   locate: (device: Detail) => void;
   classes: ModelClass[];
-  binding: (id: string) => void;
+  binding: (button: HTMLButtonElement) => void;
 }) {
   const { station, role } = useStation();
   const menu = useMenuApplication();
@@ -359,7 +373,7 @@ function DeviceDetails({
       )}
       <div className="flex flex-wrap gap-2">
         {device.binding && (
-          <Button variant="outline" onClick={() => binding(device.id)}>
+          <Button variant="outline" aria-haspopup="dialog" onClick={(event) => binding(event.currentTarget)}>
             <Layers />
             分类绑定与历史
           </Button>
@@ -421,6 +435,94 @@ export function LedgerDetail({
   );
 }
 
+type ClassCatalog = { data?: ModelClass[]; error?: string; reload: () => void };
+
+function matchesDevice(data: Detail, stationId: string, id: string, deviceIds?: Set<string>) {
+  return data.stationId === stationId && data.id === id && (deviceIds?.has(id) ?? true);
+}
+
+function BindingDialog({
+  id,
+  path,
+  deviceIds,
+  catalog,
+  trigger,
+  close,
+  open,
+  refresh,
+}: {
+  id: string;
+  path: string;
+  deviceIds?: Set<string>;
+  catalog: ClassCatalog;
+  trigger?: HTMLButtonElement;
+  close: () => void;
+  open: OpenDevice;
+  refresh: (next?: Detail) => void;
+}) {
+  const { station, role } = useStation();
+  const [blocked, setBlocked] = useState(false);
+  const detail = useResource<Detail>(role, path);
+  const data = detail.data;
+  const matched = data && !("deviceIds" in data) && matchesDevice(data, station.id, id, deviceIds);
+  return (
+    <Dialog
+      open
+      onOpenChange={(value) => {
+        if (!value && !blocked) close();
+      }}
+    >
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-2xl"
+        showCloseButton={!blocked}
+        onCloseAutoFocus={trigger ? (event) => restoreButtonFocus(trigger, event) : undefined}
+      >
+        <DialogHeader>
+          <DialogTitle>模型分类绑定</DialogTitle>
+          <DialogDescription>
+            {station.name} · {id}
+          </DialogDescription>
+        </DialogHeader>
+        {!data && <Pending {...detail} />}
+        {data && !matched && <Pending error="详情与当前站点或所选记录不匹配" reload={detail.reload} />}
+        {!catalog.data && <Pending error={catalog.error} reload={catalog.reload} />}
+        {data && matched && catalog.data && (
+          <>
+            {data.binding ? (
+              <BindingPanel
+                key={data.binding.version}
+                device={data}
+                binding={data.binding}
+                classes={catalog.data}
+                saved={(next) => {
+                  detail.replace(next);
+                  refresh(next);
+                }}
+                reload={() => {
+                  detail.reload();
+                  catalog.reload();
+                  refresh();
+                }}
+                setBlocked={setBlocked}
+              />
+            ) : (
+              <p>当前服务未提供模型分类绑定。</p>
+            )}
+            <Button
+              variant="outline"
+              className="justify-self-end"
+              disabled={blocked}
+              onClick={trigger ? close : () => open(data.id)}
+            >
+              {trigger ? "返回设备详情" : "查看设备详情"}
+            </Button>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function AssetDetails({
   selection,
   standalone,
@@ -439,8 +541,8 @@ export function AssetDetails({
   open: OpenDevice;
   close: () => void;
   locate: (device: Detail) => void;
-  binding: (id: string) => void;
-  catalog: { data?: ModelClass[]; error?: string; reload: () => void };
+  binding: (button?: HTMLButtonElement) => void;
+  catalog: ClassCatalog;
   settings: SettingsResource;
   refresh: () => void;
 }) {
@@ -448,12 +550,33 @@ export function AssetDetails({
   const menu = useMenuApplication();
   const showDefects = !standalone || (!menu?.status?.checking && menu?.available.some((item) => item.id === "defects"));
   const [blocked, setBlocked] = useState(false);
-  const titles = { model: "设备型号详情", device: "设备台账详情", binding: "模型分类绑定" };
+  const titles = { model: "设备型号详情", device: "设备台账详情" };
   const isModel = selection.kind === "model";
   const business = useBusinessView();
   const station = { ...site, deviceIds: stationDevices(root) };
   const path = stationPath(station.id, `assets/${isModel ? "models/" : ""}${encodeURIComponent(selection.id)}`);
-  const detail = useResource<Model | Detail>(role, path);
+  const detail = useResource<Model | Detail>(role, selection.kind === "binding" ? null : path);
+  const target = bindingTarget(selection);
+  // 从详情打开时只叠加分类窗，原页签、滚动区和入口按钮始终保留。
+  const bindingDialog = target && (
+    <BindingDialog
+      id={target.id}
+      path={path}
+      deviceIds={station.deviceIds}
+      catalog={catalog}
+      trigger={target.trigger}
+      close={target.trigger ? () => binding() : close}
+      open={open}
+      refresh={(next) => {
+        if (target.trigger) {
+          if (next) detail.replace(next);
+          else detail.reload();
+        }
+        refresh();
+      }}
+    />
+  );
+  if (selection.kind === "binding") return bindingDialog;
   const classes = catalog.data ?? [];
   const data = detail.data;
   const matched =
@@ -468,10 +591,7 @@ export function AssetDetails({
           registrationFor(settings.data, station.id, data, "station")?.status === "conflict",
         ) &&
         data.deviceIds.every((id) => station.deviceIds?.has(id) ?? id.startsWith(`${station.id}-`))
-      : !isModel &&
-        data.stationId === station.id &&
-        data.id === selection.id &&
-        (station.deviceIds?.has(data.id) ?? true));
+      : !isModel && matchesDevice(data, station.id, selection.id, station.deviceIds));
   const content = (
     <>
       {!data && <Pending {...detail} />}
@@ -543,34 +663,7 @@ export function AssetDetails({
           </TabsContent>
         </Tabs>
       )}
-      {selection.kind === "binding" && !catalog.data && <Pending error={catalog.error} reload={catalog.reload} />}
-      {data && matched && !("deviceIds" in data) && selection.kind === "binding" && catalog.data && (
-        <>
-          {data.binding ? (
-            <BindingPanel
-              key={data.binding.version}
-              device={data}
-              binding={data.binding}
-              classes={classes}
-              saved={(next) => {
-                detail.replace(next);
-                refresh();
-              }}
-              reload={() => {
-                detail.reload();
-                catalog.reload();
-                refresh();
-              }}
-              setBlocked={setBlocked}
-            />
-          ) : (
-            <p>当前服务未提供模型分类绑定。</p>
-          )}
-          <Button variant="outline" className="justify-self-end" disabled={blocked} onClick={() => open(data.id)}>
-            查看设备详情
-          </Button>
-        </>
-      )}
+      {bindingDialog}
     </>
   );
   if (isModel && business === "models") {
@@ -604,7 +697,7 @@ export function AssetDetails({
     <Dialog
       open
       onOpenChange={(value) => {
-        if (!value && !blocked) close();
+        if (!value && !blocked && !target) close();
       }}
     >
       <DialogContent

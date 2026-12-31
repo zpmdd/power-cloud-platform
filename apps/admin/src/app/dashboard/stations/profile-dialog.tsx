@@ -125,7 +125,7 @@ export function ProfileFacts({
 
 export function ProfileDialog({
   profile,
-  readOnly = false,
+  readOnly,
   manageTrial = false,
   returnFocus,
   close,
@@ -133,7 +133,7 @@ export function ProfileDialog({
   refresh,
 }: {
   profile: SiteProfile;
-  readOnly?: boolean;
+  readOnly: boolean;
   manageTrial?: boolean;
   returnFocus?: HTMLButtonElement;
   close: () => void;
@@ -152,10 +152,11 @@ export function ProfileDialog({
   const access = readOnly ? "read" : profileAccess(localIdentity, station.id, role, profile, manageTrial);
   const editable = access !== "read";
   const editTitle = manageTrial ? "修改与启停测试站" : "修改电站档案";
-  const title = editable ? editTitle : "电站档案详情";
+  const viewTitle = manageTrial ? "测试站档案详情" : "电站档案详情";
+  const title = editable ? editTitle : viewTitle;
   const status = access === "details" ? "active" : selectedStatus;
   const switching = manageTrial && status !== profile.status;
-  const action = status === "active" ? "恢复测试站" : "停用测试站";
+  const action = status === "active" ? "确认恢复测试站" : "确认停用测试站";
   const canReadHistory = !profile.trial || profile.status === "active";
   const review = profile.trial ? "一站试验台" : "版本历史";
   const parsed = parameters && parseParameters(parameters);
@@ -297,6 +298,13 @@ export function ProfileDialog({
                     </div>
                   )}
                 </div>
+                {access === "full" && (
+                  <p className="text-muted-foreground leading-relaxed">
+                    {manageTrial
+                      ? "停用后所有角色均无法访问本站，档案仅在一站试验台可查。恢复后原记录仍可用。"
+                      : "档案启停不改变授权、访问、月度数据、设备状态或生产业务。"}
+                  </p>
+                )}
                 {!parameters && !profile.trial && (
                   <p className="text-muted-foreground text-sm">当前服务不支持修改电站参数。</p>
                 )}
@@ -389,11 +397,6 @@ export function ProfileDialog({
                 </div>
               </dl>
             )}
-            <p className="text-muted-foreground leading-relaxed">
-              {!profile.trial && "档案启停不改变授权、访问、月度数据、设备状态或生产业务。"}
-              {profile.trial && !manageTrial && "测试站仅可在一站试验台停用或恢复。"}
-              {manageTrial && "停用后所有角色均无法访问本站，档案仅在一站试验台可查。恢复后原记录仍可用。"}
-            </p>
             {editable && (
               <details className="border-t pt-3">
                 <summary className="cursor-pointer font-medium">电站资料（只读）</summary>
