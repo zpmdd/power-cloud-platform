@@ -90,10 +90,35 @@ test("虚构月检详情按原序区分同名项目，展开后按本行核对�
     assert.doesNotMatch(first, /匹配/);
     assert.match(second, /匹配.*2\. 虚构标牌.*虚构设施.*异常.*虚构备注/);
     if (showTrace) {
-      assert.match(first, /类别编号 category-a · V4.*项目编号 item-a · V2/);
-      assert.match(second, /类别编号 category-b · V5.*项目编号 item-b · V3/);
+      const text = (row: string) => row.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      assert.match(text(first), /类别编号 category-a · V4.*项目编号 item-a · V2/);
+      assert.match(text(second), /类别编号 category-b · V5.*项目编号 item-b · V3/);
     } else {
       assert.doesNotMatch(html, /编号|category-|item-|V\d/);
     }
   }
+});
+
+test("月检核对区把短号和版本分开排版，长号完整保留并可折行", () => {
+  const item = {
+    category: "虚构设施",
+    name: "虚构标牌",
+    categoryId: "X1-CKC2",
+    id: `X1-${"1234abcd".repeat(6)}`,
+    categoryVersion: 4,
+    version: 2,
+    result: "ok",
+    note: "",
+  };
+  const html = renderToStaticMarkup(createElement(Results, { items: [item], detail: { showTrace: true } }));
+  const numbers = Array.from(html.matchAll(/<bdi[^>]*class="([^"]+)"[^>]*>([^<]+)<\/bdi>/g));
+  assert.deepEqual(
+    numbers.map((entry) => entry[2]),
+    [item.categoryId, item.id],
+  );
+  for (const [, style] of numbers) {
+    assert.match(style, /max-w-full/);
+    assert.match(style, /wrap-anywhere/);
+  }
+  assert.match(html, /flex-wrap[^>]*><span[^>]*>类别编号<\/span><bdi[^>]*>X1-CKC2<\/bdi><span[^>]*>· V4<\/span>/);
 });

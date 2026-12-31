@@ -91,15 +91,21 @@ export function ResultPicker({
   );
 }
 
+function TraceNumber({ label, value, version }: { label: string; value: string; version?: number }) {
+  return (
+    <span className="flex max-w-full min-w-0 flex-wrap items-baseline gap-x-1">
+      <span className="whitespace-nowrap">{label}</span>
+      <bdi className="max-w-full min-w-0 wrap-anywhere whitespace-normal">{value}</bdi>
+      {version !== undefined && <span className="whitespace-nowrap">· V{version}</span>}
+    </span>
+  );
+}
+
 function ItemTrace({ item }: { item: Item }) {
   return (
-    <div className="text-muted-foreground mt-1 grid gap-1 text-sm wrap-anywhere">
-      <span>
-        类别编号 {item.categoryId} · V{item.categoryVersion}
-      </span>
-      <span>
-        项目编号 {item.id} · V{item.version}
-      </span>
+    <div className="text-muted-foreground mt-1 grid gap-1 text-sm">
+      <TraceNumber label="类别编号" value={item.categoryId} version={item.categoryVersion} />
+      <TraceNumber label="项目编号" value={item.id} version={item.version} />
     </div>
   );
 }
@@ -389,10 +395,10 @@ function ReportDialog({
               )}
             </div>
             <div id={traceId} hidden={!showTrace} className="shrink-0">
-              <div className="bg-muted flex flex-wrap gap-x-4 gap-y-1 rounded-md px-3 py-2 text-sm wrap-anywhere">
-                <span>电站编号 {report.stationId}</span>
-                <span>项目部编号 {registrationId ?? "未取得"}</span>
-                <span>报告编号 {report.id ?? "未生成"}</span>
+              <div className="bg-muted flex flex-wrap gap-x-4 gap-y-1 rounded-md px-3 py-2 text-sm">
+                <TraceNumber label="电站编号" value={report.stationId} />
+                <TraceNumber label="项目部编号" value={registrationId ?? "未取得"} />
+                <TraceNumber label="报告编号" value={report.id ?? "未生成"} />
               </div>
             </div>
             {report.status === "withdrawn" && (

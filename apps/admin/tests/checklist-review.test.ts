@@ -365,9 +365,15 @@ test("旧服务、摘要异常和读取失败分别提示，均不开放写入",
 
 test("按阶段显示可用操作，管理者和已复核记录只读，多轮意见最新在前", () => {
   const pending = panel("reviewer", report, { timeline: timeline(0) });
-  assert.match(pending, /尚无复核记录/);
+  for (const html of [pending, panel("operator", report, { timeline: timeline(0) })]) {
+    assert.match(html, /待复核/);
+    assert.doesNotMatch(html, /复核 V0|北京时间|尚无复核记录|等待审核员复核|<ol/);
+    assert.match(html, /复核与补充不改原表，通过不代表异常已整改或销号/);
+  }
   assert.match(pending, /退回补充/);
   assert.match(pending, /复核通过/);
+  const resubmitted = panel("reviewer", report, { timeline: timeline(2) });
+  assert.match(resubmitted, /待复核.*复核 V2 · 北京时间.*<time.*第一项有异常.*请说明第一项/);
   assert.match(panel("operator", report, { timeline: timeline(1) }), /补充说明（必填）/);
   for (const [role, version] of [
     ["operator", 0],

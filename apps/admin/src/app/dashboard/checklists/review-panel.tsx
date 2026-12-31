@@ -138,7 +138,7 @@ export function useReview(report: Report | undefined, origin: ReviewOrigin | und
 }
 
 function ReviewHistory({ timeline }: { timeline: Timeline }) {
-  if (!timeline.history.length) return <p className="text-muted-foreground">尚无复核记录。</p>;
+  if (!timeline.history.length) return null;
   return (
     <ol aria-label="月检复核记录，最新在前" className="divide-y">
       {[...timeline.history].reverse().map((entry) => (
@@ -291,8 +291,9 @@ function ReviewBody({ report, review, refresh, role }: PanelProps) {
     <>
       <ReviewHistory timeline={timeline} />
       <p className="text-muted-foreground text-sm">
-        复核与补充不改原表，通过不代表异常已整改。
-        {!canReview &&
+        复核与补充不改原表，通过不代表异常已整改或销号。
+        {timeline.history.length > 0 &&
+          !canReview &&
           !canSupplement &&
           timeline.status !== "confirmed" &&
           (timeline.status === "returned" ? "等待运行员补充说明。" : "等待审核员复核。")}
@@ -309,7 +310,9 @@ export function ReviewPanel(props: PanelProps) {
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-semibold">月检复核</h3>
         {timeline && <ReviewStage review={timeline} />}
-        {timeline && <span className="text-muted-foreground text-sm">复核 V{timeline.version} · 北京时间</span>}
+        {!!timeline?.history.length && (
+          <span className="text-muted-foreground text-sm">复核 V{timeline.version} · 北京时间</span>
+        )}
       </div>
       <ReviewBody {...props} />
     </section>
