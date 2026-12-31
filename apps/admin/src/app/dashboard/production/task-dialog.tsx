@@ -385,6 +385,40 @@ export function TaskDialog({
   );
 }
 
+export function ArchiveConfirmation({
+  disabled,
+  cancel,
+  archive,
+}: {
+  disabled: boolean;
+  cancel: () => void;
+  archive: () => void;
+}) {
+  const warning = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    warning.current?.focus();
+  }, []);
+
+  return (
+    <>
+      <p
+        ref={warning}
+        tabIndex={-1}
+        role="alert"
+        className="focus-visible:outline-ring basis-full rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2"
+      >
+        归档后不能再退回。确认归档这条生产任务？
+      </p>
+      <Button type="button" variant="outline" onClick={cancel}>
+        取消归档
+      </Button>
+      <Button type="button" disabled={disabled} onClick={archive}>
+        确认归档
+      </Button>
+    </>
+  );
+}
+
 function TaskContent({
   dialogSteps,
   task,
@@ -421,6 +455,13 @@ function TaskContent({
   }
   const photoBlocked = unchecked.size > 0;
   const [confirm, setConfirm] = useState(false);
+  const archiveButton = useRef<HTMLButtonElement>(null);
+  const cancelled = useRef(false);
+  useLayoutEffect(() => {
+    if (confirm || !cancelled.current) return;
+    cancelled.current = false;
+    archiveButton.current?.focus();
+  }, [confirm]);
   const [initial] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       (editing ? items : []).map((item) => [
@@ -586,17 +627,14 @@ function TaskContent({
         {form.error}
         <DialogFooter>
           {confirm ? (
-            <>
-              <p role="alert" className="basis-full font-medium">
-                归档后不能再退回。确认归档这条生产任务？
-              </p>
-              <Button variant="outline" onClick={() => setConfirm(false)}>
-                取消归档
-              </Button>
-              <Button disabled={blocked || photoBlocked} onClick={() => send({ action: "archive", note })}>
-                确认归档
-              </Button>
-            </>
+            <ArchiveConfirmation
+              disabled={blocked || photoBlocked}
+              cancel={() => {
+                cancelled.current = true;
+                setConfirm(false);
+              }}
+              archive={() => send({ action: "archive", note })}
+            />
           ) : (
             <>
               <Button disabled={busy} variant="outline" onClick={form.requestClose}>
@@ -621,7 +659,12 @@ function TaskContent({
                   >
                     退回补充
                   </Button>
-                  <Button disabled={blocked || photoBlocked} onClick={() => setConfirm(true)}>
+                  <Button
+                    ref={archiveButton}
+                    type="button"
+                    disabled={blocked || photoBlocked}
+                    onClick={() => setConfirm(true)}
+                  >
                     审核归档
                   </Button>
                 </>
