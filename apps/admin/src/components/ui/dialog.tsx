@@ -136,16 +136,39 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
 function positionDialogFooter(footer: HTMLDivElement | null) {
   const panel = footer?.closest<HTMLElement>('[data-slot="dialog-content"]')
   if (!footer || !panel) return
+  const gap = 8
   const update = () => {
     const height = footer.offsetHeight
     const pinned = height > 0 && height * 3 <= panel.clientHeight
     footer.toggleAttribute("data-pinned", pinned)
-    panel.style.scrollPaddingBottom = pinned ? `${height + 8}px` : ""
+    panel.style.scrollPaddingBottom = pinned ? `${height + gap}px` : ""
+  }
+  // Tab 后浏览器可能只露出文本插入点。等原生滚动结束，仅补足被吸底栏挡住的部分。
+  const view = panel.ownerDocument.defaultView
+  let frame: number | undefined
+  const onTab = (event: KeyboardEvent) => {
+    if (!view || event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
+    if (frame !== undefined) view.cancelAnimationFrame(frame)
+    frame = view.requestAnimationFrame(() => {
+      frame = undefined
+      if (!footer.hasAttribute("data-pinned") || panel.scrollHeight <= panel.clientHeight) return
+      const target = panel.ownerDocument.activeElement
+      if (!target || target === event.target || !panel.contains(target) || footer.contains(target)) return
+      const box = target.getBoundingClientRect()
+      const bar = footer.getBoundingClientRect()
+      if (box.bottom <= bar.top || box.top >= bar.bottom) return
+      const room = box.top - panel.getBoundingClientRect().top - gap
+      const delta = Math.min(box.bottom - bar.top + gap, room)
+      if (delta > 0) panel.scrollTop += Math.ceil(delta)
+    })
   }
   const observer = new ResizeObserver(update)
   observer.observe(panel)
   observer.observe(footer)
+  panel.addEventListener("keydown", onTab)
   return () => {
+    panel.removeEventListener("keydown", onTab)
+    if (frame !== undefined) view?.cancelAnimationFrame(frame)
     observer.disconnect()
     panel.style.scrollPaddingBottom = ""
   }
