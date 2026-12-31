@@ -3,8 +3,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { DailyStationCell } from "../src/app/dashboard/daily/daily-work";
-import { PlanStationField } from "../src/app/dashboard/metering/plan-editor";
+import { PlanField } from "../src/app/dashboard/metering/plan-editor";
 import { PlanEditButton } from "../src/app/dashboard/metering/plan-list";
+import { planTypes } from "../src/app/dashboard/metering/plan-rows";
 import { MeteringViewButton, RowMore } from "../src/app/dashboard/metering/view-button";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import { stationOptions } from "../src/lib/station-options";
@@ -58,17 +59,37 @@ test("月计划固定站点显示同名虚构电站的完整标签，新增时�
   const sites = ["sample-a", "sample-b"].map((id) => ({ name, id, capacityMW: 1 }));
   const { label } = stationOptions(sites);
   const options = Object.fromEntries(sites.map((site) => [site.id, label(site)]));
-  const props = { value: sites[1].id, options, change: () => undefined };
-  const fixed = renderToStaticMarkup(createElement(PlanStationField, { ...props, fixed: true }));
+  const props = { field: "station" as const, value: sites[1].id, options, change: () => undefined };
+  const fixed = renderToStaticMarkup(createElement(PlanField, { ...props, fixed: true }));
   assert.match(fixed, /for="plan-station"[^>]*>电站名称<\/label>/);
   assert.match(fixed, /<output[^>]*id="plan-station"[^>]*wrap-anywhere/);
   assert.ok(fixed.includes(`>${name} · sample-b</output>`));
   assert.doesNotMatch(fixed, /<button|\stitle=|sample-a/);
 
-  const add = renderToStaticMarkup(createElement(PlanStationField, { ...props, fixed: false }));
+  const add = renderToStaticMarkup(createElement(PlanField, { ...props, fixed: false }));
   assert.match(add, /role="combobox"/);
   assert.match(add, /aria-label="计划电站"/);
   assert.doesNotMatch(add, /<output|\sdisabled=/);
+});
+
+test("月计划固定类型显示本行类型，选择与临时锁定均保留下拉框", () => {
+  const props = { field: "kind" as const, options: planTypes, change: () => undefined };
+  for (const [value, name] of Object.entries(planTypes)) {
+    const fixed = renderToStaticMarkup(createElement(PlanField, { ...props, value, fixed: true }));
+    assert.match(fixed, /for="plan-kind"[^>]*>计划类型<\/label>/);
+    assert.match(fixed, /<output[^>]*id="plan-kind"[^>]*aria-label="计划类型"/);
+    assert.ok(fixed.includes(`>${name}</output>`));
+    assert.doesNotMatch(fixed, /<button|\s(?:tabindex|disabled)=/i);
+  }
+  for (const disabled of [false, true]) {
+    const choice = renderToStaticMarkup(
+      createElement(PlanField, { ...props, value: "export", fixed: false, disabled }),
+    );
+    assert.match(choice, /role="combobox"/);
+    assert.match(choice, /aria-label="计划类型"/);
+    assert.equal(/\sdisabled=/.test(choice), disabled);
+    assert.doesNotMatch(choice, /<output/);
+  }
 });
 
 test("虚构计划和考核的附加操作提供带行名的菜单入口", () => {

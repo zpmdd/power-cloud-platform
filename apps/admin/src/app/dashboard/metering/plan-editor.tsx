@@ -37,22 +37,27 @@ type EditorProps = {
   reload: () => void;
 };
 
-type StationFieldProps = Omit<ComponentProps<typeof Choice>, "id" | "label"> & { fixed: boolean };
+type PlanFieldProps = Omit<ComponentProps<typeof Choice>, "id" | "label"> & {
+  field: "station" | "kind";
+  fixed: boolean;
+};
 
-export function PlanStationField({ fixed, ...choice }: StationFieldProps) {
+export function PlanField({ field, fixed, ...choice }: PlanFieldProps) {
+  const id = `plan-${field}`;
+  const label = field === "station" ? "计划电站" : "计划类型";
   return (
     <>
-      <Label htmlFor="plan-station">电站名称</Label>
+      <Label htmlFor={id}>{field === "station" ? "电站名称" : label}</Label>
       {fixed ? (
         <output
-          id="plan-station"
-          aria-label="计划电站"
+          id={id}
+          aria-label={label}
           className="min-h-8 min-w-0 content-center px-2.5 wrap-anywhere whitespace-pre-wrap"
         >
           {choice.options[choice.value]}
         </output>
       ) : (
-        <Choice id="plan-station" label="计划电站" {...choice} />
+        <Choice id={id} label={label} {...choice} />
       )}
     </>
   );
@@ -96,7 +101,8 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
           </DialogDescription>
         </DialogHeader>
         <div className="grid min-w-0 items-center gap-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-3 [&_button]:w-full">
-          <PlanStationField
+          <PlanField
+            field="station"
             fixed={fixed}
             disabled={locked || edited}
             value={id}
@@ -106,11 +112,10 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
               if (history) setPeriod("*");
             }}
           />
-          <Label htmlFor="plan-kind">计划类型</Label>
-          <Choice
-            id="plan-kind"
-            disabled={locked || edited || fixed}
-            label="计划类型"
+          <PlanField
+            field="kind"
+            fixed={fixed}
+            disabled={locked || edited}
             value={line.kind}
             options={Object.fromEntries(candidates.map((l) => [l.kind, planTypes[l.kind]]))}
             change={(kind) => {
