@@ -2,6 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { SummaryPager } from "../src/app/dashboard/training/materials";
 import { OriginalPdf, Originals, turnPdfPage } from "../src/app/dashboard/training/photo-originals";
 import { photoSession } from "../src/app/dashboard/training/photo-requests";
 import { readingPosition } from "../src/app/dashboard/training/read-pdf";
@@ -136,6 +137,25 @@ test("虚构原件首屏、跨页、第二页正文和末尾随放大还原保�
   Object.assign(panel, { clientHeight: 400, scrollHeight: 1220 });
   Object.assign(second, { offsetTop: 610, offsetHeight: 600 });
   assert.equal(restore(), 760);
+});
+
+test("虚构培训生成摘要的首末页仅停用到达边界的按钮，页次连同长标题播报", () => {
+  const headings = ["虚构培训安排", "虚构培训学习内容和效果评估记录"];
+  for (const [index, heading] of headings.entries()) {
+    const html = renderToStaticMarkup(
+      createElement(SummaryPager, { index, count: headings.length, heading, change: () => undefined }),
+    );
+    const buttons = [...html.matchAll(/<button\b([^>]*)>([^<]*)<\/button>/g)];
+    assert.deepEqual(
+      buttons.map(([, attrs, text]) => [text, attrs.includes('disabled=""')]),
+      [
+        ["上一页", index === 0],
+        ["下一页", index === 1],
+      ],
+    );
+    assert.match(html, /aria-live="polite"/);
+    assert.ok(html.replace(/<[^>]+>/g, "").includes(`第 ${index + 1} / 2 页 · ${heading}`));
+  }
 });
 
 test("虚构原件翻到末页和首页时交给反向按钮，正文已有焦点时仍留在正文", () => {

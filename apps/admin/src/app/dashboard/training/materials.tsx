@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
-
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 
 import { PreviewDialog } from "../_components/preview-dialog";
 import { ImagePreview } from "./image-preview";
+import { turnPdfPage } from "./photo-originals";
 
 type Sheet = { page?: number; heading: string; fields: [string, string][]; pdfBase64: string };
 export type Attachment = { name: string; mime: string; base64: string; pages?: Sheet[] };
@@ -30,10 +29,10 @@ function usePdf(base64: string) {
   return url;
 }
 
-function TextPage({ sheet }: { sheet: Sheet }) {
+function TextPage({ sheet, showHeading = false }: { sheet: Sheet; showHeading?: boolean }) {
   return (
-    <div className="space-y-2 rounded-lg border p-4">
-      <h3 className="font-medium">{sheet.heading} · 虚构样例</h3>
+    <div className="space-y-2 rounded-lg border px-2 sm:p-4">
+      {showHeading && <h3 className="pt-2 font-medium wrap-anywhere sm:pt-0">{sheet.heading} · 虚构样例</h3>}
       <dl className="divide-y">
         {sheet.fields.map(([label, value]) => (
           <div key={label} className="grid grid-cols-[6em_minmax(0,1fr)] gap-2 py-2">
@@ -42,6 +41,52 @@ function TextPage({ sheet }: { sheet: Sheet }) {
           </div>
         ))}
       </dl>
+    </div>
+  );
+}
+
+export function SummaryPager({
+  index,
+  count,
+  heading,
+  change,
+}: {
+  index: number;
+  count: number;
+  heading: string;
+  change: (index: number) => void;
+}) {
+  const previous = useRef<HTMLButtonElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  function turn(source: HTMLButtonElement, opposite: HTMLButtonElement | null, target: number) {
+    turnPdfPage(source, opposite, () => {
+      change(target);
+      return true;
+    });
+  }
+  return (
+    <div className="flex w-full items-center justify-between gap-1 sm:w-auto sm:gap-2">
+      <Button
+        ref={previous}
+        size="sm"
+        variant="outline"
+        disabled={index === 0}
+        onClick={(event) => turn(event.currentTarget, next.current, index - 1)}
+      >
+        上一页
+      </Button>
+      <span aria-live="polite" aria-atomic="true" className="text-center text-sm tabular-nums">
+        第 {index + 1} / {count} 页<span className="sr-only"> · {heading}</span>
+      </span>
+      <Button
+        ref={next}
+        size="sm"
+        variant="outline"
+        disabled={index + 1 === count}
+        onClick={(event) => turn(event.currentTarget, previous.current, index + 1)}
+      >
+        下一页
+      </Button>
     </div>
   );
 }
@@ -112,9 +157,9 @@ export function Materials({
       );
     if (!canPreview || textOnly || !full)
       return (
-        <div className="space-y-3 p-3">
+        <div className="space-y-3 p-2 sm:p-3">
           {(continuous ? pages : [sheet]).map((entry) => (
-            <TextPage key={entry.page ?? entry.heading} sheet={entry} />
+            <TextPage key={entry.page ?? entry.heading} sheet={entry} showHeading={continuous} />
           ))}
         </div>
       );
@@ -123,7 +168,7 @@ export function Materials({
       <object
         type="application/pdf"
         data={`${full}#view=FitH&navpanes=0`}
-        className="h-[calc(100%-3.5rem)] min-h-64 w-full"
+        className="block h-full w-full"
         aria-label="培训 PDF 完整摘要"
         onLoad={() => setLoading(false)}
         onError={() => {
@@ -218,47 +263,40 @@ export function Materials({
           onClose={() => setPreview(undefined)}
           actions={download(pdf, full, "下载完整 PDF")}
         >
-          <div className="bg-popover sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b p-2">
-            <span className="mr-auto text-sm">生成摘要{continuous && ` · 共 ${pages.length} 页`}</span>
-            {canPreview && full && !textOnly && continuous && loading && (
-              <span role="status" className="text-sm">
-                正在加载 PDF…
-              </span>
-            )}
-            {pages.length > 1 && (
-              <Button size="sm" variant="outline" onClick={() => setContinuous(!continuous)}>
-                {continuous ? "逐页查看" : "连续阅读"}
-              </Button>
-            )}
-            {canPreview && full ? (
-              <Button size="sm" variant="outline" onClick={() => setTextOnly(!textOnly)}>
-                {textOnly ? "查看 PDF" : "查看文字"}
-              </Button>
-            ) : (
-              <span className="text-muted-foreground text-sm">PDF 预览不可用，显示同页文字。</span>
-            )}
-            {!continuous && (
-              <>
-                <Button size="sm" variant="outline" disabled={!index} onClick={() => setIndex(index - 1)}>
-                  <ChevronLeft />
-                  上一页
-                </Button>
-                <span aria-live="polite" className="text-sm tabular-nums">
-                  第 {index + 1} / {pages.length} 页 · {sheet.heading}
+          <div className="flex h-full min-h-0 flex-col">
+            <div className="bg-popover flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-2 py-1.5">
+              <span className="mr-auto text-sm">生成摘要{continuous && ` · 共 ${pages.length} 页`}</span>
+              {canPreview && full && !textOnly && continuous && loading && (
+                <span role="status" className="text-sm">
+                  正在加载 PDF…
                 </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={index + 1 === pages.length}
-                  onClick={() => setIndex(index + 1)}
-                >
-                  下一页
-                  <ChevronRight />
+              )}
+              {pages.length > 1 && (
+                <Button size="sm" variant="outline" onClick={() => setContinuous(!continuous)}>
+                  {continuous ? "逐页查看" : "连续阅读"}
                 </Button>
-              </>
-            )}
+              )}
+              {canPreview && full ? (
+                <Button size="sm" variant="outline" onClick={() => setTextOnly(!textOnly)}>
+                  {textOnly ? "查看 PDF" : "查看文字"}
+                </Button>
+              ) : (
+                <span className="text-muted-foreground text-sm">PDF 预览不可用，显示同页文字。</span>
+              )}
+              {!continuous && (
+                <SummaryPager index={index} count={pages.length} heading={sheet.heading} change={setIndex} />
+              )}
+            </div>
+            <section
+              aria-label="培训摘要正文"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: 键盘用户可从翻页按钮进入正文滚动阅读。
+              tabIndex={0}
+              className="focus-visible:outline-ring min-h-20 flex-1 overflow-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2"
+            >
+              {!continuous && <h3 className="px-2 pt-1 font-medium wrap-anywhere">{sheet.heading} · 虚构样例</h3>}
+              {pdfContent()}
+            </section>
           </div>
-          {pdfContent()}
         </PreviewDialog>
       )}
     </>
