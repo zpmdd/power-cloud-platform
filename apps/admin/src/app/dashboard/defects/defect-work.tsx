@@ -26,7 +26,7 @@ import { useDefectReport } from "./use-defect-report";
 import { WithdrawalDialog } from "./withdrawal-dialog";
 import { WithdrawnDialog } from "./withdrawn-orders";
 import { WorkSummary } from "./work-summary";
-import { CorrectionAction, WithdrawalAction, WorkTable, type WorkTarget } from "./work-table";
+import { CorrectionAction, type OrderDialogTarget, WithdrawalAction, WorkTable, type WorkTarget } from "./work-table";
 
 const initial = { deviceType: "", status: "", keyword: "", discoveredFrom: "", discoveredTo: "" };
 
@@ -80,8 +80,8 @@ export function DefectWork({
   const reviewLabel = byName ? "设备名称" : "缺陷描述";
   const [creating, create] = useState<{ allowDiscovery: boolean } | null>(null);
   const [selected, selectOne] = useState<Defect>();
-  const [editing, edit] = useState<Defect>();
-  const [withdrawing, withdraw] = useState<Defect>();
+  const [editing, edit] = useState<OrderDialogTarget>();
+  const [withdrawing, withdraw] = useState<OrderDialogTarget>();
   const detailPanel = useRef<HTMLDivElement>(null);
   const query = defectWorkQuery(review, filters, byName);
   const dateError = rangeError("发现", filters.discoveredFrom, filters.discoveredTo);
@@ -316,9 +316,10 @@ export function DefectWork({
           )}
         </TabsContent>
       )}
-      {withdrawing && withdrawals?.ids.has(withdrawing.id) && data?.items.includes(withdrawing) && (
+      {withdrawing && withdrawals?.ids.has(withdrawing.item.id) && data?.items.includes(withdrawing.item) && (
         <WithdrawalDialog
-          target={withdrawing}
+          target={withdrawing.item}
+          trigger={withdrawing.trigger}
           stationName={stationName}
           close={() => withdraw(undefined)}
           refresh={() => {
@@ -330,7 +331,8 @@ export function DefectWork({
       )}
       {editing && (
         <CorrectionDialog
-          target={editing}
+          target={editing.item}
+          trigger={editing.trigger}
           close={() => edit(undefined)}
           refresh={() => {
             edit(undefined);

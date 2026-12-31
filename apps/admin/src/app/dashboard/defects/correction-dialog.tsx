@@ -17,6 +17,7 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { trimFormText } from "@/lib/service-text";
 
 import { useDiscardChanges } from "../_components/discard-changes";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { CorrectionValues } from "./defect-timeline";
@@ -24,10 +25,12 @@ import { correctDefect, type Defect, detailPath, type OrderDetail } from "./defe
 
 export function CorrectionDialog({
   target,
+  trigger,
   close,
   refresh,
 }: {
   target: Defect;
+  trigger?: HTMLButtonElement;
   close: () => void;
   refresh: () => void;
 }) {
@@ -71,7 +74,11 @@ export function CorrectionDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && cancel()}>
-      <DialogContent className="sm:max-w-xl" showCloseButton={!busy}>
+      <DialogContent
+        className="sm:max-w-xl"
+        showCloseButton={!busy}
+        onCloseAutoFocus={trigger ? (event) => restoreButtonFocus(trigger, event) : undefined}
+      >
         <DialogHeader>
           <DialogTitle>修改缺陷原单</DialogTitle>
           <DialogDescription className="wrap-anywhere">

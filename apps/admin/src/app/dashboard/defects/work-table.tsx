@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { createRef, type RefObject, useState, useSyncExternalStore } from "react";
 
 import { Pencil, Undo2 } from "lucide-react";
 
@@ -73,18 +73,31 @@ function WorkAction({
   );
 }
 
-type CorrectionControls = { ids: ReadonlySet<string>; edit: (item: Defect) => void };
+export type OrderDialogTarget = { item: Defect; trigger?: HTMLButtonElement };
+type ActionCell = RefObject<HTMLTableCellElement | null>;
+
+// 菜单项会卸载，开窗时只记下本行操作格中常驻的“更多”。
+function dialogTarget(item: Defect, cell?: ActionCell): OrderDialogTarget {
+  return {
+    item,
+    trigger: cell?.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]') ?? undefined,
+  };
+}
+
+type CorrectionControls = { ids: ReadonlySet<string>; edit: (target: OrderDialogTarget) => void };
 
 export function CorrectionAction({
   item,
   controls,
   menu,
+  cell,
 }: {
   item?: Defect;
   controls?: CorrectionControls;
   menu?: boolean;
+  cell?: ActionCell;
 }) {
-  const edit = item && controls?.ids.has(item.id) ? () => controls.edit(item) : undefined;
+  const edit = item && controls?.ids.has(item.id) ? () => controls.edit(dialogTarget(item, cell)) : undefined;
   const selectionHint = item ? "仅可订正尚未处理的独立报缺单" : "请勾选一张待消缺原单";
   const unavailable = controls ? selectionHint : "当前清单未提供可订正范围";
   return (
@@ -102,7 +115,7 @@ export function singleSelection(records: Defect[], checked: ReadonlySet<string>)
   return checked.size === 1 ? records.find((item) => checked.has(item.id)) : undefined;
 }
 
-type WithdrawalControls = { ids: ReadonlySet<string>; open: (item: Defect) => void };
+type WithdrawalControls = { ids: ReadonlySet<string>; open: (target: OrderDialogTarget) => void };
 
 function withdrawalHint(item?: Defect, controls?: WithdrawalControls): string | undefined {
   if (!controls) return "当前清单未提供可撤回范围";
@@ -118,10 +131,12 @@ export function WithdrawalAction({
   item,
   controls,
   menu,
+  cell,
 }: {
   item?: Defect;
   controls?: WithdrawalControls;
   menu?: boolean;
+  cell?: ActionCell;
 }) {
   const hint = withdrawalHint(item, controls);
   return (
@@ -130,7 +145,7 @@ export function WithdrawalAction({
       menu={menu}
       label={menu && item ? `撤回误报 工单 ${item.id}` : "撤回误报"}
       description={hint ?? `保留原单和履历 · #${item?.id}`}
-      onClick={!hint && item && controls ? () => controls.open(item) : undefined}
+      onClick={!hint && item && controls ? () => controls.open(dialogTarget(item, cell)) : undefined}
     />
   );
 }
@@ -236,6 +251,7 @@ export function WorkTable({
           </thead>
           <tbody>
             {visible.map((item) => {
+              const cell = maintenance ? createRef<HTMLTableCellElement>() : undefined;
               const reviewType = item.reportReviewType?.trim() ? item.reportReviewType : undefined;
               const canProcess = !readOnly && Boolean(permission(role, item.status));
               const viewButton = (
@@ -321,7 +337,7 @@ export function WorkTable({
                       </td>
                     </>
                   )}
-                  <td className="w-px text-right">
+                  <td ref={cell} className="w-px text-right">
                     <div className="flex items-center justify-end">
                       {!review && hydrated ? (
                         <Tooltip>
@@ -343,8 +359,8 @@ export function WorkTable({
                       )}
                       {maintenance && (
                         <DirectoryMore label={`工单 ${item.id}`}>
-                          <CorrectionAction item={item} controls={corrections} menu />
-                          <WithdrawalAction item={item} controls={withdrawals} menu />
+                          <CorrectionAction item={item} controls={corrections} menu cell={cell} />
+                          <WithdrawalAction item={item} controls={withdrawals} menu cell={cell} />
                         </DirectoryMore>
                       )}
                     </div>

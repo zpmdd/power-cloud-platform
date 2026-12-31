@@ -17,6 +17,7 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { trimFormText } from "@/lib/service-text";
 
 import { useDiscardChanges } from "../_components/discard-changes";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { Timeline } from "./defect-timeline";
@@ -25,11 +26,13 @@ import { OriginalReport } from "./withdrawal-record";
 
 export function WithdrawalDialog({
   target,
+  trigger,
   stationName,
   close,
   refresh,
 }: {
   target: Defect;
+  trigger?: HTMLButtonElement;
   stationName: string;
   close: () => void;
   refresh: () => void;
@@ -58,7 +61,11 @@ export function WithdrawalDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && cancel()}>
-      <DialogContent className="sm:max-w-2xl" showCloseButton={!busy}>
+      <DialogContent
+        className="sm:max-w-2xl"
+        showCloseButton={!busy}
+        onCloseAutoFocus={trigger ? (event) => restoreButtonFocus(trigger, event) : undefined}
+      >
         <DialogHeader>
           <DialogTitle>撤回误报</DialogTitle>
           <DialogDescription className="wrap-anywhere whitespace-pre-wrap">
