@@ -11,7 +11,8 @@ import { monthLabel, type Plan } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { RowInfo } from "../organization/list-tools";
-import { type DispatchCounts, dispatchLabel } from "../plans/dispatch-counts";
+import type { DispatchCounts } from "../plans/dispatch-counts";
+import { DispatchValue } from "../plans/dispatch-value";
 import { currentPlan } from "../plans/plan-data";
 import { RowMore } from "../plans/row-more";
 import { CatalogRefresh } from "./catalog-tools";
@@ -20,6 +21,19 @@ import { Preview, type PreviewTarget } from "./preview";
 import { type Configuration, Picker } from "./shared";
 
 type PlanRow = Configuration & DispatchCounts & { executedCount: number };
+
+export function MonthlyCounts({ plan }: { plan: PlanRow }) {
+  return (
+    <>
+      <td className="max-w-56 text-right">
+        <DispatchValue plan={plan} detailed={plan.issuedCount != null} />
+      </td>
+      <td className="text-right tabular-nums">
+        {Number.isSafeInteger(plan.executedCount) ? plan.executedCount : "未提供"}
+      </td>
+    </>
+  );
+}
 
 export function PlanList() {
   return (
@@ -124,13 +138,15 @@ function PlanCatalog() {
                 <th className="text-right">计划执行数</th>
                 <th>派单状态</th>
                 <th className="text-right">标准数</th>
-                <th className="text-right">当月派发</th>
                 <th className="text-right">
-                  当月执行数
+                  当月首派（单）
                   <RowInfo label={`${monthLabel(month)} · 首派月统计口径`} icon={<Info aria-hidden />}>
-                    调期不改变归属月。有效含归档，提交计执行，重提不重复。详情与历史为全期。
+                    <p>按工单首次派单月统计，调期不改变归属。详情与历史统计全期。</p>
+                    <p>首派含已核撤派。仅显示总数时，有效、撤派和待核未分列。</p>
+                    <p>执行只计提交过的有效单，含归档，重提不重复。</p>
                   </RowInfo>
                 </th>
+                <th className="text-right">其中已执行（单）</th>
                 <th className="text-right">操作</th>
               </tr>
             </thead>
@@ -149,8 +165,7 @@ function PlanCatalog() {
                     {plan.enabled ? "启用" : "停用"}
                   </td>
                   <td className="text-right">{plan.bindings.length}</td>
-                  <td className="max-w-56 text-right whitespace-normal">{dispatchLabel(plan)}</td>
-                  <td className="text-right">{plan.executedCount}</td>
+                  <MonthlyCounts plan={plan} />
                   <td className="text-primary text-right">
                     <Button
                       size="sm"

@@ -2,8 +2,10 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import type { DispatchCounts } from "../src/app/dashboard/plans/dispatch-counts";
 import { statusRevision } from "../src/app/dashboard/plans/plan-data";
-import { PlanDiff } from "../src/app/dashboard/standards/changes";
+import { Issued, PlanDiff } from "../src/app/dashboard/standards/changes";
+import { MonthlyCounts } from "../src/app/dashboard/standards/plans";
 import type { Catalog, Configuration } from "../src/app/dashboard/standards/shared";
 import { StandardTree } from "../src/app/dashboard/standards/standard-tables";
 import assert from "node:assert/strict";
@@ -31,6 +33,44 @@ test("虚构方案改版区分未填与明确的零，启停保留计划数和�
   assert.equal(revision.expectedPlan.plannedExecutionCount, 0);
   assert.equal(revision.expectedPlan.version, 3);
   assert.deepEqual(revision.body.bindings, before.bindings);
+});
+
+test("虚构巡检方案按首派月列单数与其中执行数，详情保留全期派单", () => {
+  const plan = {
+    stationId: "demo",
+    id: "demo-plan",
+    name: "虚构周期巡检",
+    version: 2,
+    cycle: "每月",
+    workPlan: "虚构计划",
+    enabled: true,
+    bindings: [],
+    standards: [],
+  };
+  const cells = (counts: DispatchCounts & { executedCount: number }) =>
+    renderToStaticMarkup(createElement(MonthlyCounts, { plan: { ...plan, ...counts } }));
+  const text = (html: string) =>
+    html
+      .replace(/<[^>]+>/g, " ")
+      .trim()
+      .replace(/\s+/g, " ");
+  const empty = cells({ taskCount: 0, executedCount: 0 });
+  assert.equal(text(empty), "0 0");
+  assert.match(empty, /有效、撤派及待核未分列/);
+  const counts = { taskCount: 4, issuedCount: 4, effectiveCount: 3, withdrawnCount: 1, executedCount: 2 };
+  assert.equal(text(cells(counts)), "4 单 · 仍有效 3 单 · 已核撤派 1 单 · 待核 0 单 2");
+  assert.match(text(cells({ taskCount: 4, unverifiedCount: 1, executedCount: 2 })), /待核.*历史留存 4 单 · 待核 1 单/);
+  const impact = {
+    ...counts,
+    plan,
+    previous: null,
+    updates: [],
+    versionTaskCount: 4,
+    unversionedTaskCount: 0,
+    referenceCounts: [],
+  };
+  const detail = renderToStaticMarkup(createElement(Issued, { impact, readOnly: true }));
+  assert.match(text(detail), /全期各版本累计已派 4 单/);
 });
 
 test("虚构巡检标准不重复分组，保留项目数、版本、引用限制与维护或复制入口", () => {
