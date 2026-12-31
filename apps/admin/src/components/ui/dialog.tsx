@@ -132,6 +132,26 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+// 固定头尾的窗口由中间正文滚动，Tab 时浏览器可能只露出多行框的插入点。
+function revealTextarea(target: Element, panel: HTMLElement, footer: HTMLElement, view: Window) {
+  for (let body = target.parentElement; body && body !== panel; body = body.parentElement) {
+    if (body.scrollHeight <= body.clientHeight || !["auto", "scroll"].includes(view.getComputedStyle(body).overflowY))
+      continue
+    const start = body.getBoundingClientRect().top + body.clientTop
+    const bounds = panel.getBoundingClientRect()
+    const top = Math.max(start, bounds.top)
+    const bottom = Math.min(start + body.clientHeight, bounds.bottom, footer.getBoundingClientRect().top)
+    const box = target.getBoundingClientRect()
+    const room = bottom - top - box.height
+    if (room < 0) return
+    // 为焦点轮廓和偏移各留 2px，空间不足时优先显示整个输入框。
+    const inset = Math.min(4, room / 2)
+    if (box.top < top + inset) body.scrollTop -= top + inset - box.top
+    else if (box.bottom > bottom - inset) body.scrollTop += box.bottom - bottom + inset
+    return
+  }
+}
+
 // 仅让能留出足够正文空间的操作栏吸底。按实际折行高度给键盘滚动预留位置。
 function positionDialogFooter(footer: HTMLDivElement | null) {
   const panel = footer?.closest<HTMLElement>('[data-slot="dialog-content"]')
@@ -143,7 +163,7 @@ function positionDialogFooter(footer: HTMLDivElement | null) {
     footer.toggleAttribute("data-pinned", pinned)
     panel.style.scrollPaddingBottom = pinned ? `${height + gap}px` : ""
   }
-  // Tab 后浏览器可能只露出文本插入点。等原生滚动结束，仅补足被吸底栏挡住的部分。
+  // 等浏览器完成换焦和原生滚动，再检查正文及吸底栏的可见边界。
   const view = panel.ownerDocument.defaultView
   let frame: number | undefined
   const onTab = (event: KeyboardEvent) => {
@@ -151,9 +171,11 @@ function positionDialogFooter(footer: HTMLDivElement | null) {
     if (frame !== undefined) view.cancelAnimationFrame(frame)
     frame = view.requestAnimationFrame(() => {
       frame = undefined
-      if (!footer.hasAttribute("data-pinned") || panel.scrollHeight <= panel.clientHeight) return
       const target = panel.ownerDocument.activeElement
-      if (!target || target === event.target || !panel.contains(target) || footer.contains(target)) return
+      if (!target || target === event.target || footer.contains(target) ||
+        target.closest('[data-slot="dialog-content"]') !== panel) return
+      if (target.localName === "textarea") revealTextarea(target, panel, footer, view)
+      if (!footer.hasAttribute("data-pinned") || panel.scrollHeight <= panel.clientHeight) return
       const box = target.getBoundingClientRect()
       const bar = footer.getBoundingClientRect()
       if (box.bottom <= bar.top || box.top >= bar.bottom) return
