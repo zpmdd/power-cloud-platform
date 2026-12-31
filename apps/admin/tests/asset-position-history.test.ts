@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { buildAreaFrames } from "../src/app/dashboard/assets/area-frames";
 import { type Asset, matchesPositionClear, type PositionEntry } from "../src/app/dashboard/assets/assets";
 import { ClearPositionPreview, initialDisplay, StationGrid } from "../src/app/dashboard/assets/position-editor";
-import { PositionEntries } from "../src/app/dashboard/assets/position-history";
+import { PositionEntries, PositionHistoryHeader } from "../src/app/dashboard/assets/position-history";
+import { Dialog } from "../src/components/ui/dialog";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -55,6 +56,19 @@ test("图面工具和清除预览指明同一台虚构设备及原标注", () =>
   assert.match(preview, /虚构设备 · demo-unit/);
   assert.match(preview, /V7 · X 24.5% · Y 41% → 未标注/);
   assert.match(preview, /保留设备台账、归属、底图、区域、锁定状态、经纬度及投运资料/);
+});
+
+test("虚构标注履历在没有记录时也列出独立的站号和设备编号", () => {
+  const history = renderToStaticMarkup(
+    createElement(
+      Dialog,
+      null,
+      createElement(PositionHistoryHeader, { station: root, asset }),
+      createElement(PositionEntries, { rows: [] }),
+    ),
+  );
+  assert.match(history, /标注变更履历.*虚构电站.*站号\s+demo-site.*虚构设备.*设备编号\s+demo-unit.*暂无标注变更记录/);
+  for (const value of [root.name, root.id, asset.name, asset.id]) assert.equal(history.split(value).length, 2);
 });
 
 test("虚构设备从已有留版展示前后点、锁、版本和原因", () => {

@@ -10,7 +10,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
-import { roles, timestamp } from "@/lib/power";
+import { roles, type Station, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
@@ -52,6 +52,31 @@ export function PositionEntries({ rows }: { rows: PositionEntry[] }) {
   );
 }
 
+export function PositionHistoryHeader({
+  station,
+  asset,
+}: {
+  station: Pick<Station, "id" | "name">;
+  asset: Pick<Asset, "id" | "name">;
+}) {
+  return (
+    <DialogHeader>
+      <DialogTitle>标注变更履历</DialogTitle>
+      <DialogDescription className="flex flex-wrap gap-x-5 gap-y-1">
+        <span className="flex min-w-0 flex-wrap gap-x-2">
+          <span>{station.name}</span>
+          <span>站号&nbsp;{station.id}</span>
+        </span>
+        <span className="flex min-w-0 flex-wrap gap-x-2">
+          <span>{asset.name}</span>
+          <span>设备编号&nbsp;{asset.id}</span>
+        </span>
+        <span className="basis-full">仅含相对位置和锁定记录。</span>
+      </DialogDescription>
+    </DialogHeader>
+  );
+}
+
 function HistoryContent({ asset }: { asset: Asset }) {
   const { role, station } = useStation();
   const current = station.id === asset.stationId;
@@ -59,14 +84,7 @@ function HistoryContent({ asset }: { asset: Asset }) {
   const mismatch = !current || (data !== undefined && !validPositionHistory(asset, data));
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>标注变更履历</DialogTitle>
-        <DialogDescription className="wrap-anywhere">
-          {station.name} · {asset.name} · {asset.id}
-          <br />
-          仅含相对位置和锁定记录。
-        </DialogDescription>
-      </DialogHeader>
+      <PositionHistoryHeader station={station} asset={asset} />
       {mismatch && <p role="alert">标注履历与本站设备或位置版本不符，请关闭并刷新核对。</p>}
       {!mismatch && !data && <Pending error={error} reload={reload} />}
       {!mismatch && data && data.length > 0 && data[0].version !== asset.version && (
