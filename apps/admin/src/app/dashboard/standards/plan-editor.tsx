@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createContext, type ReactNode, type RefObject, useContext, useLayoutEffect, useRef, useState } from "react";
 
 import { Info, Plus } from "lucide-react";
 
@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { RowInfo } from "../organization/list-tools";
@@ -41,6 +42,17 @@ export function referenceChoices(catalog: Catalog, selected: Reference[], plan?:
   return { candidates, restore };
 }
 
+export function focusReferenceControls(group: HTMLElement) {
+  // 下拉读取时会卸载，移除或恢复绑定也会替换原按钮。保留用户另选的焦点。
+  const doc = group.ownerDocument;
+  if (doc.activeElement !== doc.body && doc.activeElement !== group.closest('[role="dialog"]')) return;
+  const target =
+    group.querySelector<HTMLButtonElement>('[role="combobox"]') ??
+    group.querySelector<HTMLButtonElement>("[data-restore-standard]") ??
+    group.closest("form")?.querySelector<HTMLInputElement>('[name="reason"]');
+  target?.focus();
+}
+
 function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: PlanImpact; catalog: Catalog }) {
   const { station, role } = useStation();
   const plan = impact?.plan;
@@ -52,6 +64,15 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
   const [enabled, setEnabled] = useState(plan?.enabled ?? false);
   const [standards, setStandards] = useState(plan?.standards ?? []);
   const { busy, failure, execute } = useOperation();
+  const references = useRef<HTMLDivElement>(null);
+  const previous = useRef({ busy, count: standards.length });
+  useLayoutEffect(() => {
+    const last = previous.current;
+    previous.current = { busy, count: standards.length };
+    if (!busy && references.current && (last.busy || last.count !== standards.length)) {
+      focusReferenceControls(references.current);
+    }
+  }, [busy, standards.length]);
   const bindings = standards.map(({ id, version }) => ({ id, version }));
   const { candidates, restore } = referenceChoices(catalog, bindings, plan);
   const duplicate =
@@ -189,7 +210,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
           />
         </div>
       </div>
-      <div className="space-y-2">
+      <div ref={references} className="space-y-2">
         <h3 className="font-medium">
           引用标准（必选） · {bindings.length} / 12{" "}
           <RowInfo label="计划执行数与标准引用" icon={<Info aria-hidden />}>
@@ -243,6 +264,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
           restore.map((original) => (
             <Button
               key={original.id}
+              data-restore-standard=""
               type="button"
               variant="outline"
               size="sm"
@@ -339,13 +361,26 @@ function LoadPlanEditor({ id, ...actions }: EditorActions & { id?: string }) {
   );
 }
 
+const CreateButton = createContext<RefObject<HTMLButtonElement | null> | null>(null);
+
+// 目录重读会更换整批按钮。只在当前列表内共享新建入口，关闭时再取新节点。
+export function PlanActionScope({ children }: { children: ReactNode }) {
+  const createButton = useRef<HTMLButtonElement>(null);
+  return <CreateButton value={createButton}>{children}</CreateButton>;
+}
+
+export function planReturnFocus(trigger: HTMLButtonElement, createButton: RefObject<HTMLButtonElement | null> | null) {
+  return (event: Event) => restoreButtonFocus(trigger.isConnected ? trigger : (createButton?.current ?? null), event);
+}
+
 export function PlanAction({
   id,
   saved,
   reload,
   secondary,
-}: Omit<EditorActions, "close"> & { id?: string; secondary?: boolean }) {
+}: Omit<EditorActions, "close" | "returnFocus"> & { id?: string; secondary?: boolean }) {
   const { station, role } = useStation();
+  const createButton = useContext(CreateButton);
   // 加载窗会被编辑窗替换，保留最初的入口。
   const [trigger, setTrigger] = useState<HTMLButtonElement>();
   if (role !== "operator") return null;
@@ -365,6 +400,7 @@ export function PlanAction({
         </Button>
       ) : (
         <Button
+          ref={createButton}
           type="button"
           variant={secondary ? "outline" : "default"}
           onClick={(event) => setTrigger(event.currentTarget)}
@@ -376,7 +412,7 @@ export function PlanAction({
       {trigger && (
         <LoadPlanEditor
           key={station.id}
-          returnFocus={trigger}
+          returnFocus={planReturnFocus(trigger, createButton)}
           id={id}
           close={close}
           reload={() => {

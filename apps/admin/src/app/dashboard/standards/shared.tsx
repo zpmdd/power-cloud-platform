@@ -19,7 +19,6 @@ import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { InspectionObject, Plan } from "@/lib/power";
 
-import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import type { DispatchCounts } from "../plans/dispatch-counts";
@@ -291,7 +290,7 @@ export function Items({ standard }: { standard: Standard }) {
 }
 
 export type EditorActions = {
-  returnFocus?: HTMLButtonElement;
+  returnFocus?: (event: Event) => void;
   close: () => void;
   reload: () => void;
   saved: (record: Reference & { name: string }) => void;
@@ -402,7 +401,7 @@ export function SaveDialog({
       <DialogContent
         className="max-h-[92dvh] grid-rows-[auto_minmax(6rem,1fr)_auto] overflow-y-auto wrap-anywhere sm:max-w-3xl"
         showCloseButton={!busy}
-        onCloseAutoFocus={returnFocus ? (event) => restoreButtonFocus(returnFocus, event) : undefined}
+        onCloseAutoFocus={returnFocus}
         onOpenAutoFocus={(event) => {
           const field = initialFocusId && document.getElementById(initialFocusId);
           if (!field) return;

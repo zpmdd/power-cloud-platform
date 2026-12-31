@@ -15,13 +15,21 @@ import { type DispatchCounts, dispatchLabel } from "../plans/dispatch-counts";
 import { currentPlan } from "../plans/plan-data";
 import { RowMore } from "../plans/row-more";
 import { CatalogRefresh } from "./catalog-tools";
-import { PlanAction, planStates } from "./plan-editor";
+import { PlanAction, PlanActionScope, planStates } from "./plan-editor";
 import { Preview, type PreviewTarget } from "./preview";
 import { type Configuration, Picker } from "./shared";
 
 type PlanRow = Configuration & DispatchCounts & { executedCount: number };
 
 export function PlanList() {
+  return (
+    <PlanActionScope>
+      <PlanCatalog />
+    </PlanActionScope>
+  );
+}
+
+function PlanCatalog() {
   const { station, role, month } = useStation();
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");

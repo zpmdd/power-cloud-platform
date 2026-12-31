@@ -21,7 +21,7 @@ import { useBusinessView } from "../_components/workspace/business-view";
 import { WorkspaceLink } from "../_components/workspace/workspace";
 import { ListTools, useTableRows } from "../organization/list-tools";
 import { useStationBatch } from "../reports/owner-report";
-import { PlanAction, planStates } from "../standards/plan-editor";
+import { PlanAction, PlanActionScope, planStates } from "../standards/plan-editor";
 import { Items, Picker } from "../standards/shared";
 import { TaskBoard } from "../tasks/_components/task-board";
 import { StandardTable, WorkDialog } from "../tasks/_components/work-fields";
@@ -743,6 +743,10 @@ export function PlanList() {
   const { role, station, actorId } = useStation();
   const entry = useBusinessView();
   if (entry === "inspection-create") return <TaskBoard />;
-  if (entry === "inspection-plans") return <InspectionPlans key={JSON.stringify([role, actorId, station.id])} />;
-  return <StationPlans key={`${role}:${station.id}`} />;
+  const directory = entry === "inspection-plans";
+  return (
+    <PlanActionScope key={directory ? JSON.stringify([role, actorId, station.id]) : `${role}:${station.id}`}>
+      {directory ? <InspectionPlans /> : <StationPlans />}
+    </PlanActionScope>
+  );
 }
