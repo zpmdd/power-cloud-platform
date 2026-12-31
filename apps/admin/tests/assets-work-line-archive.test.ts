@@ -44,11 +44,12 @@ test("同名集电线路的两个虚构方阵共用本体，送出线独立列�
     return { name: arrayName, key: targetKey(target), areaId: stationId, preset: target, children: [] };
   });
   const node = { name: "虚构目录显示名", key: targetKey(preset), areaId: stationId, preset, children };
-  const current = lineRows(node, stationId, [
-    { ...latest, ...preset, profile: { ...lineFieldsFrom(), name: "虚构集电本体" } },
-  ]);
+  const collector = { ...latest, ...preset, profile: { ...lineFieldsFrom(), name: "虚构集电本体" } };
+  const current = lineRows(node, stationId, [collector]);
   assert.equal(current?.length, 1);
   assert.equal(current?.[0].line.children.length, 2);
+  const history = renderToStaticMarkup(createElement(LineVersions, { stationName: stationId, rows: [collector] }));
+  assert.match(history, /集电线路（各方阵共用档案） · 原线路名「虚构甲线 \+ 乙&amp;丙」.*虚构集电本体/);
   assert.ok(validLineArchive([latest], stationId, [node]));
   const html = renderToStaticMarkup(createElement(LineArchiveRows, { stationName: stationId, rows: [latest] }));
   assert.match(html, /送出线路.*虚构修订名称.*最新登记 V2.*查看历版/);
@@ -69,7 +70,10 @@ test("虚构线路历版按原站、种类及原名定位，原文和登记时�
   const rows = [latest, first];
   assert.ok(validLineHistory(rows, latest));
   const html = renderToStaticMarkup(createElement(LineVersions, { stationName: stationId, rows }));
-  assert.match(html, /虚构站 · 送出线路 · 原线路名「虚构甲线 \+ 乙&amp;丙」/);
+  assert.match(html, /送出线路 · 原线路名「虚构甲线 \+ 乙&amp;丙」.*版本与登记时间/);
+  assert.doesNotMatch(html, /集电线路|各方阵共用档案/);
+  assert.match(html, /电站名称.*虚构站/);
+  assert.equal(html.match(/虚构站/g)?.length, 1);
   assert.match(html, /V2 · 2026-04-02 08:00:00 · 运行员.*V1 · 2026-04-01 08:00:00 · 运行员/);
   assert.match(html, /虚构修订名称.*007\.5000/);
 });

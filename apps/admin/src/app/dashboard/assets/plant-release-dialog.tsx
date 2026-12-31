@@ -42,9 +42,9 @@ function destination(row: ReleaseExpected) {
 
 export function AssignmentVersions({ rows }: { rows: AssignmentChange[] }) {
   return (
-    <ol className="min-w-0 space-y-3 text-sm wrap-anywhere">
+    <ol className="min-w-0 divide-y text-sm wrap-anywhere">
       {rows.map((row) => (
-        <li key={row.version} className="space-y-1 border-t pt-3">
+        <li key={row.version} className="space-y-1 py-3 first:pt-0 last:pb-0">
           <p className="font-medium">
             V{row.version} · {row.action === "release" ? "解除归属" : "登记归属"} · {timestamp(row.at)} ·{" "}
             {roles[row.role].name}

@@ -367,5 +367,7 @@ test("虚构厂站归属按原键保留末台线路档案，根直属去向与�
   assert.ok(matchesDestination(current, expected));
   assert.ok(matchesHistory(rows, current));
   const html = renderToStaticMarkup(createElement(AssignmentVersions, { rows }));
+  assert.match(html, /<ol class="[^"]*\bdivide-y\b/);
+  assert.doesNotMatch(html, /<li [^>]*\bborder-t\b/);
   assert.match(html, /V2 · 解除归属.*虚构送出线.*站直属设备.*虚构调整.*V1 · 登记归属.*变更前 · 未记录/);
 });

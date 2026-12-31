@@ -3,14 +3,7 @@ import { useState } from "react";
 import { Archive, ArrowLeft } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
@@ -30,10 +23,11 @@ export function LineVersions({ stationName, rows }: { stationName: string; rows:
   return (
     <div className="min-w-0 space-y-4">
       <p className="font-medium wrap-anywhere whitespace-pre-wrap">
-        {stationName} · {kinds[row.kind]} · 原线路名「{row.lineName}」
+        {kinds[row.kind]}
+        {row.kind === "collector" && "（各方阵共用档案）"} · 原线路名「{row.lineName}」
       </p>
       <label className="flex min-w-0 flex-wrap items-center gap-2">
-        登记版本
+        版本与登记时间
         <select
           className="bg-background h-9 max-w-full min-w-0 rounded-md border px-2"
           value={row.version}
@@ -142,10 +136,9 @@ export function LineArchive(props: { line: LineRecord } | { nodes: PlantNode[]; 
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-3xl">
+      <DialogContent aria-describedby={undefined} className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{history ? "线路档案历版" : "无成员线路档案"}</DialogTitle>
-          <DialogDescription>集电线路共用档案，登记时间仅对应档案版本。</DialogDescription>
         </DialogHeader>
         {history ? <LineHistory line={props.line} /> : <MemberlessLines nodes={props.nodes} />}
       </DialogContent>
