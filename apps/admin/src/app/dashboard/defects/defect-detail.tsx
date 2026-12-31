@@ -20,8 +20,10 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { requireCurrentActor } from "@/lib/api";
 import { number, type Role } from "@/lib/power";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 import { OrderCategoryReference } from "./category-dialog";
 import { CurrentDuration } from "./current-duration";
 import { DefectPhotoPicker, type StepImage } from "./defect-photos";
@@ -159,6 +161,21 @@ export function useEditGuard() {
   return { saving, setSaving, setDirty, pending, setPending, request };
 }
 
+type DiscardMode = "progress" | "all";
+type DiscardFocus = { dialog: EventTarget | null; item: Detail; target: HTMLElement | DiscardMode | null };
+
+export function restoreDiscardFocus(
+  event: Event,
+  target: DiscardFocus["target"],
+  note: HTMLTextAreaElement | null,
+  recordProgress: HTMLButtonElement | null,
+) {
+  if (typeof target !== "string") return restoreButtonFocus(target, event);
+  // 确认后原按钮已卸载，等确认窗退出再取重新出现的“记录进展”。
+  event.preventDefault();
+  resumeTaskFocus(target === "progress" ? recordProgress : note);
+}
+
 function Processing({
   item,
   update,
@@ -188,7 +205,10 @@ function Processing({
   const [resultPhotos, setResultPhotos] = useState<StepImage[]>([]);
   const [preparingProgress, setPreparingProgress] = useState(false);
   const [preparingResult, setPreparingResult] = useState(false);
-  const [discard, setDiscard] = useState<"progress" | "all" | null>(null);
+  const [discard, setDiscard] = useState<DiscardMode | null>(null);
+  const discardFocus = useRef<DiscardFocus | null>(null);
+  const noteField = useRef<HTMLTextAreaElement>(null);
+  const recordProgress = useRef<HTMLButtonElement>(null);
   const discardProgress = discard === "progress";
   const [recoveredAt, setRecoveredAt] = useState("");
   const [loss, setLoss] = useState("");
@@ -249,6 +269,8 @@ function Processing({
   }
 
   function discardDraft() {
+    if (guard.pending) discardFocus.current = null;
+    else if (discardFocus.current) discardFocus.current.target = discard;
     clearProgress();
     if (!discardProgress) {
       setNote(submitting ? item.result : "");
@@ -341,7 +363,13 @@ function Processing({
                   </Button>
                 )}
                 {progress === null && (
-                  <Button size="sm" variant="outline" disabled={blocked} onClick={() => setProgress("")}>
+                  <Button
+                    ref={recordProgress}
+                    size="sm"
+                    variant="outline"
+                    disabled={blocked}
+                    onClick={() => setProgress("")}
+                  >
                     <NotebookPen />
                     记录进展
                   </Button>
@@ -413,6 +441,7 @@ function Processing({
               {submitting ? "消缺措施与处理结果（必填）" : "审核意见（退回必填，归档选填）"}
             </Label>
             <Textarea
+              ref={noteField}
               id="defect-note"
               required={submitting}
               maxLength={1000}
@@ -481,7 +510,22 @@ function Processing({
               if (!open) cancelDiscard();
             }}
           >
-            <DialogContent>
+            <DialogContent
+              onOpenAutoFocus={(event) => {
+                const opener = document.activeElement;
+                discardFocus.current = {
+                  dialog: event.target,
+                  item,
+                  target: opener instanceof HTMLElement && opener !== document.body ? opener : null,
+                };
+              }}
+              onCloseAutoFocus={(event) => {
+                const origin = discardFocus.current;
+                if (!origin || origin.dialog !== event.target || origin.item !== openItem.current) return;
+                discardFocus.current = null;
+                restoreDiscardFocus(event, origin.target, noteField.current, recordProgress.current);
+              }}
+            >
               <DialogHeader>
                 <DialogTitle>{discardProgress ? "放弃本次进展？" : "放弃尚未保存的内容？"}</DialogTitle>
                 <DialogDescription>

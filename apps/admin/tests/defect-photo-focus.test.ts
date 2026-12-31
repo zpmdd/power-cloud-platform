@@ -2,6 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { restoreDiscardFocus } from "../src/app/dashboard/defects/defect-detail";
 import { DefectPhotoPicker, resumePhotoFocus } from "../src/app/dashboard/defects/defect-photos";
 import { maxPhotos } from "../src/app/dashboard/tasks/_components/photo-files";
 import assert from "node:assert/strict";
@@ -34,7 +35,7 @@ test("虚构附图未满时保留重新确认入口，满额时末张临时图�
   assert.match(ready, /<button[^>]*disabled=""[^>]*>.*添加虚构示例图/);
 });
 
-test("虚构进展附图增删后只接回本区丢失的焦点，不打断结果填写", () => {
+function focusControls() {
   const body = {};
   const doc = { body, activeElement: body };
   function control() {
@@ -47,6 +48,11 @@ test("虚构进展附图增删后只接回本区丢失的焦点，不打断结�
       },
     };
   }
+  return { body, doc, control };
+}
+
+test("虚构进展附图增删后只接回本区丢失的焦点，不打断结果填写", () => {
+  const { body, doc, control } = focusControls();
   const confirm = control();
   const remove = control();
   const result = control();
@@ -65,4 +71,22 @@ test("虚构进展附图增删后只接回本区丢失的焦点，不打断结�
   result.focus();
   resumePhotoFocus(picker);
   assert.equal(doc.activeElement, result);
+});
+
+test("虚构消缺单取消放弃回到原按钮，放弃选图草稿或本次进展后回到对应控件", () => {
+  const { body, doc, control } = focusControls();
+  const opener = control() as unknown as HTMLButtonElement;
+  const note = control() as unknown as HTMLTextAreaElement;
+  const progress = control() as unknown as HTMLButtonElement;
+  for (const [target, expected] of [
+    [opener, opener],
+    ["all", note],
+    ["progress", progress],
+  ] as const) {
+    doc.activeElement = body;
+    const event = new Event("closeAutoFocus", { cancelable: true });
+    restoreDiscardFocus(event, target, note, progress);
+    assert.equal(doc.activeElement, expected);
+    assert.ok(event.defaultPrevented);
+  }
 });
