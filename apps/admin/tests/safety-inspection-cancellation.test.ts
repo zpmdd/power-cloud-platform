@@ -2,7 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { Timeline } from "../src/app/dashboard/safety/_components/detail-dialog";
+import { Summary, Timeline } from "../src/app/dashboard/safety/_components/detail-dialog";
 import {
   cancellationTarget,
   matchesCancellation,
@@ -66,6 +66,31 @@ const archive: Inspection = {
   ],
 };
 
+test("虚构待检查详情仅在录入时省去空结果，保留计划、实报零项和只读摘要", () => {
+  const entering = renderToStaticMarkup(createElement(Summary, { row: record, enteringResults: true }));
+  assert.match(entering, /虚构检查内容.*虚构项目.*虚构单位.*检查人.*未填.*计划日期.*2032-05-09/);
+  assert.doesNotMatch(entering, /实际检查日|发现问题数量|整改数量/);
+
+  const counted = renderToStaticMarkup(
+    createElement(Summary, { row: { ...record, problemCount: 0 }, enteringResults: true }),
+  );
+  assert.match(counted, /发现问题数量（自述）.*>0</);
+  assert.doesNotMatch(counted, /实际检查日|整改数量/);
+
+  const readOnly = renderToStaticMarkup(createElement(Summary, { row: record }));
+  assert.match(readOnly, /实际检查日.*尚未执行.*发现问题数量（自述）.*未填.*整改数量（自述）.*未填/);
+
+  const checked: Inspection = {
+    ...record,
+    status: "executed",
+    checkedDate: "2032-05-10",
+    problemCount: 3,
+    rectifiedCount: 0,
+  };
+  const saved = renderToStaticMarkup(createElement(Summary, { row: checked }));
+  assert.match(saved, /实际检查日.*2032-05-10.*发现问题数量（自述）.*>3<.*整改数量（自述）.*>0</);
+});
+
 test("虚构单份待检计划按原号展示最近修订和本站关联数", () => {
   const row = cancellationTarget([candidate], candidate.stationId);
   assert.equal(row?.id, record.id);
@@ -76,6 +101,9 @@ test("虚构单份待检计划按原号展示最近修订和本站关联数", ()
     first.content,
     first.plannedDate,
     plan.plannedDate,
+    "尚未执行",
+    "发现问题数量（自述）",
+    "整改数量（自述）",
     "最近修订 V2",
     "虚构日期调整",
     "本站关联隐患 0 项",

@@ -219,16 +219,19 @@ export function Timeline({ row, expanded }: { row: SafetyRecord; expanded?: bool
   );
 }
 
-export function Summary({ row }: { row: SafetyRecord }) {
+export function Summary({ row, enteringResults = false }: { row: SafetyRecord; enteringResults?: boolean }) {
   const check = isInspection(row);
+  function resultField(label: string, value: string | number | null | undefined, empty = "未填") {
+    return enteringResults && value == null ? [] : [[label, value ?? empty]];
+  }
   const facts = check
     ? [
         ["检查单位", row.unit],
         ["检查人", row.inspector?.length ? row.inspector : "未填"],
         ["计划日期", row.plannedDate],
-        ["实际检查日", row.checkedDate ?? (retainedInspection(row) ? "未执行" : "尚未执行")],
-        ["发现问题数量（自述）", row.problemCount ?? "未填"],
-        ["整改数量（自述）", row.rectifiedCount ?? "未填"],
+        ...resultField("实际检查日", row.checkedDate, retainedInspection(row) ? "未执行" : "尚未执行"),
+        ...resultField("发现问题数量（自述）", row.problemCount),
+        ...resultField("整改数量（自述）", row.rectifiedCount),
       ]
     : [
         ["整改责任人", row.owner],
@@ -381,7 +384,7 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
             原计划已撤销，保留原号和历次修订，不再执行、修改或计入待检查。
           </p>
         )}
-        <Summary row={row} />
+        <Summary row={row} enteringResults={executeCheck} />
         {editable && (
           <Button
             variant="outline"
@@ -449,28 +452,30 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
         )}
         <Timeline row={row} expanded={readOnly || undefined} />
         {executeCheck && (
-          <div className="min-w-0 space-y-2">
-            <Label htmlFor="safety-checked">实际检查日期</Label>
-            <Input
-              id="safety-checked"
-              type="date"
-              min="1000-01-01"
-              max={today()}
-              value={checkedDate}
-              onChange={(event) => setCheckedDate(event.target.value)}
-              disabled={blocked}
-              required
-              aria-invalid={!dateValid}
-              aria-describedby={!dateValid ? "safety-date-error" : undefined}
-            />
-            {!dateValid && (
-              <p id="safety-date-error" role="alert" className="text-destructive text-sm">
-                请填写不晚于今天的检查日期。
-              </p>
-            )}
-            <div className="grid gap-3 pt-1 sm:grid-cols-2">
+          <div className="@container min-w-0 space-y-2">
+            <div className="grid items-start gap-3 @xl:grid-cols-3">
+              <div className="min-w-0 space-y-2">
+                <Label htmlFor="safety-checked">实际检查日期</Label>
+                <Input
+                  id="safety-checked"
+                  type="date"
+                  min="1000-01-01"
+                  max={today()}
+                  value={checkedDate}
+                  onChange={(event) => setCheckedDate(event.target.value)}
+                  disabled={blocked}
+                  required
+                  aria-invalid={!dateValid}
+                  aria-describedby={!dateValid ? "safety-date-error" : undefined}
+                />
+                {!dateValid && (
+                  <p id="safety-date-error" role="alert" className="text-destructive text-sm">
+                    请填写不晚于今天的检查日期。
+                  </p>
+                )}
+              </div>
               {countFields.map((key) => (
-                <div key={key} className="space-y-2">
+                <div key={key} className="min-w-0 space-y-2">
                   <Label htmlFor={key}>{countLabels[key]}（项，选填）</Label>
                   <Input
                     id={key}
@@ -478,13 +483,15 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
                     value={counts[key]}
                     disabled={blocked}
                     aria-invalid={!validCount(counts[key])}
-                    aria-describedby={!validCount(counts[key]) ? "safety-count-error" : undefined}
+                    aria-describedby={!validCount(counts[key]) ? "safety-count-error" : "safety-count-hint"}
                     onChange={(event) => setCounts({ ...counts, [key]: event.target.value })}
                   />
                 </div>
               ))}
             </div>
-            <p className="text-muted-foreground text-sm">按检查日计入周月报，留空不计，0 表示实报零项。</p>
+            <p id="safety-count-hint" className="text-muted-foreground text-sm">
+              自述数量按检查日计入周月报，留空不计，0 表示实报零项。
+            </p>
             {!countsValid && (
               <p id="safety-count-error" role="alert" className="text-destructive text-sm">
                 数量须为可准确表示的非负整数。
