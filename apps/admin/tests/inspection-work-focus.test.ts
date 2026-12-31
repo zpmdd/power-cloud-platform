@@ -1,4 +1,5 @@
 import type { PlannedTask } from "../src/app/dashboard/plans/plan-dates";
+import { resumeTaskEntry, resumeTaskFocus } from "../src/app/dashboard/tasks/_components/task-focus";
 import { focusWorkEntry, orderByPlannedStart } from "../src/app/dashboard/tasks/_components/work-list";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -65,4 +66,56 @@ test("同一虚构巡检单分别由行尾查看和任务名称打开，关闭�
   focusWorkEntry(list, id, view);
   focusWorkEntry(list, id, title);
   assert.deepEqual(focused, ["查看", "虚构巡检任务"]);
+});
+
+test("虚构巡检选图后保留主动改选的焦点，放弃本单修改后从外窗回到巡检结果", () => {
+  const body = {};
+  const dialog = {};
+  const doc = { body, activeElement: body };
+  function control() {
+    return {
+      isConnected: true,
+      ownerDocument: doc,
+      closest: (selector: string) => (selector === '[role="dialog"]' ? dialog : null),
+      focus() {
+        doc.activeElement = this;
+      },
+    } as unknown as HTMLElement;
+  }
+  const add = control();
+  const result = control();
+  resumeTaskFocus(add);
+  assert.equal(doc.activeElement, add);
+  result.focus();
+  resumeTaskFocus(add);
+  assert.equal(doc.activeElement, result);
+  doc.activeElement = dialog;
+  resumeTaskFocus(result);
+  assert.equal(doc.activeElement, result);
+});
+
+test("虚构草稿入口消失后回到同单填报，筛选隐藏该行时回到列表标题", () => {
+  const body = {};
+  const doc = { body, activeElement: body };
+  function entry(id: string) {
+    return {
+      dataset: { editTask: id },
+      isConnected: true,
+      ownerDocument: doc,
+      closest: () => null,
+      focus() {
+        doc.activeElement = this;
+      },
+    };
+  }
+  const heading = entry("");
+  const target = entry("demo-b");
+  const rows = [entry("demo-a"), target];
+  const list = { querySelectorAll: () => rows, querySelector: () => heading } as unknown as HTMLElement;
+  resumeTaskEntry(list, "demo-b");
+  assert.equal(doc.activeElement, target);
+  rows.pop();
+  doc.activeElement = body;
+  resumeTaskEntry(list, "demo-b");
+  assert.equal(doc.activeElement, heading);
 });

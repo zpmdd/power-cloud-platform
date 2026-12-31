@@ -22,6 +22,7 @@ import { RescheduleDialog } from "./reschedule-dialog";
 import { useReviewPosition } from "./review-list-state";
 import { type AdjustableTask, canAdjustPlan } from "./task-action";
 import { OriginalItemsNotice, Timeline } from "./task-detail";
+import { resumeTaskEntry } from "./task-focus";
 import { hasTaskHistory, type TaskIssue, taskIssue } from "./task-history";
 import { canCheckWithdrawal, withdrawalTarget } from "./withdrawal";
 import { WithdrawalDialog } from "./withdrawal-dialog";
@@ -139,6 +140,7 @@ export function WorkActionButton({
       title={showHint ? undefined : label}
       aria-label={`${label} · ${taskId}`}
       data-task={label === "查看" ? taskId : undefined}
+      data-edit-task={label === "填报" || label === "补充" ? taskId : undefined}
       disabled={disabled}
       onClick={onClick}
     >
@@ -434,7 +436,13 @@ export function WorkList({
         <div className="flex flex-wrap items-center gap-2 bg-amber-500/10 px-4 py-2 text-sm">
           <span role="status">{notice}</span>
           {!locked && dirty.length > 0 && (
-            <Button variant="outline" size="sm" onClick={(event) => show(dirty[0], event.currentTarget)}>
+            <Button
+              key={dirty[0].id}
+              data-edit-task={dirty[0].id}
+              variant="outline"
+              size="sm"
+              onClick={(event) => show(dirty[0], event.currentTarget)}
+            >
               查看未提交任务
             </Button>
           )}
@@ -574,7 +582,11 @@ export function WorkList({
         <WorkDialog
           trigger={editing.trigger}
           locked={locked}
-          close={() => edit(undefined)}
+          close={() => {
+            edit(undefined);
+            if (editing.history || editing.trigger.isConnected) return;
+            requestAnimationFrame(() => resumeTaskEntry(list.current, editing.id));
+          }}
           title={
             editing.history
               ? "巡检处理记录"

@@ -11,6 +11,7 @@ import { latestRecord } from "./inspection-record";
 import { latestPhotos } from "./photo-checks";
 import { maxPhotos, type Photo, preparePhoto } from "./photo-files";
 import { PhotoGallery } from "./photo-gallery";
+import { resumeTaskFocus } from "./task-focus";
 
 export type PhotoSelection = {
   photos: Photo[];
@@ -45,6 +46,9 @@ export function PhotoPicker({
 }) {
   const { photos, photoItems, confirmed, preparing } = selection;
   const chooser = useRef<HTMLInputElement>(null);
+  const chooseButton = useRef<HTMLButtonElement>(null);
+  const confirmation = useRef<HTMLInputElement>(null);
+  const returnTo = useRef<HTMLButtonElement | null>(null);
   const sequence = useRef(selection.sequence);
   const attempt = useRef(0);
   const { confirmDiscard, discardDialog } = useDiscardChanges(
@@ -60,13 +64,20 @@ export function PhotoPicker({
   const [error, setError] = useState("");
   const full = photos.length >= maxPhotos;
 
+  useEffect(() => {
+    if (preparing || !returnTo.current) return;
+    const target = photos.length >= maxPhotos ? confirmation.current : returnTo.current;
+    returnTo.current = null;
+    resumeTaskFocus(target);
+  }, [preparing, photos.length]);
+
   function replace(next: Photo[]) {
     setError("");
     const links = next.map((photo) => photoItems[photos.indexOf(photo)] ?? null);
     update({ photos: next, photoItems: links, confirmed: false, preparing: false, sequence: sequence.current });
   }
 
-  async function add(files: (File | undefined)[]) {
+  async function add(files: (File | undefined)[], trigger: HTMLButtonElement | null) {
     if (disabled || preparing || !files.length) return;
     if (photos.length + files.length > maxPhotos) {
       setError(`每次最多提交 ${maxPhotos} 张，还可添加 ${maxPhotos - photos.length} 张。本次选择未添加。`);
@@ -74,6 +85,7 @@ export function PhotoPicker({
     }
     setError("");
     const current = ++attempt.current;
+    returnTo.current = trigger;
     update({ ...selection, preparing: true });
     const next = [...photos];
     try {
@@ -115,7 +127,10 @@ export function PhotoPicker({
           origin={task.status === "returned" ? "本次重提选图" : "本次填报选图"}
           photos={photos}
           disabled={disabled || preparing}
-          remove={(photo) => replace(photos.filter((item) => item !== photo))}
+          remove={(photo) => {
+            returnTo.current = chooseButton.current;
+            replace(photos.filter((item) => item !== photo));
+          }}
         />
       )}
       {!!task.inspectionItems?.length &&
@@ -153,10 +168,11 @@ export function PhotoPicker({
           onChange={(event) => {
             const files = Array.from(event.currentTarget.files ?? []);
             event.currentTarget.value = "";
-            void add(files);
+            void add(files, chooseButton.current);
           }}
         />
         <Button
+          ref={chooseButton}
           type="button"
           variant="outline"
           size="sm"
@@ -171,7 +187,7 @@ export function PhotoPicker({
           variant="outline"
           size="sm"
           disabled={disabled || preparing || full}
-          onClick={() => void add([undefined])}
+          onClick={(event) => void add([undefined], event.currentTarget)}
         >
           <Images />
           添加虚构示例图
@@ -206,6 +222,7 @@ export function PhotoPicker({
       {photos.length > 0 && (
         <label className="flex cursor-pointer items-start gap-2 text-sm leading-relaxed">
           <input
+            ref={confirmation}
             type="checkbox"
             className="mt-0.5 size-4 shrink-0 accent-(--series-primary)"
             checked={confirmed}

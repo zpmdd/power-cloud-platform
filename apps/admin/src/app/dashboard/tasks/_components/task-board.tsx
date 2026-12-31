@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import Link from "next/link";
 
@@ -26,6 +26,7 @@ import { BatchReview } from "./batch-review";
 import { overlapsPeriod, PlanPeriod, startYear } from "./plan-period";
 import { useTaskFilters } from "./review-list-state";
 import { type EditState, OriginalItemsNotice, TaskDetail, type TaskDraft } from "./task-detail";
+import { resumeTaskEntry } from "./task-focus";
 import { hasWithdrawal, type TaskIssue, taskIssue, taskVersionKey } from "./task-history";
 import { Withdrawals } from "./withdrawals";
 import { StationField } from "./work-fields";
@@ -147,6 +148,7 @@ export function PlanFilter({
 export function TaskBoard() {
   const { station, role, taskId, month, update } = useStation();
   const tasks = useResource<Task[]>(role, stationPath(station.id, "tasks"));
+  const taskList = useRef<HTMLDivElement>(null);
   // Filtering reuses task objects. A reload, new version or new station gets fresh drafts.
   const [drafts, setDrafts] = useState(() => new WeakMap<Task, TaskDraft>());
   const [editing, setEditing] = useState(() => new Map<Task, EditState>());
@@ -438,6 +440,7 @@ export function TaskBoard() {
                   onClick={() => {
                     clear();
                     update({ taskId: dirty[0].id });
+                    requestAnimationFrame(() => resumeTaskEntry(taskList.current, dirty[0].id));
                   }}
                 >
                   查看未提交任务
@@ -579,10 +582,14 @@ export function TaskBoard() {
                 </Button>
               </div>
             </div>
-            <div className="max-h-56 divide-y overflow-y-auto @3xl:max-h-[calc(100dvh-24rem)] @3xl:min-h-44">
+            <div
+              ref={taskList}
+              className="max-h-56 divide-y overflow-y-auto @3xl:max-h-[calc(100dvh-24rem)] @3xl:min-h-44"
+            >
               {filtered.map((task) => (
                 <button
                   key={task.id}
+                  data-edit-task={task.id}
                   type="button"
                   disabled={locked}
                   aria-pressed={task.id === selected?.id}

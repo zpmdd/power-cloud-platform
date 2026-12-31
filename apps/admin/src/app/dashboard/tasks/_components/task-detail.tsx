@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { Archive, CalendarRange, ClipboardPlus, CornerUpLeft, Send } from "lucide-react";
 import { toast } from "sonner";
@@ -30,6 +30,7 @@ import { PhotoGallery } from "./photo-gallery";
 import { initialPhotos, PhotoPicker, type PhotoSelection } from "./photo-picker";
 import { PlanPeriod } from "./plan-period";
 import { PendingReceipt, taskAction } from "./task-action";
+import { resumeTaskFocus } from "./task-focus";
 import { hasTaskHistory, hasTaskItems, needsOriginalCheck, taskEventNote, taskIssue } from "./task-history";
 import { TaskFacts, TaskItems } from "./work-fields";
 import { taskCaption } from "./work-task";
@@ -234,6 +235,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
   const [draft] = useState(() => (complete && actionable ? drafts.get(task) : undefined));
   const [decision, decide] = useState<Decision>(draft?.decision ?? "");
   const [note, setNote] = useState(draft?.note ?? original.note);
+  const noteInput = useRef<HTMLTextAreaElement>(null);
   const [selection, setSelection] = useState(draft?.selection ?? original.selection);
   const [times, setTimes] = useState(draft?.times ?? original.times);
   // 对象状态只恢复本次未提交草稿。上一次填报的声明留在处理记录中。
@@ -361,6 +363,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
         </span>
       </div>
       <Textarea
+        ref={noteInput}
         id="task-note"
         required={submitting}
         aria-invalid={noteLength > 1000}
@@ -523,6 +526,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
                       setCompletion(new Map());
                       setValues(original.values);
                       setSelection(original.selection);
+                      requestAnimationFrame(() => resumeTaskFocus(noteInput.current));
                     })
                   }
                 >
