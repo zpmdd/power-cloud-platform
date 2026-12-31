@@ -30,6 +30,23 @@ type RoleEditorProps = EditorProps & {
   close: () => void;
 };
 
+// 新建时未编辑的字段暂不提示，但仍须通过同一组保存校验。
+export function roleFields(name: string | undefined, code: string | undefined, existing: ProfileRole[]) {
+  const title = name?.trim() ?? "";
+  const normalized = code?.toUpperCase() ?? "";
+  let nameError = "";
+  let codeError = "";
+  if (name !== undefined) {
+    if (!validRoleName(title)) nameError = "请填写 1 至 24 个可见字符的角色名称。";
+    else if (existing.some((row) => row.name.toLowerCase() === title.toLowerCase())) nameError = "本站角色名称已存在。";
+  }
+  if (code !== undefined) {
+    if (!/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(code)) codeError = "英文字母开头，最多 32 位，可含数字、下划线和短横线。";
+    else if (existing.some((row) => row.code === normalized)) codeError = "本站权限字符已存在。";
+  }
+  return { title, normalized, nameError, codeError, valid: !!title && !!normalized && !nameError && !codeError };
+}
+
 export function RoleEditor({ data, item, focusAssignment, readOnly, created, refresh, save, close }: RoleEditorProps) {
   const { station, role } = useStation();
   const [{ version, stationId }] = useState(() => ({ version: data.version, stationId: data.stationId }));
@@ -38,14 +55,13 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
   const busy = saving || lookup.busy;
   const stale = data.version !== version || data.stationId !== stationId || station.id !== stationId;
   const locked = savingLocked || stale || readOnly || (!item && (!data.fictional || !data.roleCreation));
-  const [name, setName] = useState(item?.name ?? "");
-  const [code, setCode] = useState(item?.code ?? "");
+  const [name, setName] = useState(item?.name);
+  const [code, setCode] = useState(item?.code);
   const [assignable, setAssignable] = useState(item?.assignable ?? false);
   const assignment = useRef<HTMLInputElement>(null);
   const [review, setReview] = useState(false);
   const count = item ? data.users.filter((u) => u.roleIds.includes(item.id)).length : 0;
-  const title = name.trim();
-  const normalized = code.toUpperCase();
+  const { title, normalized, nameError, codeError, valid } = roleFields(name, code, item ? [] : data.roles);
   const dirty = item
     ? title !== item.name || normalized !== item.code || assignable !== item.assignable
     : !!(name || code);
@@ -57,11 +73,8 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
       : "将放弃当前角色未保存的修改。",
   );
   const dismiss = () => !busy && confirmDiscard(unverified ? refresh : close);
-  const validCode = /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(code);
-  const validName = validRoleName(title);
-  const usedName = !item && data.roles.some((row) => row.name.toLowerCase() === title.toLowerCase());
-  const usedCode = !item && data.roles.some((row) => row.code === normalized);
-  const canSave = validName && validCode && !usedName && !usedCode && dirty && !locked;
+  const canSave = valid && dirty && !locked;
+  const createTitle = review ? "核对新增角色" : "新增目录角色";
   const createLabel = review ? "确认新增" : "核对新增";
   const submitLabel = item ? "保存角色" : createLabel;
   // 回执不明时只按原版次读历史，再核对同号首版。重读不代替首次回执。
@@ -141,49 +154,71 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
           assignment.current.focus();
         }}
       >
-        <DialogHeader className="pr-6">
-          <DialogTitle>{item ? "修改虚构角色" : "新增虚构目录角色"}</DialogTitle>
+        <DialogHeader>
+          <DialogTitle>{item ? "修改角色" : createTitle}</DialogTitle>
           <DialogDescription>
             {item
               ? `固定编号 ${item.id} · 不改变动作与数据范围。`
-              : `${station.name} · 目录 V${version}。仅建虚构角色，不创建账号、绑定人员或授权。`}
+              : `${station.name} · 目录 V${version} · 仅建虚构角色，不创建账号、绑定人员或授权。`}
           </DialogDescription>
         </DialogHeader>
-        <label htmlFor="org-role-name" className="space-y-1.5">
-          角色名称
-          <Input
-            id="org-role-name"
-            disabled={locked || review}
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            aria-invalid={!validName || usedName}
-          />
-          {!validName && <span className="text-destructive text-sm">请填写 1 至 24 个可见字符的虚构角色名称。</span>}
-          {usedName && <span className="text-destructive text-sm">本站角色名称已存在。</span>}
-        </label>
-        <label htmlFor="org-role-code" className="space-y-1.5">
-          权限字符
-          <Input
-            id="org-role-code"
-            disabled={locked || review}
-            required
-            value={code}
-            maxLength={item ? 32 : undefined}
-            onChange={(e) => setCode(e.target.value)}
-            aria-invalid={!validCode || usedCode}
-          />
-          {!validCode && (
-            <span className="text-destructive text-sm">英文字母开头，最多 32 位，可含数字、下划线和短横线。</span>
-          )}
-          {validCode && code !== normalized && (
-            <span className="text-muted-foreground block text-sm wrap-anywhere">将保存为 {normalized}</span>
-          )}
-          {usedCode && <span className="text-destructive block text-sm">本站权限字符已存在。</span>}
-        </label>
-        {item ? (
+        {review ? (
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
+            <dt>角色名称</dt>
+            <dd className="whitespace-pre-wrap">{title}</dd>
+            <dt>权限字符</dt>
+            <dd>{normalized}</dd>
+          </dl>
+        ) : (
           <>
-            <label className="flex items-center gap-2">
+            <div className="space-y-1.5">
+              <label htmlFor="org-role-name" className="block font-medium">
+                角色名称
+              </label>
+              <Input
+                id="org-role-name"
+                disabled={locked}
+                required
+                value={name ?? ""}
+                placeholder="1 至 24 个字符"
+                onChange={(e) => setName(e.target.value)}
+                aria-invalid={!!nameError}
+                aria-describedby={nameError ? "org-role-name-error" : undefined}
+              />
+              {nameError && (
+                <p id="org-role-name-error" role="alert" className="text-destructive">
+                  {nameError}
+                </p>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="org-role-code" className="block font-medium">
+                权限字符
+              </label>
+              <Input
+                id="org-role-code"
+                disabled={locked}
+                required
+                value={code ?? ""}
+                placeholder="英文字母开头，最多 32 位"
+                maxLength={item ? 32 : undefined}
+                onChange={(e) => setCode(e.target.value)}
+                aria-invalid={!!codeError}
+                aria-describedby={codeError ? "org-role-code-error" : undefined}
+              />
+              {codeError ? (
+                <p id="org-role-code-error" role="alert" className="text-destructive">
+                  {codeError}
+                </p>
+              ) : (
+                code && code !== normalized && <p className="text-muted-foreground">将保存为 {normalized}</p>
+              )}
+            </div>
+          </>
+        )}
+        {item ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <label className="flex items-center gap-2 font-medium">
               <input
                 ref={assignment}
                 className="accent-primary size-4"
@@ -194,17 +229,10 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
               />
               允许新分配
             </label>
-            <p className="bg-muted/50 rounded-lg p-3 text-sm leading-5">停止新分配后，保留已有 {count} 人的分配。</p>
-          </>
-        ) : (
-          <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm wrap-anywhere">
-            {review && (
-              <p className="font-medium">
-                请核对新增内容 · {title}（{normalized}）
-              </p>
-            )}
-            <p>停止新分配 · 数据范围未配置 · 无菜单动作</p>
+            <p className="text-muted-foreground">停止新分配后保留已有 {count} 人的分配。</p>
           </div>
+        ) : (
+          <p className="text-muted-foreground">初始停止新分配，未配置数据范围和菜单动作。</p>
         )}
         <Failure
           failure={

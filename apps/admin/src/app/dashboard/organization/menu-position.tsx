@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice } from "../_components/scope";
+import { directorySelectClass } from "./directory-actions";
 import { moveMenu } from "./menu-layout";
 import type { LayoutNode } from "./menu-navigation";
 
@@ -41,15 +42,13 @@ export function MenuPosition({
   return (
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
       <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-md">
-        <DialogHeader className="pr-6">
+        <DialogHeader>
           <DialogTitle className="leading-snug">调整位置 · {item.name}</DialogTitle>
-          <DialogDescription>
-            位置按完整菜单方案计算，包含停用和筛选隐藏的节点。调整后需预览并确认保存。
-          </DialogDescription>
+          <DialogDescription>同级位置包含已停用和筛选外的节点。</DialogDescription>
         </DialogHeader>
         {parent !== null && (
           <div className="space-y-1.5">
-            <span>所属分组</span>
+            <span className="block font-medium">所属分组</span>
             <Select
               value={parent}
               onValueChange={(id) => {
@@ -57,7 +56,7 @@ export function MenuPosition({
                 setSort(id === item.parentId ? item.sort : 1);
               }}
             >
-              <SelectTrigger aria-label="所属分组" className="w-full *:data-[slot=select-value]:min-w-0">
+              <SelectTrigger aria-label="所属分组" className={directorySelectClass}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent
@@ -75,9 +74,9 @@ export function MenuPosition({
           </div>
         )}
         <div className="space-y-1.5">
-          <span>同级位置</span>
+          <span className="block font-medium">同级位置</span>
           <Select value={String(sort)} onValueChange={(value) => setSort(Number(value))}>
-            <SelectTrigger aria-label="同级位置" className="w-full *:data-[slot=select-value]:min-w-0">
+            <SelectTrigger aria-label="同级位置" className={directorySelectClass}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent
@@ -94,8 +93,8 @@ export function MenuPosition({
           </Select>
         </div>
         {groups.some((group) => group.id === parent && !group.enabled) && (
-          <p role="status" className="text-muted-foreground text-xs">
-            该组已停用，入口会在导航预览中隐藏，自身启用状态保留。
+          <p role="status" className="text-muted-foreground">
+            该组已停用，预览时隐藏组内入口，保留入口原状态。
           </p>
         )}
         <DialogFooter>

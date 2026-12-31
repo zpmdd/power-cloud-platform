@@ -30,6 +30,7 @@ import {
 } from "./account-trial-model";
 import { saveTrial, verifyTrial } from "./account-trial-write";
 import { namedId } from "./department-model";
+import { directorySelectClass } from "./directory-actions";
 import { names, toggle } from "./organization";
 
 type Props = {
@@ -83,13 +84,13 @@ function Settings({
             />
             <span>
               {roles[role].name}
-              <span className="text-muted-foreground block text-xs">{roles[role].description}</span>
+              <span className="text-muted-foreground block">{roles[role].description}</span>
             </span>
           </label>
         ))}
       </fieldset>
       <fieldset className="flex flex-wrap gap-4">
-        <legend className="mb-2 font-medium">基本站点</legend>
+        <legend className="mb-2 font-medium">基本站点 · {fixed ? "限一站" : "可选一站或两站"}</legend>
         {["S1", "S2"].map((id) => (
           <label key={id} className="flex items-center gap-2">
             <input
@@ -103,7 +104,6 @@ function Settings({
           </label>
         ))}
       </fieldset>
-      <p className="text-muted-foreground text-sm">运行员和审核员限一站，管理者可选单站或两站。</p>
       {menuPageIds && menuPageIds.length > 0 && (
         <details className="rounded-lg border p-3">
           <summary className="cursor-pointer font-medium">不显示的菜单 · 已选 {selected.length} 项</summary>
@@ -179,7 +179,7 @@ function Binding({
         value={draft.profileId ?? ""}
         onValueChange={(profileId) => change({ ...draft, profileId, departmentIds: [] })}
       >
-        <SelectTrigger aria-label="一站人员档案" className="w-full min-w-0">
+        <SelectTrigger aria-label="一站人员档案" className={directorySelectClass}>
           <SelectValue placeholder="按档案号选择虚构人员" />
         </SelectTrigger>
         <SelectContent position="popper" className="max-h-64 max-w-[80vw]">
@@ -200,7 +200,7 @@ function Binding({
       {!data.users.length && <p>一站暂无人员档案。</p>}
       {profile && (
         <>
-          <p className="text-muted-foreground text-xs">
+          <p className="text-muted-foreground">
             主职 · {names(data.departments, [profile.primaryDepartmentId])}　兼职 ·{" "}
             {names(data.departments, profile.otherDepartmentIds)}
           </p>
@@ -226,7 +226,7 @@ function Binding({
                     />
                     <span>
                       {dept.name}
-                      <span className="text-muted-foreground block text-xs">
+                      <span className="text-muted-foreground block">
                         {dept.id}
                         {!dept.enabled && " · 停用"}
                       </span>
@@ -326,8 +326,11 @@ export function TrialEditor({ data, list, row, mode, close, refresh, saved, read
         className="max-h-[90dvh] min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-y-auto wrap-anywhere sm:max-w-xl"
         showCloseButton={!busy}
       >
-        <DialogHeader className="pr-6">
-          <DialogTitle>{mode === "accounts" ? "账号设置" : "档案绑定"} · 本机演练</DialogTitle>
+        <DialogHeader>
+          <DialogTitle>
+            {review && "核对"}
+            {mode === "accounts" ? "账号设置" : "档案绑定"} · 本机演练
+          </DialogTitle>
           <DialogDescription>
             {row.actorId}
             <br />
@@ -349,12 +352,12 @@ export function TrialEditor({ data, list, row, mode, close, refresh, saved, read
           {proposed && typeof proposed !== "string" && (
             <Comparison data={data} row={row} next={review?.expected ?? proposed.expected} />
           )}
-          {review && <p>请按完整账号编号核对。确认后仅修改本机演练库，目标账号须重新登录。</p>}
+          {review && <p>仅修改本机演练库，保存后目标账号须重新登录。</p>}
           {review && mode === "accounts" && !!list.menuPageIds?.length && (
             <p className="text-muted-foreground text-sm">菜单仅影响导航，实际权限由岗位和站点决定。</p>
           )}
         </div>
-        <DialogFooter className="flex-col sm:flex-col">
+        <DialogFooter className="flex-col flex-nowrap sm:flex-col">
           <Failure failure={failure} onRefresh={leave} />
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="outline" onClick={leave} disabled={busy}>

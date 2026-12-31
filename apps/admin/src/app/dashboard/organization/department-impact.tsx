@@ -77,36 +77,34 @@ function AccessDetails({ data, access }: { data: Directory; access: Access }) {
 
 export function DepartmentImpact({ data, trial }: { data: Directory; trial: DepartmentPreview }) {
   const { before, after, users } = trial;
+  const afterTitle = before ? "拟调整后" : "拟新增 · 试算不占用编号";
   const proposed = { ...data, departments: data.departments.map((row) => (row.id === after.id ? after : row)) };
   return (
-    <div className="space-y-3 text-xs leading-5 wrap-anywhere">
-      <div className="grid gap-2 sm:grid-cols-2">
-        {[before, after].map((item, index) => (
-          <section key={index ? "after" : "before"} className="space-y-1 rounded-lg border p-3">
-            <h3 className="font-medium">{index ? "拟调整后" : "调整前"}</h3>
-            {item ? (
-              <>
+    <div className="space-y-3 wrap-anywhere">
+      <div className={before ? "grid gap-2 sm:grid-cols-2" : undefined}>
+        {[before, after].map(
+          (item, index) =>
+            item && (
+              <section key={index ? "after" : "before"} className="space-y-1 rounded-lg border p-3">
+                <h3 className="font-medium">{index ? afterTitle : "调整前"}</h3>
                 <p className="whitespace-pre-wrap">
                   {item.name}（{item.id}）
                 </p>
                 <p>
                   {item.code} · {item.kind} · {item.enabled ? "启用" : "停用"}
                 </p>
-                <p>上级 · {item.parentId && namedId(data.departments, item.parentId)}</p>
+                <p>上级 · {item.parentId ? namedId(data.departments, item.parentId) : "根部门"}</p>
                 {data.departmentSorting && <p>同级排序 · {item.sort ?? "未设置"}</p>}
-              </>
-            ) : (
-              <p>本站尚无此部门，试算不占用编号。</p>
-            )}
-          </section>
-        ))}
+              </section>
+            ),
+        )}
       </div>
       {before && before.parentId !== after.parentId && <MoveImpact data={data} before={before} after={after} />}
       <section className="space-y-2">
         <h3 className="font-medium">
-          按{data.draft ? "已保存授权草案" : "样例基准"}试算 · {users.length} 人有变化
+          按{data.draft ? "已保存授权草案" : "样例基准"}试算 ·{" "}
+          {users.length ? `${users.length} 人有变化` : "人员授权无变化"}
         </h3>
-        {!users.length && <p>没有档案的授权来源、匹配角色、预计动作或原因发生变化。</p>}
         {users.map((row) => (
           <div key={row.userId} className="space-y-1.5 rounded-lg border p-3">
             <p className="font-medium">
@@ -127,7 +125,7 @@ export function DepartmentImpact({ data, trial }: { data: Directory; trial: Depa
           </div>
         ))}
       </section>
-      <p className="text-muted-foreground">仅保存本站虚构部门树。人员归属编号和授权方案保持不变，不发布权限。</p>
+      <p className="text-muted-foreground">人员归属编号和授权方案不变，不发布权限。</p>
     </div>
   );
 }

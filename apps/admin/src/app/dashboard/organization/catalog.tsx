@@ -63,19 +63,21 @@ function DepartmentHierarchy({
   const { path, incomplete, children } = departmentHierarchy(departments, item);
   return (
     <>
-      <p className="text-muted-foreground text-xs">当前部门路径（含本部门）</p>
+      <p className="font-medium">部门路径</p>
       {incomplete && <p>上级部门缺失，仅显示可见层级。</p>}
       <p>{path}</p>
-      <p className="text-muted-foreground text-xs">直属下级（{children.length}）</p>
       {children.length ? (
-        <ul className="space-y-1">
-          {children.map((child) => (
-            <li key={child.id}>
-              {child.name}
-              {archiveStatus(data, { group: "departments", id: child.id })?.archived && " · 已留档"}
-            </li>
-          ))}
-        </ul>
+        <>
+          <p className="font-medium">直属下级（{children.length}）</p>
+          <ul className="space-y-1">
+            {children.map((child) => (
+              <li key={child.id}>
+                {child.name}
+                {archiveStatus(data, { group: "departments", id: child.id })?.archived && " · 已留档"}
+              </li>
+            ))}
+          </ul>
+        </>
       ) : (
         <p>暂无直属下级</p>
       )}
@@ -334,7 +336,7 @@ export function Departments({
                           aria-label={`查看部门详情 · ${label}`}
                           className="max-h-[65dvh] w-[min(22rem,88vw)] overflow-y-auto p-4 text-sm wrap-anywhere"
                         >
-                          <h3 className="font-medium">{label} · 只读</h3>
+                          <h3 className="font-medium">部门详情 · 只读</h3>
                           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
                             <dt>部门名称</dt>
                             <dd>{item.name}</dd>
@@ -345,7 +347,7 @@ export function Departments({
                             <dt>类别编码</dt>
                             <dd>{item.code}</dd>
                             <dt>同级排序</dt>
-                            <dd>{item.sort}</dd>
+                            <dd>{item.sort ?? "未设置"}</dd>
                             <dt>创建时间</dt>
                             <dd>{createdAt}</dd>
                             <dt>上级部门</dt>
@@ -762,16 +764,19 @@ function RoleDetails({
           label: `查看已分配用户 · ${label}`,
           content: (
             <>
-              <p className="text-muted-foreground text-sm">只读 · 共 {people.length} 人</p>
-              {!people.length && <p>暂无分配此角色的用户档案</p>}
-              <ul className="space-y-1">
-                {people.map((person) => (
-                  <li key={person.id}>
-                    {person.name} · {person.id}
-                    {!person.enabled && " · 已停用"}
-                  </li>
-                ))}
-              </ul>
+              <p className="text-muted-foreground text-sm">
+                只读 · {people.length ? `共 ${people.length} 人` : "暂无分配此角色的用户档案"}
+              </p>
+              {people.length > 0 && (
+                <ul className="space-y-1">
+                  {people.map((person) => (
+                    <li key={person.id}>
+                      {person.name} · {person.id}
+                      {!person.enabled && " · 已停用"}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </>
           ),
         },

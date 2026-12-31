@@ -14,12 +14,14 @@ import { Failure } from "../_components/state";
 import { DepartmentImpact } from "./department-impact";
 import { departmentKinds } from "./department-model";
 import { type DepartmentProps, useDepartmentSave } from "./department-save";
+import { directorySelectClass } from "./directory-actions";
 
 export function DepartmentEditor(props: DepartmentProps) {
   const { data, item } = props;
   const editor = useDepartmentSave(props);
   const { busy, locked, form, edit, trial, unconfirmed, check } = editor;
   const { parents, blocked, error } = check;
+  const createTitle = props.parentId ? "新增下级部门" : "新增部门";
   const saveLabel = item ? "确认保存" : "确认新增";
   const submitLabel = busy ? "正在保存并核对…" : saveLabel;
   const verifyLabel = busy ? "正在重读…" : "重读核对";
@@ -29,14 +31,14 @@ export function DepartmentEditor(props: DepartmentProps) {
         className="max-h-[90dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-y-auto wrap-anywhere sm:max-w-2xl"
         showCloseButton={!busy}
       >
-        <DialogHeader className="pr-6">
+        <DialogHeader>
           <DialogTitle>
-            {item ? "修改虚构部门" : "新增虚构部门"}
+            {item ? "修改部门" : createTitle}
             {trial && " · 确认影响"}
           </DialogTitle>
           <DialogDescription>
-            {data.stationId} · 本站版本 V{form.version} · {item ? `部门编号 ${item.id} 固定` : "仅填写虚构资料"} ·
-            不改变登录权限
+            {data.stationId} · 目录 V{form.version}
+            {item && ` · 部门编号 ${item.id}`}。仅维护虚构部门，不改变登录权限。
           </DialogDescription>
         </DialogHeader>
         <div key={trial ? "review" : "form"} className="min-h-0 space-y-3 overflow-y-auto overscroll-contain p-1">
@@ -44,9 +46,9 @@ export function DepartmentEditor(props: DepartmentProps) {
             <DepartmentImpact data={data} trial={trial} />
           ) : (
             <>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label htmlFor="department-name" className="space-y-1.5">
-                  部门名称
+              <div className="grid items-start gap-3 sm:grid-cols-2">
+                <label htmlFor="department-name" className="grid gap-1.5">
+                  <span className="font-medium">部门名称</span>
                   <Input
                     id="department-name"
                     value={form.name}
@@ -56,8 +58,8 @@ export function DepartmentEditor(props: DepartmentProps) {
                     onChange={(e) => edit({ name: e.target.value })}
                   />
                 </label>
-                <label htmlFor="department-code" className="space-y-1.5">
-                  类别编码
+                <label htmlFor="department-code" className="grid gap-1.5">
+                  <span className="font-medium">类别编码</span>
                   <Input
                     id="department-code"
                     value={form.code}
@@ -68,7 +70,7 @@ export function DepartmentEditor(props: DepartmentProps) {
                   />
                 </label>
                 <div className="space-y-1.5">
-                  <span>部门类型</span>
+                  <span className="block font-medium">部门类型</span>
                   <Select value={form.kind} disabled={locked} onValueChange={(kind) => edit({ kind })}>
                     <SelectTrigger aria-label="部门类型" className="w-full">
                       <SelectValue />
@@ -83,13 +85,13 @@ export function DepartmentEditor(props: DepartmentProps) {
                   </Select>
                 </div>
                 <div className="min-w-0 space-y-1.5">
-                  <span>上级部门</span>
+                  <span className="block font-medium">上级部门</span>
                   <Select
                     value={form.parentId}
                     disabled={locked || !parents.length}
                     onValueChange={(parentId) => edit({ parentId })}
                   >
-                    <SelectTrigger aria-label="上级部门" className="w-full *:data-[slot=select-value]:min-w-0">
+                    <SelectTrigger aria-label="上级部门" aria-required="true" className={directorySelectClass}>
                       <SelectValue placeholder={parents.length ? "请选择上级部门" : "本站暂无可选上级"} />
                     </SelectTrigger>
                     <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
@@ -107,8 +109,8 @@ export function DepartmentEditor(props: DepartmentProps) {
                   </Select>
                 </div>
                 {data.departmentSorting && (
-                  <label htmlFor="department-sort" className="space-y-1.5">
-                    同级排序
+                  <label htmlFor="department-sort" className="grid gap-1.5">
+                    <span className="font-medium">同级排序</span>
                     <Input
                       id="department-sort"
                       type="number"
@@ -116,7 +118,7 @@ export function DepartmentEditor(props: DepartmentProps) {
                       max={Number.MAX_SAFE_INTEGER}
                       step={1}
                       value={form.sort ?? ""}
-                      placeholder="选填，从 0 开始，留空排在最后"
+                      placeholder="选填，0 起，留空排最后"
                       disabled={locked}
                       onChange={(e) => edit({ sort: e.target.value === "" ? null : e.target.valueAsNumber })}
                     />
@@ -155,14 +157,14 @@ export function DepartmentEditor(props: DepartmentProps) {
             </>
           )}
         </div>
-        <div className="space-y-3">
+        <DialogFooter className="flex-col flex-nowrap sm:flex-col">
           {unconfirmed && trial && (
             <p role="alert" className="text-destructive text-sm">
               部门 {trial.departmentId} 保存结果未确认。请重读核对 V{form.version + 1} 的历史和目录，勿重复提交。
             </p>
           )}
           <Failure failure={editor.failure} onRefresh={editor.requestRefresh} />
-          <DialogFooter>
+          <div className="flex flex-wrap justify-end gap-2">
             <Button variant="outline" disabled={busy} onClick={editor.requestClose}>
               {unconfirmed ? "放弃输入并刷新" : "取消"}
             </Button>
@@ -180,8 +182,8 @@ export function DepartmentEditor(props: DepartmentProps) {
                 {busy ? "正在试算…" : "试算影响"}
               </Button>
             )}
-          </DialogFooter>
-        </div>
+          </div>
+        </DialogFooter>
         {editor.discardDialog}
       </DialogContent>
     </Dialog>

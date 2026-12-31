@@ -20,6 +20,7 @@ import { Empty } from "../_components/state";
 import type { SiteProfile } from "../stations/profile";
 import { authorizedProfile } from "../stations/trial-station";
 import { catalogRows } from "./catalog-archive-model";
+import { focusDirectoryTitle } from "./directory-actions";
 import { DirectoryField } from "./directory-tools";
 import { Branch, SearchBox } from "./filters";
 import { ancestry, choiceName, type Directory, toggle } from "./organization";
@@ -178,9 +179,14 @@ function StationSave({
         </Button>
       </DialogTrigger>
       {input && (
-        <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-lg">
+        <DialogContent
+          onOpenAutoFocus={focusDirectoryTitle}
+          className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-lg"
+        >
           <DialogHeader>
-            <DialogTitle>{input.stationIds.length ? "确认保存部门电站草案？" : "确认保存为空草案？"}</DialogTitle>
+            <DialogTitle tabIndex={-1}>
+              {input.stationIds.length ? "确认保存部门电站草案？" : "确认保存为空草案？"}
+            </DialogTitle>
             <DialogDescription className="wrap-anywhere">
               {station.name}（{station.id}） · {label} · 目录 V{input.organizationVersion} ·
               {input.version ? ` 修订草案 V${input.version}` : " 首次保存"}
@@ -188,9 +194,9 @@ function StationSave({
             </DialogDescription>
           </DialogHeader>
           <p>
-            覆盖全部 {sites.length} 站，含筛选外电站。拟选 {input.stationIds.length} 站，未勾选的站也将记为未选。
+            已选 {input.stationIds.length} / {sites.length} 站。含筛选外电站，未勾选的记为未选。
           </p>
-          <ul className="max-h-56 divide-y overflow-y-auto">
+          <ul className="divide-y">
             {sites.map((site) => (
               <li key={site.id} className="flex flex-wrap justify-between gap-2 py-2">
                 <span className="min-w-0 wrap-anywhere">

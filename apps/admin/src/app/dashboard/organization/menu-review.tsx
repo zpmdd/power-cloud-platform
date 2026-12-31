@@ -17,6 +17,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import type { MenuProps } from "./catalog";
 import { catalogRows } from "./catalog-archive-model";
+import { focusDirectoryTitle } from "./directory-actions";
 import { Filter } from "./filters";
 import { layoutChanges } from "./menu-layout";
 import {
@@ -67,11 +68,11 @@ export function NavigationList({ title, nodes }: { title: string; nodes: Menu[] 
             {item.sort} · {item.name}
           </h4>
         ) : (
-          <div key={item.id} className="space-y-1 py-2 pr-4 pl-7 text-[0.8125rem]">
+          <div key={item.id} className="space-y-1 py-2 pr-4 pl-7 text-sm">
             <p>
               {item.sort} · {item.name}
             </p>
-            <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs wrap-anywhere">
+            <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 wrap-anywhere">
               {Object.entries(item.actions).map(([code, name]) => (
                 <span key={code}>
                   {name} <code>{code}</code>
@@ -151,14 +152,15 @@ export function MenuPreview({
       {draft && confirming && save && current && !unknown && (
         <Dialog open onOpenChange={(open) => !busy && !submitting.current && setConfirming(open)}>
           <DialogContent
+            onOpenAutoFocus={focusDirectoryTitle}
             className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-2xl"
             showCloseButton={!busy}
           >
-            <DialogHeader className="pr-6">
-              <DialogTitle>确认保存菜单方案？</DialogTitle>
+            <DialogHeader>
+              <DialogTitle tabIndex={-1}>确认保存菜单方案？</DialogTitle>
               <DialogDescription>
                 {station.name} · 菜单 V{layout.version} → V{layout.version + 1}
-                。另存本站完整方案，保留原记录，包含其他岗位和自动顺移的节点。不会自动应用。已应用的旧版本在核对后将恢复为默认导航。
+                。保存本站完整方案，含其他岗位和顺移节点，保留原记录。新版不自动应用，已应用的旧版核对后恢复默认导航。
               </DialogDescription>
             </DialogHeader>
             <MenuChanges before={layout.nodes} after={draft} />

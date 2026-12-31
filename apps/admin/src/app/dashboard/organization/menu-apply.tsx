@@ -15,6 +15,7 @@ import { roles } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { useMenuApplication } from "../_components/workspace/menu-application";
 import { menuMarker, workspaceGroups } from "../_components/workspace/menu-apply";
+import { focusDirectoryTitle } from "./directory-actions";
 import { type MenuLayout, menuProjection } from "./menu-navigation";
 
 export function LocalMenu({ layout, blocked }: { layout: MenuLayout; blocked: boolean }) {
@@ -60,12 +61,15 @@ export function LocalMenu({ layout, blocked }: { layout: MenuLayout; blocked: bo
       </div>
       {confirming && !blocked && (
         <Dialog open onOpenChange={setConfirming}>
-          <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl">
-            <DialogHeader className="pr-6">
-              <DialogTitle>确认将菜单 V{layout.version} 应用到本机？</DialogTitle>
+          <DialogContent
+            onOpenAutoFocus={focusDirectoryTitle}
+            className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
+          >
+            <DialogHeader>
+              <DialogTitle tabIndex={-1}>确认将菜单 V{layout.version} 应用到本机？</DialogTitle>
               <DialogDescription className="[overflow-wrap:anywhere]">
                 {scope}
-                。虚构方案仅调整本机当前站点与身份的侧栏、搜索和页签，保留方案外入口。不改变授权和页内操作。
+                。虚构方案仅调整此站点和身份的侧栏、搜索和页签。方案外入口、授权与页内操作不变。
               </DialogDescription>
             </DialogHeader>
             <LocalPreview layout={layout} />
@@ -107,9 +111,7 @@ function LocalPreview({ layout }: { layout: MenuLayout }) {
             <div className="font-medium">
               {index + 1}. {group.label}
             </div>
-            <p className="text-muted-foreground text-xs leading-5">
-              {group.items.map((page) => page.title).join("、")}
-            </p>
+            <p className="text-muted-foreground">{group.items.map((page) => page.title).join("、")}</p>
           </li>
         ))}
       </ol>

@@ -8,6 +8,19 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 import { restoreButtonFocus } from "../_components/return-focus";
 
+// 弹窗内的部门、档案和菜单名称可带编号，选中后仍需完整可读。
+export const directorySelectClass =
+  "min-h-8 w-full min-w-0 py-1 text-left whitespace-normal data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:wrap-anywhere";
+
+// 长确认窗、只读窗从题名开始阅读，避免初始焦点直接落到底部操作。
+export function focusDirectoryTitle(event: Event) {
+  if (!(event.currentTarget instanceof HTMLElement)) return;
+  const title = event.currentTarget.querySelector<HTMLElement>('[data-slot="dialog-title"]');
+  if (!title) return;
+  event.preventDefault();
+  title.focus({ preventScroll: true });
+}
+
 export function DirectoryHint({
   text,
   children,
@@ -114,10 +127,11 @@ export function DirectoryMore({
           <DialogContent
             aria-describedby={undefined}
             className="max-h-[85dvh] grid-cols-1 overflow-y-auto text-sm wrap-anywhere sm:max-w-lg"
+            onOpenAutoFocus={focusDirectoryTitle}
             onCloseAutoFocus={(event) => restoreButtonFocus(trigger.current, event)}
           >
-            <DialogHeader className="pr-6">
-              <DialogTitle className="leading-snug">{detail.label}</DialogTitle>
+            <DialogHeader>
+              <DialogTitle tabIndex={-1}>{detail.label}</DialogTitle>
             </DialogHeader>
             <div className="space-y-2">{detail.content}</div>
           </DialogContent>

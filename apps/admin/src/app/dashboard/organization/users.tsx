@@ -21,7 +21,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import { AccountTrial, useAccountTrial } from "./account-trial";
 import { catalogRows } from "./catalog-archive-model";
-import { DirectoryHint, DirectoryMore } from "./directory-actions";
+import { DirectoryHint, DirectoryMore, directorySelectClass, focusDirectoryTitle } from "./directory-actions";
 import { registrationTime } from "./directory-display";
 import { DirectoryField, useDirectoryColumns, useDirectorySelection } from "./directory-tools";
 import { Branch, Filter, SearchBox, State } from "./filters";
@@ -59,13 +59,16 @@ function ProfileMenus({
   const codes = new Set(data.roles.filter((r) => roleIds.includes(r.id)).flatMap((r) => r.permissions));
   const content = (
     <>
-      <p className="text-muted-foreground mt-2 text-xs">虚构角色配置，不代表本站授权。</p>
-      {!codes.size && <p className="mt-2 text-xs">暂无菜单动作</p>}
+      {codes.size > 0 ? (
+        <p className="text-muted-foreground mt-2">角色配置不代表本站授权。</p>
+      ) : (
+        <p className="mt-2">暂无菜单动作</p>
+      )}
       {data.menus.map((menu) => {
         const actions = Object.entries(menu.actions).filter(([code]) => codes.has(code));
         if (!actions.length) return null;
         return (
-          <div key={menu.id} className="mt-2 text-xs">
+          <div key={menu.id} className="mt-2">
             <strong>{menu.name}</strong> · {actions.map(([, name]) => name).join("、")}
           </div>
         );
@@ -85,7 +88,7 @@ const usage =
   "停用档案会保留历史、角色分配和原有关联。已有账号关联时，档案状态、主部门和兼职部门可能影响登录及可访问的站点。";
 
 export function ProfileOverview({ data, user }: OverviewProps) {
-  if (!user) return <p>请在本页勾选一条档案，查看档案与角色总览。</p>;
+  if (!user) return <p>请在本页勾选一条人员档案。</p>;
   return (
     <>
       <h3 className="font-medium">
@@ -98,8 +101,7 @@ export function ProfileOverview({ data, user }: OverviewProps) {
       {!!user.otherDepartmentIds.length && <p>兼职部门 · {names(data.departments, user.otherDepartmentIds)}</p>}
       <p>档案角色 · {user.roleIds.length ? names(data.roles, user.roleIds) : "暂无档案角色"}</p>
       <ProfileMenus data={data} roleIds={user.roleIds} />
-      <div className="space-y-1 border-t pt-2 text-xs leading-5">
-        <strong>档案关联</strong>
+      <div className="text-muted-foreground space-y-1 border-t pt-2">
         <p>{usage}</p>
         <p>演练清单未列出，不代表档案可删除。</p>
       </div>
@@ -525,7 +527,7 @@ const newProfile: Omit<Profile, "id"> = {
 };
 
 function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean }) {
-  const { data, user } = props;
+  const { data, user, trigger } = props;
   const departments = catalogRows(data, "departments");
   const available = catalogRows(data, "roles");
   const { station, role } = useStation();
@@ -539,6 +541,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
   const [enabled, setEnabled] = useState(initial.enabled);
   const [roleIds, setRoleIds] = useState(initial.roleIds);
   const editable = role === "operator" && !props.readOnly;
+  const otherDepartments = departments.filter((item) => item.id !== primaryDepartmentId && item.enabled);
   const body = { version, name: name.trim(), primaryDepartmentId, otherDepartmentIds, enabled, roleIds };
   const changed =
     enabled !== initial.enabled ||
@@ -556,7 +559,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
   const closeLabel = editable ? "取消" : "关闭";
   const saveLabel = user ? "保存档案" : "确认新增";
   const impact = props.linked
-    ? "此档案已绑定本机虚构账号。主部门和兼职部门可能影响登录后的站点访问，停用后该账号将无法登录。"
+    ? "已绑定本机虚构账号。主部门和兼职部门可能影响可访问站点，停用档案后该账号将无法登录。"
     : usage;
   const current = data.preview.users.find((item) => item.userId === user?.id)?.after;
   const effective = changed ? proposed?.after : current;
@@ -571,31 +574,31 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
         if (!open) form.requestClose();
       }}
     >
+      {/* 固定表单起点，异步试算内容变化时不移动上方的勾选项。 */}
       <DialogContent
-        className="h-[min(90dvh,60rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-3 overflow-y-auto wrap-anywhere sm:max-w-2xl"
+        className="top-[max(5dvh,calc(50dvh_-_30rem))] max-h-[min(90dvh,60rem)] translate-y-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-3 overflow-y-auto wrap-anywhere sm:max-w-2xl"
         showCloseButton={!busy}
         onOpenAutoFocus={(event) => {
+          if (!editable) return focusDirectoryTitle(event);
           if (!props.focus) return;
           const target = props.focus === "status" ? status.current : roles.current;
           if (!target) return;
           event.preventDefault();
           target.focus();
         }}
-        onCloseAutoFocus={(event) => restoreButtonFocus(props.trigger ?? null, event)}
+        onCloseAutoFocus={trigger ? (event) => restoreButtonFocus(trigger, event) : undefined}
       >
-        <DialogHeader className="pr-6">
-          <DialogTitle className="leading-snug">
-            {user ? `${user.name} · ${editable ? "档案与角色" : "虚构档案"}` : "新增虚构人员档案"}
+        <DialogHeader>
+          <DialogTitle tabIndex={-1}>
+            {user ? `${editable ? "修改人员档案" : "查看人员档案"} · ${user.name}` : "新增人员档案"}
           </DialogTitle>
           <DialogDescription>
-            {station.name} · {user ? user.id : "仅在本站建档"} ·{" "}
-            {user ? impact : "虚构档案，不创建登录账号或授予权限。"}
+            {station.name} · {user ? `档案号 ${user.id}。${impact}` : "仅建虚构档案，不创建登录账号或授予权限。"}
           </DialogDescription>
         </DialogHeader>
-        {/* 试算和同名提示随输入更新，固定表单起点，避免复选框在点击时移动。 */}
         <div className="min-h-0 [scrollbar-gutter:stable] space-y-3 overflow-y-auto overscroll-contain px-1 py-1">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label htmlFor="org-profile-name" className="space-y-1.5">
+          <div className="grid items-start gap-3 sm:grid-cols-2">
+            <label htmlFor="org-profile-name" className="grid gap-1.5">
               <span className="font-medium">用户名称</span>
               <Input
                 id="org-profile-name"
@@ -604,13 +607,17 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
                 required
                 disabled={locked}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="请输入虚构名称"
+                placeholder="请输入名称"
                 aria-invalid={Boolean(name && !body.name)}
               />
-              {name && !body.name && <span className="text-destructive text-xs">请填写虚构名称</span>}
+              {name && !body.name && (
+                <span role="alert" className="text-destructive">
+                  请填写名称
+                </span>
+              )}
             </label>
             <div className="min-w-0 space-y-1.5">
-              <span className="font-medium">主部门</span>
+              <span className="block font-medium">主部门</span>
               <Select
                 value={primaryDepartmentId}
                 disabled={locked}
@@ -619,7 +626,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
                   setOthers((existing) => existing.filter((other) => other !== id));
                 }}
               >
-                <SelectTrigger aria-label="主部门" className="w-full *:data-[slot=select-value]:min-w-0">
+                <SelectTrigger aria-label="主部门" aria-required="true" className={directorySelectClass}>
                   <SelectValue placeholder="请选择主部门" />
                 </SelectTrigger>
                 <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
@@ -638,11 +645,10 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
               </Select>
             </div>
           </div>
-          <fieldset className="flex flex-wrap gap-x-4 gap-y-2" disabled={locked}>
-            <legend className="mb-2 font-medium">兼职部门</legend>
-            {departments
-              .filter((item) => item.id !== primaryDepartmentId && item.enabled)
-              .map((item) => (
+          {otherDepartments.length > 0 && (
+            <fieldset className="flex flex-wrap gap-x-4 gap-y-2" disabled={locked}>
+              <legend className="mb-2 font-medium">兼职部门</legend>
+              {otherDepartments.map((item) => (
                 <label className="inline-flex items-center gap-1.5" key={item.id}>
                   <input
                     type="checkbox"
@@ -653,7 +659,8 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
                   {choiceName(data.departments, item)}
                 </label>
               ))}
-          </fieldset>
+            </fieldset>
+          )}
           <label className="flex items-center gap-2 font-medium">
             <input
               ref={status}
@@ -665,11 +672,16 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
             />
             启用档案
           </label>
-          {!enabled && <p className="text-muted-foreground text-sm">停用保留角色分配，站点预览排除此人。</p>}
+          {user && !enabled && (
+            <p className="text-muted-foreground">
+              站点预览不计入此人。{props.linked && "历史、角色分配和账号关联保留。"}
+            </p>
+          )}
           <fieldset className="grid gap-2 sm:grid-cols-2">
             <legend ref={roles} tabIndex={-1} className="focus-visible:ring-ring mb-2 font-medium focus-visible:ring-2">
-              分配角色（{roleIds.length}）· 档案角色仅供试算
+              {editable ? "分配角色" : "档案角色"}（{roleIds.length}）· 仅供试算
             </legend>
+            {!available.length && <p className="text-muted-foreground">暂无档案角色</p>}
             {available.map((item) => (
               <label
                 key={item.id}
@@ -684,7 +696,7 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
                 />
                 <span>
                   {item.name}
-                  <span className="text-muted-foreground block text-xs">
+                  <span className="text-muted-foreground block">
                     {item.code} · {item.assignable ? scopes[item.scope] : "已停用，不再新分配"}
                   </span>
                 </span>
@@ -693,44 +705,45 @@ function ProfileDialog(props: ProfileProps & ProfileTarget & { linked?: boolean 
           </fieldset>
           {initial.roleIds.some(
             (id) => !roleIds.includes(id) && data.roles.some((item) => item.id === id && !item.assignable),
-          ) && <p className="text-destructive text-xs">将撤销已停用的角色，保存后无法重新分配。</p>}
-          <section className="rounded-lg border p-3 text-xs leading-5" aria-live="polite">
-            <h3 className="text-sm font-medium">草案预计 · 按{data.draft ? "已存草案" : "样例基准"}计算</h3>
-            <PreviewStatus {...form.trial} refresh={form.requestRefresh} />
-            {(!body.name || !primaryDepartmentId) && <p>试算需要姓名和主部门。</p>}
-            {!user && proposed && (
-              <p className="mt-1 font-medium [overflow-wrap:anywhere]">
-                预计档案号 {proposed.userId}（此前未建档） · {body.name} · {enabled ? "启用" : "停用"}
-              </p>
-            )}
-            {proposed && (
-              <p>
-                {changes[proposed.change]} · {proposed.before.permissions.length} → {proposed.after.permissions.length}{" "}
-                项动作
-              </p>
-            )}
-            {proposed && proposed.addedPermissions.length > 0 && (
-              <p>拟增加 · {actionNames(data, proposed.addedPermissions)}</p>
-            )}
-            {proposed && proposed.removedPermissions.length > 0 && (
-              <p>拟减少 · {actionNames(data, proposed.removedPermissions)}</p>
-            )}
-            {effective && (
-              <>
-                <p>授权来源 · {names(data.departments, effective.sourceIds)}</p>
-                <p>本站动作 · {effective.reason || actionNames(data, effective.permissions)}</p>
-              </>
-            )}
-          </section>
-          <ProfileMenus data={data} roleIds={roleIds} collapsible />
+          ) && <p className="text-destructive">将撤销已停用的角色，保存后无法重新分配。</p>}
+          {(effective || proposed || form.trial.pending || form.trial.failure) && (
+            <section className="space-y-1 rounded-lg border p-3" aria-live="polite">
+              <h3 className="font-medium">试算结果 · {data.draft ? "已存草案" : "样例基准"}</h3>
+              <PreviewStatus {...form.trial} refresh={form.requestRefresh} />
+              {!user && proposed && (
+                <p className="mt-1 font-medium [overflow-wrap:anywhere]">
+                  预计档案号 {proposed.userId} · {enabled ? "启用" : "停用，不计入站点预览"}
+                </p>
+              )}
+              {proposed && (
+                <p>
+                  {changes[proposed.change]} · {proposed.before.permissions.length} →{" "}
+                  {proposed.after.permissions.length} 项动作
+                </p>
+              )}
+              {proposed && proposed.addedPermissions.length > 0 && (
+                <p>拟增加 · {actionNames(data, proposed.addedPermissions)}</p>
+              )}
+              {proposed && proposed.removedPermissions.length > 0 && (
+                <p>拟减少 · {actionNames(data, proposed.removedPermissions)}</p>
+              )}
+              {effective && (
+                <>
+                  <p>授权来源 · {names(data.departments, effective.sourceIds)}</p>
+                  <p>本站动作 · {effective.reason || actionNames(data, effective.permissions)}</p>
+                </>
+              )}
+            </section>
+          )}
+          {roleIds.length > 0 && <ProfileMenus data={data} roleIds={roleIds} collapsible />}
         </div>
-        <DialogFooter className="flex-col sm:flex-col">
+        <DialogFooter className="flex-col flex-nowrap sm:flex-col">
           {form.error}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {duplicates.length > 0 && (
               <p
                 role="status"
-                className="max-h-[12dvh] w-full overflow-y-auto text-xs leading-5 font-medium [overflow-wrap:anywhere] sm:min-w-0 sm:flex-1"
+                className="max-h-[12dvh] w-full overflow-y-auto font-medium [overflow-wrap:anywhere] sm:min-w-0 sm:flex-1"
               >
                 本站已有同名档案 {duplicates.map((item) => item.id).join("、")}。
                 {user ? "请按档案号核对。" : "确认新增会另建档案，请避免重复建档。"}

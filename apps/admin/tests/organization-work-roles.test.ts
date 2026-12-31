@@ -7,6 +7,7 @@ import {
 } from "../src/app/dashboard/organization/history-model";
 import type { ProfileRole } from "../src/app/dashboard/organization/organization";
 import { matchesNewRole, roleScope } from "../src/app/dashboard/organization/role-catalog";
+import { roleFields } from "../src/app/dashboard/organization/role-editor";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -105,4 +106,17 @@ test("虚构旧目录修订按原号显示前后名称，缺来源标记时沿�
   assert.ok(matches(revision, "revisedRole", first.name, false));
   assert.equal(roleScope(revision.after), "自定义");
   assert.deepEqual(describe(revision), [["角色名称", first.name, "虚构展示岗"]]);
+});
+
+test("虚构角色新增从空表到资料填齐，未填写的字段不提前报错", () => {
+  const initial = roleFields(undefined, undefined, []);
+  assert.equal(initial.nameError, "");
+  assert.equal(initial.codeError, "");
+  assert.equal(initial.valid, false);
+  const named = roleFields(first.name, undefined, []);
+  assert.equal(named.codeError, "");
+  assert.equal(named.valid, false);
+  const ready = roleFields(first.name, first.code.toLowerCase(), []);
+  assert.equal(ready.normalized, first.code);
+  assert.equal(ready.valid, true);
 });

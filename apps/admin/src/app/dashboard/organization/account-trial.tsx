@@ -25,7 +25,7 @@ import {
   validTrialHistory,
 } from "./account-trial-model";
 import { namedId } from "./department-model";
-import { DirectoryAction, DirectoryMore } from "./directory-actions";
+import { DirectoryAction, DirectoryMore, focusDirectoryTitle } from "./directory-actions";
 import { State } from "./filters";
 import { names } from "./organization";
 
@@ -186,9 +186,12 @@ function History({
   const when = (at: string | null) => (at ? timestamp(at) : "初始版本，时间未记录");
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
-      <DialogContent className="max-h-[90dvh] min-w-0 grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl">
-        <DialogHeader className="pr-6">
-          <DialogTitle>账号版本历史</DialogTitle>
+      <DialogContent
+        onOpenAutoFocus={focusDirectoryTitle}
+        className="max-h-[90dvh] min-w-0 grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
+      >
+        <DialogHeader>
+          <DialogTitle tabIndex={-1}>账号版本历史</DialogTitle>
           <DialogDescription>{row.actorId} · 东八区 · 关联编号取自保存时</DialogDescription>
         </DialogHeader>
         {history === undefined && <Pending {...log} />}
@@ -197,7 +200,7 @@ function History({
             <>
               <section>
                 <h3 className="font-medium">账号设置</h3>
-                <ol className="divide-y text-xs leading-5">
+                <ol className="divide-y text-sm">
                   {history.accounts.map((item) => (
                     <li className="py-2" key={item.version}>
                       V{item.version} · {roles[item.role].name} · {item.enabled ? "启用" : "停用"} · 基本站点{" "}
@@ -210,8 +213,8 @@ function History({
               </section>
               <section>
                 <h3 className="font-medium">档案绑定</h3>
-                {!history.bindings.length && <p className="text-muted-foreground mt-2 text-xs">暂无绑定记录</p>}
-                <ol className="divide-y text-xs leading-5">
+                {!history.bindings.length && <p className="text-muted-foreground mt-2">暂无绑定记录</p>}
+                <ol className="divide-y text-sm">
                   {history.bindings.map((item) => (
                     <li className="py-2" key={item.version}>
                       V{item.version} · {item.profileId ?? "解除绑定"} · 组织 V{item.organizationVersion}

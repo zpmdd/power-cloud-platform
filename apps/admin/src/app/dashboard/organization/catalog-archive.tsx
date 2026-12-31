@@ -33,7 +33,7 @@ import {
   validReason,
   verifiedArchive,
 } from "./catalog-archive-model";
-import { DirectoryAction } from "./directory-actions";
+import { DirectoryAction, focusDirectoryTitle } from "./directory-actions";
 import type { Department, Directory, Named, ProfileRole } from "./organization";
 
 export function ArchiveSwitch({ archived, change }: { archived: boolean; change: (value: boolean) => void }) {
@@ -81,7 +81,7 @@ const labels = { archive: "留档", restore: "还原" };
 
 export function ArchiveValues({ item, path }: { item: Department | ProfileRole; path: Named[] }) {
   return (
-    <div className="space-y-1 text-xs leading-5 wrap-anywhere">
+    <div className="space-y-1 text-sm wrap-anywhere">
       <p>
         {item.name}（{item.id}）
       </p>
@@ -110,8 +110,7 @@ export function ArchiveValues({ item, path }: { item: Department | ProfileRole; 
 export function ArchiveTimeline({ events }: { events: ArchiveEvent[] }) {
   return (
     <section className="space-y-2 border-t pt-3">
-      <h3 className="font-medium">原号留档与还原记录（{events.length}）</h3>
-      {!events.length && <p className="text-muted-foreground text-xs">本号尚无留档记录。</p>}
+      <h3 className="font-medium">{events.length ? `原号留档与还原记录（${events.length}）` : "本号尚无留档记录"}</h3>
       {events.map((event) => (
         <details key={event.version} className="rounded-md border p-2 text-sm">
           <summary className="cursor-pointer">
@@ -240,12 +239,14 @@ export function CatalogArchive({ data, target, readOnly, close, replace, refresh
   return (
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
       <DialogContent
+        onOpenAutoFocus={focusDirectoryTitle}
         className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
         showCloseButton={false}
       >
         <DialogHeader>
-          <DialogTitle>
-            {group === "departments" ? "部门" : "目录角色"} · {status.archived ? "留档中" : "现行"}
+          <DialogTitle tabIndex={-1}>
+            {group === "departments" ? "部门" : "目录角色"}
+            {confirming ? ` · 核对${title}` : "留档记录"} · {status.archived ? "留档中" : "现行"}
           </DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {station.name}（{data.stationId}） · 原目录 V{data.version} · 仅此虚构档案
@@ -280,7 +281,7 @@ export function CatalogArchive({ data, target, readOnly, close, replace, refresh
               onChange={(event) => setReason(event.target.value)}
               placeholder="请填写本次原因，不含个人信息"
             />
-            <span className="text-muted-foreground text-xs">已填 {[...input].length} 字，去除首尾空白</span>
+            {reason && <span className="text-muted-foreground">已填 {[...input].length} 字（不计首尾空白）</span>}
           </label>
         )}
         {confirming && (
