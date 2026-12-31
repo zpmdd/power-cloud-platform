@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Network, RefreshCw } from "lucide-react";
 
@@ -15,6 +15,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { ApiError, errorMessage, jsonRequest } from "@/lib/api";
 
 import { useDiscardChanges } from "../_components/discard-changes";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import {
@@ -30,6 +31,7 @@ import {
   resolveDispatch,
 } from "./cross-dispatch";
 import { CrossReview, CrossSites, ProjectFields } from "./cross-sites";
+import { focusDialogTitle, useStepTitle } from "./dialog-focus";
 import type { ProductionTask } from "./production";
 
 type Stage =
@@ -62,6 +64,8 @@ function CrossDialog({
   const [choices, setChoices] = useState<Choices>(new Map());
   const [stage, setStage] = useState<Stage>({ step: "edit" });
   const { busy, execute, failure } = useOperation();
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const titleRef = useStepTitle(stage.step);
   const editing = stage.step === "edit";
   const done = stage.step === "done";
   const pending = stage.step === "pending";
@@ -152,10 +156,10 @@ function CrossDialog({
   const editActions = editing && projects && (
     <>
       <Button variant="outline" disabled={busy} onClick={() => confirmDiscard(reload)}>
-        <RefreshCw />
+        {inline && <RefreshCw />}
         刷新目录
       </Button>
-      <Button disabled={!batch || busy} onClick={preview}>
+      <Button ref={previewButton} disabled={!batch || busy} onClick={preview}>
         {busy ? "正在预览…" : "预览下达"}
       </Button>
     </>
@@ -167,7 +171,7 @@ function CrossDialog({
         {editor}
         {warning}
         <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-          <p className="text-muted-foreground min-w-0 flex-[1_1_18rem] text-xs">
+          <p className="text-muted-foreground min-w-0 flex-[1_1_18rem] text-sm">
             每批 1 至 20 站，每站一个方案。确认后直接下达，不经预审。
           </p>
           <Button variant="outline" disabled={busy} onClick={dismiss}>
@@ -182,23 +186,25 @@ function CrossDialog({
   return (
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
       <DialogContent
+        onOpenAutoFocus={focusDialogTitle}
+        onCloseAutoFocus={inline ? (event) => restoreButtonFocus(previewButton.current, event) : undefined}
         showCloseButton={!busy}
-        className="max-h-[90dvh] min-w-0 grid-cols-1 grid-rows-[auto_minmax(6rem,1fr)_auto] overflow-y-auto sm:max-w-2xl"
+        className="max-h-[90dvh] min-w-0 grid-cols-1 overflow-y-auto sm:max-w-2xl"
       >
         <DialogHeader>
-          <DialogTitle>{titles[stage.step]}</DialogTitle>
+          <DialogTitle ref={titleRef} tabIndex={-1}>
+            {titles[stage.step]}
+          </DialogTitle>
           <DialogDescription>
-            本机虚构演练 · 同一项目部 1 至 20 个启用站，每站一个方案。直接下达，不经预审，不作为正式审批。
+            {editing ? "同一项目部 1 至 20 个启用站，每站一个方案。" : ""}直接下达，不经预审，不作为正式审批。
           </DialogDescription>
         </DialogHeader>
-        <div key={stage.step} className="min-w-0 space-y-3 overflow-y-auto p-1 text-sm [overflow-wrap:anywhere]">
+        <div key={stage.step} className="min-w-0 space-y-3 text-sm wrap-anywhere">
           {editor}
           {!editing && (
             <>
               {stage.step === "preview" && (
-                <p className="bg-muted rounded-md p-3">
-                  仅向以下勾选站下达。确认后每站生成一张工单，任一站失败将整批回滚。
-                </p>
+                <p className="bg-muted rounded-md p-3">确认后每个勾选站生成 1 张工单，任一站失败则整批不下达。</p>
               )}
               {(pending || done) && (
                 <p>
@@ -212,35 +218,33 @@ function CrossDialog({
             </>
           )}
         </div>
-        <div className="min-w-0 space-y-2">
-          {warning}
-          <DialogFooter className="sm:flex-wrap">
-            <Button variant="outline" disabled={busy} onClick={dismiss}>
-              {done ? "完成并刷新" : "关闭"}
-            </Button>
-            {editActions}
-            {stage.step === "preview" && (
-              <>
-                <Button variant="outline" disabled={busy} onClick={() => edit(choices)}>
-                  返回修改
-                </Button>
-                <Button disabled={busy} onClick={() => submit("confirm")}>
-                  确认下达 {stage.batch.entries.length} 站
-                </Button>
-              </>
-            )}
-            {pending && (
-              <>
-                <Button variant="outline" disabled={busy} onClick={() => submit("retry")}>
-                  原号重试
-                </Button>
-                <Button disabled={busy} onClick={() => submit("lookup")}>
-                  查询原回执
-                </Button>
-              </>
-            )}
-          </DialogFooter>
-        </div>
+        {warning}
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={dismiss}>
+            {done ? "完成并刷新" : "关闭"}
+          </Button>
+          {editActions}
+          {stage.step === "preview" && (
+            <>
+              <Button variant="outline" disabled={busy} onClick={() => edit(choices)}>
+                返回修改
+              </Button>
+              <Button disabled={busy} onClick={() => submit("confirm")}>
+                确认下达 {stage.batch.entries.length} 站
+              </Button>
+            </>
+          )}
+          {pending && (
+            <>
+              <Button variant="outline" disabled={busy} onClick={() => submit("retry")}>
+                原号重试
+              </Button>
+              <Button disabled={busy} onClick={() => submit("lookup")}>
+                查询原回执
+              </Button>
+            </>
+          )}
+        </DialogFooter>
       </DialogContent>
       {discardDialog}
     </Dialog>

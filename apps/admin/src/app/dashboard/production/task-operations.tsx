@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/lib/api";
 
 import { useStation } from "../_components/scope";
+import { focusDialogTitle } from "./dialog-focus";
 import {
   type ProductionTask,
   type Review,
@@ -63,7 +64,7 @@ export function RescheduleDialog({
         </DialogHeader>
         <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-sm">
           <p className="font-medium [overflow-wrap:anywhere]">{task.title}</p>
-          <p className="text-muted-foreground text-xs tabular-nums">{taskLabel(task)}</p>
+          <p className="text-muted-foreground wrap-anywhere tabular-nums">{taskLabel(task)}</p>
         </div>
         <form
           id="production-reschedule"
@@ -85,7 +86,7 @@ export function RescheduleDialog({
         >
           <ScheduleFields value={dates} change={setDates} disabled={blocked} />
           <div className="space-y-2">
-            <Label htmlFor="production-reschedule-note">调整原因</Label>
+            <Label htmlFor="production-reschedule-note">调整原因（必填）</Label>
             <Textarea
               id="production-reschedule-note"
               value={reason}
@@ -94,11 +95,8 @@ export function RescheduleDialog({
               maxLength={1000}
               required
               onChange={(event) => setReason(event.target.value)}
-              placeholder="请说明调整计划日期的原因"
             />
-            <p className="text-muted-foreground text-xs">
-              {unchanged ? "请更改开始或结束日期。" : "保存后将保留原日期和调整原因。"}
-            </p>
+            {!unchanged && <p className="text-muted-foreground">保存后保留原日期和调整原因。</p>}
           </div>
           {form.error}
         </form>
@@ -164,20 +162,24 @@ export function ReviewDialog({
         if (!open) form.requestClose();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
+      <DialogContent
+        onOpenAutoFocus={focusDialogTitle}
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        showCloseButton={!busy}
+      >
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle tabIndex={-1}>
             结果审核 · 批量{verb} · {tasks.length} 条
           </DialogTitle>
-          <DialogDescription>{station.name} · 逐单核对版本，任一工单有变化则整批不保存。</DialogDescription>
+          <DialogDescription>{station.name} · 任一工单版本变化，整批不保存。</DialogDescription>
         </DialogHeader>
-        <ol className="max-h-[38dvh] divide-y overflow-y-auto border-y">
+        <ol className="divide-y" aria-label="待核对的生产工单">
           {tasks.map((task, index) => (
-            <li key={task.id} className="space-y-2 py-3 pr-2 text-[0.8125rem] [overflow-wrap:anywhere]">
+            <li key={task.id} className="space-y-2 py-3 text-sm wrap-anywhere first:pt-0 last:pb-0">
               <p className="font-medium">
                 {index + 1}. {task.title} · V{task.version}
               </p>
-              <p className="text-muted-foreground text-xs tabular-nums">{taskLabel(task)}</p>
+              <p className="text-muted-foreground wrap-anywhere tabular-nums">{taskLabel(task)}</p>
               {issues[index] ? (
                 <p className="text-destructive" role="alert">
                   {issues[index]}，请关闭后重新核对。
@@ -212,7 +214,7 @@ export function ReviewDialog({
             );
           }}
         >
-          <Label htmlFor="production-batch-note">{returning ? "退回原因（必填）" : "审核意见（选填）"}</Label>
+          <Label htmlFor="production-batch-note">{returning ? "统一退回原因（必填）" : "统一审核意见（选填）"}</Label>
           <Textarea
             id="production-batch-note"
             value={note}
@@ -221,12 +223,11 @@ export function ReviewDialog({
             disabled={busy}
             readOnly={form.reload}
             onChange={(event) => setNote(event.target.value)}
-            placeholder="本次意见将写入每张工单的流转记录"
           />
-          {!returning && <p className="text-muted-foreground text-xs">审核通过后全部归档，不能再次退回。</p>}
           {form.error}
         </form>
         <DialogFooter>
+          {!returning && <p className="basis-full font-medium">审核通过后全部归档，不能再次退回。</p>}
           <Button variant="outline" disabled={busy} onClick={form.requestClose}>
             {form.reload ? "关闭并刷新" : "取消"}
           </Button>

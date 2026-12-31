@@ -25,6 +25,7 @@ import {
   reviewApprovalBatch,
   validBatchNote,
 } from "./approval-batch";
+import { focusDialogTitle } from "./dialog-focus";
 import { type ApprovalRequest, displayApprovalNote } from "./preapproval";
 import { availablePlans, type Production } from "./production";
 import { PlanItems } from "./request-dialog";
@@ -118,26 +119,30 @@ export function ApprovalBatchDialog({ production, requests, action, saved, close
         if (!open && !locked) cancel();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!busy && !locked}>
+      <DialogContent
+        onOpenAutoFocus={focusDialogTitle}
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl"
+        showCloseButton={!busy && !locked}
+      >
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle tabIndex={-1}>
             执行前预审 · 批量{verb} · {requests.length} 条
           </DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
-            {station.name} · {station.id} · 整批同时生效，任一项失败则整批回滚。
+            {station.name} · {station.id} · 任一申请失败，整批不生效。
             {returning ? "退回后由运行员修改重送，不生成工单。" : "通过后每条申请各生成一张待执行工单。"}
           </DialogDescription>
         </DialogHeader>
-        <ol className="max-h-[40dvh] min-w-0 divide-y overflow-y-auto border-y">
+        <ol aria-label="待核对的预审申请" className="min-w-0 divide-y">
           {requests.map((row, i) => (
-            <li key={row.id} className="space-y-2 py-3 pr-2 text-[0.8125rem] [overflow-wrap:anywhere]">
+            <li key={row.id} className="space-y-2 py-3 text-sm wrap-anywhere first:pt-0 last:pb-0">
               <p className="font-medium">
-                第 {i + 1} 项　申请 #{row.id} · 申请版本 V{row.version}
+                第 {i + 1} 项　申请 #{row.id} · V{row.version}
               </p>
               <PlanItems plan={row} />
               <p className="whitespace-pre-wrap">送审说明　{displayApprovalNote(row.note)}</p>
               {!canIssue(row, candidates) && (
-                <p className="text-destructive text-xs">送审方案已变更或不可新派，请退回后核对可用方案。</p>
+                <p className="text-destructive text-sm">送审方案已变更或不可新派，请退回后核对可用方案。</p>
               )}
             </li>
           ))}
@@ -159,10 +164,9 @@ export function ApprovalBatchDialog({ production, requests, action, saved, close
                 setIssue(undefined);
               }
             }}
-            placeholder="本次意见会写入每条申请的预审记录"
           />
           {length > 1000 && (
-            <p role="alert" className="text-destructive text-xs">
+            <p role="alert" className="text-destructive text-sm">
               意见最多 1000 字，请缩短后再确认。
             </p>
           )}

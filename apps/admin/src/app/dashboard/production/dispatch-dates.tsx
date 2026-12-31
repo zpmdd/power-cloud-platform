@@ -62,10 +62,10 @@ export function DispatchDates({
   const dates = draft ?? last;
   const error = scheduleError(dates) || (invalidDate(dates) && "请填写有效日期，年份限 1000 至 9999。");
   return (
-    <section aria-label="统一填写计划日期" className="bg-muted/50 space-y-2 rounded-lg p-3">
-      <div className="grid items-end gap-3 sm:grid-cols-[1fr_1fr_auto]">
+    <section aria-label="统一填写计划日期" className="bg-muted/50 @container space-y-2 rounded-lg p-3">
+      <div className="grid items-end gap-3 @min-[22rem]:grid-cols-2 @min-[31rem]:grid-cols-[1fr_1fr_auto]">
         {(["startDate", "endDate"] as const).map((key) => (
-          <Label key={key} className="grid min-w-0 gap-1.5 text-xs">
+          <Label key={key} className="grid min-w-0 gap-2">
             {key === "startDate" ? "统一开始日期" : "统一结束日期"}
             <Input
               type="date"
@@ -83,7 +83,7 @@ export function DispatchDates({
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          className="@min-[22rem]:col-span-2 @min-[31rem]:col-auto"
           disabled={disabled || !count || !!error}
           onClick={() => apply(dates)}
         >
@@ -98,7 +98,7 @@ export function DispatchDates({
             </p>
           ) : (
             <p role="status" className="text-muted-foreground text-xs">
-              统一日期尚未应用，请先应用或取消修改。
+              统一日期尚未应用。
             </p>
           )}
           <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => change()}>

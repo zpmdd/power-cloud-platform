@@ -21,6 +21,7 @@ import { trimFormText } from "@/lib/service-text";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
+import { useDialogSteps } from "./dialog-focus";
 import { prepareSubmission, type Submission } from "./new-plan-approval";
 import { approvalHint, NewPlanConfirmation } from "./new-plan-confirmation";
 import { planTextFields, validatePlanText } from "./plan-text";
@@ -91,7 +92,7 @@ export function ItemEditor({
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-2 border-t py-3">
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
-        <span className="text-muted-foreground text-xs tabular-nums">{position}</span>
+        <span className="text-muted-foreground text-sm tabular-nums">{position}</span>
         <Input
           required
           className="col-span-2 sm:col-span-1"
@@ -131,36 +132,41 @@ export function ItemEditor({
         </Button>
       </div>
       {row.type === "integer" && (
-        <div className="flex items-center gap-2">
-          <Input
-            inputMode="numeric"
-            required
-            aria-label={`${name}下限`}
-            placeholder="下限"
-            value={row.min}
-            onChange={(event) => change({ min: event.target.value })}
-          />
-          <span>至</span>
-          <Input
-            inputMode="numeric"
-            required
-            aria-label={`${name}上限`}
-            placeholder="上限"
-            value={row.max}
-            onChange={(event) => change({ max: event.target.value })}
-          />
+        <div className="grid grid-cols-2 gap-3">
+          <Label className="grid min-w-0 gap-2">
+            下限
+            <Input
+              inputMode="numeric"
+              required
+              aria-label={`${name}下限`}
+              value={row.min}
+              onChange={(event) => change({ min: event.target.value })}
+            />
+          </Label>
+          <Label className="grid min-w-0 gap-2">
+            上限
+            <Input
+              inputMode="numeric"
+              required
+              aria-label={`${name}上限`}
+              value={row.max}
+              onChange={(event) => change({ max: event.target.value })}
+            />
+          </Label>
         </div>
       )}
       {row.type === "choice" && (
-        <Textarea
-          required
-          aria-label={`${name}选项`}
-          placeholder="每行填写一个选项"
-          value={row.options}
-          onChange={(event) => change({ options: event.target.value })}
-        />
+        <Label className="grid min-w-0 gap-2">
+          选项（每行一项）
+          <Textarea
+            required
+            aria-label={`${name}选项`}
+            value={row.options}
+            onChange={(event) => change({ options: event.target.value })}
+          />
+        </Label>
       )}
-      {typeof parsed === "string" && row.label && <p className="text-destructive text-xs">{parsed}</p>}
+      {typeof parsed === "string" && row.label && <p className="text-destructive text-sm">{parsed}</p>}
     </fieldset>
   );
 }
@@ -211,6 +217,7 @@ export function PlanEditor(props: Props) {
 function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props) {
   const { role, station, month } = useStation();
   const { busy, failure, execute } = useOperation();
+  const dialogSteps = useDialogSteps();
   const selected = typeof task === "object" ? task : undefined;
   const source = task === "new" ? undefined : (selected ?? plan);
   const [initial] = useState(() => ({
@@ -273,6 +280,7 @@ function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props)
   if (approval && proposal) {
     return (
       <NewPlanConfirmation
+        dialogSteps={dialogSteps}
         input={proposal}
         refresh={refresh}
         saved={approval.saved}
@@ -285,7 +293,11 @@ function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props)
   }
 
   const createTitle = approval ? "新建方案并送审" : "新增生产方案";
-  const editTitle = task === "new" ? "新增工作任务" : "修改工作任务";
+  let editTitle = "编辑生产方案";
+  if (task === "new") editTitle = "新增工作任务";
+  else if (task === "main") editTitle = "修改主任务";
+  else if (selected) editTitle = "修改工作任务";
+  const planHint = plan ? "保存后生成新版本，已下达工单不变。" : "保存方案不会下达工单。";
   const saveLabel = task ? "保存任务" : "保存方案";
   const submitLabel = approval ? "核对送审内容" : saveLabel;
   return (
@@ -296,14 +308,14 @@ function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props)
       }}
     >
       <DialogContent
+        {...dialogSteps}
         className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
         showCloseButton={!busy}
       >
         <DialogHeader>
-          <DialogTitle>{plan ? `${task ? editTitle : "编辑生产方案"} · V${plan.version}` : createTitle}</DialogTitle>
+          <DialogTitle>{plan ? `${editTitle} · V${plan.version}` : createTitle}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
-            {station.name} · {approval ? approvalHint : "仅影响后续下达，已有工单不变。"}
-            {task && " 单项保存生成方案新版本。"}
+            {station.name} · {approval ? approvalHint : planHint}
             {selected && ` 任务编号 ${selected.id}`}
           </DialogDescription>
         </DialogHeader>
@@ -338,32 +350,33 @@ function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props)
           <div className="grid gap-3 sm:grid-cols-2">
             {planTextFields.map(([key, label]) => {
               const Control = key === "title" ? Textarea : Input;
+              const error = errors[key] ?? (key === "name" && duplicate ? "本站已有同名方案，请更换名称。" : "");
               return (
-                <div className="min-w-0 space-y-2" key={key}>
+                <div
+                  className={
+                    key === "name" || key === "title" ? "col-span-full min-w-0 space-y-2" : "min-w-0 space-y-2"
+                  }
+                  key={key}
+                >
                   <Label htmlFor={`production-plan-${key}`}>{label}</Label>
                   <Control
                     required
                     id={`production-plan-${key}`}
-                    aria-invalid={Boolean(errors[key])}
-                    aria-describedby={errors[key] ? `production-plan-${key}-error` : undefined}
+                    aria-invalid={!!error}
+                    aria-describedby={error ? `production-plan-${key}-error` : undefined}
                     value={values[key]}
                     disabled={blocked || (!!task && key === "name")}
                     onChange={(event) => setValues({ ...values, [key]: event.target.value })}
                   />
-                  {errors[key] && (
-                    <p id={`production-plan-${key}-error`} role="alert" className="text-destructive text-xs">
-                      {errors[key]}
+                  {error && (
+                    <p id={`production-plan-${key}-error`} role="alert" className="text-destructive text-sm">
+                      {error}
                     </p>
                   )}
                 </div>
               );
             })}
           </div>
-          {duplicate && (
-            <p role="alert" className="text-destructive text-xs">
-              本站已有同名方案，请更换名称。
-            </p>
-          )}
           {descriptions && (
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -376,21 +389,33 @@ function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props)
                 id="production-description"
                 aria-describedby="description-length"
                 aria-invalid={descriptionLength > 300}
-                placeholder="简述适用范围或执行注意事项"
                 disabled={blocked}
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
               />
               {descriptionLength > 300 && (
-                <p role="alert" className="text-destructive text-xs">
+                <p role="alert" className="text-destructive text-sm">
                   方案说明最多 300 字，请缩短后保存。
                 </p>
               )}
             </div>
           )}
-          <fieldset disabled={blocked} className="space-y-2">
-            <legend className="text-sm font-medium">允许开始的月份</legend>
-            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
+          <fieldset disabled={blocked} className="min-w-0 space-y-2">
+            <legend className="w-full">
+              <span className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium">允许开始的月份</span>
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  disabled={blocked}
+                  onClick={() => setMonths(months.length === 12 ? [] : allMonths)}
+                >
+                  {months.length === 12 ? "清空月份" : "全年全选"}
+                </Button>
+              </span>
+            </legend>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(4.25rem,1fr))] gap-1.5 sm:grid-cols-6">
               {allMonths.map((month) => {
                 const chosen = months.includes(month);
                 return (
@@ -409,15 +434,7 @@ function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props)
                 );
               })}
             </div>
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              onClick={() => setMonths(months.length === 12 ? [] : allMonths)}
-            >
-              {months.length === 12 ? "清空月份" : "全年全选"}
-            </Button>
-            {!months.length && <span className="text-destructive text-xs">至少选择一个月份</span>}
+            {!months.length && <span className="text-destructive text-sm">至少选择一个月份</span>}
           </fieldset>
           <div>
             <h3 className="mb-2 font-medium">工作任务执行项</h3>
@@ -463,14 +480,13 @@ function PlanForm({ plan, plans, close, refresh, saved, approval, task }: Props)
           )}
           {plan && (
             <div className="space-y-2">
-              <Label htmlFor="production-plan-reason">修改原因</Label>
+              <Label htmlFor="production-plan-reason">修改原因（必填）</Label>
               <Textarea
                 id="production-plan-reason"
                 required
                 maxLength={1000}
                 value={reason}
                 disabled={blocked}
-                placeholder="说明本次调整内容及原因"
                 onChange={(event) => setReason(event.target.value)}
               />
             </div>

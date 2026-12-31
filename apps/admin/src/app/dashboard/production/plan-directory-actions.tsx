@@ -12,6 +12,7 @@ import { businessHref } from "../_components/workspace/business";
 import { useMenuApplication } from "../_components/workspace/menu-application";
 import { type Details, detailPath, detailProblem } from "../plans/plan-data";
 import { type Configuration, Items } from "../standards/shared";
+import { focusDialogTitle } from "./dialog-focus";
 import {
   type DirectoryRow,
   directoryCsv,
@@ -53,17 +54,21 @@ export function InspectionDetails({ plan, close }: { plan: Configuration; close:
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-        <DialogHeader className="min-w-0 pr-6">
-          <DialogTitle className="wrap-anywhere whitespace-pre-wrap">
+      <DialogContent onOpenAutoFocus={focusDialogTitle} className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
+        <DialogHeader>
+          <DialogTitle tabIndex={-1} className="wrap-anywhere whitespace-pre-wrap">
             巡检方案 · {plan.name} · V{plan.version}
           </DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {station.name} · {plan.id} · {plan.enabled ? "启用" : "停用"} · {plan.cycle}
           </DialogDescription>
         </DialogHeader>
-        <p className="text-sm wrap-anywhere">计划描述　{plan.description ?? "—"}</p>
-        <p className="text-sm wrap-anywhere whitespace-pre-wrap">关联工作计划　{plan.workPlan || "未填写"}</p>
+        <dl className="grid min-w-0 gap-x-4 gap-y-1 wrap-anywhere whitespace-pre-wrap sm:grid-cols-[auto_minmax(0,1fr)]">
+          <dt className="font-medium">计划描述</dt>
+          <dd>{plan.description ?? "—"}</dd>
+          <dt className="font-medium">关联工作计划</dt>
+          <dd>{plan.workPlan || "未填写"}</dd>
+        </dl>
         {!data && <Pending {...resource} />}
         {issue && (
           <p role="alert" className="text-destructive text-sm">

@@ -20,6 +20,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { FilterRow } from "../plans/filter-grid";
+import { focusDialogTitle } from "./dialog-focus";
 import { DispatchDialog } from "./dispatch-dialog";
 import { Filter, SearchField } from "./filters";
 import { ImportDialog } from "./import-dialog";
@@ -509,10 +510,13 @@ function PlanHistory({ plan, initialVersion }: { plan: Plan; initialVersion?: nu
           {history === undefined && !resource.error ? "读取中…" : current?.reason || "未取得，请核对版本记录"}
         </p>
       )}
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-lg">
+      <DialogContent
+        onOpenAutoFocus={focusDialogTitle}
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-lg"
+      >
         <DialogHeader>
-          <DialogTitle>方案版本记录</DialogTitle>
-          <DialogDescription className="pr-6 [overflow-wrap:anywhere]">
+          <DialogTitle tabIndex={-1}>方案版本记录</DialogTitle>
+          <DialogDescription>
             {station.name} · {plan.name} · {plan.id}
           </DialogDescription>
         </DialogHeader>
@@ -529,7 +533,7 @@ function PlanHistory({ plan, initialVersion }: { plan: Plan; initialVersion?: nu
               <details
                 key={entry.version}
                 open={entry.version === (initialVersion ?? plan.version)}
-                className="min-w-0 space-y-2 border-t pt-3 [overflow-wrap:anywhere]"
+                className="min-w-0 space-y-2 wrap-anywhere not-first-of-type:border-t not-first-of-type:pt-3"
               >
                 <summary className="cursor-pointer font-medium">
                   V{entry.version} · {entry.plan.name}

@@ -20,6 +20,7 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { focusDialogTitle } from "./dialog-focus";
 import { type PlanChange, type StopImpact, savePlanChange, stopScope } from "./plan-stop";
 import { type Plan, planPath } from "./production";
 
@@ -196,11 +197,12 @@ export function StopDialog({
       <DialogContent
         className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
         showCloseButton={!busy}
+        onOpenAutoFocus={focusDialogTitle}
         onPointerDownOutside={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
       >
-        <DialogHeader className="pr-6">
-          <DialogTitle>{retiring ? "追加任务退出编排" : "停止整份生产方案新派"}</DialogTitle>
+        <DialogHeader>
+          <DialogTitle tabIndex={-1}>{retiring ? "追加任务退出编排" : "停止整份生产方案新派"}</DialogTitle>
           <DialogDescription>
             {station.name} · {plan.stationId} · {row ? "本行" : "所选"}
             {retiring ? "追加任务" : "生产方案"}
@@ -227,11 +229,12 @@ export function StopDialog({
           ))}
         <p className="text-muted-foreground text-sm">
           {retiring
-            ? "方案将新增一版，仅本条追加任务退出后续编排。原任务与执行项仍可按旧版查看。主任务继续用于默认下达、批量、导入和预审。"
+            ? "方案将新增一版，本条追加任务退出后续编排。原任务与执行项仍可按旧版查看。主任务继续用于默认下达、批量、导入和预审。"
             : "整份方案将留版只读，主任务和全部追加任务一起停止新派。单张、批量、导入、项目部下达及新预审均不再选用本方案。"}
           已派工单仍按原件办理，不自动撤派。旧待审申请保留，只能按原流程退回。
         </p>
         <form
+          id={`${reasonId}-form`}
           className="grid gap-4"
           onSubmit={(event) => {
             event.preventDefault();
@@ -260,25 +263,31 @@ export function StopDialog({
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"
+                className="accent-primary mt-0.5 size-4 shrink-0"
                 required
                 checked={confirmed}
                 onChange={(event) => setConfirmed(event.target.checked)}
               />
               {retiring
                 ? `我已核对方案版本与影响范围，确认仅让追加任务 ${target.task.id} 退出编排。`
-                : "我已核对本站方案编号、版本、任务和影响范围，确认停止整份方案新派。"}
+                : "已核对本站方案编号、版本、任务及影响，确认整份方案停止新派。"}
             </label>
           </fieldset>
           <Failure failure={failure} onRefresh={cancel} />
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
-              {reload ? "关闭并刷新" : "取消"}
-            </Button>
-            <Button type="submit" variant="destructive" disabled={blocked || !valid || !confirmed}>
-              {busy ? "正在提交并核对…" : `确认${action}`}
-            </Button>
-          </DialogFooter>
         </form>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
+            {reload ? "关闭并刷新" : "取消"}
+          </Button>
+          <Button
+            type="submit"
+            form={`${reasonId}-form`}
+            variant="destructive"
+            disabled={blocked || !valid || !confirmed}
+          >
+            {busy ? "正在提交并核对…" : `确认${action}`}
+          </Button>
+        </DialogFooter>
       </DialogContent>
       {discardDialog}
     </Dialog>

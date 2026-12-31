@@ -14,6 +14,7 @@ import { errorMessage, jsonRequest } from "@/lib/api";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { sameItems } from "./approval-history";
+import { focusDialogTitle } from "./dialog-focus";
 import { sameDates } from "./dispatch-dates";
 import { requestDates } from "./preapproval";
 import {
@@ -107,7 +108,7 @@ export function useReceiptProgress(originals: ProductionTask[], listVersion?: st
 export function ReceiptLine({ original, progress }: { original: ProductionTask; progress?: Progress }) {
   const task = progress?.task;
   return (
-    <div className="space-y-1 text-xs [overflow-wrap:anywhere] tabular-nums">
+    <div className="space-y-1 text-sm wrap-anywhere tabular-nums">
       <p className="text-muted-foreground">
         工单编号　{original.id} · 项目部 {projectName(original)}
       </p>
@@ -141,14 +142,14 @@ export function DispatchReceipt({ tasks, done }: { tasks: ProductionTask[]; done
   });
   return (
     <Dialog open onOpenChange={(open) => !open && confirmDiscard(done)}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+      <DialogContent onOpenAutoFocus={focusDialogTitle} className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>生产任务下达回执 · {tasks.length} 条</DialogTitle>
+          <DialogTitle tabIndex={-1}>生产任务下达回执 · {tasks.length} 条</DialogTitle>
           <DialogDescription>{station.name} · 首次计划保留原值，已核撤派的工单仅供回查。</DialogDescription>
         </DialogHeader>
-        <ol className="min-w-0 divide-y border-y">
+        <ol className="min-w-0 divide-y">
           {tasks.map((task, index) => (
-            <li key={task.id} className="space-y-1 py-3 [overflow-wrap:anywhere]">
+            <li key={task.id} className="space-y-1 py-3 wrap-anywhere first:pt-0 last:pb-0">
               <p className="font-medium">
                 {index + 1}. {task.title}
               </p>

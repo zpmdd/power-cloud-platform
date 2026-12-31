@@ -13,19 +13,22 @@ import { useOperation } from "@/hooks/use-resource";
 
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
+import type { useDialogSteps } from "./dialog-focus";
 import { type Submission, type SubmitAction, sendWithPlan } from "./new-plan-approval";
 import type { ApprovalRequest } from "./preapproval";
 import { instruction } from "./production";
 
-export const approvalHint = "将保存一份可复用的生产方案，退回后仍保留。预审通过后才生成一张工单。";
+export const approvalHint = "方案保存后可复用，退回仍保留。预审通过后生成 1 张工单。";
 
 export function NewPlanConfirmation({
   input,
+  dialogSteps,
   edit,
   refresh,
   saved,
 }: {
   input: Submission;
+  dialogSteps: ReturnType<typeof useDialogSteps>;
   edit: (message?: string) => void;
   refresh: () => void;
   saved: (request: ApprovalRequest) => void;
@@ -64,9 +67,13 @@ export function NewPlanConfirmation({
         if (!open && !busy && !pending) edit();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy && !pending}>
+      <DialogContent
+        {...dialogSteps}
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        showCloseButton={!busy && !pending}
+      >
         <DialogHeader>
-          <DialogTitle>{pending ? "核对原申请" : "确认新建方案并送审"}</DialogTitle>
+          <DialogTitle tabIndex={-1}>{pending ? "核对原申请" : "确认新建方案并送审"}</DialogTitle>
           <DialogDescription>{approvalHint}</DialogDescription>
         </DialogHeader>
         <div className="space-y-3 text-sm [overflow-wrap:anywhere]">
@@ -87,7 +94,7 @@ export function NewPlanConfirmation({
             {plan.description && <p className="whitespace-pre-wrap">方案说明　{plan.description}</p>}
             <p>允许开始　{plan.months.length === 12 ? "全年" : `${plan.months.join("、")} 月`}</p>
           </div>
-          <ol className="divide-y border-y">
+          <ol className="divide-y border-t">
             {plan.items.map((item, index) => (
               <li className="flex flex-wrap justify-between gap-x-3 py-2" key={item.id}>
                 <span>

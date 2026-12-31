@@ -16,6 +16,7 @@ import { trimFormText } from "@/lib/service-text";
 
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { focusDialogTitle } from "./dialog-focus";
 import { type Plan, type ProductionTask, projectName, taskPath } from "./production";
 import { useTaskForm } from "./task-dialog";
 import { type WithdrawalReceipt, type WithdrawalView, withdrawalCheck, withdrawTask } from "./withdrawal";
@@ -76,11 +77,12 @@ export function WithdrawalDialog({ task, plan, stale, close, recheck, verified }
   return (
     <Dialog open onOpenChange={(open) => !open && form.requestClose()}>
       <DialogContent
+        onOpenAutoFocus={focusDialogTitle}
         className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere] sm:max-w-lg"
         showCloseButton={!form.busy}
       >
         <DialogHeader>
-          <DialogTitle>核对单张生产工单撤派</DialogTitle>
+          <DialogTitle tabIndex={-1}>核对单张生产工单撤派</DialogTitle>
           <DialogDescription>
             {station.name} · 项目部 {projectName(task)} · {task.title}
           </DialogDescription>
@@ -117,18 +119,20 @@ export function WithdrawalDialog({ task, plan, stale, close, recheck, verified }
         {check?.original && !issue && (
           <fieldset disabled={form.blocked} className="min-w-0 space-y-3 text-sm">
             <p>确认后原号和调期记录只读留存，工单退出执行清单。系统不会自动重派或通知离线端。</p>
-            <Label htmlFor="production-withdraw-reason">撤派原因（必填，最多 1,000 字）</Label>
-            <Textarea
-              id="production-withdraw-reason"
-              required
-              maxLength={1000}
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-            />
+            <div className="grid gap-2">
+              <Label htmlFor="production-withdraw-reason">撤派原因（必填，最多 1,000 字）</Label>
+              <Textarea
+                id="production-withdraw-reason"
+                required
+                maxLength={1000}
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </div>
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"
-                className="accent-primary mt-1"
+                className="accent-primary mt-0.5 size-4 shrink-0"
                 checked={confirmedNotStarted}
                 onChange={(event) => setNotStarted(event.target.checked)}
               />
@@ -137,7 +141,7 @@ export function WithdrawalDialog({ task, plan, stale, close, recheck, verified }
             <label className="flex items-start gap-2">
               <input
                 type="checkbox"
-                className="accent-primary mt-1"
+                className="accent-primary mt-0.5 size-4 shrink-0"
                 checked={confirmedOfflineDrafts}
                 onChange={(event) => setOfflineDrafts(event.target.checked)}
               />

@@ -18,6 +18,7 @@ import { ApiError, download } from "@/lib/api";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
+import { useDialogSteps, useStepTitle } from "./dialog-focus";
 import type { ProductionTask } from "./production";
 import {
   type CheckedImport,
@@ -35,7 +36,6 @@ function SampleButton({ disabled }: { disabled: boolean }) {
     <div className="space-y-2">
       <Button
         variant="outline"
-        size="sm"
         disabled={disabled || busy}
         onClick={() =>
           void execute(
@@ -122,10 +122,12 @@ type Props = {
 };
 
 export function ImportDialog(props: Props) {
+  const dialogSteps = useDialogSteps();
   const [selection, setSelection] = useState<{ file?: File; revision: number }>({ revision: 0 });
   return (
     <ImportStep
       key={selection.revision}
+      dialogSteps={dialogSteps}
       {...props}
       file={selection.file}
       choose={(file) => setSelection({ file, revision: selection.revision + 1 })}
@@ -134,17 +136,19 @@ export function ImportDialog(props: Props) {
 }
 
 function ImportStep({
+  dialogSteps,
   currentProject,
   file,
   choose,
   close,
   refresh,
   imported,
-}: Props & { file?: File; choose: (file?: File) => void }) {
+}: Props & { dialogSteps: ReturnType<typeof useDialogSteps>; file?: File; choose: (file?: File) => void }) {
   const { role, station } = useStation();
   const input = useRef<HTMLInputElement>(null);
   const noticeId = useId();
   const [checked, setChecked] = useState<CheckedImport>();
+  const titleRef = useStepTitle(!!checked);
   const [retryId, setRetryId] = useState("");
   const { busy, failure, execute } = useOperation();
   const blocked = busy || Boolean(failure?.conflict);
@@ -198,28 +202,31 @@ function ImportStep({
       }}
     >
       <DialogContent
+        {...dialogSteps}
         className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-3xl"
         showCloseButton={!busy && !uncertain}
       >
-        <DialogHeader className="pr-6">
-          <DialogTitle>导入生产任务 CSV</DialogTitle>
+        <DialogHeader>
+          <DialogTitle ref={titleRef} tabIndex={-1}>
+            {checked ? "生产任务 CSV 预检结果" : "导入生产任务 CSV"}
+          </DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
             {station.name} · {station.id} · 所属项目部 {currentProject ?? project ?? "本站档案暂未提供"} ·
             仅限本站虚构演示
           </DialogDescription>
         </DialogHeader>
         <p className="rounded-lg bg-amber-500/10 p-3 text-sm font-medium text-amber-900 dark:text-amber-200">
-          直接下达，不经执行前预审。{checked ? "确认后按文件顺序生成工单。" : "预检不创建工单。"}
+          {checked
+            ? "确认后按文件顺序直接下达，不经执行前预审。"
+            : "预检不创建工单。确认导入后直接下达，不经执行前预审。"}
         </p>
         {!checked && (
           <div className="min-w-0 space-y-3">
-            <p className="text-sm">仅在本文件内查重。重复确认导入可能再次下达。</p>
             <details className="text-muted-foreground text-sm">
               <summary className="w-fit cursor-pointer">CSV 填写要求</summary>
               仅用本站可派主任务样表，保留表头和方案版本。日期格式
               YYYY-MM-DD，开始日须在执行月份内。同一方案不能重复填写相同的起止日期。
             </details>
-            <SampleButton disabled={busy} />
             <div className="space-y-2 rounded-lg border border-dashed p-4">
               <input
                 ref={input}
@@ -238,8 +245,10 @@ function ImportStep({
                   <FileUp />
                   {file ? "重新选择文件" : "选择 CSV 文件"}
                 </Button>
-                <p className="text-muted-foreground text-xs">UTF-8 · 每次 1 至 20 条任务 · 最多 16 KiB</p>
+                <SampleButton disabled={busy} />
               </div>
+              <p className="text-muted-foreground">UTF-8 · 每次 1 至 20 条任务 · 最多 16 KiB</p>
+              <p>仅在本文件内查重，重复导入可能再次下达。</p>
               {file && (
                 <p className="text-sm [overflow-wrap:anywhere]">
                   {file.name} · {file.size} 字节
@@ -257,8 +266,8 @@ function ImportStep({
             {!project && <p className="text-muted-foreground text-xs">当前服务的预检未记录项目部。</p>}
             {allowed && !blocked && !uncertain && (
               <p id={noticeId} role="status" className="text-sm leading-6">
-                预检通过，确认时将再次检查方案版本。预检仅在本文件内查重，未比对已有工单。
-                <strong className="font-medium">重新导入同一文件并确认，可能再次下达。</strong>请先核对本站工单。
+                确认时再核方案版本。仅在本文件内查重，未比对已有工单。
+                <strong className="font-medium">重复导入可能再次下达。</strong>
               </p>
             )}
             {mismatch && (

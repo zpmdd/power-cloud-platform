@@ -17,6 +17,7 @@ import { ApiError } from "@/lib/api";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
+import { focusDialogTitle, useStepTitle } from "./dialog-focus";
 import { checkDates, DispatchDates, sameDates } from "./dispatch-dates";
 import { DispatchReceipt } from "./dispatch-receipt";
 import {
@@ -232,7 +233,9 @@ function DispatchForm({
     }, issued);
   }
 
-  const title = batch ? "批量下达生产任务" : "下达生产任务";
+  const titleRef = useStepTitle(!!preview);
+  const batchTitle = plan ? "批量下达生产任务" : "按方案新建生产任务";
+  const title = batch ? batchTitle : "下达生产任务";
   let submitLabel = needsPreview ? "预览下达" : "确认下达";
   if (preview) submitLabel = `确认下达 ${preview.tasks.length} 条`;
   if (retryId) submitLabel = "重试原请求";
@@ -244,11 +247,14 @@ function DispatchForm({
       }}
     >
       <DialogContent
+        onOpenAutoFocus={focusDialogTitle}
         className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
         showCloseButton={!busy && !retryId}
       >
         <DialogHeader>
-          <DialogTitle>{plan ? title : "按方案新建生产任务"}</DialogTitle>
+          <DialogTitle ref={titleRef} tabIndex={-1}>
+            {preview ? "核对待下达任务" : title}
+          </DialogTitle>
           <DialogDescription>确认后直接下达，不经执行前预审，不自动排期。</DialogDescription>
         </DialogHeader>
         <form
@@ -279,9 +285,9 @@ function DispatchForm({
             />
           )}
           {preview ? (
-            <ol aria-label="全部待下达任务" className="divide-y border-y">
+            <ol aria-label="全部待下达任务" className="divide-y">
               {preview.tasks.map((task, index) => (
-                <li key={task.id} className="space-y-1 py-3 [overflow-wrap:anywhere]">
+                <li key={task.id} className="space-y-1 py-3 wrap-anywhere first:pt-0 last:pb-0">
                   <p className="font-medium">
                     {index + 1}. {task.title}
                   </p>
@@ -294,11 +300,11 @@ function DispatchForm({
                   <p className="tabular-nums">
                     {task.startDate} 至 {task.endDate}
                   </p>
-                  <p className="text-muted-foreground text-xs">
+                  <p className="text-muted-foreground text-sm">
                     {task.planName} · {task.category} · {task.cycle} · {task.items.map((item) => item.label).join("、")}
                   </p>
                   {overlaps.has(selected[index].key) && (
-                    <p className="text-muted-foreground text-xs">同一方案的日期有重叠，将分别生成工单。</p>
+                    <p className="text-muted-foreground text-sm">同一方案的日期有重叠，将分别生成工单。</p>
                   )}
                 </li>
               ))}
@@ -308,7 +314,7 @@ function DispatchForm({
               {batch && (
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
                   <span role="status" className="text-sm font-medium tabular-nums">
-                    电站任务 · 已选 {selected.length} / {available.length} 条
+                    电站任务 · 已选 {selected.length} / {available.length} 条{!selected.length && "（至少选一条）"}
                   </span>
                   <Button
                     type="button"
@@ -332,8 +338,12 @@ function DispatchForm({
                 />
               )}
               {rows.map((row, index) => (
-                <fieldset className="min-w-0 space-y-2 border-b pb-3" key={row.key} disabled={frozen}>
-                  <div className="flex items-center justify-between gap-2">
+                <fieldset
+                  className="min-w-0 space-y-2 not-last-of-type:border-b not-last-of-type:pb-3"
+                  key={row.key}
+                  disabled={frozen}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     {batch ? (
                       <label className="flex min-w-0 items-center gap-2 font-medium [overflow-wrap:anywhere]">
                         <input
@@ -367,26 +377,27 @@ function DispatchForm({
                       </Button>
                     )}
                   </div>
-                  <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+                  <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
                     {row.plan.title} · {row.plan.cycle} · {row.plan.items.length} 个执行项
                     {row.plan.version && ` · V${row.plan.version}`}
                   </p>
                   {batch && (
-                    <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
+                    <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
                       方案编号　{row.plan.id} ·{" "}
                       {row.plan.months.length === 12 ? "每月" : `${row.plan.months.join("、")} 月`}可开始
                     </p>
                   )}
-                  {!row.plan.items.length && <p className="text-destructive text-xs">方案缺少执行项，暂不能下达。</p>}
+                  {!row.plan.items.length && <p className="text-destructive text-sm">方案缺少执行项，暂不能下达。</p>}
                   {row.checked && row.plan.description && (
-                    <p className="text-muted-foreground text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
+                    <p className="text-muted-foreground text-sm [overflow-wrap:anywhere] whitespace-pre-wrap">
                       方案说明　{row.plan.description}
                     </p>
                   )}
                   {individual && (
                     <div className="space-y-1 text-sm [overflow-wrap:anywhere]">
                       <p>
-                        {individual.project} · {individual.work.year} 年度 · {individual.work.category}
+                        {individual.project !== currentProject && `${individual.project} · `}
+                        {individual.work.year} 年度 · {individual.work.category}
                       </p>
                       {individual.workTaskId && <p>方案内任务编号　{individual.workTaskId}</p>}
                       {individual.work.remark && <p className="whitespace-pre-wrap">备注　{individual.work.remark}</p>}
@@ -407,25 +418,20 @@ function DispatchForm({
                     />
                   )}
                   {invalidDates.has(row.key) && !scheduleError(row.dates, row.plan.months) && (
-                    <p role="alert" className="text-destructive text-xs">
+                    <p role="alert" className="text-destructive text-sm">
                       请填写有效日期，年份限 1000 至 9999。
                     </p>
                   )}
                   {duplicates.has(row.key) && (
-                    <p role="alert" className="text-destructive text-xs">
+                    <p role="alert" className="text-destructive text-sm">
                       同一方案的起止日期重复，请调整日期或取消勾选。
                     </p>
                   )}
                   {overlaps.has(row.key) && !duplicates.has(row.key) && (
-                    <p className="text-muted-foreground text-xs">同一方案的日期有重叠，将分别生成工单。</p>
+                    <p className="text-muted-foreground text-sm">同一方案的日期有重叠，将分别生成工单。</p>
                   )}
                 </fieldset>
               ))}
-              {!selected.length && (
-                <p role="status" className="text-sm">
-                  请至少选择一条本站任务。
-                </p>
-              )}
             </>
           )}
           <Failure failure={failure} onRefresh={() => confirmDiscard(refresh)} />

@@ -68,8 +68,8 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
     remark: trimFormText(remark),
     extraItems,
   };
-  const invalid =
-    !currentProject || !/^[1-9][0-9]{3}$/.test(year) || !work.title || !work.cycle || rows.length !== extraItems.length;
+  const validYear = /^[1-9][0-9]{3}$/.test(year);
+  const invalid = !currentProject || !validYear || !work.title || !work.cycle || rows.length !== extraItems.length;
   const taskChanged = !!(rows.length || Object.keys(changes).length || remark);
   const datesChanged = !sameDates(dates, initialDates);
   const dirty = taskChanged || year !== month.slice(0, 4) || datesChanged;
@@ -97,7 +97,11 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
   }
   let notice: string | undefined;
   if (editable && !currentProject) notice = "本站项目部暂未取得。";
-  else if (editable && plan && invalid) notice = "请核对年度、工作任务、执行周期和新增执行项。";
+  else if (editable && plan && invalid) {
+    if (!validYear) notice = "年度须为四位数字，首位不能为零。";
+    else if (!work.title || !work.cycle) notice = "请填写工作任务和执行周期。";
+    else notice = "请补全或修正新增执行项。";
+  }
   if (!plans.length) notice = "本站暂无可新派的生产方案。";
   if (workTaskId && !selectedTask) notice = "原追加任务已不在当前编排，请重新选择。";
   if (plan && !plan.items.length) notice = "请先维护方案执行项。";
@@ -227,7 +231,7 @@ export function WorkDispatch({ plans, catalog, currentProject, issued, refresh }
               onChange={(e) => setRemark(e.target.value)}
             />
             {plan?.description && (
-              <p className="text-muted-foreground text-xs wrap-anywhere whitespace-pre-wrap">
+              <p className="text-muted-foreground text-sm wrap-anywhere whitespace-pre-wrap">
                 方案说明　{plan.description}
               </p>
             )}

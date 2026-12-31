@@ -35,11 +35,10 @@ export function ProjectFields({
           <SelectTrigger
             id={toggle ? "dispatch-project" : undefined}
             aria-label="项目部"
-            title={label}
-            className="w-full max-w-full min-w-0"
+            className="w-full min-w-0 text-left wrap-anywhere whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-8 *:data-[slot=select-value]:line-clamp-none"
           >
             <SelectValue placeholder={label}>
-              <span className="min-w-0 truncate">{label}</span>
+              <span className="min-w-0 wrap-anywhere">{label}</span>
             </SelectValue>
           </SelectTrigger>
           <SelectContent position="popper" className="max-w-[min(30rem,calc(100vw-2rem))]">
@@ -127,11 +126,11 @@ export function CrossSites({
           checked={checked}
           onAll={toggleAll && ((selectAll) => change(toggleAll(selectAll)))}
         />
-        <p className="text-muted-foreground text-xs" role="status">
-          已选 {choices.size} / {count} 个可下达站。全选仅勾选当前项目部下方有方案的电站。
+        <p className="text-muted-foreground text-sm" role="status">
+          已选 {choices.size} / {count} 个可下达站
         </p>
         {count > stationLimit && (
-          <p className="text-muted-foreground text-xs">可下达站超过 {stationLimit} 个，请逐站勾选并分批下达。</p>
+          <p className="text-muted-foreground text-sm">可下达站超过 {stationLimit} 个，请逐站勾选并分批下达。</p>
         )}
       </div>
       {project.sites.map((site) => {
@@ -157,7 +156,7 @@ export function CrossSites({
                 {site.name} <span className="text-muted-foreground text-xs font-normal">· {id}</span>
               </span>
             </label>
-            {!site.plans.length && <p className="text-muted-foreground text-xs">本站暂无生产方案，无法下达。</p>}
+            {!site.plans.length && <p className="text-muted-foreground text-sm">本站暂无生产方案，无法下达。</p>}
             {choice && (
               <>
                 <Select
@@ -165,10 +164,13 @@ export function CrossSites({
                   disabled={disabled}
                   onValueChange={(planId) => change(new Map(choices).set(id, { ...choice, planId }))}
                 >
-                  <SelectTrigger aria-label={`${site.name} · ${id} 的生产方案`} className="w-full max-w-full min-w-0">
+                  <SelectTrigger
+                    aria-label={`${site.name} · ${id} 的生产方案`}
+                    className="w-full min-w-0 text-left wrap-anywhere whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-8 *:data-[slot=select-value]:line-clamp-none"
+                  >
                     <SelectValue placeholder="选择本站生产方案">
                       {plan && (
-                        <span className="min-w-0 truncate">
+                        <span className="min-w-0 wrap-anywhere">
                           {plan.name} · V{plan.version}
                         </span>
                       )}
@@ -183,8 +185,8 @@ export function CrossSites({
                   </SelectContent>
                 </Select>
                 {plan && (
-                  <p className="text-muted-foreground text-xs">
-                    {plan.title} · {plan.id} · V{plan.version} · {plan.cycle}
+                  <p className="text-muted-foreground text-sm">
+                    {plan.title} · {plan.id} · {plan.cycle}
                   </p>
                 )}
                 <ScheduleFields
@@ -243,7 +245,7 @@ export function CrossReview({ preview, tasks }: { preview: Preview; tasks?: Prod
                   {plan.title} · {plan.category} · {plan.cycle}
                 </p>
                 {plan.description && <p className="text-muted-foreground whitespace-pre-wrap">{plan.description}</p>}
-                <ol className="text-muted-foreground mt-2 list-decimal space-y-1 pl-5 text-xs">
+                <ol className="text-muted-foreground mt-2 list-decimal space-y-1 pl-5 text-sm">
                   {plan.items.map((i) => (
                     <li key={i.id}>
                       {i.label} · {instruction(i)}

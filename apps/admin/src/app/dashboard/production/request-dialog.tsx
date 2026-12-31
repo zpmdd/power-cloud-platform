@@ -22,6 +22,7 @@ import { trimFormText } from "@/lib/service-text";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { useDialogSteps } from "./dialog-focus";
 import {
   type ApprovalRequest,
   actOnRequest,
@@ -51,7 +52,7 @@ type PendingRequest = Parameters<typeof submitRequest>[3] | "approve" | "return"
 
 export function PlanItems({ plan }: { plan: Plan | ApprovalRequest }) {
   return (
-    <div className="bg-muted/60 min-w-0 space-y-1.5 rounded-lg p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
+    <div className="bg-muted/60 min-w-0 space-y-1.5 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
       <p className="font-medium">
         {"status" in plan ? requestPlanTitle(plan) : `${plan.name} · #${plan.id} · V${plan.version}`}
       </p>
@@ -65,7 +66,7 @@ export function PlanItems({ plan }: { plan: Plan | ApprovalRequest }) {
           <p className="tabular-nums">{requestDates(plan)}</p>
         </>
       )}
-      <ul className="text-muted-foreground space-y-1 text-xs">
+      <ul className="text-muted-foreground list-disc space-y-1 pl-5 text-sm">
         {!plan.items?.length && <li>未记录执行项</li>}
         {plan.items?.map((item) => (
           <li key={item.id}>
@@ -80,7 +81,7 @@ export function PlanItems({ plan }: { plan: Plan | ApprovalRequest }) {
 function RequestHistory({ request }: { request: ApprovalRequest }) {
   if (!request.history?.length) return <p className="text-muted-foreground text-sm">未记录预审历史</p>;
   return (
-    <details className="min-w-0 border-t pt-3 text-[0.8125rem]" open={request.status === "approved"}>
+    <details className="min-w-0 border-t pt-3 text-sm" open={request.status === "approved"}>
       <summary className="cursor-pointer font-medium">
         <History className="mr-1 inline size-3.5" />
         预审记录（{request.history.length}）<span className="text-muted-foreground text-xs font-normal">东八区</span>
@@ -102,7 +103,7 @@ function RequestHistory({ request }: { request: ApprovalRequest }) {
               {requestPlanTitle(entry)} · {requestDates(entry)} · 项目部 {projectName(entry)}
             </p>
             {(entry.action === "submit" || entry.action === "resubmit") && (
-              <details className="text-muted-foreground text-xs">
+              <details className="text-muted-foreground">
                 <summary className="cursor-pointer">当次执行内容</summary>
                 <p>
                   {entry.title} · {entry.category} · {entry.cycle}
@@ -126,10 +127,11 @@ function RequestHistory({ request }: { request: ApprovalRequest }) {
 
 export function RequestDialog(props: Props) {
   const { role, station } = useStation();
+  const dialogSteps = useDialogSteps();
   const { source, close, refresh } = props;
   const selected = "status" in source ? source : undefined;
   const detail = useResource<ApprovalRequest>(role, selected ? requestPath(station.id, selected.id) : null);
-  if (!selected) return <RequestContent key={`${source.id}:${source.version}`} {...props} />;
+  if (!selected) return <RequestContent dialogSteps={dialogSteps} key={`${source.id}:${source.version}`} {...props} />;
   if (
     !detail.data ||
     detail.data.version !== selected.version ||
@@ -143,9 +145,9 @@ export function RequestDialog(props: Props) {
           if (!open) close();
         }}
       >
-        <DialogContent>
+        <DialogContent {...dialogSteps}>
           <DialogHeader>
-            <DialogTitle>执行前预审</DialogTitle>
+            <DialogTitle tabIndex={-1}>执行前预审</DialogTitle>
             <DialogDescription className="[overflow-wrap:anywhere]">
               {station.name} · {requestPlanLabel(selected)}
             </DialogDescription>
@@ -159,10 +161,25 @@ export function RequestDialog(props: Props) {
       </Dialog>
     );
   }
-  return <RequestContent key={`${selected.id}:${selected.version}`} {...props} source={detail.data} />;
+  return (
+    <RequestContent
+      dialogSteps={dialogSteps}
+      key={`${selected.id}:${selected.version}`}
+      {...props}
+      source={detail.data}
+    />
+  );
 }
 
-function RequestContent({ source, plans, currentProject, close, refresh, saved }: Props) {
+function RequestContent({
+  dialogSteps,
+  source,
+  plans,
+  currentProject,
+  close,
+  refresh,
+  saved,
+}: Props & { dialogSteps: ReturnType<typeof useDialogSteps> }) {
   const { role, station, month } = useStation();
   const request = "status" in source ? source : undefined;
   const access = request && availableActions(role, station.id, request, plans);
@@ -243,6 +260,7 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
   }
 
   const formTitle = request ? "修改计划并重新送审" : "提请执行前预审";
+  const detailTitle = access?.review ? "执行前预审" : "执行前预审详情";
   const formNote = request ? "修改说明（必填）" : "申请说明（必填）";
   let submitLabel = request ? "重新送审" : "提请审核";
   if (pending && !request) submitLabel = "重试原申请";
@@ -254,24 +272,23 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
       }}
     >
       <DialogContent
+        {...dialogSteps}
         className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
         showCloseButton={!busy && !pending}
       >
-        <DialogHeader className="pr-6">
-          <DialogTitle>{editing ? formTitle : "执行前预审"}</DialogTitle>
+        <DialogHeader>
+          <DialogTitle tabIndex={-1}>{editing ? formTitle : detailTitle}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
             {station.name} · {station.id} ·{" "}
-            {request
-              ? `${requestStates[request.status]} · 申请 V${request.version}`
-              : "可选本机试用，预审通过后才下达任务"}
+            {request ? `${requestStates[request.status]} · 申请 V${request.version}` : "预审通过后下达任务"}
           </DialogDescription>
         </DialogHeader>
         {(editing || access?.review) && (
           <p className="text-sm [overflow-wrap:anywhere]">本站档案项目部　{currentProject ?? "暂未提供"}</p>
         )}
         {request && (
-          <div className="min-w-0 space-y-2 text-[0.8125rem] [overflow-wrap:anywhere]">
-            <p className="text-muted-foreground text-xs">申请编号　{request.id}</p>
+          <div className="min-w-0 space-y-2 text-sm [overflow-wrap:anywhere]">
+            <p className="text-muted-foreground">申请编号　{request.id}</p>
             {editing && <h3 className="font-medium">上次送审计划</h3>}
             <PlanItems plan={request} />
             <p className="whitespace-pre-wrap">申请说明　{displayApprovalNote(request.note)}</p>
@@ -303,12 +320,15 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
               <div className="space-y-2">
                 <Label htmlFor="proposal-plan">重送方案</Label>
                 <Select value={plan?.id ?? ""} disabled={frozen} onValueChange={setPlanId}>
-                  <SelectTrigger id="proposal-plan" className="w-full min-w-0">
+                  <SelectTrigger
+                    id="proposal-plan"
+                    className="w-full min-w-0 text-left wrap-anywhere whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-8 *:data-[slot=select-value]:line-clamp-none"
+                  >
                     <SelectValue placeholder="选择本站方案" />
                   </SelectTrigger>
                   <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
                     {options.map((item) => (
-                      <SelectItem key={item.id} value={item.id} className="[overflow-wrap:anywhere]">
+                      <SelectItem key={item.id} value={item.id} className="wrap-anywhere whitespace-normal">
                         {item.name} · #{item.id} · V{item.version}
                       </SelectItem>
                     ))}
@@ -319,9 +339,11 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
             {plan ? (
               <PlanItems plan={plan} />
             ) : (
-              <p role="alert" className="text-destructive text-sm">
-                请选择含执行项的有效方案。
-              </p>
+              !access?.outdated && (
+                <p role="alert" className="text-destructive">
+                  {request && options.length ? "请选择含执行项的有效方案。" : "当前方案不可用或缺少执行项。"}
+                </p>
+              )
             )}
             <ScheduleFields value={dates} change={setDates} months={plan?.months} disabled={frozen} />
           </form>
@@ -350,12 +372,12 @@ function RequestContent({ source, plans, currentProject, close, refresh, saved }
             关闭后请先核对最新预审记录。
           </p>
         )}
-        {confirm && (
-          <p role="status">确认向{station.name}下达一张生产工单？下达时按本站档案确定项目部，执行后还需审核结果。</p>
-        )}
         <DialogFooter>
           {confirm ? (
             <>
+              <p role="status" className="basis-full font-medium">
+                向{station.name}下达 1 张工单，项目部按本站档案确定。执行结果仍需审核。
+              </p>
               <Button variant="outline" onClick={() => setConfirm(false)}>
                 返回核对
               </Button>

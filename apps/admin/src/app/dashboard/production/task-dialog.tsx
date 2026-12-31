@@ -22,6 +22,7 @@ import { allowedActions, roles, timestamp } from "@/lib/power";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { useDialogSteps } from "./dialog-focus";
 import {
   changeTask,
   collectResults,
@@ -81,7 +82,7 @@ function ItemField({
             onChange={(event) => change(event.target.value)}
           />
           {invalid && (
-            <p role="alert" className="text-destructive text-xs">
+            <p role="alert" className="text-destructive text-sm">
               请填写非空结果，最多 1,000 字。
             </p>
           )}
@@ -100,7 +101,7 @@ function ItemField({
             onChange={(event) => change(event.target.value)}
           />
           {invalid && (
-            <p role="alert" className="text-destructive text-xs">
+            <p role="alert" className="text-destructive text-sm">
               请输入 {item.min} 至 {item.max} 的整数。
             </p>
           )}
@@ -108,12 +109,15 @@ function ItemField({
       )}
       {item.type === "choice" && (
         <Select value={value} onValueChange={change} disabled={disabled} required>
-          <SelectTrigger id={id} className="w-full">
+          <SelectTrigger
+            id={id}
+            className="w-full min-w-0 text-left wrap-anywhere whitespace-normal data-[size=default]:h-auto data-[size=default]:min-h-8 *:data-[slot=select-value]:line-clamp-none"
+          >
             <SelectValue placeholder="请选择" />
           </SelectTrigger>
-          <SelectContent position="popper">
+          <SelectContent position="popper" className="max-w-[min(30rem,90vw)]">
             {item.options.map((option) => (
-              <SelectItem key={option} value={option}>
+              <SelectItem key={option} value={option} className="wrap-anywhere whitespace-normal">
                 {option}
               </SelectItem>
             ))}
@@ -161,7 +165,7 @@ function HistoryList({
   let round = 0;
   return (
     <details open={expanded} className="min-w-0 border-t pt-3">
-      <summary className="cursor-pointer text-[0.8125rem] font-medium">
+      <summary className="cursor-pointer text-sm font-medium">
         <History className="mr-1 inline size-3.5" />
         流转记录（{task.history.length}）<span className="text-muted-foreground text-xs font-normal">东八区</span>
       </summary>
@@ -171,7 +175,7 @@ function HistoryList({
           if (entry.action === "submit") round++;
           const label = entry.action === "submit" && round > 1 ? "重新提交" : actionNames[entry.action];
           return (
-            <li key={version} className="min-w-0 space-y-1 border-l-2 pl-3 text-[0.8125rem]">
+            <li key={version} className="min-w-0 space-y-1 border-l-2 pl-3 text-sm">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <span className="font-medium">{label}</span>
                 <span className="text-muted-foreground text-xs">
@@ -192,7 +196,7 @@ function HistoryList({
                 </p>
               )}
               {entry.action === "reschedule" && (
-                <div className="space-y-1 text-xs tabular-nums">
+                <div className="space-y-1 text-sm tabular-nums">
                   <p className="text-muted-foreground">
                     原计划　{entry.before.startDate} 至 {entry.before.endDate}
                   </p>
@@ -330,6 +334,7 @@ export function TaskDialog({
   fromRecord,
 }: Props & { fromRecord?: boolean }) {
   const { role, station } = useStation();
+  const dialogSteps = useDialogSteps();
   const wrongStation = task.stationId !== station.id;
   const detail = useResource<ProductionTask>(
     role,
@@ -346,9 +351,9 @@ export function TaskDialog({
           if (!open) close();
         }}
       >
-        <DialogContent>
+        <DialogContent {...dialogSteps}>
           <DialogHeader>
-            <DialogTitle>生产任务详情</DialogTitle>
+            <DialogTitle tabIndex={-1}>生产任务详情</DialogTitle>
             <DialogDescription>{task.title}</DialogDescription>
           </DialogHeader>
           <Pending
@@ -366,6 +371,7 @@ export function TaskDialog({
     (complete && !retainsTask(task, current));
   return (
     <TaskContent
+      dialogSteps={dialogSteps}
       key={`${station.id}:${role}:${current.id}:${current.version}`}
       task={current}
       origin={changed || stale || !complete ? undefined : origin}
@@ -379,12 +385,24 @@ export function TaskDialog({
   );
 }
 
-function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, stale }: Props & { changed: boolean }) {
+function TaskContent({
+  dialogSteps,
+  task,
+  origin,
+  readOnly,
+  close,
+  refresh,
+  saved,
+  changed,
+  stale,
+}: Props & { changed: boolean; dialogSteps: ReturnType<typeof useDialogSteps> }) {
   const { role, station } = useStation();
   const status = productionStatus(task);
   const actions = readOnly ? [] : allowedActions(role, task.status);
   const editing = actions.includes("submit");
   const reviewing = actions.includes("archive");
+  const editTitle = task.status === "returned" ? "重新填报" : "执行填报";
+  const detailTitle = reviewing ? "结果审核" : "生产任务详情";
   const latest = status !== "withdrawalUnverified" && hasTaskFlow(task) ? task.history.at(-1) : undefined;
   const issue = photoIssue(task);
   const invalidRevision = revisionIssue(task);
@@ -443,18 +461,22 @@ function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, s
       }}
     >
       <DialogContent
+        {...dialogSteps}
         showCloseButton={!busy}
         className="max-h-[90dvh] min-w-0 overflow-y-auto [overflow-wrap:anywhere] sm:max-w-lg"
       >
-        <DialogHeader className="pr-6">
-          <DialogTitle className="[overflow-wrap:anywhere]">{task.title}</DialogTitle>
+        <DialogHeader>
+          <DialogTitle tabIndex={-1}>
+            {editing ? editTitle : detailTitle} · V{task.version}
+          </DialogTitle>
           <DialogDescription>
-            {station.name} · 项目部 {projectName(task)} · {productionStatusNames[status]} · V{task.version}
+            {station.name} · 项目部 {projectName(task)} · {productionStatusNames[status]}
             {readOnly && status === task.status && " · 只读"}
           </DialogDescription>
         </DialogHeader>
-        <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
-          <p className="font-medium">
+        <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
+          <p className="font-medium whitespace-pre-wrap">{task.title}</p>
+          <p>
             {task.planName} · {task.planVersion ? `方案 V${task.planVersion}` : "方案版本未记录"} · {task.category} ·{" "}
             {task.cycle}
           </p>
@@ -465,14 +487,14 @@ function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, s
           <p className="tabular-nums">
             计划日期　{task.startDate} 至 {task.endDate}
           </p>
-          <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">工单编号　{task.id}</p>
+          <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">工单编号　{task.id}</p>
           {origin && (
             <p>
               执行前预审　审核通过 · 申请 V{origin.version} · <time dateTime={origin.at}>{timestamp(origin.at)}</time>
             </p>
           )}
           {task.approvalRequestId && (
-            <p className="text-muted-foreground text-xs">预审申请　{task.approvalRequestId}</p>
+            <p className="text-muted-foreground text-sm">预审申请　{task.approvalRequestId}</p>
           )}
         </div>
         {changed && (
@@ -518,7 +540,7 @@ function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, s
         )}
         {(reviewing || (editing && !singleText)) && (
           <div className="space-y-2">
-            <Label htmlFor="production-note">{editing ? "结果说明" : "结果审核意见"}</Label>
+            <Label htmlFor="production-note">{editing ? "结果说明（必填）" : "结果审核意见（退回必填）"}</Label>
             <Textarea
               id="production-note"
               required={editing}
@@ -526,7 +548,6 @@ function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, s
               maxLength={1000}
               disabled={busy || confirm}
               readOnly={form.reload}
-              placeholder={editing ? "简述本次执行结果" : "退回时必填，请说明需补充的内容。归档时可选填。"}
               onChange={(event) => setNote(event.target.value)}
             />
           </div>
@@ -536,8 +557,8 @@ function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, s
             {issue}工单仅可查看，请刷新列表后核实。
           </p>
         )}
-        {hasPhotos && reviewing && <p className="text-muted-foreground text-xs">归档或退回前将核对全部原图。</p>}
-        {hasPhotos && editing && <p className="text-muted-foreground text-xs">本次仅提交文字，历史附图保留。</p>}
+        {hasPhotos && reviewing && <p className="text-muted-foreground text-sm">归档或退回前将核对全部原图。</p>}
+        {hasPhotos && editing && <p className="text-muted-foreground text-sm">本次仅提交文字，历史附图保留。</p>}
         {latest ? (
           <HistoryList
             task={task}
@@ -556,11 +577,6 @@ function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, s
             {Array.from(unchecked).join("、")} 原图尚未核实，请等待读取完成或重新核对。
           </p>
         )}
-        {confirm && (
-          <p role="alert" className="font-medium">
-            归档后不能再退回。确认归档这条生产任务？
-          </p>
-        )}
         {busy && (
           <p role="status" className="text-muted-foreground flex items-center gap-2 text-xs">
             <LoaderCircle className="size-4 motion-safe:animate-spin" />
@@ -571,6 +587,9 @@ function TaskContent({ task, origin, readOnly, close, refresh, saved, changed, s
         <DialogFooter>
           {confirm ? (
             <>
+              <p role="alert" className="basis-full font-medium">
+                归档后不能再退回。确认归档这条生产任务？
+              </p>
               <Button variant="outline" onClick={() => setConfirm(false)}>
                 取消归档
               </Button>
