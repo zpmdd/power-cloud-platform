@@ -54,7 +54,8 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
   const { busy, failure, execute } = useOperation();
   const bindings = standards.map(({ id, version }) => ({ id, version }));
   const { candidates, restore } = referenceChoices(catalog, bindings, plan);
-  const duplicate = !plan && catalog.plans.some((row) => row.name.toLowerCase() === name.trim().toLowerCase());
+  const duplicate =
+    !plan && !!name.trim() && catalog.plans.some((row) => row.name.toLowerCase() === name.trim().toLowerCase());
   const plannedExecutionCount = count.trim() ? Number(count) : null;
   const validCount =
     plannedExecutionCount === null || (/^\d+$/.test(count.trim()) && Number.isSafeInteger(plannedExecutionCount));
@@ -99,16 +100,13 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
     <SaveDialog
       {...actions}
       title={plan ? "配置巡检方案" : "新建巡检方案"}
+      initialFocusId={plan ? "work-plan" : "plan-name"}
       path={plan ? `standards/plans/${plan.id}` : "standards/plans"}
       canSave={
         !!name.trim() && !duplicate && !!fields.workPlan && bindings.length > 0 && validCount && changed && !busy
       }
       submitLabel={plan ? "保存配置" : "创建方案"}
-      detail={
-        plan
-          ? `${plan.name} · 保存立即生效。停用后不再新派，已派任务不变。`
-          : "默认停用。启用后可手动派单，不自动派发。"
-      }
+      detail={plan ? `${plan.name} · 保存即生效，停用后不能新派。` : "默认停用，启用后须手动派单。"}
       body={plan ? { version: plan.version, ...fields } : { name: name.trim(), ...fields }}
       expectedPlan={proposal ?? { name: name.trim(), version: 1, ...fields }}
     >
@@ -133,24 +131,26 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
           )}
         </div>
       )}
-      <div className="space-y-1.5">
-        <Label htmlFor="inspection-description">方案描述（可选）</Label>
-        <Input
-          id="inspection-description"
-          maxLength={300}
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="work-plan">生产工作计划（演示名称）</Label>
-        <Input
-          id="work-plan"
-          required
-          maxLength={80}
-          value={workPlan}
-          onChange={(event) => setWorkPlan(event.target.value)}
-        />
+      <div className="grid items-end gap-3 sm:grid-cols-2">
+        <div className="grid min-w-0 gap-1.5">
+          <Label htmlFor="work-plan">生产工作计划</Label>
+          <Input
+            id="work-plan"
+            required
+            maxLength={80}
+            value={workPlan}
+            onChange={(event) => setWorkPlan(event.target.value)}
+          />
+        </div>
+        <div className="grid min-w-0 gap-1.5">
+          <Label htmlFor="inspection-description">方案描述（可选）</Label>
+          <Input
+            id="inspection-description"
+            maxLength={300}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+          />
+        </div>
       </div>
       <div className="grid items-start gap-3 sm:grid-cols-[1fr_1.2fr_1fr]">
         <div className="grid min-w-0 gap-1.5">
@@ -174,7 +174,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
             onChange={(event) => setCount(event.target.value)}
           />
           {!validCount && (
-            <p role="alert" className="text-destructive text-xs">
+            <p role="alert" className="text-destructive text-sm">
               请填写 0 至 9007199254740991 的整数。
             </p>
           )}
@@ -191,7 +191,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
       </div>
       <div className="space-y-2">
         <h3 className="font-medium">
-          引用标准 · {bindings.length} / 12{" "}
+          引用标准（必选） · {bindings.length} / 12{" "}
           <RowInfo label="计划执行数与标准引用" icon={<Info aria-hidden />}>
             <p>每周期计划数仅供核对，不自动派单，不限制手动下达次数。</p>
             新任务按引用顺序生成项目。仅可新增本站可引用且有项目的标准。
@@ -232,7 +232,7 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
               )}
               <OrderButtons label={ref.name} rows={standards} index={index} update={setStandards} />
               <details className="min-w-0 basis-full">
-                <summary className="cursor-pointer text-xs text-(--series-primary)">预览巡视项目</summary>
+                <summary className="text-primary w-fit cursor-pointer text-sm">预览巡视项目</summary>
                 <Items standard={ref} />
               </details>
             </div>
@@ -273,12 +273,8 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
           )
         )}
         <Failure failure={failure} onRefresh={actions.reload} />
-        {!bindings.length && !busy && !failure && (
-          <p className="text-muted-foreground text-sm">
-            {candidates.length || restore.length
-              ? "请至少引用一项有巡视项目的标准。"
-              : "本站暂无可新引用的标准。请新增标准或为未停止引用的框架补充巡视项目。"}
-          </p>
+        {!bindings.length && !busy && !failure && !candidates.length && !restore.length && (
+          <p className="text-sm">本站暂无可引用的标准，请先为可用标准添加巡视项目。</p>
         )}
       </div>
       {plan && proposal && changed && validCount && (
@@ -350,9 +346,10 @@ export function PlanAction({
   secondary,
 }: Omit<EditorActions, "close"> & { id?: string; secondary?: boolean }) {
   const { station, role } = useStation();
-  const [open, setOpen] = useState(false);
+  // 加载窗会被编辑窗替换，保留最初的入口。
+  const [trigger, setTrigger] = useState<HTMLButtonElement>();
   if (role !== "operator") return null;
-  const close = () => setOpen(false);
+  const close = () => setTrigger(undefined);
   return (
     <>
       {id ? (
@@ -362,19 +359,24 @@ export function PlanAction({
           variant="ghost"
           className="text-primary px-2"
           aria-label={`配置巡检方案 · ${id}`}
-          onClick={() => setOpen(true)}
+          onClick={(event) => setTrigger(event.currentTarget)}
         >
           配置
         </Button>
       ) : (
-        <Button type="button" variant={secondary ? "outline" : "default"} onClick={() => setOpen(true)}>
+        <Button
+          type="button"
+          variant={secondary ? "outline" : "default"}
+          onClick={(event) => setTrigger(event.currentTarget)}
+        >
           <Plus />
           新建巡检方案
         </Button>
       )}
-      {open && (
+      {trigger && (
         <LoadPlanEditor
           key={station.id}
+          returnFocus={trigger}
           id={id}
           close={close}
           reload={() => {

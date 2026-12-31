@@ -19,6 +19,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { InspectionObject, Plan } from "@/lib/power";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import type { DispatchCounts } from "../plans/dispatch-counts";
@@ -290,6 +291,7 @@ export function Items({ standard }: { standard: Standard }) {
 }
 
 export type EditorActions = {
+  returnFocus?: HTMLButtonElement;
   close: () => void;
   reload: () => void;
   saved: (record: Reference & { name: string }) => void;
@@ -334,6 +336,7 @@ export function SaveDialog({
   canSave = true,
   submitLabel = "保存配置",
   initialFocusId,
+  returnFocus,
 }: EditorActions & {
   title: string;
   detail: ReactNode;
@@ -397,8 +400,9 @@ export function SaveDialog({
       }}
     >
       <DialogContent
-        className="max-h-[92dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] wrap-anywhere sm:max-w-3xl"
+        className="max-h-[92dvh] grid-rows-[auto_minmax(6rem,1fr)_auto] overflow-y-auto wrap-anywhere sm:max-w-3xl"
         showCloseButton={!busy}
+        onCloseAutoFocus={returnFocus ? (event) => restoreButtonFocus(returnFocus, event) : undefined}
         onOpenAutoFocus={(event) => {
           const field = initialFocusId && document.getElementById(initialFocusId);
           if (!field) return;
@@ -407,7 +411,7 @@ export function SaveDialog({
         }}
         onPointerDownOutside={(event) => event.preventDefault()}
       >
-        <DialogHeader className="pr-6">
+        <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
             {station.name} · {detail}
@@ -452,15 +456,8 @@ export function SaveDialog({
           <fieldset className="min-w-0 space-y-4" disabled={busy}>
             {children}
             <div className="space-y-1.5">
-              <Label htmlFor="change-reason">变更说明</Label>
-              <Input
-                id="change-reason"
-                required
-                maxLength={200}
-                name="reason"
-                defaultValue={create ? title : ""}
-                placeholder="填写本次调整的内容或原因"
-              />
+              <Label htmlFor="change-reason">变更说明（必填）</Label>
+              <Input id="change-reason" required maxLength={200} name="reason" defaultValue={create ? title : ""} />
             </div>
           </fieldset>
         </form>

@@ -163,15 +163,13 @@ export function StoppedReferences({ impact, enabling = false }: { impact: PlanIm
 
 export function Issued({ impact }: { impact: PlanImpact }) {
   return (
-    <div className="bg-muted/60 rounded-lg p-3 text-[0.8125rem] leading-relaxed">
+    <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-sm leading-relaxed tabular-nums">
       <p>
         本方案{impact.unverifiedCount ? "历史留存" : "累计已派"} <strong>{impact.taskCount}</strong> 单 · V
         {impact.plan.version} 已派 {impact.versionTaskCount} 单 · 未记录方案版本 {impact.unversionedTaskCount} 单
       </p>
       <p>全期各版本 · {dispatchBreakdown(impact)}</p>
-      <p className="text-muted-foreground text-xs">
-        各版派发和标准引用按原单留存，已核撤派仍保留历史。有效单含归档。变更只影响后续派单，既有记录不改写。
-      </p>
+      <p>已核撤派留存，有效单含归档。变更仅影响后续派单，原单和引用保留。</p>
     </div>
   );
 }

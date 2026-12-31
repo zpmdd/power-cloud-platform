@@ -50,7 +50,6 @@ export function StopReferenceButton({
       actions.push({
         label: "复制标准",
         name: `复制标准 ${standard.name} 为草稿，保存前不写入`,
-        hint: "仅打开复制草稿，保存前不写入",
         select: () => copy(standard),
       });
     actions.push({

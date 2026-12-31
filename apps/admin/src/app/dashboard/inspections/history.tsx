@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { RefreshCw, X } from "lucide-react";
 
@@ -24,6 +24,7 @@ import {
   statusNames,
 } from "@/lib/power";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { PhotoGallery } from "../tasks/_components/photo-gallery";
@@ -174,7 +175,7 @@ export function InspectionTimeline({ task }: { task: InspectionReading & Partial
       </div>
       <h3 className="flex items-center justify-between gap-2 font-medium">
         操作记录
-        <span className="text-muted-foreground font-normal text-(length:--work-note)">派单至今 · 东八区</span>
+        <span className="text-muted-foreground font-normal text-(length:--work-note)">流转时间 · 东八区</span>
       </h3>
       <ol>
         {task.history.map((entry, index) => {
@@ -228,9 +229,6 @@ export function InspectionTimeline({ task }: { task: InspectionReading & Partial
           );
         })}
       </ol>
-      <p className="text-muted-foreground border-t pt-3 text-(length:--work-body)">
-        不含现场照片、巡检轨迹和实际作业时间。
-      </p>
     </div>
   );
 }
@@ -272,6 +270,7 @@ type SheetProps = Props & { open: boolean; onOpenChange: (open: boolean) => void
 
 export function HistorySheet({ item, refresh, open, onOpenChange }: SheetProps) {
   const { station } = useStation();
+  const opener = useRef<HTMLElement | null>(null);
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetTrigger asChild>
@@ -281,14 +280,23 @@ export function HistorySheet({ item, refresh, open, onOpenChange }: SheetProps) 
       </SheetTrigger>
       <SheetContent
         showCloseButton={false}
-        className="gap-0 overflow-y-auto wrap-anywhere data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
+        className="gap-0 wrap-anywhere data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
+        onOpenAutoFocus={() => {
+          // 既可从行按钮打开，也可在定位框回车跨页打开。
+          const active = document.activeElement;
+          opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+        }}
+        onCloseAutoFocus={(event) => {
+          if (document.activeElement !== document.body) event.preventDefault();
+          else restoreButtonFocus(opener.current, event);
+        }}
       >
         <SheetHeader className="gap-1 border-b pr-12">
           <SheetTitle>历史回溯 · {item.title}</SheetTitle>
-          <SheetDescription className="leading-relaxed [overflow-wrap:anywhere] text-(length:--work-note)">
-            {station.name} · 方案 {item.planId}
-            <br />
-            任务编号 {item.id}
+          <SheetDescription className="flex flex-wrap gap-x-4 gap-y-1 leading-relaxed">
+            <span>{station.name}</span>
+            <span>任务编号 {item.id}</span>
+            <span>方案 {item.planId}</span>
           </SheetDescription>
           <SheetClose asChild>
             <Button className="absolute top-3 right-3" variant="ghost" size="icon-sm" aria-label="关闭历史回溯">
@@ -296,7 +304,7 @@ export function HistorySheet({ item, refresh, open, onOpenChange }: SheetProps) 
             </Button>
           </SheetClose>
         </SheetHeader>
-        <div className="p-4">
+        <div className="min-w-0 p-4">
           <HistoryDetail item={item} refresh={refresh} />
         </div>
       </SheetContent>

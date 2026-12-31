@@ -59,7 +59,7 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
           生成任务
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>
             生成巡检任务{" "}
@@ -70,12 +70,12 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
           <DialogDescription>{station.name} · 生成一张待填报任务</DialogDescription>
         </DialogHeader>
         <div className="bg-muted/60 space-y-1 rounded-lg p-3 [overflow-wrap:anywhere]">
-          <span className="text-muted-foreground text-xs">方案编号 {plan.id}</span>
           <p className="font-medium">{plan.name}</p>
+          <p>方案编号 {plan.id}</p>
           {"legacy" in plan ? (
-            <p className="text-muted-foreground text-xs">旧版方案无版本信息，无法指定计划日期、年度和巡检次数。</p>
+            <p>旧版方案无版本信息，无法指定计划日期、年度和巡检次数。</p>
           ) : (
-            <p className="text-muted-foreground text-xs">
+            <p>
               方案 V{plan.version} · 已启用 · {plan.cycle} · 关联 {plan.bindings.length} 项标准
             </p>
           )}
@@ -85,7 +85,7 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
         </div>
         <form
           id="create-inspection"
-          className="space-y-2"
+          className="min-w-0 space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
             if (blocked || issue || !fields) return;
@@ -124,7 +124,7 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
         >
           {!("legacy" in plan) && (
             <>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid items-end gap-3 sm:grid-cols-2">
                 <div className="min-w-0 space-y-1.5">
                   <Label htmlFor="planned-date">计划开始日期（选填）</Label>
                   <Input
@@ -152,9 +152,7 @@ export function Assign({ plan, reload }: { plan: PlanRow; reload: () => void }) 
                   />
                 </div>
               </div>
-              {!start && !end && (
-                <p className="text-muted-foreground text-sm">未指定日期，按派单当天（北京时间）安排。</p>
-              )}
+              {!start && !end && <p className="text-sm">默认按派单当天（北京时间）安排。</p>}
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="min-w-0 space-y-1.5">
                   <Label htmlFor="work-year">年度（选填）</Label>

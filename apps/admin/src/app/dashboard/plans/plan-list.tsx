@@ -157,9 +157,14 @@ function PlanPanel({ plan, reload, stationName }: PlanProps & { stationName?: st
     <section className="panel min-w-0 overflow-hidden" aria-label="方案详情">
       <div className="space-y-4 border-b p-4 @xl:p-5">
         <div className="flex flex-wrap items-center gap-2">
-          <ClipboardList className="size-5 text-(--series-primary)" />
-          <h2 className="panel-title min-w-0 [overflow-wrap:anywhere]">{plan.name}</h2>
-          {stationName && <ExecutionScope />}
+          {stationName ? (
+            <strong className="min-w-0 wrap-anywhere">电站名称 · {stationName}</strong>
+          ) : (
+            <>
+              <ClipboardList className="size-5 text-(--series-primary)" />
+              <h2 className="panel-title min-w-0 wrap-anywhere">{plan.name}</h2>
+            </>
+          )}
           {!("legacy" in plan) && (
             <span className="text-muted-foreground text-xs tabular-nums">方案 V{plan.version}</span>
           )}
@@ -168,12 +173,6 @@ function PlanPanel({ plan, reload, stationName }: PlanProps & { stationName?: st
           </div>
         </div>
         <dl className="flex flex-wrap gap-x-8 gap-y-3 text-[0.8125rem]">
-          {stationName && (
-            <div className="min-w-0 wrap-anywhere">
-              <dt className="text-muted-foreground text-xs">电站名称</dt>
-              <dd>{stationName}</dd>
-            </div>
-          )}
           <div>
             <dt className="text-muted-foreground text-xs">方案编号</dt>
             <dd className="mt-1 [overflow-wrap:anywhere]">{plan.id}</dd>
@@ -193,7 +192,7 @@ function PlanPanel({ plan, reload, stationName }: PlanProps & { stationName?: st
             <dd className="mt-1">{plan.executedCount ?? "待核"}</dd>
           </div>
           <div className="min-w-0">
-            <dt className="text-muted-foreground text-xs">累计派发</dt>
+            <dt className="text-muted-foreground text-xs">累计派发 {stationName && <ExecutionScope />}</dt>
             <dd className="mt-1">
               <DispatchValue plan={plan} detailed />
             </dd>

@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-import { cn } from "cn";
 import { ListChecks } from "lucide-react";
 import { toast } from "sonner";
 
@@ -155,7 +154,7 @@ function ReviewRow({
   const [expanded, setExpanded] = useState(false);
   const photos = latestPhotos(task);
   return (
-    <li className="space-y-2 p-3 has-checked:bg-blue-500/5">
+    <li className="has-checked:bg-primary/5 space-y-2 p-3">
       <div className="flex flex-wrap items-start gap-2">
         <label className="flex min-w-0 grow basis-56 items-start gap-2">
           <input
@@ -180,16 +179,16 @@ function ReviewRow({
           {expanded ? "收起记录" : "查看记录与照片"}
         </Button>
       </div>
-      <div className="text-muted-foreground space-y-1 pl-6 text-xs">
+      <div className="space-y-1 pl-6 text-sm">
         <p>
           最新提交{task.answers?.length ? ` · 填报 ${task.answers.length} 项` : ""}
           {photos.length ? ` · 照片 ${photos.length} 张` : " · 未附照片"}
         </p>
-        {task.result && <p className="line-clamp-2 whitespace-pre-wrap">{task.result}</p>}
+        {task.result && <p className="wrap-anywhere whitespace-pre-wrap">{task.result}</p>}
       </div>
       {expanded && (
-        <div className="bg-background rounded-lg border">
-          <Timeline task={task} />
+        <div className="bg-background rounded-lg border p-3">
+          <Timeline task={task} compact />
         </div>
       )}
     </li>
@@ -222,6 +221,7 @@ function ReviewPanel({
     () => new Map<string, string>(preselected ? tasks.map((task) => [task.id, taskVersionKey(task)]) : []),
   );
   const [decision, setDecision] = useState<Decision | null>(null);
+  const [noteEdited, setNoteEdited] = useState(false);
   const { busy, failure, execute } = useOperation();
   const notice = note ? "请先提交或放弃批量审核意见后再切换。" : undefined;
   useScopeChangeNotice(busy ? "批量审核中，请等待结果后再切换。" : notice, { navigation: true });
@@ -267,6 +267,7 @@ function ReviewPanel({
   function changeStep(next: Decision | null) {
     setDecision(next);
     setNote("");
+    setNoteEdited(false);
     heading.current?.focus({ preventScroll: true });
   }
 
@@ -305,21 +306,18 @@ function ReviewPanel({
         event.preventDefault();
         heading.current?.focus({ preventScroll: true });
       }}
-      className={cn(
-        "max-h-[92dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden overscroll-contain [overflow-wrap:anywhere] sm:max-w-2xl",
-        !decision && "h-[min(88dvh,46rem)]",
-      )}
+      className="max-h-[92dvh] grid-rows-[auto_minmax(6rem,1fr)_auto] overflow-y-auto overscroll-contain wrap-anywhere sm:max-w-2xl"
     >
       <DialogHeader>
-        <DialogTitle ref={heading} tabIndex={-1} className="pr-7 leading-snug outline-none">
+        <DialogTitle ref={heading} tabIndex={-1} className="outline-none">
           {decision ? `确认批量${actionName} ${decision.tasks.length} 张任务` : "批量审核巡检任务"}
         </DialogTitle>
         <DialogDescription>
           {station.name} ·{" "}
           {decision ? (
             <>
-              {returning ? "运行员须按退回意见补充后重新提交。" : "归档后只读，不能再退回。"}
-              意见将写入每张任务。任一任务未通过校验，整批不生效。
+              {returning ? "退回后须补充并重新提交。" : "归档后只读，不能再退回。"}
+              意见写入每张任务，任一校验失败则整批不生效。
               {unverifiedCount > 0 && (
                 <span className="mt-1 block text-amber-800 dark:text-amber-300">
                   有 {unverifiedCount} 张任务缺少派单核对依据，请先对照原派单确认项目是否齐全。
@@ -364,14 +362,7 @@ function ReviewPanel({
             </Button>
           </div>
         )}
-        {!decision && visible.length > reviewLimit && checked.size < reviewLimit && (
-          <p className="text-muted-foreground text-xs">
-            匹配 {visible.length} 张任务，每批最多 {reviewLimit} 张。
-          </p>
-        )}
-        {!decision && checked.size === reviewLimit && (
-          <p className="text-muted-foreground text-xs">已选满 {reviewLimit} 张。</p>
-        )}
+        {!decision && visible.length > reviewLimit && <p>每批最多 {reviewLimit} 张。</p>}
         <Failure
           failure={stale ? { message: "待审任务已变更，请重新加载后重选。", conflict: true } : failure}
           onRefresh={() => confirmReload(reload)}
@@ -408,14 +399,20 @@ function ReviewPanel({
             <Textarea
               id="batch-note"
               value={note}
-              onChange={(event) => setNote(event.target.value)}
+              onChange={(event) => {
+                setNoteEdited(true);
+                setNote(event.target.value);
+              }}
               disabled={busy}
               readOnly={!!failure}
               required={returning}
-              aria-invalid={invalid}
+              aria-invalid={noteEdited && invalid}
+              aria-describedby={noteEdited && invalid ? "batch-note-error" : undefined}
             />
-            {invalid && (
-              <p className="text-destructive text-xs">{length ? "审核意见最多 1000 字。" : "请填写退回意见。"}</p>
+            {noteEdited && invalid && (
+              <p id="batch-note-error" role="alert" className="text-destructive">
+                {length ? "审核意见最多 1000 字。" : "请填写退回意见。"}
+              </p>
             )}
           </div>
           <ol className="divide-y rounded-lg border">

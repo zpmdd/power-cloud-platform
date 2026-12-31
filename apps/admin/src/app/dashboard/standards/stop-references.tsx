@@ -118,7 +118,7 @@ export function StopSummary({ standard, bindings }: { standard: Summary; binding
             ))}
           </ul>
         )}
-        <p className="text-muted-foreground mt-2 text-xs">含停用方案。已移出或已换绑的历史引用不计入。</p>
+        <p className="mt-2">含停用方案，不含已移出或已换绑的历史引用。</p>
       </section>
       <p>
         停止后，标准原号只读，不能新增引用或换版。原方案保留已绑定的版本，启用时仍可按原版派发。已派工单和历史版本保留。
@@ -199,7 +199,7 @@ export function StopReferences({
         onPointerDownOutside={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
       >
-        <DialogHeader className="pr-6">
+        <DialogHeader>
           <DialogTitle>停止新引用</DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {station.name} · {stationId}
@@ -236,7 +236,7 @@ export function StopReferences({
                 className="mt-1"
                 onChange={(event) => confirm(event.target.checked)}
               />
-              我已核对标准编号、版本和本站方案引用，确认停止这条标准的新引用。
+              我已核对标准编号、版本及本站方案引用，确认停止新引用。
             </label>
           </fieldset>
           <Failure failure={failure} onRefresh={cancel} />

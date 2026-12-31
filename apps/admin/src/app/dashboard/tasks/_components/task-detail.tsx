@@ -113,12 +113,12 @@ function SubmissionDetails({
   );
 }
 
-export const Timeline = memo(function Timeline({ task }: { task: Task }) {
+export const Timeline = memo(function Timeline({ task, compact }: { task: Task; compact?: boolean }) {
   if (!hasTaskHistory(task)) return null;
   const validPhotos = taskPhotosConsistent(task);
   const items = hasTaskItems(task) ? (task.inspectionItems ?? []) : [];
   return (
-    <details open className="space-y-4 p-4 @xl:p-5">
+    <details open className={compact ? "space-y-4" : "space-y-4 p-4 @xl:p-5"}>
       <summary className="panel-title cursor-pointer">
         处理记录{" "}
         <span className="text-muted-foreground ml-1 text-xs font-normal">{task.history.length} 条 · 东八区</span>
@@ -371,10 +371,10 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
         rows={4}
         className="min-h-24"
         onChange={(event) => setNote(event.target.value)}
-        placeholder={submitting ? "记录现场检查情况、发现的问题和处理结果" : "退回时请说明需补充的内容，归档时可选填"}
+        placeholder={submitting ? "检查情况与处理结果" : undefined}
       />
       {noteLength > 1000 && (
-        <p id="task-note-error" className="text-destructive text-xs">
+        <p id="task-note-error" className="text-destructive text-sm">
           请将{submitting ? "巡检结果" : "审核意见"}缩短至 1000 字以内。
         </p>
       )}
@@ -392,7 +392,9 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
       : recent;
   return (
     <>
-      <div className="space-y-4 border-b p-4 text-sm @xl:p-5">
+      <div
+        className={work === "maintain" ? "space-y-4 border-b pb-4 text-sm" : "space-y-4 border-b p-4 text-sm @xl:p-5"}
+      >
         {workReview && (
           <section className="space-y-3 border-b pb-4">
             <h3 className="panel-title">任务归档审核</h3>
@@ -430,24 +432,24 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
           </div>
         )}
         {submitting && (
-          <fieldset disabled={blocked} className="space-y-2">
+          <fieldset disabled={blocked} className="min-w-0 space-y-2">
             <legend className="font-medium">实际执行时间（北京时间，选填）</legend>
             <div className="grid gap-3 @lg:grid-cols-2">
               {(["start", "end"] as const).map((key) => (
-                <label key={key} className="grid min-w-0 gap-1 text-xs">
+                <label key={key} className="grid min-w-0 gap-1">
                   {key === "start" ? "实际开始时间" : "实际结束时间"}
                   <input
                     type="datetime-local"
                     step={1}
                     value={times[key]}
-                    className="bg-background min-w-0 rounded-md border p-2"
+                    className="bg-background w-full min-w-0 rounded-md border p-2"
                     onChange={(event) => setTimes({ ...times, [key]: event.currentTarget.value })}
                   />
                 </label>
               ))}
             </div>
             {timeIssue && (
-              <p role="alert" className="text-destructive text-xs">
+              <p role="alert" className="text-destructive">
                 请同时填写起止时间，结束时间不能早于开始时间。
               </p>
             )}
@@ -541,7 +543,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
                     审核归档
                   </Button>
                   <Dialog open={confirming} onOpenChange={setConfirming}>
-                    <DialogContent>
+                    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
                       <DialogHeader>
                         <DialogTitle>确认归档这条巡检任务？</DialogTitle>
                         <DialogDescription className="[overflow-wrap:anywhere]">
@@ -572,7 +574,7 @@ export function TaskDetail({ task, drafts, track, saved, refresh, work }: Detail
           <p className="text-muted-foreground text-sm">{work || task.status === "archived" ? "只读" : waiting}</p>
         )}
       </div>
-      <Timeline task={task} />
+      <Timeline task={task} compact={work === "maintain"} />
       {discardDialog}
     </>
   );

@@ -219,10 +219,10 @@ function RemovalDialog({
         onPointerDownOutside={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
       >
-        <DialogHeader className="pr-6">
+        <DialogHeader>
           <DialogTitle>移出巡检方案</DialogTitle>
           <DialogDescription className="wrap-anywhere">
-            {station.name} · {plan.stationId} · 运行员
+            {station.name} · {plan.stationId}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-1 text-sm wrap-anywhere">
@@ -239,7 +239,7 @@ function RemovalDialog({
         {changed && <Pending error="方案或影响已变化，请重新加载后核对。" reload={cancel} />}
         {!changed && (impact.data ? <Issued impact={impact.data} /> : <Pending {...impact} />)}
         <p className="text-sm">
-          移出后退出现行目录，不能再新增引用、启用或派发新任务。已派任务不受影响，原编号、历史版本和标准绑定可在“已移出方案”查阅。仅需暂停新派时请使用状态开关。
+          移出后不能再新增引用、启用或派单。已派任务不变，原编号、历史版本和标准绑定留存。仅需暂停派单时，请改用停用。
         </p>
         <form
           onSubmit={(event) => {
@@ -272,7 +272,7 @@ function RemovalDialog({
                 className="mt-1"
                 onChange={(event) => confirm(event.target.checked)}
               />
-              我已核对本站方案的编号、版本和影响，确认移出目录。
+              我已核对方案编号、版本及影响，确认移出目录。
             </label>
           </fieldset>
           <Failure failure={failure} onRefresh={cancel} />

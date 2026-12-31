@@ -59,7 +59,7 @@ function Fields({
   const multi = item.inputType === "multiChoice";
   const choice = item.inputType === "choice" || multi;
   const numeric = item.inputType === "number";
-  const example = numeric ? "例如 -12.5" : "填写示例";
+  const example = numeric ? "例如 -12.5" : undefined;
   const invalid = invalidExample(item);
   const options = [...new Set(item.options.map((option) => option.trim()).filter(Boolean))];
   const examples = item.example ? item.example.split("、") : [];
@@ -76,7 +76,7 @@ function Fields({
           ["method", "巡视方法"],
         ] as const
       ).map(([field, label]) => (
-        <div className="space-y-1.5" key={field}>
+        <div className="grid min-w-0 gap-1.5" key={field}>
           <Label htmlFor={prefix + field}>{label}</Label>
           <Input
             id={prefix + field}
@@ -87,7 +87,7 @@ function Fields({
           />
         </div>
       ))}
-      <div className="space-y-1.5 sm:col-span-2">
+      <div className="grid min-w-0 gap-1.5 sm:col-span-2">
         <span className="text-sm leading-none font-medium">所属设备或区域（可选）</span>
         {objects ? (
           <Picker
@@ -106,7 +106,7 @@ function Fields({
           <p className="text-muted-foreground text-xs">正在加载本站设备…</p>
         )}
         {objects && stale && (
-          <p role="alert" className="text-destructive text-xs">
+          <p role="alert" className="text-destructive text-sm">
             原归属暂不在可选范围，请核对后重新选择或改为未归属。
           </p>
         )}
@@ -278,14 +278,15 @@ export function StandardEditor({
     <SaveDialog
       {...actions}
       title={title}
-      initialFocusId={target && `inspection-${target.index}-${target.remove ? "remove" : "target"}`}
+      initialFocusId={target ? `inspection-${target.index}-${target.remove ? "remove" : "target"}` : "standard-name"}
       body={body}
       canSave={Boolean(deviceType) && invalidIndex === -1 && !unmatched}
       path={current ? `standards/${current.id}` : "standards"}
       detail={
         <>
-          {edit.mode === "copy" && "保存为新标准，原标准不变。"}
-          {source ? `来源 V${source.version}，保存不替换方案引用版本。` : "可保存空框架。"}
+          {edit.mode === "new" && "可保存空框架。"}
+          {edit.mode === "copy" && `复制自 V${edit.source.version}，另存为新标准，原标准和引用不变。`}
+          {edit.mode === "edit" && `当前 V${edit.source.version}，保存后方案仍引用原版本。`}
           {target?.remove && " 移除项目在保存后生效。"}
           {invalidIndex >= 0 && (
             <button
@@ -382,7 +383,7 @@ export function StandardEditor({
           </RowInfo>
         </h3>
         {devices.error && (
-          <p role="alert" className="text-destructive text-xs">
+          <p role="alert" className="text-destructive text-sm">
             可选设备未加载。{devices.error}
           </p>
         )}

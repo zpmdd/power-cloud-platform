@@ -258,8 +258,8 @@ function Preview({
           </button>
         </DialogTrigger>
         <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-4xl">
-          <DialogHeader className="min-w-0 pr-7">
-            <DialogTitle className="leading-normal [overflow-wrap:anywhere]">{photo.name}</DialogTitle>
+          <DialogHeader>
+            <DialogTitle>{photo.name}</DialogTitle>
             <DialogDescription>
               {label}
               {source}
@@ -279,15 +279,18 @@ function Preview({
             </div>
           )}
           {taskId && "id" in photo && (
-            <div className="text-muted-foreground space-y-1 text-xs break-all select-all">
-              <p>
+            <div className="space-y-1 text-sm">
+              <p className="select-all">
                 图号 {photo.id} · {photo.mime} · {photo.size} 字节
               </p>
-              <p>
-                {photo.sha256
-                  ? `SHA-256 已核对 · ${photo.sha256}`
-                  : "旧图未留存提交摘要，无法确认与首次提交的字节一致。"}
-              </p>
+              {photo.sha256 ? (
+                <details>
+                  <summary className="text-primary w-fit cursor-pointer">SHA-256 已核对</summary>
+                  <p className="mt-1 break-all select-all">{photo.sha256}</p>
+                </details>
+              ) : (
+                <p>旧图未留存提交摘要，无法确认与首次提交的字节一致。</p>
+              )}
             </div>
           )}
         </DialogContent>

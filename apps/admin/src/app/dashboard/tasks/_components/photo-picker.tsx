@@ -99,12 +99,12 @@ export function PhotoPicker({
           选填 · {photos.length} / {maxPhotos} 张
         </span>
       </div>
-      <p className="text-muted-foreground text-xs leading-relaxed">
-        仅限虚构样例，请勿选择真实现场照片。PNG 或 JPEG 将在本机重命名并压缩至每张 512 KiB 以内。
-        {task.status === "returned" && !!latestPhotos(task).length && "移除只影响本次提交，不会删除之前的原图。"}
+      <p className="text-sm leading-relaxed">
+        仅限虚构 PNG、JPEG，禁止使用现场照片。本机重命名并压缩至每张 512 KiB 以内。
+        {task.status === "returned" && !!latestPhotos(task).length && "移除不删除历史原图。"}
       </p>
       {photos.some((photo) => "id" in photo && !photo.sha256) && (
-        <p className="text-muted-foreground text-xs leading-relaxed">
+        <p className="text-sm leading-relaxed">
           旧图未留存提交摘要。重提会按编号读取并核对格式、大小和本页已读内容，无法确认与首次提交的字节一致。
         </p>
       )}
@@ -120,7 +120,7 @@ export function PhotoPicker({
       )}
       {!!task.inspectionItems?.length &&
         photos.map((photo, index) => (
-          <label key={"id" in photo ? photo.id : photo.name} className="grid gap-1 text-xs">
+          <label key={"id" in photo ? photo.id : photo.name} className="grid min-w-0 gap-1 text-sm wrap-anywhere">
             第 {index + 1} 张 · {photo.name} · 对应巡视项目
             <select
               className="bg-background max-w-full min-w-0 rounded-md border p-2"
@@ -199,12 +199,12 @@ export function PhotoPicker({
         )}
       </div>
       {error && (
-        <p role="alert" className="text-destructive text-xs">
+        <p role="alert" className="text-destructive text-sm">
           {error}
         </p>
       )}
       {photos.length > 0 && (
-        <label className="flex cursor-pointer items-start gap-2 text-[0.8125rem] leading-relaxed">
+        <label className="flex cursor-pointer items-start gap-2 text-sm leading-relaxed">
           <input
             type="checkbox"
             className="mt-0.5 size-4 shrink-0 accent-(--series-primary)"

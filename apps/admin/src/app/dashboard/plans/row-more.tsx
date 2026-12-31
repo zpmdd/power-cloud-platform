@@ -51,7 +51,10 @@ export function RowMore({ row, actions }: { row: string; actions: RowAction[] })
               textValue={label}
               className="data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:text-muted-foreground cursor-pointer rounded-sm px-3 py-2 text-sm wrap-anywhere outline-none data-disabled:cursor-not-allowed"
               onSelect={() => {
-                if (trigger.current) select(trigger.current);
+                const button = trigger.current;
+                if (!button) return;
+                button.focus({ preventScroll: true });
+                select(button);
               }}
             >
               {label}

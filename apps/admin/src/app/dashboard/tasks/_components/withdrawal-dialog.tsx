@@ -95,7 +95,7 @@ export function WithdrawalDialog({ task, trigger, stale, close, refresh, verifie
   return (
     <Dialog open onOpenChange={(open) => !open && form.requestClose()}>
       <DialogContent
-        className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere"
+        className="max-h-[90dvh] overflow-y-auto wrap-anywhere sm:max-w-xl"
         showCloseButton={!form.busy}
         onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
       >
@@ -115,7 +115,7 @@ export function WithdrawalDialog({ task, trigger, stale, close, refresh, verifie
         {check?.original && (
           <fieldset disabled={form.blocked} className="min-w-0 space-y-3 text-sm">
             <p>
-              撤派后退出有效清单，原号、计划、调期记录及历史引用只读留存。全站周月报按首派日计入累计和已撤派，不计入有效或已执行。
+              撤派后退出有效清单，原号、计划、调期记录和引用只读留存。全站周月报按首派日计入累计和已撤派，不计入有效或已执行。
             </p>
             <label className="grid gap-1" htmlFor="inspection-withdraw-reason">
               撤派原因（必填，最多 1000 字）
@@ -152,9 +152,7 @@ export function WithdrawalDialog({ task, trigger, stale, close, refresh, verifie
               />
               我已与执行人员协调离线端和本单草稿。
             </label>
-            <p className="text-muted-foreground text-xs">
-              旧稿保留在原号原版。系统不会自动重派或通知终端，此确认不代表终端已收到撤派。
-            </p>
+            <p>旧稿保留在原号原版。系统不自动重派或通知终端，勾选不代表终端已收到撤派。</p>
           </fieldset>
         )}
         {form.error}
@@ -162,7 +160,7 @@ export function WithdrawalDialog({ task, trigger, stale, close, refresh, verifie
           <Button variant="outline" disabled={form.busy} onClick={form.requestClose}>
             {form.reload ? "关闭并刷新" : "取消"}
           </Button>
-          <Button disabled={!ready} onClick={confirm}>
+          <Button variant="destructive" disabled={!ready} onClick={confirm}>
             {form.busy ? "正在核对并保存…" : "确认撤派"}
           </Button>
         </DialogFooter>

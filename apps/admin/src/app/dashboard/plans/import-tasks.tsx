@@ -38,13 +38,9 @@ function Preview({ report, failed }: { report: ImportReport; failed: boolean }) 
           {report.duplicates > 0 && `（含重复 ${report.duplicates} 行）`}
         </p>
         {report.invalid > 0 ? (
-          <p className="text-destructive">尚未派单。请按行号修正错误，重新选择文件并预检。</p>
+          <p className="text-destructive">尚未派单。请修正错误行后重新预检。</p>
         ) : (
-          !failed && (
-            <p className="text-muted-foreground">
-              请逐行核对方案和起止日期，跨日计划每行也只生成一张任务。{repeatWarning}
-            </p>
-          )
+          !failed && <p>每行生成一张任务，跨日不拆单。{repeatWarning}</p>
         )}
       </div>
       <div className="max-h-[46dvh] overflow-auto rounded-lg border">
@@ -154,8 +150,8 @@ function Receipt({ tasks, close }: { tasks: PlannedTask[]; close: () => void }) 
         {rows && ` · 待核 ${pending} 单。已核部分中仍有效 ${effective} 单，已核撤派 ${withdrawn} 单。`}
         {current && !rows && " · 清单未能读取，原号待核"}
       </p>
-      <p className="text-muted-foreground text-xs">
-        按本站完整原号核对，不受当前列表筛选影响。任务年度未填时按计划开始年。退出有效清单不代表导入失败，请勿重发。
+      <p className="text-sm">
+        按本站原号核对，不受列表筛选影响。年度未填按计划开始年。退出有效清单不代表导入失败，请勿重发。
       </p>
       <Button type="button" variant="outline" size="sm" disabled={!current} onClick={() => refresh(revision + 1)}>
         重新核对原号
@@ -171,7 +167,7 @@ function Receipt({ tasks, close }: { tasks: PlannedTask[]; close: () => void }) 
               <p className="text-muted-foreground text-xs tabular-nums">
                 方案 {task.planId} V{task.planVersion} · {task.inspectionItems?.length} 项
               </p>
-              <p className="text-xs">
+              <p className="text-sm">
                 任务编号 <code className="break-all select-all">{task.id}</code> · 首派 V{task.version}
               </p>
               <ReceiptStatus state={current && !rows ? { kind: "pending" } : rows?.[index]} />
@@ -308,7 +304,7 @@ function ImportDialog({
         {!checked && !tasks && (
           <div className="space-y-4">
             <div className="bg-muted/50 flex flex-wrap items-center justify-between gap-3 rounded-lg p-3">
-              <span>本站虚构样表 · 预检不派单</span>
+              <span>仅限本站虚构数据 · 预检不派单</span>
               <Button
                 variant="outline"
                 disabled={busy}
@@ -325,8 +321,8 @@ function ImportDialog({
               </Button>
             </div>
             <p className="text-sm">仅在本文件内查重。{repeatWarning}</p>
-            <details className="text-muted-foreground text-sm">
-              <summary className="w-fit cursor-pointer">CSV 填写要求</summary>
+            <details className="text-sm">
+              <summary className="text-primary w-fit cursor-pointer">CSV 填写要求</summary>
               保留样表五列顺序，填写本站编号、当前列表中已启用的方案编号和版本。起止日均填
               YYYY-MM-DD，单日填同一天，结束日不早于开始日。同一方案与起止日不能重复，跨日只派一张。
             </details>

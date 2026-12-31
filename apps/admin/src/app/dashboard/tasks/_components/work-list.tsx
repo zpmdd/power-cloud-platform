@@ -582,13 +582,13 @@ export function WorkList({
                   action(selected).label
                 ]
           }
-          description={`${workTitle(selected)} · #${selected.id} · V${selected.version}`}
+          description={`任务编号 ${selected.id} · V${selected.version}`}
         >
           {noticeText}
           {editing.history ? (
             <>
               <TaskFacts task={selected} stationName={station.name} />
-              <Timeline task={selected} />
+              <Timeline task={selected} compact />
             </>
           ) : (
             detail(selected, false)

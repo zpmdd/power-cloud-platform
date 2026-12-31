@@ -7,6 +7,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -111,11 +112,10 @@ function RemovedDirectory({ sites }: { sites: Station[] }) {
   const reload = () => setRevision((value) => value + 1);
   return (
     <>
-      <DialogHeader className="pr-6">
+      <DialogHeader>
         <DialogTitle>已移出的巡检方案</DialogTitle>
-        <DialogDescription className="wrap-anywhere">
-          {sites.length === 1 ? sites[0].name : `所选范围共 ${sites.length} 个电站`} ·
-          仅供查阅，保留原标准绑定和各版已派任务。
+        <DialogDescription>
+          {sites.length === 1 ? sites[0].name : `所选范围共 ${sites.length} 个电站`} · 只读
         </DialogDescription>
       </DialogHeader>
       <section className="min-w-0 rounded-lg border">
@@ -123,7 +123,7 @@ function RemovedDirectory({ sites }: { sites: Station[] }) {
           label="已移出方案"
           summary={
             <>
-              已移出方案 <ExecutionScope />
+              移出记录 <ExecutionScope />
             </>
           }
           filtering={!!query}
@@ -155,6 +155,7 @@ export function RemovedPlans({ sites }: { sites: Station[] }) {
       </DialogTrigger>
       <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-5xl">
         <RemovedDirectory sites={sites} />
+        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );

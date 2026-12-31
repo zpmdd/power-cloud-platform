@@ -57,6 +57,25 @@ const change: PlanChange = {
   confirmedOfflineDrafts: true,
 };
 
+test("虚构巡检初次调整保留原计划，日期未变时不重复显示新计划", () => {
+  const html = renderToStaticMarkup(
+    createElement(PlanChangeFields, {
+      task,
+      value: {
+        plannedDate: task.plannedDate,
+        plannedEndDate: "",
+        reason: "",
+        confirmedNotStarted: false,
+        confirmedOfflineDrafts: false,
+      },
+      change: () => undefined,
+    }),
+  );
+  assert.match(html, /原计划 2026-11-01 至 2026-11-01/);
+  assert.doesNotMatch(html, /新计划 2026-11-01/);
+  assert.match(html, /新开始日期.*新结束日期.*调整原因/);
+});
+
 test("维护行更多菜单标明本单调整计划，业务年度和原计划日期分别展示", () => {
   const button = renderToStaticMarkup(
     createElement(WorkRowMenu, {

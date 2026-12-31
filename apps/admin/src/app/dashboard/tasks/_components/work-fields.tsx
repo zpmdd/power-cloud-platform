@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useContext, useState } from "react";
+import { createContext, type ReactNode, useContext, useRef, useState } from "react";
 
 import { ChevronRight, Info } from "lucide-react";
 
@@ -15,6 +15,7 @@ import {
 import { type InspectionItem, type InspectionObject, type Task, timestamp } from "@/lib/power";
 import { stationOptions } from "@/lib/station-options";
 
+import { restoreButtonFocus } from "../../_components/return-focus";
 import { useStation } from "../../_components/scope";
 import { RowInfo } from "../../organization/list-tools";
 import type { PlannedTask } from "../../plans/plan-dates";
@@ -68,6 +69,7 @@ export function WorkDialog({
   trigger: HTMLElement | null;
   children: ReactNode;
 }) {
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <Dialog
       open
@@ -76,17 +78,18 @@ export function WorkDialog({
       }}
     >
       <DialogContent
-        className="max-h-[93dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-[min(90vw,76rem)]"
+        className="@container max-h-[93dvh] overflow-y-auto wrap-anywhere sm:max-w-[min(90vw,76rem)]"
         showCloseButton={!locked}
-        onCloseAutoFocus={(event) => {
-          if (trigger?.isConnected) {
-            event.preventDefault();
-            trigger.focus();
-          }
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          heading.current?.focus({ preventScroll: true });
         }}
+        onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
       >
-        <DialogHeader className="pr-7">
-          <DialogTitle>{title}</DialogTitle>
+        <DialogHeader>
+          <DialogTitle ref={heading} tabIndex={-1} className="outline-none">
+            {title}
+          </DialogTitle>
           <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
         </DialogHeader>
         {children}

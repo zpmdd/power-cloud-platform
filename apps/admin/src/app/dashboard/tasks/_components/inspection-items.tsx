@@ -91,7 +91,7 @@ function Field({ item, value, error, disabled, change }: FieldProps) {
           {item.options.map((option) => (
             <label
               key={option}
-              className="inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-[0.8125rem] has-checked:border-(--series-primary) has-checked:bg-blue-500/5 has-disabled:cursor-default has-disabled:opacity-60"
+              className="has-checked:bg-primary/5 inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm has-checked:border-(--series-primary) has-disabled:cursor-default has-disabled:opacity-60"
             >
               <input
                 type={multiple ? "checkbox" : "radio"}
@@ -111,7 +111,7 @@ function Field({ item, value, error, disabled, change }: FieldProps) {
         </fieldset>
       )}
       {invalid && (
-        <p id={id} className="text-destructive text-xs">
+        <p id={id} className="text-destructive text-sm">
           {error}
         </p>
       )}

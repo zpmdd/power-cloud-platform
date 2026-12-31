@@ -18,6 +18,7 @@ import { timestamp } from "@/lib/power";
 import { restoreButtonFocus } from "../../_components/return-focus";
 import { useStation } from "../../_components/scope";
 import { useTaskForm } from "../../production/task-dialog";
+import { samePeriod } from "./plan-period";
 import { type AdjustableTask, adjustPlan, type PlanChange, planChangeProblem } from "./task-action";
 import { taskYear } from "./work-task";
 
@@ -39,6 +40,7 @@ export function PlanChangeFields({
   change: (next: PlanChange) => void;
 }) {
   const year = taskYear(task);
+  const end = value.plannedEndDate || value.plannedDate;
   return (
     <>
       <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-sm wrap-anywhere">
@@ -54,13 +56,13 @@ export function PlanChangeFields({
         <p>
           原计划 {task.plannedDate} 至 {task.plannedEndDate ?? task.plannedDate}
         </p>
-        {value.plannedDate && (
+        {value.plannedDate && !samePeriod(task, { plannedDate: value.plannedDate, plannedEndDate: end }) && (
           <p className="font-medium text-(--series-primary)">
-            新计划 {value.plannedDate} 至 {value.plannedEndDate || value.plannedDate}
+            新计划 {value.plannedDate} 至 {end}
           </p>
         )}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid items-end gap-3 sm:grid-cols-2">
         <label htmlFor="inspection-plan-start" className="grid min-w-0 gap-1">
           新开始日期
           <Input
@@ -84,9 +86,8 @@ export function PlanChangeFields({
           />
         </label>
       </div>
-      <p className="text-muted-foreground text-xs">
-        新开始日期限{task.workYear ? "业务年度" : "原计划开始年"} {year}{" "}
-        年，结束日期可跨年。保留原单号、派单日和巡检项目。
+      <p>
+        开始日限{task.workYear ? "业务年度" : "原计划开始年"} {year} 年，结束日可跨年。原单号、派单日和巡检项目不变。
       </p>
       <label htmlFor="inspection-plan-reason" className="grid gap-1">
         调整原因（必填，最多 1000 字）
@@ -118,7 +119,7 @@ export function PlanChangeFields({
         />
         我已与执行人员协调本单的离线草稿。
       </label>
-      <p className="text-muted-foreground text-xs">此确认不代表终端已回执。旧稿保留在原版本，不自动带入新计划。</p>
+      <p>此确认不代表终端已回执。旧稿保留在原版本，不自动带入新计划。</p>
     </>
   );
 }
@@ -149,7 +150,7 @@ export function RescheduleDialog({ task, trigger, stale, close, refresh }: Props
   return (
     <Dialog open onOpenChange={(open) => !open && form.requestClose()}>
       <DialogContent
-        className="max-h-[90dvh] grid-cols-1 overflow-y-auto"
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
         showCloseButton={!form.busy}
         onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
       >
@@ -176,7 +177,7 @@ export function RescheduleDialog({ task, trigger, stale, close, refresh }: Props
           <fieldset disabled={form.blocked} className="min-w-0 space-y-3 text-sm">
             <PlanChangeFields task={task} value={change} change={setChange} />
           </fieldset>
-          {issue && !form.reload && (
+          {issue && !form.reload && (dirty || task.plannedDate.slice(0, 4) !== taskYear(task)) && (
             <p role="status" className="text-muted-foreground mt-3 text-sm">
               {issue}
             </p>

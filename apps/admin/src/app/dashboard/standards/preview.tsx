@@ -1,7 +1,14 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { timestamp } from "@/lib/power";
@@ -56,7 +63,7 @@ function UpdateDialog({ impact, ...actions }: EditorActions & { impact: PlanImpa
     <SaveDialog
       {...actions}
       title="确认更新标准引用"
-      detail={`${plan.name} · 方案 V${plan.version} → V${plan.version + 1}。仅替换勾选的版本，保留顺序、启停、周期和其他配置。`}
+      detail={`${plan.name} · 方案 V${plan.version} → V${plan.version + 1}。仅替换勾选的标准版本，顺序和其他配置不变。`}
       path={`standards/plans/${plan.id}/references`}
       body={{ version: plan.version, bindings }}
       expectedPlan={{
@@ -89,8 +96,8 @@ function UpdateDialog({ impact, ...actions }: EditorActions & { impact: PlanImpa
               />
               {current.name} · V{current.version} → V{latest.version}
             </label>
-            <p className="text-muted-foreground text-xs">
-              本方案全期历史中，{count ?? "—"} 单留有该标准 V{current.version} 的项目快照。
+            <p className="text-muted-foreground text-sm">
+              全期留有标准 V{current.version} 快照的任务 {count ?? "—"} 单。
               {!latest.items.length && "最新版没有项目，暂不可更新。"}
             </p>
             <StandardDiff before={current} after={latest} />
@@ -226,12 +233,6 @@ export function Preview({
     close();
     onChanged();
   }
-  if (confirm && role === "operator" && !target.history && record.data && !wrongPlan) {
-    return <UpdateDialog impact={record.data} close={() => setConfirm(false)} saved={refresh} reload={refresh} />;
-  }
-  const description = target.history
-    ? "按保存时的内容与顺序回看，不改变现行版本。"
-    : "派单采用当前启用的方案及其引用版本。周期不会自动触发派单。";
   return (
     <Dialog
       open
@@ -240,13 +241,14 @@ export function Preview({
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-        <DialogHeader className="min-w-0 pr-6">
-          <DialogTitle className="leading-normal [overflow-wrap:anywhere]">
+        <DialogHeader>
+          <DialogTitle>
             {target.name} · {target.history ? "版本历史" : "方案详情"}
           </DialogTitle>
-          <DialogDescription className="wrap-anywhere">
-            {removed?.stationName ?? station.name} ·{" "}
-            {removed ? `${removed.id} · V${removed.version} 已移出目录，仅供回看原绑定与已派任务影响。` : description}
+          <DialogDescription>
+            {removed?.stationName ?? station.name} · {target.id}
+            {removed && ` · V${removed.version} 已移出目录，仅供查阅`}
+            {!target.history && " · 按启用方案及其引用版本手动派单"}
           </DialogDescription>
         </DialogHeader>
         {target.history && !history.data && <Pending {...history} />}
@@ -290,7 +292,11 @@ export function Preview({
           ) : (
             <Pending {...record} />
           ))}
+        <DialogFooter showCloseButton />
       </DialogContent>
+      {confirm && role === "operator" && !target.history && record.data && !wrongPlan && (
+        <UpdateDialog impact={record.data} close={() => setConfirm(false)} saved={refresh} reload={refresh} />
+      )}
     </Dialog>
   );
 }
