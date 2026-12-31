@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Download, FileUp, History } from "lucide-react";
 import { toast } from "sonner";
@@ -18,8 +18,10 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { ApiError, download, jsonRequest, stationPath } from "@/lib/api";
 import { timestamp } from "@/lib/power";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 import { eventStatuses, eventTypes, type Incident, type Kind, type Tool, toolStatuses } from "./records";
 
 const paths = { events: "equipment/event-imports", tools: "equipment/imports" };
@@ -135,6 +137,8 @@ function ImportRows({
                   <Button
                     variant="ghost"
                     size="sm"
+                    aria-haspopup="dialog"
+                    aria-label={`第 ${row.line} 行当前详情`}
                     onClick={() => openRecord("eventId" in row ? row.eventId : row.toolId)}
                   >
                     当前详情
@@ -146,6 +150,23 @@ function ImportRows({
         </tbody>
       </table>
     </div>
+  );
+}
+
+export function ImportPreview({ kind, report }: { kind: Kind; report?: Report }) {
+  const summary = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (report) resumeTaskFocus(summary.current);
+  }, [report]);
+  if (!report) return null;
+  return (
+    <>
+      <p ref={summary} tabIndex={-1} role="status" className="font-medium tabular-nums">
+        共 {report.total} 条 · 通过 {report.valid} 条 · 错误 {report.invalid} 条（含
+        {kind === "events" ? "重复" : "重号"} {report.duplicates} 条）
+      </p>
+      <ImportRows kind={kind} rows={report.rows} />
+    </>
   );
 }
 
@@ -284,15 +305,7 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
             {checked.notice}
           </p>
         )}
-        {report && (
-          <>
-            <p role="status" className="font-medium tabular-nums">
-              共 {report.total} 条 · 通过 {report.valid} 条 · 错误 {report.invalid} 条（含{events ? "重复" : "重号"}{" "}
-              {report.duplicates} 条）
-            </p>
-            <ImportRows kind={kind} rows={report.rows} />
-          </>
-        )}
+        <ImportPreview kind={kind} report={report} />
         <Failure failure={feedback} />
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={close}>
@@ -313,19 +326,25 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
   );
 }
 
+// “当前详情”替换批次窗，关闭详情时原行已卸载，需保留最初的常驻入口。
+export function importHistoryEntry(initial: string, trigger: HTMLButtonElement | null) {
+  return { initial, onCloseAutoFocus: (event: Event) => restoreButtonFocus(trigger, event) };
+}
+
 function ImportHistory({
   kind,
   initial,
+  onCloseAutoFocus,
   openRecord,
   close,
-}: {
+}: ReturnType<typeof importHistoryEntry> & {
   kind: Kind;
-  initial: string;
   openRecord: OpenRecord;
   close: () => void;
 }) {
   const { station, role } = useStation();
   const [id, setId] = useState(initial);
+  const openingRecord = useRef<boolean>(false);
   const path = stationPath(station.id, paths[kind]);
   const batches = useResource<{ items: Batch[] }>(role, id ? null : path);
   const detail = useResource<BatchDetail>(role, id ? `${path}/${id}` : null);
@@ -333,7 +352,13 @@ function ImportHistory({
 
   return (
     <Dialog open onOpenChange={close}>
-      <DialogContent className="sm:max-w-4xl">
+      <DialogContent
+        className="sm:max-w-4xl"
+        onCloseAutoFocus={(event) => {
+          if (openingRecord.current) event.preventDefault();
+          else onCloseAutoFocus(event);
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             {labels[kind]}
@@ -352,7 +377,14 @@ function ImportHistory({
                 {timestamp(batch.at)} · 批次 {batch.id}
               </span>
             </div>
-            <ImportRows kind={kind} rows={batch.rows} openRecord={openRecord} />
+            <ImportRows
+              kind={kind}
+              rows={batch.rows}
+              openRecord={(recordId) => {
+                openingRecord.current = true;
+                openRecord(recordId);
+              }}
+            />
           </>
         )}
         {!id && !batches.data && <Pending {...batches} />}
@@ -409,20 +441,25 @@ export function RecordImports({
 }: {
   kind: Kind;
   imported: (month?: string) => void;
-  openRecord: OpenRecord;
+  openRecord: (id: string, onCloseAutoFocus: (event: Event) => void) => void;
 }) {
   const { role } = useStation();
+  const importButton = useRef<HTMLButtonElement>(null);
   const [upload, setUpload] = useState(false);
-  const [history, setHistory] = useState<string | null>(null);
+  const [history, setHistory] = useState<ReturnType<typeof importHistoryEntry> | null>(null);
   return (
     <>
-      <Button variant="outline" onClick={() => setHistory("")}>
+      <Button
+        variant="outline"
+        aria-haspopup="dialog"
+        onClick={(event) => setHistory(importHistoryEntry("", event.currentTarget))}
+      >
         <History />
         {kind === "events" ? "事件导入记录" : "导入记录"}
       </Button>
       {role === "operator" && (
         <>
-          <Button variant="outline" onClick={() => setUpload(true)}>
+          <Button ref={importButton} variant="outline" aria-haspopup="dialog" onClick={() => setUpload(true)}>
             <FileUp />
             {kind === "events" ? "导入事件 CSV" : "导入 CSV"}
           </Button>
@@ -432,7 +469,7 @@ export function RecordImports({
               close={() => setUpload(false)}
               done={(batch) => {
                 setUpload(false);
-                setHistory(batch.id);
+                setHistory(importHistoryEntry(batch.id, importButton.current));
                 const first = batch.rows[0];
                 imported(first && "eventId" in first ? first.occurredAt.slice(0, 7) : undefined);
                 toast.success(`已导入 ${batch.imported} 条${labels[kind]}记录`);
@@ -441,14 +478,14 @@ export function RecordImports({
           )}
         </>
       )}
-      {history !== null && (
+      {history && (
         <ImportHistory
+          {...history}
           kind={kind}
-          initial={history}
           close={() => setHistory(null)}
           openRecord={(id) => {
             setHistory(null);
-            openRecord(id);
+            openRecord(id, history.onCloseAutoFocus);
           }}
         />
       )}

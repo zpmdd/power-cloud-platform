@@ -151,7 +151,7 @@ export default function EquipmentPage() {
         if (firstMonth) update({ month: firstMonth });
         list.reload();
       }}
-      openRecord={(id) => setDialog({ id, revision: 0 })}
+      openRecord={(id, onCloseAutoFocus) => setDialog({ id, onCloseAutoFocus, revision: 0 })}
     />
   );
   const add = role === "operator" && (
