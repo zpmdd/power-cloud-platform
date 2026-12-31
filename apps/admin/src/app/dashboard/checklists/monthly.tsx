@@ -320,7 +320,7 @@ function ReportDialog({
       }}
     >
       <DialogContent
-        className="flex max-h-[90dvh] min-w-0 flex-col overflow-y-auto overscroll-contain sm:max-w-3xl"
+        className="flex max-h-[90dvh] min-w-0 flex-col overflow-y-auto overscroll-contain max-sm:gap-2 sm:max-w-3xl [@media(max-height:42rem)]:gap-2"
         showCloseButton={!busy && !review.busy}
         onOpenAutoFocus={(event) => {
           if (!editing && heading.current) {
@@ -329,18 +329,20 @@ function ReportDialog({
           }
         }}
       >
-        <DialogHeader className="shrink-0">
-          <DialogTitle ref={heading} tabIndex={-1}>
+        <DialogHeader className="shrink-0 max-sm:pb-2">
+          <DialogTitle ref={heading} tabIndex={-1} className="flex flex-wrap items-baseline gap-x-3">
             {title}
+            {report && <span className="text-sm font-normal whitespace-nowrap">{monthLabel(report.month)}</span>}
           </DialogTitle>
-          <DialogDescription className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+          <DialogDescription className="flex flex-wrap gap-x-2 text-sm sm:gap-x-3 sm:gap-y-1">
             <span>{station.name}</span>
             {report && (
               <>
-                <span className="whitespace-nowrap">{monthLabel(report.month)}</span>
                 <span>{report.project}</span>
-                <span className="whitespace-nowrap">模板 V{report.templateVersion}</span>
-                {report.id && <span className="whitespace-nowrap">记录 V{report.version}</span>}
+                <span className="flex flex-wrap gap-x-2 whitespace-nowrap">
+                  <span>模板 V{report.templateVersion}</span>
+                  {report.id && <span>记录 V{report.version}</span>}
+                </span>
               </>
             )}
           </DialogDescription>
@@ -348,13 +350,13 @@ function ReportDialog({
         {!report && <Pending {...detail} />}
         {report && (
           <>
-            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm tabular-nums">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm tabular-nums sm:gap-x-3">
               <Status value={report.status} />
               <span aria-live="polite">
                 {refilling ? "本次重填" : progressLabel}已填 {filled} / {items.length} 项 · 异常 {issues} 项
               </span>
               {editing && (
-                <div className="ml-auto flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2 sm:ml-auto">
                   <Button
                     type="button"
                     size="sm"
@@ -409,21 +411,21 @@ function ReportDialog({
               </p>
             )}
             {editing ? (
-              <div className="min-h-24 min-w-0 divide-y overflow-y-auto border-t px-1">
+              <div className="min-w-0 shrink-0 divide-y border-t px-1 sm:[@media(min-height:42rem)]:min-h-24 sm:[@media(min-height:42rem)]:shrink sm:[@media(min-height:42rem)]:overflow-y-auto">
                 {items.map((item, index) => (
                   <fieldset
                     key={item.id}
                     id={`${formId}-${item.id}`}
                     tabIndex={-1}
                     aria-label={`第 ${index + 1} 项 · ${item.category} · ${item.name}`}
-                    className="focus-within:bg-muted/50 focus:ring-ring min-w-0 space-y-2 rounded-md px-2 py-3 focus:ring-2 focus:ring-inset"
+                    className="focus-within:bg-muted/50 focus:ring-ring min-w-0 space-y-2 rounded-md px-1 py-2 focus:ring-2 focus:ring-inset sm:px-2 sm:py-3"
                     onFocusCapture={() => {
                       currentItem.current = item.id;
                     }}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="min-w-0 flex-1 basis-52 [overflow-wrap:anywhere]">
-                        <p className="text-muted-foreground mb-1 text-sm">{item.category}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                      <div className="flex min-w-0 flex-1 basis-52 flex-wrap items-baseline gap-x-2 wrap-anywhere sm:block">
+                        <p className="text-muted-foreground text-sm sm:mb-1">{item.category}</p>
                         <p className="font-medium">
                           {index + 1}. {item.name}
                         </p>
@@ -434,7 +436,6 @@ function ReportDialog({
                         onValueChange={(result) => change({ ...item, result })}
                       />
                     </div>
-                    {showTrace && <ItemTrace item={item} />}
                     <Textarea
                       rows={1}
                       maxLength={300}
@@ -445,6 +446,7 @@ function ReportDialog({
                       className="min-h-9 text-sm"
                       onChange={(event) => change({ ...item, note: event.target.value })}
                     />
+                    {showTrace && <ItemTrace item={item} />}
                   </fieldset>
                 ))}
               </div>
