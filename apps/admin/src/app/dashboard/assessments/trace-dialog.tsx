@@ -25,25 +25,62 @@ import { RecordDetails } from "./assessment-dialog";
 import { type Assessment, kinds, yuan } from "./assessments";
 import { matchesTrace, type RecordTrace, withdrawalBlock, withdrawalRecorded, withdrawalRequest } from "./record-trace";
 
+// 原号查询只合并相同的台账读数。初登快照仅记有无补充材料，原单和附图仍按详情展示。
+function matchesInitial({ source, active, withdrawal, initial, record, registration }: RecordTrace) {
+  const [first] = record.history;
+  const fields = ["stationId", "id", "month", "registeredAt", "itemId", "itemName", "kind", "unit"] as const;
+  return (
+    source === "manual" &&
+    active === true &&
+    withdrawal === null &&
+    initial?.version === 1 &&
+    record.version === 1 &&
+    initial.status === "pending" &&
+    record.status === initial.status &&
+    initial.hasSupplement === Boolean(record.supplement) &&
+    fields.every((key) => typeof initial[key] === "string" && initial[key].trim() && initial[key] === record[key]) &&
+    Number.isFinite(initial.value) &&
+    initial.value === record.value &&
+    Number.isSafeInteger(initial.amountFen) &&
+    initial.amountFen === record.amountFen &&
+    record.history.length === 1 &&
+    registration?.action === "register" &&
+    registration.version === 1 &&
+    registration.role === "operator" &&
+    registration.at === record.registeredAt &&
+    typeof registration.note === "string" &&
+    !!registration.note.trim() &&
+    first.action === registration.action &&
+    first.version === registration.version &&
+    first.role === registration.role &&
+    first.at === registration.at &&
+    first.note === registration.note
+  );
+}
+
 export function TraceDetails({
   trace,
   allowItemName,
   eligible = false,
+  lookup = false,
 }: {
   trace: RecordTrace;
   allowItemName: boolean;
   eligible?: boolean;
+  lookup?: boolean;
 }) {
   const { record, initial, active, registration, withdrawal } = trace;
+  const lookupInitial = lookup && matchesInitial(trace) ? "lookup" : undefined;
+  const verifiedInitial = eligible ? "review" : lookupInitial;
   return (
     <div className="space-y-3 text-sm wrap-anywhere">
-      {!eligible && (
+      {!verifiedInitial && (
         <p>
           {trace.month} · {trace.source === "manual" ? "人工初登" : "来源未核明"} ·{" "}
           {active ? "有效记录" : "已撤回，仅留存，不计入有效汇总"}
         </p>
       )}
-      {!eligible && initial && (
+      {!verifiedInitial && initial && (
         <p>
           初登原值 V{initial.version}　{initial.itemName} · {number(initial.value)} {initial.unit} ·{" "}
           {kinds[initial.kind]} {yuan(initial.amountFen)} 元
@@ -51,13 +88,15 @@ export function TraceDetails({
       )}
       {!registration && <p>缺少初登记录。</p>}
       {withdrawal && <p>退出版本 V{withdrawal.version}，原号与初登信息保留。</p>}
-      <RecordDetails record={record} originalView allowItemName={allowItemName} verifiedInitial={eligible} />
+      <RecordDetails record={record} originalView allowItemName={allowItemName} verifiedInitial={verifiedInitial} />
       {eligible && (
-        <p className="bg-destructive/5 border-destructive/40 rounded-md border p-3">
-          撤回后，该站 {trace.month} 的{kinds[record.kind]}有效记录减少一笔，{kinds[record.kind]}合计减少{" "}
-          <strong className="font-semibold whitespace-nowrap tabular-nums">{yuan(record.amountFen)} 元</strong>。
-          明细、年度汇总和导出均不再计入。保留原号，不自动重录。
-        </p>
+        <div className="bg-destructive/5 border-destructive/40 rounded-md border p-3 text-balance">
+          <p>
+            撤回后，该站 {trace.month} 的{kinds[record.kind]}有效记录减少一笔，{kinds[record.kind]}合计减少{" "}
+            <strong className="font-semibold whitespace-nowrap tabular-nums">{yuan(record.amountFen)} 元</strong>。
+          </p>
+          <p>明细、年度汇总和导出均不再计入。保留原号，不自动重录。</p>
+        </div>
       )}
     </div>
   );
@@ -178,7 +217,14 @@ export function TraceDialog(props: Props) {
             reload={source.reload}
           />
         )}
-        {trace && site && <TraceDetails trace={trace} allowItemName={site.allowItemName} eligible={eligible} />}
+        {trace && site && (
+          <TraceDetails
+            trace={trace}
+            allowItemName={site.allowItemName}
+            eligible={eligible}
+            lookup={"sites" in props}
+          />
+        )}
         {blocked && (
           <p role="status" className="rounded-md border p-3 text-sm">
             {blocked}

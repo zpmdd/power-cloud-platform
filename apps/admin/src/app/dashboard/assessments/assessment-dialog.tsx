@@ -73,15 +73,24 @@ export function RecordDetails({
   record: Detail;
   originalView?: boolean;
   allowItemName: boolean;
-  verifiedInitial?: boolean;
+  verifiedInitial?: "review" | "lookup";
 }) {
   const original = record.supplement?.original && originalForService(record.supplement.original, allowItemName);
   const withdrawn = record.history.some((event) => event.action === "withdraw");
   return (
     <div className="space-y-4">
-      <p className="text-sm wrap-anywhere">
-        记录号　{record.id} · {verifiedInitial ? `人工初登原值 V${record.version} · 有效记录` : `V${record.version}`}
-      </p>
+      {verifiedInitial ? (
+        <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm wrap-anywhere">
+          <span>记录号　{record.id}</span>
+          {verifiedInitial === "lookup" && <span className="whitespace-nowrap tabular-nums">{record.month}</span>}
+          <span className="whitespace-nowrap">人工初登原值 V{record.version}</span>
+          <span className="whitespace-nowrap">有效记录</span>
+        </p>
+      ) : (
+        <p className="text-sm wrap-anywhere">
+          记录号　{record.id} · V{record.version}
+        </p>
+      )}
       <dl className="bg-muted/60 grid grid-cols-2 gap-3 rounded-lg p-3 text-sm wrap-anywhere tabular-nums">
         {[
           [original?.itemName ? "台账考核项" : "考核项", record.itemName],

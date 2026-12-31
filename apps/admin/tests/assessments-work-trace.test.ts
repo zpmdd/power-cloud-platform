@@ -66,17 +66,51 @@ test("虚构同名考核项按选中笔核对原月和版次，仅携带本笔�
     reason,
     confirmed: true,
   });
-  const html = renderToStaticMarkup(createElement(TraceDetails, { trace, allowItemName: true }));
+  const html = renderToStaticMarkup(createElement(TraceDetails, { trace, allowItemName: true, lookup: true }));
   for (const text of ["人工初登", row.month, selected.id, row.itemName, "2.45 元", registration.note])
     assert.ok(html.includes(text));
-  assert.ok(html.includes(`初登原值 V1　${row.itemName} · 2 次 · 奖励 2.45 元`));
+  assert.equal(html.split("2.45 元").length - 1, 1);
+  assert.doesNotMatch(html, /撤回后/);
+});
+
+test("虚构原号查询合并同版台账读数，保留月份、附图入口和登记说明", () => {
+  const attachment = {
+    name: "虚构附图.png",
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQLNkLAAH0AUtDk1unAAAAAElFTkSuQmCC",
+  };
+  const withImage: RecordTrace = {
+    ...trace,
+    initial: { ...row, hasSupplement: true },
+    record: { ...trace.record, supplement: { attachment, remark: "虚构补充备注" } },
+    withdrawalCandidate: false,
+    withdrawalBlockReason: "已有补充材料",
+  };
+  const html = renderToStaticMarkup(
+    createElement(TraceDetails, { trace: withImage, allowItemName: true, lookup: true }),
+  );
+  const text = html.replace(/<[^>]+>/g, " ");
+  assert.ok(html.includes(`>${row.month}</span>`));
+  for (const label of [
+    row.id,
+    "人工初登原值 V1",
+    "有效记录",
+    row.itemName,
+    "2 次",
+    "2.45 元",
+    registration.note,
+    "虚构补充备注",
+  ])
+    assert.equal(text.split(label).length - 1, 1, label);
+  assert.ok(html.includes(`aria-label="预览 ${row.itemName} · ${attachment.name}"`));
   assert.doesNotMatch(html, /撤回后/);
 });
 
 test("虚构单笔核对只列一组初登读数，奖励合计的减少额和单位另列", () => {
   const eligible = withdrawalBlock(trace, row, "operator", true) === undefined;
   const html = renderToStaticMarkup(createElement(TraceDetails, { trace, allowItemName: true, eligible }));
-  assert.ok(html.includes(`记录号　${row.id} · 人工初登原值 V1 · 有效记录`));
+  assert.ok(html.includes(`记录号　${row.id}</span>`));
+  assert.match(html, />人工初登原值 V1<\/span>.*>有效记录<\/span>/);
   for (const text of [row.itemName, "2 次", registration.note]) assert.equal(html.split(text).length - 1, 1);
   assert.match(html, /奖励金额<\/dt><dd[^>]*>2\.45 元<\/dd>/);
   assert.match(html, /奖励合计减少 <strong class="[^"]*whitespace-nowrap[^"]*">2\.45 元<\/strong>/);
@@ -98,7 +132,8 @@ test("虚构原号保留初登及退出事件，撤回前阶段与有效范围�
     },
   };
   assert.ok(withdrawalRecorded(trace, saved, withdrawalRequest(trace, reason, true)));
-  const html = renderToStaticMarkup(createElement(TraceDetails, { trace: saved, allowItemName: true }));
+  const html = renderToStaticMarkup(createElement(TraceDetails, { trace: saved, allowItemName: true, lookup: true }));
+  assert.equal(html.split("2.45 元").length - 1, 2);
   for (const text of [
     "已撤回",
     "不计入有效汇总",
@@ -121,6 +156,6 @@ test("虚构旧笔按原号查阅，来源未知时保留初登事实和服务�
   };
   assert.ok(matchesTrace(old, site.id, row.id));
   assert.equal(withdrawalBlock(old, row, "operator", true), old.withdrawalBlockReason);
-  const html = renderToStaticMarkup(createElement(TraceDetails, { trace: old, allowItemName: true }));
+  const html = renderToStaticMarkup(createElement(TraceDetails, { trace: old, allowItemName: true, lookup: true }));
   assert.ok(html.includes("来源未核明") && html.includes(registration.note));
 });
