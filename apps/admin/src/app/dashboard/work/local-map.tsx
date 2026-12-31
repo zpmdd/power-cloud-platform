@@ -78,7 +78,7 @@ export function useLocalMap() {
       )}
       <span id={hint}>虚构 PNG / JPEG ≤ {limitMiB} MiB · 仅本机预览，不上传或保存</span>
       {(error || (file && !url)) && (
-        <span role="status" className="text-destructive">
+        <span role="status" className={error ? "text-destructive" : undefined}>
           {error || "正在读取底图…"}
         </span>
       )}

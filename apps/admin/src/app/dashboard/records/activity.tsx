@@ -144,9 +144,14 @@ function ActorNumber({ id }: { id: Activity["actorId"] }) {
           {short}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" aria-label="操作人完整业务编号">
+      <PopoverContent
+        align="end"
+        collisionPadding={8}
+        aria-label="操作人完整业务编号"
+        className="max-h-(--radix-popover-content-available-height) max-w-[calc(100vw-1rem)] gap-1 overflow-y-auto overscroll-contain p-3"
+      >
         <p className="text-muted-foreground text-[length:var(--work-label)]">操作人业务编号</p>
-        <code className="text-sm break-all select-all">{id}</code>
+        <code className="text-sm leading-relaxed break-all select-all">{id}</code>
       </PopoverContent>
     </Popover>
   );
@@ -254,10 +259,7 @@ export function StationActivity() {
   return (
     <section className="panel overflow-hidden">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b p-4 @xl:px-5">
-        <div className="flex flex-wrap items-baseline gap-x-3">
-          <h2 className="panel-title">成功变更</h2>
-          <span className="text-muted-foreground">启用记录后 · 只读</span>
-        </div>
+        <h2 className="panel-title">启用记录后的成功变更</h2>
         <div className="flex flex-wrap items-center gap-2">
           <Select value={resource} onValueChange={selectResource}>
             <SelectTrigger className="max-w-full" aria-label="按业务分类筛选">

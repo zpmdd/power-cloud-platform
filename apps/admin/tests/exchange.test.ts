@@ -155,6 +155,25 @@ const streams: Overview = {
     { kind: "inspection", recordId: "demo-t", recordVersion: 1, value: "assigned" },
   ],
 };
+
+test("虚构站首次打开采集与订阅表单显示字段、单位和本地发布范围，空草稿不提示错误", () => {
+  const receive = renderToStaticMarkup(
+    createElement(ReceiveForm, { data: streams, draft: draftFor(streams), writer, change }),
+  );
+  assert.match(receive, /消息号/);
+  assert.match(receive, /设备读数（kWh）/);
+  assert.match(receive, /发生时间（东八区）/);
+  assert.match(receive, /接收样例/);
+  assert.doesNotMatch(receive, /role="alert"|aria-invalid="true"|请填写数字读数/);
+  const share = renderToStaticMarkup(
+    createElement(ShareForm, { data: streams, selection: selectMessage(streams), writer, change }),
+  );
+  assert.match(share, /<section[^>]*id="exchange-share"[^>]*aria-label="订阅与本地发布"/);
+  assert.match(share, /采集来源/);
+  assert.match(share, /本地收件箱/);
+  assert.match(share, /发布到本地/);
+});
+
 test("只保护未发送采集输入与纠正，浏览和更换默认关联不占用离开保护", () => {
   assert.equal(hasCaptureInput(initial), false);
   assert.equal(hasCaptureInput({ ...initial, source: "meter-b", deviceId: "S1-D2", taskId: "demo-t" }), false);

@@ -81,9 +81,11 @@ function Links({ data, message: m }: { data: Overview; message: Message }) {
         ) : (
           <p className="text-muted-foreground text-[length:var(--work-label)]">旧版电量 · 发生时间与延迟未记录</p>
         )}
-        <details className="mt-1 text-[length:var(--work-label)]">
-          <summary className="cursor-pointer">消息编号与关联</summary>
-          <p>消息 {m.id}</p>
+        <details className="mt-1 space-y-1 text-[length:var(--work-label)]">
+          <summary className="focus-visible:outline-ring rounded py-1 focus-visible:outline-2">消息编号与关联</summary>
+          <p>
+            消息 <span className="select-all">{m.id}</span>
+          </p>
           {"deviceId" in m && (
             <>
               <p>缺陷 {m.defectId ?? "未关联"}</p>
@@ -148,7 +150,9 @@ function Delivery({ p, writer }: { p: Publication; writer?: Writer }) {
       </p>
       {p.status === "failed" && <p>{canRetry(p) ? `可重试 ${p.retriesLeft} 次` : "重试已用完，告警保留"}</p>}
       <details className="my-1 text-[length:var(--work-label)]">
-        <summary className="cursor-pointer">投递历史（{p.history.length}）</summary>
+        <summary className="focus-visible:outline-ring rounded py-1 focus-visible:outline-2">
+          投递历史（{p.history.length}）
+        </summary>
         <p>发布 {p.id}</p>
         <p>订阅 {p.subscriptionId}</p>
         <ol className="space-y-1">

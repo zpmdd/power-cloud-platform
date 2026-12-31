@@ -73,17 +73,18 @@ export function Tasks() {
                 side="top"
                 sideOffset={6}
                 collisionPadding={8}
-                className="bg-popover text-popover-foreground ring-foreground/10 z-50 max-h-(--radix-popover-content-available-height) w-64 max-w-[calc(100vw-1rem)] overflow-auto rounded-lg p-3 text-[length:var(--work-body)] shadow-md ring-1"
+                className="bg-popover text-popover-foreground ring-foreground/10 z-50 max-h-(--radix-popover-content-available-height) w-72 max-w-[calc(100vw-1rem)] overflow-auto overscroll-contain rounded-lg p-3 text-[length:var(--work-body)] shadow-md ring-1"
               >
-                <div className="mb-2 font-medium">
-                  {period} · 本站{title}
+                <div className="mb-2 flex flex-wrap items-baseline justify-between gap-1 border-b pb-2">
+                  <strong className="font-medium">本站{title}</strong>
+                  <span className="text-muted-foreground tabular-nums">{period}</span>
                 </div>
-                {scope && <p className="mb-2">{scope}</p>}
+                {scope && <div className="mb-2">{scope}</div>}
                 <ul className="space-y-1.5 tabular-nums">
                   {details.map(({ label, value }) => (
-                    <li key={label} className="flex justify-between gap-2">
+                    <li key={label} className="flex flex-wrap justify-between gap-x-2">
                       <span>{label}</span>
-                      <span>{number(value)} 项</span>
+                      <span className="ml-auto whitespace-nowrap">{number(value)} 项</span>
                     </li>
                   ))}
                 </ul>

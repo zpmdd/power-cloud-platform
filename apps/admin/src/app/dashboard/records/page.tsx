@@ -137,7 +137,7 @@ function Rows({
           }}
         />
       )}
-      <div className="[&_label]:text-muted-foreground mt-3 grid grid-cols-1 items-end gap-3 border-t p-4 @min-[500px]:grid-cols-2 @min-[820px]:grid-cols-3 [&_button[role=combobox]]:h-[36px] [&_button[role=combobox]]:w-full [&_input]:h-[36px] [&_label]:text-[length:var(--work-label)]">
+      <div className="[&_label]:text-muted-foreground mt-3 grid grid-cols-1 items-end gap-3 border-t p-4 @min-[500px]:grid-cols-2 @min-[820px]:grid-cols-3 [&_button[role=combobox]]:h-auto [&_button[role=combobox]]:min-h-[36px] [&_button[role=combobox]]:w-full [&_button[role=combobox]]:py-[3px] [&_input]:h-[36px] [&_label]:text-[length:var(--work-label)]">
         {section === "inspections" && (
           <>
             <div className="grid min-w-0 gap-1">
@@ -195,19 +195,23 @@ function Rows({
                 id="records-choice"
                 aria-label={tasks ? `按${choiceLabel}名称筛选` : "按设备类型筛选"}
                 title={choice ? nameChoice(choice) : undefined}
-                className="min-w-0 *:data-[slot=select-value]:min-w-0"
+                className="min-w-0 text-left *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0"
               >
                 <SelectValue>
-                  <span className="truncate whitespace-pre">
+                  <span className="wrap-anywhere whitespace-pre-wrap">
                     {choice ? nameChoice(choice) : `全部${choiceLabel}`}
                     {choice && !choices.includes(choice) && "（本年度无记录）"}
                   </span>
                 </SelectValue>
               </SelectTrigger>
-              <SelectContent position="popper" collisionPadding={8} className="max-w-[min(26rem,90vw)]">
+              <SelectContent
+                position="popper"
+                collisionPadding={8}
+                className="max-w-[min(max(26rem,var(--radix-select-trigger-width)),calc(100vw-1rem))] [&_[data-slot=select-item]>span:last-child]:min-w-0"
+              >
                 <SelectItem value="all">全部{choiceLabel}</SelectItem>
                 {choice && !choices.includes(choice) && (
-                  <SelectItem disabled value={`name:${choice}`}>
+                  <SelectItem disabled value={`name:${choice}`} className="wrap-anywhere whitespace-pre-wrap">
                     {nameChoice(choice)}（本年度无记录）
                   </SelectItem>
                 )}

@@ -104,7 +104,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
         collisionPadding={10}
         sideOffset={6}
         data-fixed-preview=""
-        className="max-h-[min(78dvh,var(--radix-popover-content-available-height))] w-88 max-w-[calc(100vw-20px)] gap-0 overflow-hidden rounded-xl p-0 shadow-lg"
+        className="max-h-[min(78dvh,var(--radix-popover-content-available-height))] w-88 max-w-[calc(100vw-20px)] gap-0 overflow-y-auto overscroll-contain rounded-xl p-0 shadow-lg"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           focusSearch();
@@ -144,7 +144,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
           value={selected?.href ?? ""}
           onValueChange={setSelection}
           loop
-          className="h-auto min-h-0 p-1"
+          className="h-auto min-h-0 p-1 [@media(max-height:30rem)]:shrink-0"
         >
           <div className="relative shrink-0">
             <CommandInput
@@ -160,6 +160,10 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
                 variant="ghost"
                 aria-label="清除标签搜索"
                 className="absolute top-2 right-2"
+                onKeyDown={(event) => {
+                  // 回车只激活清除按钮，避免命令列表同时打开选中页。
+                  if (event.key === "Enter") event.stopPropagation();
+                }}
                 onClick={() => {
                   clear();
                   input.current?.focus();
@@ -192,7 +196,7 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
                           onSelect={() => navigate(href)}
                           data-checked={active}
                           className={cn(
-                            "min-h-9 gap-2.5 rounded-md px-2 py-1.5 data-selected:bg-blue-500/10",
+                            "min-h-9 gap-2.5 rounded-md px-2 py-1.5 data-selected:bg-(--row-selected)",
                             active && "font-medium text-(--series-primary) data-selected:text-(--series-primary)",
                           )}
                         >
@@ -203,8 +207,8 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
                                 <Pin aria-label="已固定" className="size-3.5 text-(--series-primary)" />
                               )}
                             </span>
-                            {detail && (
-                              <span className="text-xs leading-snug font-normal text-pretty [overflow-wrap:anywhere] [word-break:keep-all] text-(--axis-ink) tabular-nums">
+                            {detail && detail !== title && (
+                              <span className="leading-snug font-normal text-pretty [overflow-wrap:anywhere] [word-break:keep-all] text-(--axis-ink) text-[length:var(--work-label)] tabular-nums">
                                 {detail}
                               </span>
                             )}
@@ -217,58 +221,54 @@ export function TabManager({ onNavigate }: { onNavigate: (href: string) => void 
             )}
           </CommandList>
         </Command>
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-t p-2">
-          {history ? (
-            <span className="px-1 py-1 text-xs text-(--axis-ink)">选择标签重新打开页面</span>
-          ) : (
-            <>
-              {permanent ? (
-                <span className="px-1.5 text-xs text-(--axis-ink)">首页常驻</span>
-              ) : (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={!hasCurrent}
-                  aria-label={activePin ? "取消固定" : "固定当前标签"}
-                  aria-pressed={activePin}
-                  onClick={() => togglePin(path)}
-                  className="gap-1 px-1.5 text-xs"
-                >
-                  {activePin ? <PinOff /> : <Pin />}
-                  {activePin ? "取消固定" : "固定当前"}
-                </Button>
-              )}
+        {!history && (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-t p-2">
+            {permanent ? (
+              <span className="px-1.5 text-xs text-(--axis-ink)">首页常驻</span>
+            ) : (
               <Button
                 size="sm"
                 variant="ghost"
+                disabled={!hasCurrent}
+                aria-label={activePin ? "取消固定" : "固定当前标签"}
+                aria-pressed={activePin}
+                onClick={() => togglePin(path)}
                 className="gap-1 px-1.5 text-xs"
-                aria-label="关闭其他标签"
-                title="保留当前标签和固定标签"
-                disabled={!hasCurrent || !others.length}
-                onClick={() => {
-                  closeTabs(others);
-                  clear();
-                  focusSearch();
-                }}
               >
-                <X />
-                关闭其他
+                {activePin ? <PinOff /> : <Pin />}
+                {activePin ? "取消固定" : "固定当前"}
               </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="gap-1 px-1.5 text-xs"
-                aria-label="重新打开已关闭的标签"
-                title={restore ? `恢复 ${restore.title}` : "没有可恢复的标签"}
-                disabled={!restore}
-                onClick={() => navigate(closed[0])}
-              >
-                <RotateCcw />
-                恢复
-              </Button>
-            </>
-          )}
-        </div>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="gap-1 px-1.5 text-xs"
+              aria-label="关闭其他标签"
+              title="保留当前标签和固定标签"
+              disabled={!hasCurrent || !others.length}
+              onClick={() => {
+                closeTabs(others);
+                clear();
+                focusSearch();
+              }}
+            >
+              <X />
+              关闭其他
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="gap-1 px-1.5 text-xs"
+              aria-label="重新打开已关闭的标签"
+              title={restore ? `恢复 ${restore.title}` : "没有可恢复的标签"}
+              disabled={!restore}
+              onClick={() => navigate(closed[0])}
+            >
+              <RotateCcw />
+              恢复
+            </Button>
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   );

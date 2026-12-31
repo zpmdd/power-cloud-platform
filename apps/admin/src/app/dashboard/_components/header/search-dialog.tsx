@@ -20,9 +20,14 @@ function SearchMenu() {
   const [query, setQuery] = useState("");
   const groups = searchGroups(query, recent, available);
   return (
-    <Command loop shouldFilter={false} label="搜索功能">
+    <Command
+      loop
+      shouldFilter={false}
+      label="搜索功能"
+      className="h-auto max-h-[calc(100dvh-2rem)] p-2 *:data-[slot=command-input-wrapper]:shrink-0 *:data-[slot=command-input-wrapper]:pr-[44px]"
+    >
       <CommandInput value={query} onValueChange={setQuery} placeholder="搜索功能、报表或操作…" />
-      <CommandList className="max-h-[min(70vh,24rem)]">
+      <CommandList className="max-h-[min(70dvh,24rem)] min-h-0 overscroll-contain">
         <CommandEmpty>{available.length ? "未找到匹配的功能" : "正在加载导航…"}</CommandEmpty>
         {groups.map(({ title, links }) => (
           <CommandGroup key={title} heading={title}>
@@ -55,7 +60,7 @@ function SearchMenu() {
                 >
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5 wrap-anywhere">
                     <span>{page.title}</span>
-                    {detail && <span className="text-muted-foreground text-xs">{detail}</span>}
+                    {detail && <span className="text-muted-foreground text-[length:var(--work-label)]">{detail}</span>}
                   </span>
                 </CommandItem>
               );
@@ -86,7 +91,6 @@ export function SearchDialog() {
   return (
     <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
       <DialogContent
-        showCloseButton={false}
         className="gap-0 overflow-hidden p-0 sm:max-w-md"
         onOpenAutoFocus={(event) => {
           const element = document.activeElement;

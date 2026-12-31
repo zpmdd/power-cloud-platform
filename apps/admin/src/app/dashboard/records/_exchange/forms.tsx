@@ -63,13 +63,21 @@ export function Picker({
         onValueChange={(v) => change(v === "none" ? "" : v.slice(3))}
         disabled={disabled || !options.length}
       >
-        <SelectTrigger id={id} title={title} className="w-full min-w-0 text-left *:data-[slot=select-value]:min-w-0">
+        <SelectTrigger
+          id={id}
+          title={title}
+          className="min-h-[36px] w-full min-w-0 py-[3px] text-left wrap-anywhere whitespace-normal data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0"
+        >
           <SelectValue placeholder={options.length ? "请选择" : "暂无可选记录"}>{title}</SelectValue>
         </SelectTrigger>
-        <SelectContent position="popper" collisionPadding={8} className="max-w-[min(32rem,calc(100vw-1rem))]">
+        <SelectContent
+          position="popper"
+          collisionPadding={8}
+          className="max-w-[min(max(32rem,var(--radix-select-trigger-width)),calc(100vw-1rem))]"
+        >
           {empty && <SelectItem value="none">{empty}</SelectItem>}
           {options.map(([key, name]) => (
-            <SelectItem key={key} textValue={name} value={`id:${key}`}>
+            <SelectItem key={key} textValue={name} value={`id:${key}`} className="*:last:min-w-0">
               <span className="[overflow-wrap:anywhere] whitespace-normal">{name}</span>
             </SelectItem>
           ))}
@@ -121,6 +129,25 @@ function EnergyFields({ data, draft, change, disabled, locked }: Fields<EnergyDr
           disabled={locked}
           change={(id) => update({ taskId: id || null })}
         />
+        <div className="min-w-0 space-y-1.5 @min-[920px]:col-span-2">
+          <Label htmlFor="exchange-kwh">设备读数（kWh）</Label>
+          <div className="flex flex-wrap gap-2 [&_input]:min-w-0 [&_input]:flex-[1_1_7rem]">
+            <Input
+              id="exchange-kwh"
+              disabled={disabled}
+              autoComplete="off"
+              inputMode="decimal"
+              placeholder="0 至 10 亿的整数"
+              value={draft.reading}
+              onChange={(e) => update({ reading: e.target.value })}
+            />
+            {!draft.correctsId && (
+              <Button type="button" variant="outline" disabled={disabled} onClick={() => update({ reading: "-1" })}>
+                填入坏读数
+              </Button>
+            )}
+          </div>
+        </div>
       </div>
       {missingTask && (
         <div role="status" className="flex flex-wrap items-center gap-2">
@@ -152,26 +179,6 @@ function EnergyFields({ data, draft, change, disabled, locked }: Fields<EnergyDr
           </Button>
         </div>
       )}
-
-      <div className="min-w-0 space-y-1.5">
-        <Label htmlFor="exchange-kwh">设备读数（kWh）</Label>
-        <div className="flex flex-wrap gap-2 [&_input]:min-w-0 [&_input]:flex-[1_1_7rem]">
-          <Input
-            id="exchange-kwh"
-            disabled={disabled}
-            autoComplete="off"
-            inputMode="decimal"
-            placeholder="0 至 10 亿的整数"
-            value={draft.reading}
-            onChange={(e) => update({ reading: e.target.value })}
-          />
-          {!draft.correctsId && (
-            <Button type="button" variant="outline" disabled={disabled} onClick={() => update({ reading: "-1" })}>
-              填入坏读数
-            </Button>
-          )}
-        </div>
-      </div>
     </>
   );
 }
@@ -300,7 +307,7 @@ export function ReceiveForm({
   if (!data.sources.length) return <Empty>本站暂无采集来源，请刷新演练。</Empty>;
   return (
     <form
-      className="panel min-w-0 space-y-3 p-4 [&_button]:h-[36px] [&_button]:text-[length:var(--work-body)] [&_input]:h-[36px] [&_label]:text-[length:var(--work-label)]"
+      className="panel min-w-0 space-y-3 p-4 [&_button]:min-h-[36px] [&_button]:text-[length:var(--work-body)] [&_input]:h-[36px] [&_label]:text-[length:var(--work-label)]"
       onSubmit={(event) => {
         event.preventDefault();
         if (!disabled && "body" in result) send({ kind: "messages", body: result.body }, true);
@@ -415,10 +422,12 @@ export function ShareForm({
   const publish = (simulateFailure: boolean) =>
     pair && send({ kind: "publications", body: { ...pair, simulateFailure } });
   return (
-    <div className="panel min-w-0 space-y-3 p-4 [&_button]:h-[36px] [&_button]:text-[length:var(--work-body)] [&_label]:text-[length:var(--work-label)]">
-      <h3 id="exchange-share" tabIndex={-1} className="panel-title">
-        订阅与本地发布
-      </h3>
+    <section
+      id="exchange-share"
+      tabIndex={-1}
+      aria-label="订阅与本地发布"
+      className="panel focus-visible:outline-ring min-w-0 space-y-3 p-4 focus-visible:outline-2 [&_button]:min-h-[36px] [&_button]:text-[length:var(--work-body)] [&_label]:text-[length:var(--work-label)]"
+    >
       <div className="grid items-end gap-3 @lg:grid-cols-2 @3xl:grid-cols-[1fr_1fr_auto]">
         <Picker
           label="采集来源"
@@ -466,6 +475,6 @@ export function ShareForm({
         )}
         {hint && <span className="text-muted-foreground">{hint}</span>}
       </div>
-    </div>
+    </section>
   );
 }

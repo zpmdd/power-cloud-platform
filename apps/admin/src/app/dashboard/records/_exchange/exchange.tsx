@@ -207,8 +207,8 @@ export default function Exchange() {
     setView({ ...view, draft, initialTime: draft.occurredAt });
   }
   const draftNotice = dirty && (
-    <div className="bg-muted flex flex-wrap items-center gap-2 rounded-lg p-3 text-sm">
-      <span role="status">{notice}</span>
+    <div className="bg-muted flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-[length:var(--work-body)]">
+      <span role="status">采集草稿未提交</span>
       <Button variant="outline" size="sm" onClick={() => confirmDiscard(discard)}>
         放弃采集草稿
       </Button>

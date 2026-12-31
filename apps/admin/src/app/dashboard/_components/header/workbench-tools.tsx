@@ -74,10 +74,10 @@ export function WorkbenchTools({ children }: { children: ReactNode }) {
           align="end"
           collisionPadding={8}
           aria-label="操作帮助"
-          className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] gap-2 overflow-y-auto p-4 leading-relaxed"
+          className="max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] gap-2 overflow-y-auto overscroll-contain p-4 leading-relaxed"
         >
           <PopoverTitle>操作帮助</PopoverTitle>
-          <dl className="[&_kbd]:bg-muted grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 border-y py-3 text-[length:var(--work-body)] [&_dd]:text-right [&_kbd]:rounded [&_kbd]:px-1.5 [&_kbd]:py-0.5">
+          <dl className="[&_kbd]:bg-muted grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 border-t pt-3 text-[length:var(--work-body)] [&_dd]:text-right [&_kbd]:rounded [&_kbd]:px-1.5 [&_kbd]:py-0.5">
             <dt>搜索功能</dt>
             <dd>
               <kbd>Ctrl K</kbd> / <kbd>⌘ K</kbd>
@@ -99,9 +99,6 @@ export function WorkbenchTools({ children }: { children: ReactNode }) {
               <kbd>Esc</kbd>
             </dd>
           </dl>
-          <p className="text-muted-foreground text-[length:var(--work-label)]">
-            左上角平台名称返回首页。切站前请先处理工作台提醒中的未保存内容。
-          </p>
         </PopoverContent>
       </Popover>
       <WorkbenchFullscreen />
@@ -174,7 +171,7 @@ export function WorkbenchTools({ children }: { children: ReactNode }) {
           align="end"
           collisionPadding={8}
           aria-label="工作台工具"
-          className="w-auto max-w-[calc(100vw-1rem)] flex-row flex-wrap items-center gap-1 p-1.5"
+          className="max-h-(--radix-popover-content-available-height) w-auto max-w-[calc(100vw-1rem)] flex-row flex-wrap items-center gap-1 overflow-y-auto overscroll-contain p-1.5"
         >
           {tools}
         </PopoverContent>
