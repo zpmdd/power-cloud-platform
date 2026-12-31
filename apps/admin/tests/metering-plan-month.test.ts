@@ -2,6 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { planKwhText } from "../src/app/dashboard/metering/plan-change";
 import { PlanVersions } from "../src/app/dashboard/metering/plan-detail";
 import { matchesPlanYear, selectedPlan } from "../src/app/dashboard/metering/plan-list";
 import { type PlanKind, planLines, planTable } from "../src/app/dashboard/metering/plan-rows";
@@ -90,6 +91,26 @@ test("虚构年表本页单选定位发电零计划，最后一月留痕保留�
   assert.equal(incomplete[0].annualNote?.note, "虚构年度备注");
 });
 
+test("虚构月计划仅合并同一版摘要，修订回首版电量仍分列", () => {
+  const history = original("generation");
+  const render = () =>
+    renderToStaticMarkup(createElement(PlanVersions, { history, unit: "kWh" })).replace(/<[^>]+>/g, "");
+  const initial = render();
+  assert.match(initial, /当前 V1 · 本段首版.*已建零计划.*原始首版.*虚构首录/);
+  assert.equal(initial.match(/0 kWh/g)?.length, 2);
+  history.versions.push(
+    { ...first, version: 2, values: { kwh: 1234567 }, reason: "虚构调整" },
+    { ...first, version: 3, reason: "虚构回调" },
+  );
+  history.latestVersion = history.activeVersion = 3;
+  assert.match(render(), /当前 V3.*本段首版 V1 · 0 kWh.*虚构回调.*1,234,567 kWh.*虚构调整.*虚构首录/);
+});
+
+test("虚构撤回月份与核对区共用千分位，单位与零值不分行", () => {
+  assert.equal(planKwhText(1234567), "1,234,567\u00a0kWh");
+  assert.equal(planKwhText(0), "0\u00a0kWh");
+});
+
 test("虚构发电原月从初填到零值首版和撤回依据分别可辨", () => {
   const before = original("generation");
   const empty = {
@@ -112,7 +133,7 @@ test("虚构发电原月从初填到零值首版和撤回依据分别可辨", ()
   assert.equal(planMode(after), "reentry");
   const html = renderToStaticMarkup(createElement(PlanVersions, { history: after, unit: "kWh" }));
   assert.match(html, /末版已撤回，尚未重录/);
-  assert.match(html, /撤回 V1 · 0 kWh/);
+  assert.match(html.replace(/<[^>]+>/g, ""), /撤回 V1 · 0 kWh → 未填/);
 });
 
 test("虚构上网原月同值重录承接撤回版，按新段首版展示实报零", () => {
@@ -132,6 +153,7 @@ test("虚构上网原月同值重录承接撤回版，按新段首版展示实�
   assert.equal(confirmedPlanChange(before, { action: "reentry", kwh: 0 }, entry.reason, receipt, after), true);
   const html = renderToStaticMarkup(createElement(PlanVersions, { history: after, unit: "kWh" }));
   assert.match(html, /重录首版（承接 V1 撤回）/);
-  assert.match(html, /本段首版 V2 · 0 kWh/);
+  assert.match(html, /当前 V2 · 本段首版.*已建零计划/);
+  assert.doesNotMatch(html, /本段首版 V2/);
   assert.match(html, /虚构撤回依据/);
 });

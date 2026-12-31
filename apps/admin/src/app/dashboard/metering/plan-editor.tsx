@@ -22,8 +22,8 @@ import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import type { GenerationMonth } from "../daily/generation-dialog";
 import { Choice } from "./controls";
-import { decimal, parseReading } from "./metering";
-import { PlanChangeForm, usePlanDialog } from "./plan-change";
+import { amount, decimal, parseReading } from "./metering";
+import { PlanChangeForm, planKwhText, usePlanDialog } from "./plan-change";
 import { PlanVersions } from "./plan-detail";
 import { type PlanLine, planTypes } from "./plan-rows";
 import { type PlanCheck, planMode, usePlanMonth, usePlanTrace } from "./plan-trace";
@@ -100,17 +100,21 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
             }}
           />
           <Label htmlFor="plan-month">{create ? "空缺月份" : "计划月份"}</Label>
-          <Choice
-            id="plan-month"
-            disabled={locked || edited}
-            label="计划月份"
-            value={selected?.month ?? "*"}
-            options={{
-              ...(withdraw || history ? { "*": "请选择月份" } : {}),
-              ...Object.fromEntries(periods.map((m) => [m.month, withdraw ? `${m.month} · ${m.kwh} kWh` : m.month])),
-            }}
-            change={setPeriod}
-          />
+          <div className="min-w-0 [&_button]:h-auto! [&_button]:min-h-8 [&_button]:py-1 [&_button]:text-left [&_button]:whitespace-normal [&_button_[data-slot=select-value]]:line-clamp-none">
+            <Choice
+              id="plan-month"
+              disabled={locked || edited}
+              label="计划月份"
+              value={selected?.month ?? "*"}
+              options={{
+                ...(withdraw || history ? { "*": "请选择月份" } : {}),
+                ...Object.fromEntries(
+                  periods.map((m) => [m.month, withdraw ? `${m.month} · ${planKwhText(m.kwh)}` : m.month]),
+                ),
+              }}
+              change={setPeriod}
+            />
+          </div>
         </div>
         {(history || withdraw || create) && line.annualNote && (
           <details className="text-sm wrap-anywhere" key={`${id}-${line.kind}`}>
@@ -284,7 +288,7 @@ function OrdinaryForm({
         {next === undefined && <p className="text-destructive text-sm">请输入 0 至 100000 的电量，最多四位小数。</p>}
         {kwh !== null && (
           <p className="text-muted-foreground text-sm">
-            原计划 {initial} 万 kWh · V{version}
+            原计划 <span className="whitespace-nowrap">{amount(kwh, "万 kWh")} 万 kWh</span> · V{version}
           </p>
         )}
       </div>

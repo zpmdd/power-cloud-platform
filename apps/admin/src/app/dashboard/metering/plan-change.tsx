@@ -48,6 +48,10 @@ export function usePlanDialog(close: () => void, reload: () => void) {
 
 type Guard = ReturnType<typeof usePlanDialog>;
 
+export function planKwhText(kwh: number | null) {
+  return `${amount(kwh, "kWh")}\u00a0kWh`;
+}
+
 export function PlanChangeForm({
   trace,
   unit,
@@ -103,12 +107,16 @@ export function PlanChangeForm({
         </strong>
         {withdraw && line && line.total !== null && trace.activeKwh !== null ? (
           <>
-            <p>
-              当月 V{version} · {amount(trace.activeKwh, "kWh")} kWh → 未填。本段首版 V{trace.firstVersion}。
+            <p className="tabular-nums">
+              当月 V{version} · <span className="whitespace-nowrap">{planKwhText(trace.activeKwh)}</span>{" "}
+              <span className="whitespace-nowrap">→ 未填。</span>本段首版 V{trace.firstVersion}。
             </p>
-            <p>
-              年合计 {amount(line.total, "kWh")} kWh →{" "}
-              {lastMonth ? "未填，本类型退出年表" : `${amount(line.total - trace.activeKwh, "kWh")} kWh`}。
+            <p className="tabular-nums">
+              年合计 <span className="whitespace-nowrap">{planKwhText(line.total)}</span>{" "}
+              <span className="whitespace-nowrap">
+                → {lastMonth ? "未填" : planKwhText(line.total - trace.activeKwh)}
+              </span>
+              {lastMonth && "，本类型退出年表"}。
             </p>
           </>
         ) : (

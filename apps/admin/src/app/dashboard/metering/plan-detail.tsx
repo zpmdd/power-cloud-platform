@@ -65,6 +65,7 @@ export function PlanVersions({ history, unit }: { history: History; unit: Unit }
     (start.version !== activeVersion || firstKwh === activeKwh) &&
     start.version === (lastWithdrawal?.version ?? 0) + 1 &&
     (start.version === 1 || reentries.has(start.version));
+  const currentIsFirst = known && start.version === activeVersion;
   return (
     <div className="space-y-2 text-sm">
       {activeKwh === null ? (
@@ -72,12 +73,25 @@ export function PlanVersions({ history, unit }: { history: History; unit: Unit }
       ) : (
         <>
           <div className="flex flex-wrap items-baseline gap-x-2 tabular-nums">
-            <strong className="text-xl font-semibold">{amount(activeKwh, unit)}</strong>
-            <span className="text-muted-foreground text-xs">{unit}</span>
-            <span className="ml-auto text-xs font-medium text-(--series-primary)">当前 V{activeVersion}</span>
+            <span className="whitespace-nowrap">
+              <strong className="text-xl font-semibold">{amount(activeKwh, unit)}</strong>{" "}
+              <span className="text-muted-foreground text-xs">{unit}</span>
+            </span>
+            <span className="ml-auto text-xs font-medium whitespace-nowrap text-(--series-primary)">
+              当前 V{activeVersion}
+              {currentIsFirst && " · 本段首版"}
+            </span>
           </div>
           {activeKwh === 0 && <p className="text-muted-foreground text-xs">已建零计划，不计算完成率</p>}
-          <p>{known ? `本段首版 V${start.version} · ${amount(start.values.kwh, unit)} ${unit}` : "本段首版不可核"}</p>
+          {!known && <p>本段首版不可核</p>}
+          {known && !currentIsFirst && (
+            <p>
+              本段首版 V{start.version} ·{" "}
+              <span className="whitespace-nowrap">
+                {amount(start.values.kwh, unit)} {unit}
+              </span>
+            </p>
+          )}
         </>
       )}
       {!events && <p className="text-muted-foreground text-xs">旧服务仅提供原版本记录，未提供分段依据。</p>}
@@ -102,10 +116,10 @@ export function PlanVersions({ history, unit }: { history: History; unit: Unit }
                       <>
                         修订
                         <span className="text-muted-foreground">{amount(prior.values.kwh, unit)}</span>
-                        <ArrowRight aria-label="变更为" className="text-muted-foreground size-3.5" />
                       </>
                     )}
-                    <span>
+                    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                      {revised && <ArrowRight aria-label="变更为" className="text-muted-foreground size-3.5" />}
                       {amount(values.kwh, unit)} {unit}
                     </span>
                   </div>
@@ -113,7 +127,11 @@ export function PlanVersions({ history, unit }: { history: History; unit: Unit }
                   {withdrawal && (
                     <div className="bg-muted space-y-1 rounded-md p-2">
                       <p>
-                        撤回 V{version} · {amount(withdrawal.before.kwh, unit)} {unit} → 未填
+                        撤回 V{version} ·{" "}
+                        <span className="whitespace-nowrap">
+                          {amount(withdrawal.before.kwh, unit)} {unit}
+                        </span>{" "}
+                        <span className="whitespace-nowrap">→ 未填</span>
                       </p>
                       <Basis entry={withdrawal} />
                     </div>
