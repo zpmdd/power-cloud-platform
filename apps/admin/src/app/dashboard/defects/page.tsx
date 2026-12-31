@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { ChartColumn, ClipboardCheck, ClipboardList, ListTree, Plus, RefreshCw, Search, X } from "lucide-react";
 import { toast } from "sonner";
@@ -19,6 +19,7 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
 import { WorkspaceDetail } from "../_components/workspace/workspace-tabs";
+import { useDraftFocus } from "../organization/directory-actions";
 import { CategoryDialog } from "./category-dialog";
 import { CategoryWork } from "./category-work";
 import { DefectDetail, DefectSummary, useEditGuard } from "./defect-detail";
@@ -80,7 +81,20 @@ function useViewState(initial = defaults) {
   const [filters, setFilters] = useState(initial);
   const [period, setPeriod] = useState<Period>({ mode: "all" });
   const guard = useEditGuard();
-  return { filters, setFilters, period, setPeriod, guard };
+  const pending = useRef(guard.pending);
+  useLayoutEffect(() => {
+    pending.current = guard.pending;
+  }, [guard.pending]);
+
+  function requestSelection(select: () => void, restore: () => void) {
+    function apply() {
+      select();
+      // 只接续经“放弃并继续”确认的这次选择，普通切换保留原焦点。
+      if (pending.current === apply) restore();
+    }
+    guard.request(apply);
+  }
+  return { filters, setFilters, period, setPeriod, guard, requestSelection };
 }
 
 export default function DefectsPage() {
@@ -96,6 +110,7 @@ export default function DefectsPage() {
     return defectTab(entry, "orders");
   });
   const view = tab === "detail" ? "work" : tab;
+  const tabs = useDraftFocus('[role="tab"][aria-selected="true"]');
   const workTrigger = useRef<HTMLButtonElement>(null);
   const viewer = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -115,7 +130,7 @@ export default function DefectsPage() {
   }
   function leave(next: string) {
     if (next === tab || (next === "detail" && !detail)) return;
-    orders.guard.request(() => setTab(defectTab(entry, next, detail)));
+    orders.requestSelection(() => setTab(defectTab(entry, next, detail)), tabs.restore);
   }
   return (
     <Tabs value={tab} onValueChange={leave} className={`${styles.page} min-w-0 gap-4`}>
@@ -132,7 +147,11 @@ export default function DefectsPage() {
         title="缺陷登记与消缺"
         detail={readOnly && view !== "statistics" && view !== "period" ? "只读" : null}
       >
-        <TabsList aria-label="缺陷视图" className="h-auto max-w-full flex-wrap gap-1 @md:[&_button]:px-3">
+        <TabsList
+          ref={tabs.region}
+          aria-label="缺陷视图"
+          className="h-auto max-w-full flex-wrap gap-1 @md:[&_button]:px-3"
+        >
           {categories && (
             <TabsTrigger value="categories" disabled={orders.guard.saving}>
               <ListTree />
@@ -218,6 +237,7 @@ function StationDefects({
     select(id);
   }
   const [target, setTarget] = useState<OrderTarget | null>(null);
+  const orders = useDraftFocus(':scope > :first-child button[aria-pressed="true"]');
   const [dialog, setDialog] = useState<"report" | "categories">();
   const devices = useResource<(Device & { stationId?: string })[]>(role, stationPath(station.id, "devices"));
   const base = stationPath(station.id, "defects");
@@ -565,7 +585,7 @@ function StationDefects({
         </div>
       )}
       {showResults && records && records.length > 0 && (
-        <div className="grid items-start gap-4 @3xl:grid-cols-[minmax(17rem,33%)_minmax(0,1fr)]">
+        <div ref={orders.region} className="grid items-start gap-4 @3xl:grid-cols-[minmax(17rem,33%)_minmax(0,1fr)]">
           <DefectList
             records={records}
             stationId={station.id}
@@ -576,10 +596,10 @@ function StationDefects({
             target={target}
             pick={(id) => {
               if (selected?.id === id) return;
-              request(() => {
+              criteria.requestSelection(() => {
                 setTarget(null);
                 setSelected(id);
-              });
+              }, orders.restore);
             }}
           />
           {!selected && (
