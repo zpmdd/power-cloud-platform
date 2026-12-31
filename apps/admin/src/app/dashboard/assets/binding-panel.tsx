@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useId, useLayoutEffect, useState } from "react";
 
 import { ArrowRight, History } from "lucide-react";
 import { toast } from "sonner";
@@ -13,10 +13,53 @@ import { roles, timestamp } from "@/lib/power";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 import type { Binding, BindingEntry, Detail, ModelClass } from "./assets";
 import { bindingChange, bindingClass, bindingReceipt, validBindingHistory } from "./class-binding";
 import { classLabels, validCatalog } from "./class-catalog";
 import { ClassPicker } from "./class-picker";
+
+function focusTarget(field: HTMLDivElement | null) {
+  resumeTaskFocus(field?.querySelector<HTMLButtonElement>('button[role="combobox"]') ?? null);
+}
+
+export function BindingPreview({
+  current,
+  next,
+  reason,
+  review,
+}: {
+  current: ModelClass;
+  next: { id: string; name?: string };
+  reason: string;
+  review: boolean;
+}) {
+  const id = useId();
+  return (
+    <section className="min-w-0 space-y-3 wrap-anywhere">
+      <h3 ref={resumeTaskFocus} tabIndex={-1} aria-describedby={`${id}-classes ${id}-effect`} className="panel-title">
+        {review ? "本次提交" : "核对绑定"}
+      </h3>
+      <dl id={`${id}-classes`} className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2">
+        <dt className="text-muted-foreground">{review ? "提交前分类" : "原分类"}</dt>
+        <dd className="grid gap-x-3 whitespace-pre-wrap sm:grid-cols-2">
+          <span>{current.name}</span>
+          <span>编号　{current.id}</span>
+        </dd>
+        <dt className="text-muted-foreground">目标分类</dt>
+        <dd className="grid gap-x-3 whitespace-pre-wrap sm:grid-cols-2">
+          <span className="font-medium">{next.name ?? "当前目录未提供名称"}</span>
+          <span>编号　{next.id}</span>
+        </dd>
+      </dl>
+      <div className="space-y-1">
+        <h4 className="font-medium">变更原因</h4>
+        <p className="whitespace-pre-wrap">{reason}</p>
+      </div>
+      <p id={`${id}-effect`}>仅调整本台设备的分类归属和对应统计，型号、位置和锁定状态不变。</p>
+    </section>
+  );
+}
 
 export function BindingPanel({
   device,
@@ -51,6 +94,8 @@ export function BindingPanel({
   const disabled = busy || review;
   const next = options.find((item) => item.id === target);
   const body = bindingChange(classes, device, target, reason);
+  const showForm = editable && options.length > 0;
+  const showPreview = showForm && preview;
   const latest = review ? fresh.data : device;
   const rows = review ? directory.data : classes;
   const error = fresh.error ?? directory.error ?? history.error;
@@ -115,11 +160,13 @@ export function BindingPanel({
           {device.name} · {device.type}
         </h3>
         <p>
-          {review ? "提交前分类" : "当前分类"}　{current ? display(current) : binding.modelClassId} · 绑定 V
-          {binding.version}
+          {!showPreview &&
+            `${review ? "提交前分类" : "当前分类"}　${current ? display(current) : binding.modelClassId} · `}
+          绑定 V{binding.version}
           {current?.catalogVersion !== undefined && ` · 目录 V${current.catalogVersion}`}
+          {showPreview && typeof device.locked === "boolean" && (device.locked ? " · 位置已锁定" : " · 位置未锁定")}
         </p>
-        {device.locked && (
+        {device.locked && !showPreview && (
           <p className="text-muted-foreground text-(length:--work-note)">位置已锁定，变更分类不影响锁定状态。</p>
         )}
       </div>
@@ -130,7 +177,7 @@ export function BindingPanel({
       )}
       {role !== "operator" && <p className="text-muted-foreground">当前角色只读，仅运行员可变更分类。</p>}
       {editable && !options.length && <p role="status">暂无其他同类型分类可选。</p>}
-      {editable && options.length > 0 && (
+      {showForm && (
         <form
           className="space-y-3"
           onSubmit={(event) => {
@@ -138,46 +185,41 @@ export function BindingPanel({
             if (!invalid) setPreview(true);
           }}
         >
-          <div className="space-y-1.5">
-            <Label htmlFor="asset-target">目标分类</Label>
-            <ClassPicker
-              id="asset-target"
-              label="目标分类"
-              catalog={classes}
-              options={options}
-              value={target}
-              change={setTarget}
-              disabled={disabled || preview}
-              placeholder={`选择其他${device.type}分类`}
+          {preview ? (
+            <BindingPreview
+              current={current}
+              next={next ?? { id: target }}
+              reason={body?.reason ?? reason}
+              review={review}
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="asset-reason">变更原因</Label>
-            <Textarea
-              id="asset-reason"
-              required
-              readOnly={disabled || preview}
-              value={reason}
-              maxLength={1000}
-              onChange={(event) => setReason(event.target.value)}
-              placeholder="必填，最多 1000 字"
-            />
-          </div>
-          {preview && next && (
-            <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
-              <p className="font-medium whitespace-pre-wrap">
-                {device.id} · {current.name} → {next.name}
-              </p>
-              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
-                <dt className="text-muted-foreground">原分类编号</dt>
-                <dd>{current.id}</dd>
-                <dt className="text-muted-foreground">目标分类编号</dt>
-                <dd>{next.id}</dd>
-              </dl>
-              <p className="text-muted-foreground text-(length:--work-note)">
-                仅调整本台设备的分类归属和对应统计，型号、位置和锁定状态不变。
-              </p>
-            </div>
+          ) : (
+            <>
+              <div ref={focusTarget} className="space-y-1.5">
+                <Label htmlFor="asset-target">目标分类</Label>
+                <ClassPicker
+                  id="asset-target"
+                  label="目标分类"
+                  catalog={classes}
+                  options={options}
+                  value={target}
+                  change={setTarget}
+                  disabled={disabled}
+                  placeholder={`选择其他${device.type}分类`}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="asset-reason">变更原因</Label>
+                <Textarea
+                  id="asset-reason"
+                  required
+                  readOnly={disabled}
+                  value={reason}
+                  maxLength={1000}
+                  onChange={(event) => setReason(event.target.value)}
+                  placeholder="必填，最多 1000 字"
+                />
+              </div>
+            </>
           )}
           {preview && <Failure failure={failure} />}
           {dirty && !busy && !preview && (
