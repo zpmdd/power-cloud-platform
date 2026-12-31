@@ -584,6 +584,7 @@ function TaskContent({
             <Label htmlFor="production-note">{editing ? "结果说明（必填）" : "结果审核意见（退回必填）"}</Label>
             <Textarea
               id="production-note"
+              className={confirm && !busy ? "disabled:text-foreground disabled:opacity-100" : undefined}
               required={editing}
               value={note}
               maxLength={1000}
