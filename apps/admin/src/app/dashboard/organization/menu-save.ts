@@ -120,12 +120,13 @@ export function useMenuSave({ data, layout, report, reload, replace }: MenuEdito
     refresh,
     failure: showFailure ? failure : undefined,
     discardDialog,
-    discard: () =>
+    discard: (afterDiscard: () => void) =>
       !busy &&
       confirmDiscard(() => {
         setDraft(undefined);
         setSource(undefined);
         setShowFailure(false);
+        afterDiscard();
       }),
     restore: (nodes: LayoutNode[], version: number, preview: () => void) => {
       if (!editable || sameLayout(layout.nodes, nodes)) return;

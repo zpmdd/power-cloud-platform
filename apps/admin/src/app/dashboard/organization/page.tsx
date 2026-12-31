@@ -21,6 +21,7 @@ import { Departments, Roles } from "./catalog";
 import { CatalogArchive } from "./catalog-archive";
 import { type ArchiveTarget, catalogRows, validArchiveCatalog } from "./catalog-archive-model";
 import { validTree } from "./department-model";
+import { useDraftFocus } from "./directory-actions";
 import { type DraftState, Grants } from "./grants";
 import { History } from "./history";
 import { RowInfo, useListRefresh } from "./list-tools";
@@ -95,12 +96,17 @@ export default function Page() {
   const [origin, setOrigin] = useState<{ tab: "roles" | "departments"; button: HTMLButtonElement } | null>(null);
   const back = useRef<HTMLButtonElement>(null);
   const [stationTab, setStationTab] = useState(initial.stationTab);
+  const stationTabs = useDraftFocus('[role="tab"][aria-selected="true"]');
   const [stationDepartment, setStationDepartment] = useState("");
   const [stationState, setStationState] = useState<StationEditState>("clean");
   const [kind, setKind] = useState<keyof Plan>("departmentIds");
   const [department, setDepartment] = useState("");
   const [departmentEditor, setDepartmentEditor] = useState<Department | "new">();
-  const [archive, setArchive] = useState<{ data: Directory; target: ArchiveTarget }>();
+  const [archive, setArchive] = useState<{
+    data: Directory;
+    target: ArchiveTarget;
+    trigger: HTMLButtonElement | null;
+  }>();
   const [menuRole, setMenuRole] = useState("all");
   const [menuView, setMenuView] = useState(view === "menus" ? "workspace" : "settings");
   const [menuState, setMenuState] = useState<MenuState>("clean");
@@ -166,9 +172,9 @@ export default function Page() {
     });
   }
   const reloadList = drafting || menuDirty || departmentEditor || stationDirty || archive ? undefined : list.refresh;
-  function openArchive(target: ArchiveTarget) {
+  function openArchive(target: ArchiveTarget, trigger: HTMLButtonElement | null) {
     if (data?.catalogArchive && !archive && !list.busy && !departmentEditor && !saving && !menuBusy && !stationDirty)
-      setArchive({ data, target });
+      setArchive({ data, target, trigger });
   }
   if (archive && archive.data !== data) setArchive(undefined);
   if (data && !validArchiveCatalog(data))
@@ -277,6 +283,7 @@ export default function Page() {
         <CatalogArchive
           data={archive.data}
           target={archive.target}
+          trigger={archive.trigger}
           readOnly={drafting || menuDirty || stationDirty}
           close={() => setArchive(undefined)}
           replace={replace}
@@ -388,7 +395,7 @@ export default function Page() {
               className="min-w-0 gap-4"
             >
               <div className="max-w-full overflow-x-auto">
-                <TabsList aria-label="电站授权视图">
+                <TabsList aria-label="电站授权视图" ref={stationTabs.region}>
                   <TabsTrigger value="draft" disabled={stationLocked}>
                     本站授权草案{drafting && " · 未保存"}
                   </TabsTrigger>
@@ -422,6 +429,7 @@ export default function Page() {
                       leaveStation(() => {
                         setKind(target);
                         setStationTab("draft");
+                        stationTabs.restore();
                       })
                     }
                   />

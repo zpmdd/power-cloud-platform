@@ -10,17 +10,19 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { Failure } from "../_components/state";
 import { DepartmentImpact } from "./department-impact";
 import { departmentKinds } from "./department-model";
 import { type DepartmentProps, useDepartmentSave } from "./department-save";
-import { directorySelectClass } from "./directory-actions";
+import { directorySelectClass, useReviewTitle } from "./directory-actions";
 
-export function DepartmentEditor(props: DepartmentProps) {
+export function DepartmentEditor({ trigger, ...props }: DepartmentProps & { trigger?: HTMLButtonElement | null }) {
   const { data, item } = props;
   const editor = useDepartmentSave(props);
   const { busy, locked, form, edit, trial, unconfirmed, check } = editor;
   const { parents, blocked, error } = check;
+  const heading = useReviewTitle(!!trial);
   const createTitle = props.parentId ? "新增下级部门" : "新增部门";
   const saveLabel = item ? "确认保存" : "确认新增";
   const submitLabel = busy ? "正在保存并核对…" : saveLabel;
@@ -30,13 +32,14 @@ export function DepartmentEditor(props: DepartmentProps) {
       <DialogContent
         className="max-h-[90dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-y-auto wrap-anywhere sm:max-w-2xl"
         showCloseButton={!busy}
+        onCloseAutoFocus={trigger ? (event) => restoreButtonFocus(trigger, event) : undefined}
       >
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle ref={heading} tabIndex={-1}>
             {item ? "修改部门" : createTitle}
             {trial && " · 确认影响"}
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="text-balance">
             {data.stationId} · 目录 V{form.version}
             {item && ` · 部门编号 ${item.id}`}。仅维护虚构部门，不改变登录权限。
           </DialogDescription>
@@ -51,6 +54,7 @@ export function DepartmentEditor(props: DepartmentProps) {
                   <span className="font-medium">部门名称</span>
                   <Input
                     id="department-name"
+                    data-edit-start=""
                     value={form.name}
                     required
                     placeholder="同一上级下名称唯一"

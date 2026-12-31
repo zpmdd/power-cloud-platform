@@ -11,6 +11,7 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import { catalogRows } from "./catalog-archive-model";
+import { useDraftFocus } from "./directory-actions";
 import {
   actionNames,
   ancestry,
@@ -82,6 +83,11 @@ export function Grants({
     const changed = !identical(stored, next);
     setChangeset(changed ? { plan: next, version: data.version } : undefined);
   }
+  const choicesFocus = useDraftFocus('[data-state="on"]');
+  function replaceSelection(next: Plan) {
+    edit(next);
+    choicesFocus.restore();
+  }
   function persist() {
     if (!result || !changeset || stale || locked || unavailable) return;
     write(
@@ -143,14 +149,14 @@ export function Grants({
             <Button
               variant="ghost"
               disabled={locked || stale || identical(plan, data.baseline)}
-              onClick={() => confirmDiscard(() => edit(data.baseline))}
+              onClick={() => confirmDiscard(() => replaceSelection(data.baseline))}
             >
               恢复基准
             </Button>
             <Button
               variant="outline"
               disabled={locked || !changeset}
-              onClick={() => confirmDiscard(() => edit(stored))}
+              onClick={() => confirmDiscard(() => replaceSelection(stored))}
             >
               撤销修改
             </Button>
@@ -169,7 +175,7 @@ export function Grants({
             这份草案基于 V{changeset.version}，本站目录已更新至 V{data.version}
             。已保留原勾选，请重新试算并核对动作变化。
           </p>
-          <Button size="sm" variant="outline" disabled={locked} onClick={() => edit(plan)}>
+          <Button size="sm" variant="outline" disabled={locked} onClick={() => replaceSelection(plan)}>
             按 V{data.version} 重新试算
           </Button>
         </div>
@@ -185,6 +191,7 @@ export function Grants({
         <section className="panel">
           <div className="space-y-3 border-b p-4">
             <ToggleGroup
+              ref={choicesFocus.region}
               type="single"
               value={kind}
               onValueChange={(value) => {

@@ -7,6 +7,7 @@ import { stationPath } from "@/lib/api";
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { type MenuProps, Menus } from "./catalog";
+import { useDraftFocus } from "./directory-actions";
 import { useListRefresh } from "./list-tools";
 import { LocalMenu } from "./menu-apply";
 import { isMenuLayout } from "./menu-navigation";
@@ -40,7 +41,11 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps & View) {
   const { role } = useStation();
   const editor = useMenuSave(props);
   const { draft, source, busy, unconfirmed, editable, failure } = editor;
-  const preview = () => setView("preview");
+  const tabs = useDraftFocus('[role="tab"][aria-selected="true"]');
+  function preview() {
+    setView("preview");
+    tabs.restore();
+  }
   const locked = unconfirmed || failure?.conflict;
   const directoryFirst = useBusinessView() === "menus" && view === "workspace" && !draft && !locked && !failure;
   const list = useListRefresh("organization/menu-layout", layout, props.replace);
@@ -50,7 +55,7 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps & View) {
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <h2 className="panel-title">菜单方案{role !== "operator" && " · 只读"}</h2>
         {draft && !locked && (
-          <Button size="sm" variant="outline" disabled={busy} onClick={editor.discard}>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => editor.discard(tabs.restore)}>
             放弃菜单修改
           </Button>
         )}
@@ -90,7 +95,7 @@ function MenuWorkspace(props: MenuProps & MenuEditorProps & View) {
       >
         <div className="flex flex-wrap items-center gap-3">
           <div className="max-w-full overflow-x-auto">
-            <TabsList aria-label="菜单方案视图">
+            <TabsList aria-label="菜单方案视图" ref={tabs.region}>
               <TabsTrigger value="workspace">工作台目录</TabsTrigger>
               <TabsTrigger value="settings">目录与设置</TabsTrigger>
               <TabsTrigger value="preview">导航预览</TabsTrigger>

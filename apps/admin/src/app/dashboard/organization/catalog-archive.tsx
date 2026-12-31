@@ -17,6 +17,7 @@ import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { timestamp } from "@/lib/power";
 
 import { useDiscardChanges } from "../_components/discard-changes";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import {
@@ -33,7 +34,7 @@ import {
   validReason,
   verifiedArchive,
 } from "./catalog-archive-model";
-import { DirectoryAction, focusDirectoryTitle } from "./directory-actions";
+import { DirectoryAction, focusDirectoryTitle, useReviewTitle } from "./directory-actions";
 import type { Department, Directory, Named, ProfileRole } from "./organization";
 
 export function ArchiveSwitch({ archived, change }: { archived: boolean; change: (value: boolean) => void }) {
@@ -54,7 +55,7 @@ export function ArchiveSwitch({ archived, change }: { archived: boolean; change:
   );
 }
 
-export type OpenArchive = (target: ArchiveTarget) => void;
+export type OpenArchive = (target: ArchiveTarget, trigger: HTMLButtonElement | null) => void;
 export function ArchiveRow({
   data,
   target,
@@ -74,7 +75,7 @@ export function ArchiveRow({
   const name = restricted ? "留档记录" : `${action}与记录`;
   const description = restricted ? `留档记录，仅查${action}限制与记录` : name;
   const label = `${description} · ${target.group === "roles" ? "角色" : "部门"}${item.name}（${item.id}）`;
-  return <DirectoryAction name={name} label={label} select={() => open(target)} />;
+  return <DirectoryAction name={name} label={label} select={(trigger) => open(target, trigger)} />;
 }
 
 const labels = { archive: "留档", restore: "还原" };
@@ -133,6 +134,7 @@ type Review = {
 };
 
 type Props = {
+  trigger: HTMLButtonElement | null;
   data: Directory;
   target: ArchiveTarget;
   readOnly: boolean;
@@ -141,7 +143,7 @@ type Props = {
   refresh: () => void;
 };
 
-export function CatalogArchive({ data, target, readOnly, close, replace, refresh }: Props) {
+export function CatalogArchive({ data, target, trigger, readOnly, close, replace, refresh }: Props) {
   const { station, role } = useStation();
   const { group, id } = target;
   const status = archiveStatus(data, target);
@@ -157,6 +159,7 @@ export function CatalogArchive({ data, target, readOnly, close, replace, refresh
   const reasonId = useId();
   const [reason, setReason] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const heading = useReviewTitle(confirming);
   const [review, setReview] = useState<Review | undefined>(undefined);
   const { busy, execute } = useOperation();
   const input = reason.trim();
@@ -240,15 +243,16 @@ export function CatalogArchive({ data, target, readOnly, close, replace, refresh
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
       <DialogContent
         onOpenAutoFocus={focusDirectoryTitle}
+        onCloseAutoFocus={trigger ? (event) => restoreButtonFocus(trigger, event) : undefined}
         className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
         showCloseButton={false}
       >
         <DialogHeader>
-          <DialogTitle tabIndex={-1}>
+          <DialogTitle ref={heading} tabIndex={-1}>
             {group === "departments" ? "部门" : "目录角色"}
             {confirming ? ` · 核对${title}` : "留档记录"} · {status.archived ? "留档中" : "现行"}
           </DialogTitle>
-          <DialogDescription className="wrap-anywhere">
+          <DialogDescription className="text-balance wrap-anywhere">
             {station.name}（{data.stationId}） · 原目录 V{data.version} · 仅此虚构档案
           </DialogDescription>
         </DialogHeader>
@@ -276,6 +280,7 @@ export function CatalogArchive({ data, target, readOnly, close, replace, refresh
           <label className="grid gap-2 text-sm" htmlFor={reasonId}>
             {title}原因（1 至 200 字）
             <Textarea
+              data-edit-start=""
               id={reasonId}
               value={reason}
               onChange={(event) => setReason(event.target.value)}

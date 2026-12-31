@@ -30,7 +30,7 @@ import {
 } from "./account-trial-model";
 import { saveTrial, verifyTrial } from "./account-trial-write";
 import { namedId } from "./department-model";
-import { directorySelectClass } from "./directory-actions";
+import { directorySelectClass, useDraftFocus, useReviewTitle } from "./directory-actions";
 import { names, toggle } from "./organization";
 
 type Props = {
@@ -57,10 +57,16 @@ function Settings({
 }) {
   const fixed = draft.role !== "manager";
   const selected = draft.hiddenPages ?? [];
+  const menus = useDraftFocus<HTMLDetailsElement>("summary");
+  function resetMenus(hiddenPages: string[]) {
+    change({ ...draft, hiddenPages });
+    menus.restore();
+  }
   return (
     <>
       <label className="flex items-center gap-2 font-medium">
         <input
+          data-edit-start=""
           type="checkbox"
           className="accent-primary size-4"
           checked={draft.enabled}
@@ -105,25 +111,20 @@ function Settings({
         ))}
       </fieldset>
       {menuPageIds && menuPageIds.length > 0 && (
-        <details className="rounded-lg border p-3">
+        <details ref={menus.region} className="rounded-lg border p-3">
           <summary className="cursor-pointer font-medium">不显示的菜单 · 已选 {selected.length} 项</summary>
           <p className="text-muted-foreground mt-2 text-sm">
             重新登录后生效，仅隐藏入口，不撤销权限。清空后沿用工作台方案。
           </p>
           <div className="my-2 flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!selected.length}
-              onClick={() => change({ ...draft, hiddenPages: [] })}
-            >
+            <Button size="sm" variant="outline" disabled={!selected.length} onClick={() => resetMenus([])}>
               清空选择
             </Button>
             <Button
               size="sm"
               variant="ghost"
               disabled={sameMenus(original, selected)}
-              onClick={() => change({ ...draft, hiddenPages: original })}
+              onClick={() => resetMenus(original)}
             >
               撤销菜单修改
             </Button>
@@ -179,7 +180,7 @@ function Binding({
         value={draft.profileId ?? ""}
         onValueChange={(profileId) => change({ ...draft, profileId, departmentIds: [] })}
       >
-        <SelectTrigger aria-label="一站人员档案" className={directorySelectClass}>
+        <SelectTrigger data-edit-start="" aria-label="一站人员档案" className={directorySelectClass}>
           <SelectValue placeholder="按档案号选择虚构人员" />
         </SelectTrigger>
         <SelectContent position="popper" className="max-h-64 max-w-[80vw]">
@@ -291,6 +292,7 @@ function Comparison({ data, row, next }: Pick<Props, "data" | "row"> & { next: T
 export function TrialEditor({ data, list, row, mode, close, refresh, saved, readOnly }: Props) {
   const [draft, setDraft] = useState(() => trialDraft(row, mode));
   const [review, setReview] = useState<TrialChange | undefined>(undefined);
+  const heading = useReviewTitle(!!review);
   const [pending, setPending] = useState(false);
   const { busy, execute, failure } = useOperation();
   const proposed = trialChange(data, list, row, draft);
@@ -327,7 +329,7 @@ export function TrialEditor({ data, list, row, mode, close, refresh, saved, read
         showCloseButton={!busy}
       >
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle ref={heading} tabIndex={-1}>
             {review && "核对"}
             {mode === "accounts" ? "账号设置" : "档案绑定"} · 本机演练
           </DialogTitle>
@@ -337,7 +339,10 @@ export function TrialEditor({ data, list, row, mode, close, refresh, saved, read
             账号 V{row.version} · 关联 V{row.binding.version} · 组织 V{data.version}
           </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 space-y-3 overflow-y-auto overscroll-contain px-1 py-1">
+        <div
+          key={review ? "review" : "edit"}
+          className="min-h-0 space-y-3 overflow-y-auto overscroll-contain px-1 py-1"
+        >
           {!review &&
             (draft.kind === "accounts" ? (
               <Settings draft={draft} change={setDraft} menuPageIds={list.menuPageIds} original={row.hiddenPages} />

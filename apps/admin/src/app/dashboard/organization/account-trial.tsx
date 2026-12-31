@@ -9,6 +9,7 @@ import { useResource } from "@/hooks/use-resource";
 import { localIdentity } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { TrialEditor } from "./account-trial-editor";
@@ -45,7 +46,9 @@ type Props = {
   refresh: () => void;
   readOnly?: boolean;
 };
-type Selection = { row: TrialEntry; mode: TrialDraft["kind"] | "history" };
+type Selection =
+  | { row: TrialEntry; mode: TrialDraft["kind"] }
+  | { row: TrialEntry; mode: "history"; trigger: HTMLButtonElement | null };
 
 export function AccountTrial({ data, trial, refresh, readOnly }: Props) {
   const [selection, select] = useState<Selection | undefined>(undefined);
@@ -136,7 +139,7 @@ export function AccountTrial({ data, trial, refresh, readOnly }: Props) {
                   <DirectoryAction
                     name="版本历史"
                     label={`版本历史 · ${row.actorId}`}
-                    select={() => select({ row, mode: "history" })}
+                    select={(trigger) => select({ row, mode: "history", trigger })}
                   />
                 </DirectoryMore>
               </div>
@@ -145,7 +148,14 @@ export function AccountTrial({ data, trial, refresh, readOnly }: Props) {
         })}
       </ul>
       {selection?.mode === "history" && (
-        <History row={selection.row} data={data} menuPageIds={list.menuPageIds} close={close} refresh={refresh} />
+        <History
+          trigger={selection.trigger}
+          row={selection.row}
+          data={data}
+          menuPageIds={list.menuPageIds}
+          close={close}
+          refresh={refresh}
+        />
       )}
       {selection && selection.mode !== "history" && (
         <TrialEditor
@@ -168,12 +178,14 @@ export function AccountTrial({ data, trial, refresh, readOnly }: Props) {
 }
 
 function History({
+  trigger,
   row,
   data,
   menuPageIds,
   close,
   refresh,
 }: {
+  trigger: HTMLButtonElement | null;
   row: TrialEntry;
   data: TrialOrganization;
   menuPageIds?: string[];
@@ -188,6 +200,7 @@ function History({
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent
         onOpenAutoFocus={focusDirectoryTitle}
+        onCloseAutoFocus={trigger ? (event) => restoreButtonFocus(trigger, event) : undefined}
         className="max-h-[90dvh] min-w-0 grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
       >
         <DialogHeader>

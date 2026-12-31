@@ -20,7 +20,7 @@ import { Empty } from "../_components/state";
 import type { SiteProfile } from "../stations/profile";
 import { authorizedProfile } from "../stations/trial-station";
 import { catalogRows } from "./catalog-archive-model";
-import { focusDirectoryTitle } from "./directory-actions";
+import { focusDirectoryTitle, useDraftFocus } from "./directory-actions";
 import { DirectoryField } from "./directory-tools";
 import { Branch, SearchBox } from "./filters";
 import { ancestry, choiceName, type Directory, toggle } from "./organization";
@@ -254,6 +254,7 @@ function StationChoices({
     data.fictional === true &&
     sites.length === stations.length &&
     sites.some((site) => site.id === station.id);
+  const search = useDraftFocus('input[type="search"]');
   const editor = useStationDraft(
     {
       stationId: station.id,
@@ -264,7 +265,14 @@ function StationChoices({
     supported,
     complete,
     readOnly,
-    guard,
+    {
+      report: guard.report,
+      leave: (proceed) =>
+        guard.leave(() => {
+          proceed();
+          search.restore();
+        }),
+    },
   );
   const { current, selected, editable, review } = editor;
   const ready = !!departmentId && (!supported || !!current);
@@ -313,7 +321,7 @@ function StationChoices({
             </div>
           )}
         </div>
-        <div className="max-w-lg">
+        <div className="max-w-lg" ref={search.region}>
           <DirectoryField label="电站检索">
             <SearchBox
               label="电站名称、编号、业主简称或地区"
@@ -444,7 +452,14 @@ function StationChoices({
         ) : (
           <Empty>
             未找到匹配的电站
-            <Button variant="outline" size="sm" onClick={() => setQuery("")}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setQuery("");
+                search.restore();
+              }}
+            >
               清除搜索
             </Button>
           </Empty>
@@ -459,7 +474,15 @@ function StationChoices({
             </h3>
             {editable && (
               <div className="flex flex-wrap gap-2">
-                <Button variant="ghost" size="sm" disabled={!chosen.length} onClick={() => editor.change([])}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!chosen.length}
+                  onClick={() => {
+                    editor.change([]);
+                    search.restore();
+                  }}
+                >
                   清空全部拟选
                 </Button>
                 <Button variant="outline" size="sm" disabled={!editor.dirty} onClick={editor.adopt}>

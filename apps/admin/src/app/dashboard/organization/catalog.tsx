@@ -105,10 +105,14 @@ export function Departments({
   const maintenance = !archived && supported && role === "operator";
   const editable = canEditDepartments(data, station.id, role, readOnly);
   const [savedId, setSavedId] = useState("");
-  const [parentId, setParentId] = useState("");
-  function create(parent = "") {
-    setParentId(parent);
+  const [creation, setCreation] = useState<{ parentId: string; trigger: HTMLButtonElement | null }>();
+  function create(parentId = "", trigger: HTMLButtonElement | null = null) {
+    setCreation({ parentId, trigger });
     edit("new");
+  }
+  function closeEditor() {
+    setCreation(undefined);
+    edit();
   }
   const branches = new Set(visible.flatMap((d) => (d.parentId ? [d.parentId] : [])));
   const [collapsed, setCollapsed] = useState<string[]>(() => (view === "departments" ? [...branches] : []));
@@ -390,7 +394,7 @@ export function Departments({
                             name="新增下级"
                             label={`在${label}下新增部门`}
                             disabled={!editable}
-                            select={() => create(item.id)}
+                            select={(trigger) => create(item.id, trigger)}
                           />
                         )}
                         {data.catalogArchive && (
@@ -415,10 +419,10 @@ export function Departments({
         <DepartmentEditor
           data={data}
           item={editing === "new" ? undefined : editing}
-          parentId={editing === "new" ? parentId : undefined}
+          {...(editing === "new" && creation)}
           readOnly={readOnly}
           refresh={refresh}
-          close={() => edit()}
+          close={closeEditor}
           save={(next, id) => {
             const row = next.departments.find((d) => d.id === id);
             if (row) {
@@ -427,7 +431,7 @@ export function Departments({
             }
             setSavedId(id);
             save(next);
-            edit();
+            closeEditor();
           }}
         />
       )}

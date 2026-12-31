@@ -18,6 +18,7 @@ import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
+import { useReviewTitle } from "./directory-actions";
 import { type Adjustment, validEntry } from "./history-model";
 import type { DirectoryReceipt, EditorProps, ProfileRole } from "./organization";
 import { matchesNewRole, validRoleName } from "./role-catalog";
@@ -60,6 +61,7 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
   const [assignable, setAssignable] = useState(item?.assignable ?? false);
   const assignment = useRef<HTMLInputElement>(null);
   const [review, setReview] = useState(false);
+  const heading = useReviewTitle(review);
   const count = item ? data.users.filter((u) => u.roleIds.includes(item.id)).length : 0;
   const { title, normalized, nameError, codeError, valid } = roleFields(name, code, item ? [] : data.roles);
   const dirty = item
@@ -155,11 +157,13 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
         }}
       >
         <DialogHeader>
-          <DialogTitle>{item ? "修改角色" : createTitle}</DialogTitle>
-          <DialogDescription>
+          <DialogTitle ref={heading} tabIndex={-1}>
+            {item ? "修改角色" : createTitle}
+          </DialogTitle>
+          <DialogDescription className="text-balance">
             {item
               ? `固定编号 ${item.id} · 不改变动作与数据范围。`
-              : `${station.name} · 目录 V${version} · 仅建虚构角色，不创建账号、绑定人员或授权。`}
+              : `${station.name} · 目录 V${version} · 仅建虚构角色，账号、人员和权限不变。`}
           </DialogDescription>
         </DialogHeader>
         {review ? (
@@ -177,6 +181,7 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
               </label>
               <Input
                 id="org-role-name"
+                data-edit-start=""
                 disabled={locked}
                 required
                 value={name ?? ""}
@@ -261,7 +266,7 @@ export function RoleEditor({ data, item, focusAssignment, readOnly, created, ref
             </Button>
           )}
           {!unverified && (
-            <Button disabled={!canSave} onClick={submit}>
+            <Button key={submitLabel} disabled={!canSave} onClick={submit}>
               {busy ? "正在保存…" : submitLabel}
             </Button>
           )}
