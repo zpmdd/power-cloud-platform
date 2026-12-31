@@ -211,6 +211,20 @@ function PlanContents({ impact, historical, update }: { impact: PlanImpact; hist
   );
 }
 
+export function PlanDetailHeader({ plan, station }: { plan: Pick<PreviewTarget, "id" | "name">; station: string }) {
+  return (
+    <DialogHeader>
+      <DialogTitle className="flex flex-wrap items-baseline gap-x-2">
+        <span className="text-balance">{plan.name}</span> <span className="whitespace-nowrap">方案详情</span>
+      </DialogTitle>
+      <DialogDescription className="flex flex-wrap items-baseline gap-x-3">
+        <span>{station}</span> <span className="min-w-0 text-balance break-all select-all">{plan.id}</span>{" "}
+        <span className="text-balance">启用后按引用版本手动派单</span>
+      </DialogDescription>
+    </DialogHeader>
+  );
+}
+
 export function Preview({
   target,
   close,
@@ -265,16 +279,17 @@ export function Preview({
       }}
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-        <DialogHeader>
-          <DialogTitle>
-            {target.name} · {target.history ? "版本历史" : "方案详情"}
-          </DialogTitle>
-          <DialogDescription>
-            {removed?.stationName ?? station.name} · {target.id}
-            {removed && ` · V${removed.version} 已移出目录，仅供查阅`}
-            {!target.history && " · 启用后按引用版本手动派单"}
-          </DialogDescription>
-        </DialogHeader>
+        {target.history ? (
+          <DialogHeader>
+            <DialogTitle>{target.name} · 版本历史</DialogTitle>
+            <DialogDescription>
+              {removed?.stationName ?? station.name} · {target.id}
+              {removed && ` · V${removed.version} 已移出目录，仅供查阅`}
+            </DialogDescription>
+          </DialogHeader>
+        ) : (
+          <PlanDetailHeader plan={target} station={station.name} />
+        )}
         {target.history && !history.data && <Pending {...history} />}
         {(mismatch || wrongPlan) && <Pending error="目录或版本已变化，请刷新核对。" reload={refresh} />}
         {!mismatch && target.history && history.data?.length === 0 && <Empty>暂无配置历史</Empty>}
