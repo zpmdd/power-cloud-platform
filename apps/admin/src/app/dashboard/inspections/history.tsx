@@ -291,21 +291,23 @@ export function HistorySheet({ item, refresh, open, onOpenChange }: SheetProps) 
           else restoreButtonFocus(opener.current, event);
         }}
       >
-        <SheetHeader className="gap-1 border-b pr-12">
+        <SheetHeader className="pr-12 max-sm:border-b max-sm:py-3 sm:pb-1">
           <SheetTitle>历史回溯 · {item.title}</SheetTitle>
-          <SheetDescription className="flex flex-wrap gap-x-4 gap-y-1 leading-relaxed">
-            <span>{station.name}</span>
-            <span>任务编号 {item.id}</span>
-            <span>方案 {item.planId}</span>
-          </SheetDescription>
           <SheetClose asChild>
             <Button className="absolute top-3 right-3" variant="ghost" size="icon-sm" aria-label="关闭历史回溯">
               <X />
             </Button>
           </SheetClose>
         </SheetHeader>
-        <div className="min-w-0 p-4">
-          <HistoryDetail item={item} refresh={refresh} />
+        <div className="min-w-0 sm:flex sm:flex-col">
+          <SheetDescription className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 px-4 leading-relaxed max-sm:pt-3 sm:border-b sm:pr-12 sm:pb-4">
+            <span>{station.name}</span>
+            <span>任务编号 {item.id}</span>
+            <span>方案 {item.planId}</span>
+          </SheetDescription>
+          <div className="p-4 sm:min-h-[6rem] sm:overflow-y-auto">
+            <HistoryDetail item={item} refresh={refresh} />
+          </div>
         </div>
       </SheetContent>
     </Sheet>
