@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { RetirementPreview } from "../src/app/dashboard/equipment/record-dialog";
-import { RetireTool } from "../src/app/dashboard/equipment/record-table";
+import { RetireTool, toolMaintenance } from "../src/app/dashboard/equipment/record-table";
 import {
   retirementReceipt,
   retirementRemarks,
@@ -51,6 +51,34 @@ test("虚构工器具单选甲与行内乙的报废入口分别标明原编号",
   );
   assert.match(html, /aria-label="报废所选工器具 DEMO-A".*报废需单独确认，保留台账.*aria-label="报废 DEMO-B"/);
   assert.equal(html.match(/type="button"/g)?.length, 2);
+});
+
+test("虚构工器具从更多打开修改和报废核对，关闭时分别回到本行更多", () => {
+  const focused: string[] = [];
+  const body = {};
+  const second = { ...tool, id: "demo-second", code: "DEMO-B" };
+  for (const [row, action] of [
+    [tool, "edit"],
+    [second, "retire"],
+  ] as const) {
+    const trigger = {
+      isConnected: true,
+      ownerDocument: { body, activeElement: body },
+      closest: () => null,
+      focus(options: FocusOptions) {
+        assert.equal(options.preventScroll, true);
+        focused.push(row.code);
+      },
+    } as unknown as HTMLButtonElement;
+    const view = toolMaintenance(row, trigger, action);
+    assert.equal(view.id, row.id);
+    assert.equal(view.startEditing, true);
+    assert.equal(view.retirement, action === "retire" ? row : undefined);
+    const event = new Event("closeAutoFocus", { cancelable: true });
+    view.onCloseAutoFocus(event);
+    assert.equal(event.defaultPrevented, true);
+  }
+  assert.deepEqual(focused, ["DEMO-A", "DEMO-B"]);
 });
 
 test("虚构工器具单件确认按台账与历史原版匹配，备注保留原因", () => {

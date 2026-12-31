@@ -34,10 +34,20 @@ import {
 import { CheckDue, EventStatus } from "./status";
 import { LoanCell } from "./tool-loans";
 
-export type ToolView = { id: string; inspection?: Tool; onCloseAutoFocus: (event: Event) => void };
+export type ToolView = {
+  id: string;
+  inspection?: Tool;
+  startEditing?: boolean;
+  retirement?: Tool;
+  onCloseAutoFocus: (event: Event) => void;
+};
 
 export function toolView(id: string, trigger: HTMLButtonElement): ToolView {
   return { id, onCloseAutoFocus: (event) => restoreButtonFocus(trigger, event) };
+}
+
+export function toolMaintenance(tool: Tool, trigger: HTMLButtonElement, action: "edit" | "retire"): ToolView {
+  return { ...toolView(tool.id, trigger), startEditing: true, retirement: action === "retire" ? tool : undefined };
 }
 
 type TableProps = {
@@ -179,15 +189,19 @@ export function EventRetention({ event, open }: { event?: Incident; open: TableP
   );
 }
 
-export function RetireTool({ tool, row, onRetire }: { tool?: Tool; row?: boolean; onRetire: TableProps["onRetire"] }) {
+export function RetireTool({
+  tool,
+  row,
+  onRetire,
+}: {
+  tool?: Tool;
+  row?: boolean;
+  onRetire: (tool: Tool, trigger: HTMLButtonElement) => void;
+}) {
   const blocked = tool ? retirementBlock(tool) : "请在本页选中一件工器具";
-  const props = {
-    type: "button" as const,
-    disabled: !!blocked,
-    onClick: () => {
-      if (tool && !blocked) onRetire(tool);
-    },
-  };
+  function choose(trigger: HTMLButtonElement) {
+    if (tool && !blocked) onRetire(tool, trigger);
+  }
   if (row && tool)
     return (
       <RowCommand
@@ -197,7 +211,7 @@ export function RetireTool({ tool, row, onRetire }: { tool?: Tool; row?: boolean
         disabled={!!blocked}
         aria-label={`报废 ${tool.code}${blocked ? ` · ${blocked}` : ""}`}
         title={blocked ?? "报废"}
-        choose={props.onClick}
+        choose={choose}
       >
         报废{blocked && <span className="text-xs wrap-anywhere"> · {blocked}</span>}
       </RowCommand>
@@ -205,7 +219,9 @@ export function RetireTool({ tool, row, onRetire }: { tool?: Tool; row?: boolean
   return (
     <>
       <Button
-        {...props}
+        type="button"
+        disabled={!!blocked}
+        onClick={(event) => choose(event.currentTarget)}
         size="sm"
         variant="outline"
         aria-label={tool ? `报废所选工器具 ${tool.code}` : "报废"}
@@ -409,11 +425,15 @@ function RecordTable<T extends Tool | Incident>({
                               size="sm"
                               variant="ghost"
                               aria-label={`修改 ${item.code}`}
-                              choose={() => open(item.id, true)}
+                              choose={(trigger) => onToolView(toolMaintenance(item, trigger, "edit"))}
                             >
                               修改
                             </RowCommand>
-                            <RetireTool row tool={item} onRetire={onRetire} />
+                            <RetireTool
+                              row
+                              tool={item}
+                              onRetire={(tool, trigger) => onToolView(toolMaintenance(tool, trigger, "retire"))}
+                            />
                           </RowMore>
                         </>
                       ) : (

@@ -23,15 +23,7 @@ import { RecordImports } from "./imports";
 import { RecordDialog } from "./record-dialog";
 import { RecordFilters } from "./record-filters";
 import { EditRecord, EventRetention, Records, type ToolView } from "./record-table";
-import {
-  accidentTypes,
-  type Detail,
-  eventStatuses,
-  type Incident,
-  type Kind,
-  type Results,
-  type Tool,
-} from "./records";
+import { accidentTypes, type Detail, eventStatuses, type Incident, type Kind, type Results } from "./records";
 import { validLoan } from "./tool-loan";
 import { LoanRecords } from "./tool-loans";
 
@@ -48,10 +40,9 @@ export default function EquipmentPage() {
   const [filters, setFilters] = useState({ events: blank, tools: blank });
   const filterId = useId();
   const [expanded, setExpanded] = useState({ events: true, tools: true });
-  const [dialog, setDialog] = useState<
-    | (Partial<ToolView> & { startEditing?: boolean; retention?: Incident; retirement?: Tool; revision: number })
-    | undefined
-  >(undefined);
+  const [dialog, setDialog] = useState<(Partial<ToolView> & { retention?: Incident; revision: number }) | undefined>(
+    undefined,
+  );
   const events = kind === "events";
   const incident = events && entry === "incidents";
   const [selectedEvent, setSelectedEvent] = useState<Incident>();
