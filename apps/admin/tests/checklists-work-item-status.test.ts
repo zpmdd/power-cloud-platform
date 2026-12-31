@@ -41,3 +41,20 @@ test("同名检查项目按所选项和行内项分别显示所属类别及版�
   assert.doesNotMatch(toolbar, /disabled=""/);
   assert.match(row, /title="停用 虚构甲类 · 虚构标牌检查 · V1"/);
 });
+
+test("虚构检查项目启停核对分别保留本行更多或表头停用按钮", () => {
+  const stopped = { ...items[0], enabled: false, available: false };
+  const targets: unknown[] = [];
+  const setEdit = (edit: unknown) => targets.push(edit);
+  const stop = { name: "虚构停用行更多" } as HTMLButtonElement;
+  const enable = { name: "虚构启用行更多" } as HTMLButtonElement;
+  const toolbar = { name: "虚构表头停用" } as HTMLButtonElement;
+  ItemStatusButton({ row: items[1], setEdit }).props.choose(stop);
+  ItemStatusButton({ row: stopped, setEdit }).props.choose(enable);
+  ItemStatusButton({ selected: items[1], setEdit }).props.choose(toolbar);
+  assert.deepEqual(targets, [
+    { kind: "items", entry: items[1], toggle: true, trigger: stop },
+    { kind: "items", entry: stopped, toggle: true, trigger: enable },
+    { kind: "items", entry: items[1], toggle: true, trigger: toolbar },
+  ]);
+});

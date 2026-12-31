@@ -48,6 +48,7 @@ type Certificate = Entry &
     status: keyof typeof statuses;
     urgent: boolean;
   };
+type VoidTarget = { item: Certificate; trigger: HTMLButtonElement };
 type Ledger = Summary & {
   asOf: string;
   snapshot?: string;
@@ -68,7 +69,7 @@ const defaults = {
 const emptyCatalog = { snapshot: "", choices: [] as ReturnType<typeof organizationChoices> };
 
 export function CertificateVoidButton(
-  props: ({ row: Certificate } | { selected: Certificate | undefined }) & { review: (item: Certificate) => void },
+  props: ({ row: Certificate } | { selected: Certificate | undefined }) & { review: (target: VoidTarget) => void },
 ) {
   const inline = "row" in props;
   const item = inline ? props.row : props.selected;
@@ -81,7 +82,7 @@ export function CertificateVoidButton(
       aria-haspopup="dialog"
       title={item ? `核对证件并填写作废原因 · V${item.version}` : "请只勾选一份在册证件"}
       disabled={!item}
-      choose={item && (() => props.review(item))}
+      choose={item && ((trigger) => props.review({ item, trigger }))}
     >
       {!inline && <Ban />}
       {inline ? "作废" : "作废选中项"}
@@ -99,7 +100,7 @@ export function Certificates({ statistics }: { statistics: boolean }) {
   const [editor, setEditor] = useState<{ entry?: Certificate }>();
   const [drill, setDrill] = useState<Drill>();
   const [history, setHistory] = useState<HistoryPanel>();
-  const [voidItem, setVoidItem] = useState<Certificate>();
+  const [voidTarget, setVoidTarget] = useState<VoidTarget>();
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) {
     if (value.trim()) query.set(key, value.trim());
@@ -120,7 +121,7 @@ export function Certificates({ statistics }: { statistics: boolean }) {
   const categories = certificateColumns(ledger?.filters.category ?? []);
   const current = editable && !statistics ? (ledger?.certificates ?? []) : [];
   const selection = useVisibleSelection(current);
-  if (voidItem && !current.includes(voidItem)) setVoidItem(undefined);
+  if (voidTarget && !current.includes(voidTarget.item)) setVoidTarget(undefined);
   const label = statistics ? "持证情况统计" : "安全持证管理";
   const pinned = new URLSearchParams(query);
   if (ledger) pinned.set("asOf", ledger.asOf);
@@ -144,14 +145,14 @@ export function Certificates({ statistics }: { statistics: boolean }) {
       {split ? "合并选择" : "分开选择"}
     </Button>
   );
-  function reviewVoid(item: Certificate) {
-    if (!editor && !history && !voidItem && current.includes(item)) setVoidItem(item);
+  function reviewVoid(target: VoidTarget) {
+    if (!editor && !history && !voidTarget && current.includes(target.item)) setVoidTarget(target);
   }
   function refresh() {
     setEditor(undefined);
     setHistory(undefined);
     setDrill(undefined);
-    setVoidItem(undefined);
+    setVoidTarget(undefined);
     request.reload();
   }
   return (
@@ -340,8 +341,8 @@ export function Certificates({ statistics }: { statistics: boolean }) {
         <Details drill={drill} path={path} pinned={pinned} close={() => setDrill(undefined)} refresh={refresh} />
       )}
       {history && <CertificateHistory panel={history} path={path} close={() => setHistory(undefined)} />}
-      {editable && voidItem && (
-        <VoidDialog item={voidItem} path={path} close={() => setVoidItem(undefined)} refresh={refresh} />
+      {editable && voidTarget && (
+        <VoidDialog {...voidTarget} path={path} close={() => setVoidTarget(undefined)} refresh={refresh} />
       )}
       {editable && editor && (
         <Editor
@@ -453,7 +454,7 @@ function CertificateTable({
   selection?: ReturnType<typeof useVisibleSelection<Certificate>>;
   edit?: (item: Certificate) => void;
   history?: (item: Certificate) => void;
-  cancel?: (item: Certificate) => void;
+  cancel?: (target: VoidTarget) => void;
 }) {
   return (
     <div className="overflow-x-auto">

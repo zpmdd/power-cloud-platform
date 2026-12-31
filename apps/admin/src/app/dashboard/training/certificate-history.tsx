@@ -18,6 +18,7 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { jsonRequest } from "@/lib/api";
 import { type Role, roles, timestamp } from "@/lib/power";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { type Entry, FilterChoice } from "./shared";
@@ -208,7 +209,13 @@ export function CertificateHistory({ panel, path, close }: PanelProps & { panel:
   );
 }
 
-export function VoidDialog({ item, path, close, refresh }: PanelProps & { item: Entry & Fields; refresh: () => void }) {
+export function VoidDialog({
+  item,
+  trigger,
+  path,
+  close,
+  refresh,
+}: PanelProps & { item: Entry & Fields; trigger: HTMLButtonElement; refresh: () => void }) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
   const [reason, setReason] = useState("");
@@ -236,7 +243,11 @@ export function VoidDialog({ item, path, close, refresh }: PanelProps & { item: 
         if (!open && !busy) close();
       }}
     >
-      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      <DialogContent
+        showCloseButton={!busy}
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-md"
+        onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
+      >
         <DialogHeader>
           <DialogTitle>作废证件</DialogTitle>
           <DialogDescription>作废不可撤销。证件退出在册统计，历史和培训资料保留。</DialogDescription>

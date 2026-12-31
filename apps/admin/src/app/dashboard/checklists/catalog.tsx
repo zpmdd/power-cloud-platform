@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { useOperation, useResource } from "@/hooks/use-resource";
 import { jsonRequest, stationPath } from "@/lib/api";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { RowCommand, RowMore } from "../safety/_components/row-more";
@@ -27,7 +28,9 @@ import type { HistoryLink } from "./history";
 type Entry = { id: string; name: string; enabled: boolean; version: number };
 type Category = Entry & { itemCount: number };
 type Item = Entry & { categoryId: string; category: string; categoryEnabled: boolean; available: boolean };
-type Edit = { kind: "categories"; entry?: Category } | { kind: "items"; entry?: Item; toggle?: boolean };
+type Edit =
+  | { kind: "categories"; entry?: Category }
+  | { kind: "items"; entry?: Item; toggle?: boolean; trigger?: HTMLButtonElement };
 
 function EntryDialog({
   edit,
@@ -46,6 +49,7 @@ function EntryDialog({
   const { busy, failure, execute } = useOperation();
   const { entry } = edit;
   const toggle = edit.kind === "items" && edit.toggle;
+  const trigger = edit.kind === "items" ? edit.trigger : undefined;
   const label = edit.kind === "categories" ? "检查类别" : "检查项目";
   const [name, setName] = useState(entry?.name ?? "");
   const [enabled, setEnabled] = useState(toggle ? !entry?.enabled : (entry?.enabled ?? true));
@@ -87,7 +91,11 @@ function EntryDialog({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-md"
+        showCloseButton={!busy}
+        onCloseAutoFocus={trigger ? (event) => restoreButtonFocus(trigger, event) : undefined}
+      >
         <DialogHeader>
           <DialogTitle>
             {action}
@@ -381,7 +389,7 @@ export function ItemStatusButton(
         target ? `${action} ${target.category} · ${target.name} · V${target.version}` : "请选择一个已启用的检查项目"
       }
       disabled={!target}
-      choose={target && (() => props.setEdit({ kind: "items", entry: target, toggle: true }))}
+      choose={target && ((trigger) => props.setEdit({ kind: "items", entry: target, toggle: true, trigger }))}
     >
       {!inline && <Ban />}
       {action}

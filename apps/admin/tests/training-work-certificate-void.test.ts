@@ -51,3 +51,17 @@ test("虚构台账工具栏对应唯一选中证件，另一行作废入口对�
     assert.doesNotMatch(html, /disabled=|虚构代号|虚构甲证|虚构乙证/);
   }
 });
+
+test("虚构证件作废核对保留行更多与表头各自的入口和证件", () => {
+  const other = { ...sample, id: "fixture-b", number: "虚构乙证", version: 3 };
+  const more = { name: "虚构乙证更多" } as HTMLButtonElement;
+  const toolbar = { name: "虚构表头作废选中项" } as HTMLButtonElement;
+  const targets: unknown[] = [];
+  const remember = (target: unknown) => targets.push(target);
+  CertificateVoidButton({ row: other, review: remember }).props.choose(more);
+  CertificateVoidButton({ selected: sample, review: remember }).props.choose(toolbar);
+  assert.deepEqual(targets, [
+    { item: other, trigger: more },
+    { item: sample, trigger: toolbar },
+  ]);
+});
