@@ -82,9 +82,7 @@ export function TraceHistory({ trace, unit }: { trace: DailyTrace; unit: Unit })
     trace.firstVersion === trace.activeVersion;
   return (
     <section className="space-y-2 text-sm">
-      {singleFirst ? (
-        <p>当前 V{trace.activeVersion} · 本段首版</p>
-      ) : (
+      {!singleFirst && (
         <p>
           原末版 V{trace.latestVersion} · {trace.activeVersion === null ? "当前未填" : `当前 V${trace.activeVersion}`}
           {trace.firstVersion !== null && ` · 本段首版 V${trace.firstVersion}`}
@@ -98,10 +96,11 @@ export function TraceHistory({ trace, unit }: { trace: DailyTrace; unit: Unit })
           const withdrawal = withdrawals.get(row.version);
           const reentry = reentries.get(row.version);
           const label = row.version === 1 ? "首版" : "修订";
+          const action = reentry ? `重录（承接 V${reentry.reentryOf} 撤回）` : label;
           return (
             <details key={row.version} className="space-y-2 rounded-lg border p-3">
               <summary className="cursor-pointer font-medium">
-                V{row.version} · {reentry ? `重录（承接 V${reentry.reentryOf} 撤回）` : label}
+                {singleFirst ? `当前 V${row.version} · 本段首版` : `V${row.version} · ${action}`}
                 {withdrawal && " · 已撤回"}
               </summary>
               {reentry && <p>重录前未填，重录后为 V{row.version}。</p>}
@@ -150,9 +149,16 @@ export function DailyHistoryButton({
       <DialogContent className="wrap-anywhere sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>独立日报原日留痕</DialogTitle>
-          <DialogDescription>
-            {station.name}（{station.id}） · {startDate === endDate ? startDate : `${startDate} 至 ${endDate}`}
-            （东八区） · 不受限电条件影响
+          <DialogDescription className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span>{station.name}</span>
+            <span>站号 {station.id}</span>
+            {startDate !== endDate && (
+              <span className="tabular-nums">
+                <span className="whitespace-nowrap">{startDate}</span> 至{" "}
+                <span className="whitespace-nowrap">{endDate}</span>
+              </span>
+            )}
+            <span>东八区 · 不受限电条件影响</span>
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-2">
@@ -169,7 +175,7 @@ export function DailyHistoryButton({
         {day && day.length === 10 && day >= startDate && day <= endDate ? (
           <OriginalHistory date={day} unit={unit} />
         ) : (
-          <p>请在查询区间内选择原日期。</p>
+          <p>{startDate === endDate ? `请选择原日期 ${startDate}。` : "请在查询区间内选择原日期。"}</p>
         )}
         <DialogFooter showCloseButton />
       </DialogContent>

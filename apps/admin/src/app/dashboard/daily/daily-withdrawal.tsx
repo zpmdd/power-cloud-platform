@@ -61,6 +61,21 @@ export function DailyWithdrawal({ row, ...props }: Props & { row?: Reading }) {
   );
 }
 
+export function WithdrawalImpact({ row, unit }: { row: Reading; unit: Unit }) {
+  return (
+    <div className="space-y-2 text-sm">
+      <GenerationKept day={row} unit={unit} />
+      <p className="text-balance">
+        撤回后，独立日报的日值和明细全部恢复未填，原版留痕可查。
+        <br />
+        {row.generationVersion === null
+          ? "当天无发电记录，该日将退出有效清单。"
+          : "当天的发电记录保留，列表按原限电条件刷新。"}
+      </p>
+    </div>
+  );
+}
+
 function ConfirmWithdrawal({
   row,
   trace,
@@ -88,21 +103,22 @@ function ConfirmWithdrawal({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>撤回误录的独立日报</DialogTitle>
-          <DialogDescription>
-            {station.name}（{station.id}） · {row.date} · 本段首版 V{trace.firstVersion} · 当前 V{trace.activeVersion}
+          <DialogDescription className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span>{station.name}</span>
+            <span>站号 {station.id}</span>
+            <span className="whitespace-nowrap tabular-nums">{row.date}</span>
+            <span className="text-balance">
+              {trace.firstVersion === trace.activeVersion
+                ? `当前 V${trace.activeVersion} · 本段首版`
+                : `本段首版 V${trace.firstVersion} · 当前 V${trace.activeVersion}`}
+            </span>
           </DialogDescription>
         </DialogHeader>
         {!current.ready && <Pending {...current} />}
         {current.ready && !matches && <Pending error="该日来源或版本已变化，请刷新列表重新选择。" reload={refresh} />}
         {matches && (
           <>
-            <GenerationKept day={row} unit={unit} />
-            <p className="text-sm">
-              撤回后，整份独立日值与明细恢复未填，原版留痕可查。
-              {row.generationVersion === null
-                ? "当天没有发电记录，撤回后该日退出有效清单。"
-                : "该日仍保留发电记录，列表按原限电条件刷新。"}
-            </p>
+            <WithdrawalImpact row={row} unit={unit} />
             <IndependentValues values={row} unit={unit} />
             <div className="space-y-2">
               <Label htmlFor="daily-withdrawal-reason">撤回原因（必填）</Label>
