@@ -2,7 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { EventTracking, initialAnalysisNotice } from "../src/app/dashboard/equipment/record-dialog";
+import { EventEditor, EventTracking, initialAnalysisNotice } from "../src/app/dashboard/equipment/record-dialog";
 import { EventRetention, eventTarget } from "../src/app/dashboard/equipment/record-table";
 import type { EventSnapshot, Incident, IncidentDetail } from "../src/app/dashboard/equipment/records";
 import assert from "node:assert/strict";
@@ -16,7 +16,7 @@ test("虚构已登记事件首次处理时标明初步分析和更正限制", ()
   assert.equal(initialAnalysisNotice({ status: "analyzed", actions: ["investigate"] }), undefined);
 });
 
-test("虚构事件单选留存按原号展示首笔说明、跨月更正依据和当前状态", () => {
+function eventExample() {
   const before: EventSnapshot = {
     stationId: "demo-station",
     id: "demo-event",
@@ -54,6 +54,23 @@ test("虚构事件单选留存按原号展示首笔说明、跨月更正依据�
       },
     ],
   };
+  return { event, selected };
+}
+
+test("虚构事件登记和更正共用两行字段布局，保留时间提示和更正原因", () => {
+  for (const event of [undefined, eventExample().event]) {
+    const html = renderToStaticMarkup(createElement(EventEditor, { project: "虚构项目部", event }));
+    assert.equal(html.match(/grid-rows-subgrid/g)?.length, 5);
+    for (const id of ["project", "type", "accidentType", "occurredAt", "foundAt"]) {
+      assert.ok(html.includes(`for="${id}"`) && html.includes(`id="${id}"`));
+    }
+    assert.match(html, /发现时间（选填）.*aria-label="事件填报口径".*id="foundAt"/);
+    assert.equal(html.includes("更正原因（必填）"), !!event);
+  }
+});
+
+test("虚构事件单选留存按原号展示首笔说明、跨月更正依据和当前状态", () => {
+  const { event, selected } = eventExample();
   const target = eventTarget(selected);
   assert.equal(target, selected);
   const button = renderToStaticMarkup(createElement(EventRetention, { event: target, open: () => undefined }));

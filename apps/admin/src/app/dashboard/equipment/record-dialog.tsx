@@ -41,21 +41,25 @@ import { CheckDue, EventStatus } from "./status";
 import { loanActions, loanStates, validLoan } from "./tool-loan";
 import { InspectionEditor, MaterialInputs, readMaterials, ToolMaterials } from "./tool-materials";
 
+const fieldLayout = "grid min-w-0 grid-cols-1 items-center gap-y-2 sm:row-span-2 sm:grid-rows-subgrid";
+
 function Choice({
   label,
   name,
   options,
   initial,
   required = true,
+  className = fieldLayout,
 }: {
   label: string;
   name: string;
   options: Record<string, string>;
   initial?: string;
   required?: boolean;
+  className?: string;
 }) {
   return (
-    <div className="min-w-0 space-y-2">
+    <div className={className}>
       <Label htmlFor={name}>{label}</Label>
       <Select required={required} name={name} defaultValue={initial}>
         <SelectTrigger id={name} className="w-full">
@@ -75,14 +79,14 @@ function Choice({
 
 function Project({ project }: { project: string }) {
   return (
-    <div className="min-w-0 space-y-2">
+    <div className={fieldLayout}>
       <Label htmlFor="project">项目部</Label>
       <Input id="project" name="project" defaultValue={project} maxLength={80} required />
     </div>
   );
 }
 
-function EventEditor({ project, event }: { project: string; event?: IncidentDetail }) {
+export function EventEditor({ project, event }: { project: string; event?: IncidentDetail }) {
   const [occurredAt, setOccurredAt] = useState(() =>
     event ? event.occurredAt.slice(0, 19) : timestamp(new Date().toISOString()).slice(0, 16).replace(" ", "T"),
   );
@@ -100,7 +104,7 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
           </p>
         </div>
       )}
-      <div className="grid items-end gap-4 sm:grid-cols-[1fr_0.8fr_1.2fr]">
+      <div className="grid gap-4 sm:grid-cols-[1fr_0.8fr_1.2fr]">
         <Project project={event?.project ?? project} />
         <Choice name="type" label="事件类型" options={eventTypes} initial={event?.type} />
         <Choice
@@ -111,8 +115,8 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
           initial={event?.accidentType ?? "unrecorded"}
         />
       </div>
-      <div className="grid items-end gap-4 sm:grid-cols-2">
-        <div className="min-w-0 space-y-2">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className={fieldLayout}>
           <Label htmlFor="occurredAt">发生时间（东八区）</Label>
           <Input
             type="datetime-local"
@@ -125,7 +129,7 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
             required
           />
         </div>
-        <div className="min-w-0 space-y-2">
+        <div className={fieldLayout}>
           <div className="flex items-center">
             <Label htmlFor="foundAt">发现时间（选填）</Label>
             <RowInfo label="事件填报口径" icon={<Info aria-hidden />}>
@@ -216,6 +220,7 @@ export function EventTracking({ event, retention = false }: { event: IncidentDet
         <>
           <Choice
             name="action"
+            className="min-w-0 space-y-2"
             label="处理环节"
             options={choices}
             initial={event.actions.length === 1 ? event.actions[0] : undefined}
