@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { Download, LoaderCircle, PencilLine, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -20,6 +20,7 @@ import { useBusinessView } from "../_components/workspace/business-view";
 import { FilterField } from "../assets/filter-field";
 import { RowAction, RowMore } from "../assets/row-actions";
 import { RegisterTools, useRegisterRows } from "../devices/register-list";
+import { resumeBindingEntry } from "./binding";
 import { initial, type Panel, queryFor, statusNames, type TerminalRow, taskNames } from "./terminal";
 import { TerminalDialog } from "./terminal-dialog";
 import { TerminalStatusButton } from "./terminal-status-button";
@@ -61,7 +62,7 @@ function TerminalExport({ path, refresh }: { path?: string; refresh: () => void 
 export default function Page() {
   const { station, role } = useStation();
   const writable = role === "operator";
-  const [panel, setPanel] = useState<Panel & { trigger: HTMLButtonElement }>();
+  const [panel, setPanel] = useState<(Panel & { trigger: HTMLButtonElement }) | undefined>(undefined);
   const [filters, setFilters] = useState(initial);
   const work = useBusinessView() === "terminals";
   const [query, setQuery] = useState("");
@@ -69,15 +70,26 @@ export default function Page() {
   const list = useTerminalList(role, station.id, query);
   const rows = list.data?.rows;
   const table = useRegisterRows(rows ?? []);
+  const ledger = useRef<HTMLElement>(null);
+  const bindingReturn = useRef<string | undefined>(undefined);
   const exportPath = rows?.length && !pending ? list.data?.exportPath : undefined;
   const one = table.one;
   const enabled = rows?.filter((row) => row.status === "enabled").length;
+
+  // 重读会卸载旧行，按终端 ID 接续一次，避免历史编号重复时找错行。
+  useLayoutEffect(() => {
+    const id = bindingReturn.current;
+    if (!id || (!rows && !list.error)) return;
+    bindingReturn.current = undefined;
+    if (rows && ledger.current) resumeBindingEntry(ledger.current, id);
+  }, [rows, list.error]);
 
   function reviewStatus(row: TerminalRow, trigger: HTMLButtonElement) {
     setPanel({ view: "status", row, trigger });
   }
 
   function search(next: typeof initial) {
+    bindingReturn.current = undefined;
     setQuery(queryFor(next));
     table.reset();
   }
@@ -93,6 +105,7 @@ export default function Page() {
   }
 
   function refresh() {
+    bindingReturn.current = panel?.view === "binding" ? panel.row.id : undefined;
     table.clear();
     setPanel(undefined);
     list.reload();
@@ -101,7 +114,7 @@ export default function Page() {
   return (
     <div className="@container space-y-4">
       <PageHeading title={work ? "PAD 终端" : "终端台账"} detail={writable ? null : "只读"} />
-      <section className="panel min-w-0 overflow-hidden" aria-label="终端档案">
+      <section ref={ledger} tabIndex={-1} className="panel min-w-0 overflow-hidden" aria-label="终端档案">
         <RegisterTools
           label="PAD终端"
           selected={table.selected}
@@ -216,7 +229,7 @@ export default function Page() {
               </thead>
               <tbody>
                 {table.visible.map((row) => (
-                  <tr key={row.id} aria-selected={table.selected.includes(row)}>
+                  <tr key={row.id} data-terminal-id={row.id} aria-selected={table.selected.includes(row)}>
                     <td>{table.check(row)}</td>
                     <td className="font-medium">{row.name}</td>
                     <td>{taskNames[row.taskType]}</td>
