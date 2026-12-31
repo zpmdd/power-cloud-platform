@@ -35,7 +35,7 @@ import {
 } from "./production";
 import { ScheduleFields } from "./schedule-fields";
 
-type Row = { key: number; plan: Plan; dates: Schedule; checked: boolean; extra?: boolean };
+type Row = { key: number; plan: Plan; dates: Schedule; checked: boolean; extraFor?: number };
 type Preview = { items: DispatchItem[]; tasks: ProductionTask[] };
 type CreateProps = {
   plans: Plan[];
@@ -109,6 +109,19 @@ export function DispatchDialog(props: Props) {
   const { plan } = props;
   if (role !== "operator" || (plan && plan.stationId !== station.id)) return null;
   return <DispatchForm key={JSON.stringify([station.id, month, props.batch, plan?.id, plan?.version])} {...props} />;
+}
+
+export function removeDispatchDate(rows: Row[], row: Row, form: HTMLFormElement | null) {
+  if (row.extraFor === undefined) return rows;
+  // 先把焦点交回原行再卸载移除按钮。原行取消勾选后只剩选择框。
+  const origin = form?.querySelector(`[data-dispatch-row="${row.extraFor}"]`);
+  const target =
+    origin?.querySelector<HTMLButtonElement>("button:enabled") ??
+    origin?.querySelector<HTMLInputElement>('input[type="checkbox"]:enabled');
+  target?.focus({ preventScroll: true });
+  if (target && target.ownerDocument.activeElement === target)
+    target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  return rows.filter((entry) => entry.key !== row.key);
 }
 
 function DispatchForm({
@@ -186,7 +199,7 @@ function DispatchForm({
   }
 
   function repeat(row: Row, index: number) {
-    const extra = { ...row, key: nextKey.current++, dates: initialDates, extra: true };
+    const extra = { ...row, key: nextKey.current++, dates: initialDates, extraFor: row.key };
     setRows([...rows.slice(0, index + 1), extra, ...rows.slice(index + 1)]);
   }
 
@@ -343,7 +356,10 @@ function DispatchForm({
                   key={row.key}
                   disabled={frozen}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    data-dispatch-row={batch ? row.key : undefined}
+                    className="flex flex-wrap items-center justify-between gap-2"
+                  >
                     {batch ? (
                       <label className="flex min-w-0 items-center gap-2 font-medium [overflow-wrap:anywhere]">
                         <input
@@ -359,18 +375,18 @@ function DispatchForm({
                     ) : (
                       <span className="font-medium [overflow-wrap:anywhere]">{row.plan.name}</span>
                     )}
-                    {batch && row.extra && (
+                    {batch && row.extraFor !== undefined && (
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
                         aria-label={`移除第 ${index + 1} 条任务`}
-                        onClick={() => setRows(rows.filter((entry) => entry.key !== row.key))}
+                        onClick={(event) => setRows(removeDispatchDate(rows, row, event.currentTarget.form))}
                       >
                         移除
                       </Button>
                     )}
-                    {batch && row.checked && !row.extra && (
+                    {batch && row.checked && row.extraFor === undefined && (
                       <Button type="button" variant="ghost" size="sm" onClick={() => repeat(row, index)}>
                         另加日期
                       </Button>
