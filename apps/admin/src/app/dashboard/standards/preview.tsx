@@ -42,7 +42,19 @@ export function SnapshotCount({ impact, standard }: { impact: PlanImpact; standa
   );
 }
 
-function StandardSection({
+export function historyOptions(rows: Revision[]) {
+  return Object.fromEntries(
+    rows.map((row) => [
+      String(row.version),
+      <span key={row.version} className="flex min-w-0 flex-wrap items-baseline gap-x-2 whitespace-nowrap tabular-nums">
+        <span>V{row.version}</span> <time dateTime={row.at}>{timestamp(row.at)}</time>{" "}
+        <span>{row.role === "seed" ? "虚构样例" : "运行员"}</span>
+      </span>,
+    ]),
+  );
+}
+
+export function StandardSection({
   standard,
   index,
   impact,
@@ -57,16 +69,28 @@ function StandardSection({
     <section className="overflow-hidden rounded-lg border">
       <div className="space-y-1 p-3 [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <h3 className="font-medium">
-            {index !== undefined && `${index + 1}. `}
-            {standard.name} · V{standard.version}
+          <h3 className="flex min-w-0 items-baseline gap-x-2 font-medium">
+            <span className="text-balance">
+              {index !== undefined && `${index + 1}. `}
+              {standard.name}
+            </span>{" "}
+            <span className="whitespace-nowrap">V{standard.version}</span>
           </h3>
           {impact && <SnapshotCount impact={impact} standard={standard} />}
         </div>
-        <p className="text-muted-foreground text-sm">
-          {historical && `标准编号 ${standard.id} · `}
-          {standard.groupName && `${standard.groupName} · `}
-          {standard.deviceType} · {standard.inspectionType} · 排序 {standard.sortOrder} · {standard.items.length} 项
+        <p className="text-muted-foreground flex flex-wrap items-baseline gap-x-2 text-sm">
+          {historical && (
+            <span className="flex min-w-0 items-baseline gap-x-1">
+              <span className="shrink-0">标准编号</span>{" "}
+              <span className="min-w-0 text-balance break-all select-all">{standard.id}</span>
+            </span>
+          )}
+          {standard.groupName && <span>{standard.groupName}</span>}
+          <span>{standard.deviceType}</span>
+          <span>{standard.inspectionType}</span>
+          <span className="flex gap-x-2 whitespace-nowrap">
+            <span>排序 {standard.sortOrder}</span> <span>{standard.items.length} 项</span>
+          </span>
         </p>
       </div>
       <Items standard={standard} />
@@ -300,12 +324,7 @@ export function Preview({
               label="选择历史版本"
               value={String(selected.version)}
               change={setVersion}
-              options={Object.fromEntries(
-                history.data.map((row) => [
-                  String(row.version),
-                  `V${row.version} · ${timestamp(row.at)} · ${row.role === "seed" ? "虚构样例" : "运行员"}`,
-                ]),
-              )}
+              options={historyOptions(history.data)}
             />
             <p className="text-muted-foreground [overflow-wrap:anywhere]">{selected.reason}</p>
           </div>

@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { isValidElement, type ReactElement, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { Camera } from "lucide-react";
 import { toast } from "sonner";
@@ -102,10 +102,12 @@ export function Picker({
 }: {
   label: string;
   value: string;
-  options: Record<string, string | { label: string; textValue: string }>;
+  options: Record<string, string | ReactElement | { label: string; textValue: string }>;
   change: (value: string) => void;
 }) {
   const selected = options[value];
+  const formatted = isValidElement(selected) ? selected : undefined;
+  const title = typeof selected === "object" && "label" in selected ? selected.label : undefined;
   return (
     <Select
       value={value}
@@ -115,16 +117,20 @@ export function Picker({
     >
       <SelectTrigger
         aria-label={label}
-        title={typeof selected === "object" ? selected.label : undefined}
-        className="w-full min-w-0"
+        title={title}
+        className={
+          formatted
+            ? "min-h-8 w-full min-w-0 py-1 text-left data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0"
+            : "w-full min-w-0"
+        }
       >
         <SelectValue placeholder={label}>
-          {typeof selected === "object" ? <span className="truncate whitespace-pre">{selected.label}</span> : undefined}
+          {title !== undefined ? <span className="truncate whitespace-pre">{title}</span> : formatted}
         </SelectValue>
       </SelectTrigger>
       <SelectContent position="popper" className="max-w-[min(26rem,90vw)]">
         {Object.entries(options).map(([key, option]) => {
-          if (typeof option === "string")
+          if (typeof option === "string" || isValidElement(option))
             return (
               <SelectItem key={key} value={key}>
                 {option}

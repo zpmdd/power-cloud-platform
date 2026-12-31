@@ -4,8 +4,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { Issued, StandardDiff, StoppedReferences } from "../src/app/dashboard/standards/changes";
 import { referenceChoices } from "../src/app/dashboard/standards/plan-editor";
-import { referenceUpdates, SnapshotCount } from "../src/app/dashboard/standards/preview";
-import type { Catalog, PlanImpact, Standard } from "../src/app/dashboard/standards/shared";
+import {
+  historyOptions,
+  referenceUpdates,
+  SnapshotCount,
+  StandardSection,
+} from "../src/app/dashboard/standards/preview";
+import { type Catalog, Picker, type PlanImpact, type Standard } from "../src/app/dashboard/standards/shared";
 import { StandardTree } from "../src/app/dashboard/standards/standard-tables";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -46,6 +51,43 @@ const plan = {
   bindings: [original, other].map(({ id, version }) => ({ id, version })),
   standards: [original, other],
 };
+
+test("虚构历史选项和当前值均保留版本、完整时刻与来源", () => {
+  const options = historyOptions([
+    { ...original, version: 2, role: "operator", at: "2026-01-02T12:34:56+08:00" },
+    original,
+  ]);
+  for (const [value, at, source] of [
+    ["1", "2026-01-01 00:00:00", "虚构样例"],
+    ["2", "2026-01-02 12:34:56", "运行员"],
+  ]) {
+    const item = renderToStaticMarkup(options[value]);
+    const trigger = renderToStaticMarkup(
+      createElement(Picker, { label: "选择历史版本", options, value, change: () => undefined }),
+    );
+    for (const field of [`V${value}`, at, source]) {
+      assert.ok(item.includes(`>${field}<`));
+      assert.ok(trigger.includes(`>${field}<`));
+    }
+  }
+});
+
+test("虚构历史引用逐项列出标准、版本、连续编号与排序和数量", () => {
+  const standard = { ...original, groupName: "虚构分组", id: `S1-${"0123456789abcdef".repeat(2)}` };
+  const html = renderToStaticMarkup(createElement(StandardSection, { standard, index: 0, historical: true }));
+  for (const field of [
+    `1. ${standard.name}`,
+    "V1",
+    standard.id,
+    standard.groupName,
+    standard.deviceType,
+    standard.inspectionType,
+    "排序 1",
+    "1 项",
+  ]) {
+    assert.ok(html.includes(`>${field}<`));
+  }
+});
 
 test("虚构目录分开新选与原方案恢复，停止版和空框架均保留可查", () => {
   const summary = ({ items, ...row }: Standard) => ({ ...row, itemCount: items.length });
