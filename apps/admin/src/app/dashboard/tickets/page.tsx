@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import dynamic from "next/dynamic";
 
@@ -170,6 +170,7 @@ function TicketArchive() {
   const [viewing, setViewing] = useState<SourceView>();
   const [registration, setRegistration] = useState<RegistrationView>();
   const [saved, setSaved] = useState<{ id: string; version: number }>();
+  const savedButton = useRef<HTMLButtonElement>(null);
   const [recent, setRecent] = useState<Ticket>();
   const path = stationPath(station.id, "tickets");
   const projects = useFilterOptions(role, `${path}/filters/projects`, "项目部");
@@ -304,6 +305,7 @@ function TicketArchive() {
           <div role="status" className="flex flex-wrap items-center gap-2 px-4 pb-3 text-sm wrap-anywhere">
             最近核实保存的登记 {saved.id} · V{saved.version}
             <Button
+              ref={savedButton}
               size="sm"
               variant="outline"
               onClick={() => change({ ...defaults, source: "local", mode: "number", number: saved.id })}
@@ -393,6 +395,7 @@ function TicketArchive() {
       {management && registration && (
         <RegistrationDialog
           view={registration}
+          savedButton={savedButton}
           projects={projects.data}
           close={() => setRegistration(undefined)}
           refresh={local.reload}

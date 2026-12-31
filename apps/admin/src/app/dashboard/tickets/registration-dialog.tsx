@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { type RefObject, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -20,6 +20,7 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 import { matchesArchive, statuses, type Ticket, types } from "./archive-filters";
 import type { RegistrationView } from "./archive-list";
 import {
@@ -36,6 +37,7 @@ import {
 
 type Props = {
   view: RegistrationView;
+  savedButton: RefObject<HTMLButtonElement | null>;
   projects?: string[];
   close: () => void;
   refresh: () => void;
@@ -94,7 +96,20 @@ export function RegistrationVersions({
 
 const selectStyle = "bg-background border-input h-9 w-full min-w-0 rounded-md border px-2 text-sm";
 
-export function RegistrationDialog({ view, projects, close, refresh, saved, openSource }: Props) {
+export function restoreRegistrationFocus(
+  trigger: HTMLButtonElement,
+  savedButton: HTMLButtonElement | null,
+  event: Event,
+) {
+  restoreButtonFocus(trigger, event);
+  // 升版会重建清单工具栏。仅在本次保存已核实且原入口不可用时回到登记号。
+  if (!savedButton || event.defaultPrevented) return;
+  restoreButtonFocus(savedButton, event);
+  if (event.defaultPrevented && savedButton.ownerDocument.activeElement === savedButton)
+    savedButton.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+export function RegistrationDialog({ view, savedButton, projects, close, refresh, saved, openSource }: Props) {
   const { station, role } = useStation();
   const formId = useId();
   const row = view.mode === "add" ? undefined : view.row;
@@ -232,7 +247,9 @@ export function RegistrationDialog({ view, projects, close, refresh, saved, open
         <DialogContent
           className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
           showCloseButton={!busy}
-          onCloseAutoFocus={(event) => restoreButtonFocus(view.trigger, event)}
+          onCloseAutoFocus={(event) =>
+            restoreRegistrationFocus(view.trigger, confirmed ? savedButton.current : null, event)
+          }
         >
           <DialogHeader>
             <DialogTitle>{reading || view.mode === "view" ? "本地两票资料历版" : formTitle}</DialogTitle>
@@ -242,7 +259,12 @@ export function RegistrationDialog({ view, projects, close, refresh, saved, open
             </DialogDescription>
           </DialogHeader>
           {confirmed && (
-            <p role="status" className="text-(--series-primary)">
+            <p
+              ref={resumeTaskFocus}
+              tabIndex={-1}
+              role="status"
+              className="focus-visible:outline-ring text-(--series-primary) focus-visible:outline-2 focus-visible:outline-offset-2"
+            >
               已核对本次保存 V{confirmed.savedVersion} · 当前 V{confirmed.history.current.version}
             </p>
           )}

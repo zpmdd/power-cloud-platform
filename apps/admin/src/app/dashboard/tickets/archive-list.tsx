@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 
 import { Eye, PencilLine, Plus } from "lucide-react";
 
@@ -8,6 +8,7 @@ import { timestamp } from "@/lib/power";
 
 import { restoreButtonFocus } from "../_components/return-focus";
 import { useTableRows } from "../organization/list-tools";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 import { useWorkSelection } from "../tasks/_components/work-selection";
 import { type initialFilters, statuses, type Ticket, types } from "./archive-filters";
 import { type ArchiveRow, filterRegistrations, type Registration, rowKey } from "./registrations";
@@ -300,6 +301,12 @@ export function Archive({ items, stationName, open, local }: Props) {
   );
 }
 
+export function resumeArchiveTurn(source: HTMLButtonElement | null, opposite: HTMLButtonElement | null) {
+  if (!source?.disabled || !opposite || opposite.disabled) return;
+  if (source.ownerDocument.activeElement === source) opposite.focus({ preventScroll: true });
+  else resumeTaskFocus(opposite);
+}
+
 export function SelectionNav({
   index,
   total,
@@ -309,21 +316,43 @@ export function SelectionNav({
   total: number;
   change: (index: number) => void;
 }) {
+  const previous = useRef<HTMLButtonElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  const pressed = useRef<HTMLButtonElement>(null);
+  function turn(button: HTMLButtonElement, position: number) {
+    pressed.current = button.ownerDocument.activeElement === button ? button : null;
+    change(position);
+  }
+
+  // 只选两条时，反向按钮要在换票后才可用。
+  useLayoutEffect(() => {
+    resumeArchiveTurn(pressed.current, index === 0 ? next.current : previous.current);
+    pressed.current = null;
+  }, [index]);
+
   if (total < 2) return null;
   return (
     <nav aria-label="查看所选档案" className="flex flex-wrap items-center justify-center gap-2">
-      <Button type="button" size="sm" variant="outline" disabled={index === 0} onClick={() => change(index - 1)}>
+      <Button
+        ref={previous}
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={index === 0}
+        onClick={(event) => turn(event.currentTarget, index - 1)}
+      >
         上一条
       </Button>
       <span role="status" className="text-sm tabular-nums">
         已选档案 {index + 1} / {total}
       </span>
       <Button
+        ref={next}
         type="button"
         size="sm"
         variant="outline"
         disabled={index === total - 1}
-        onClick={() => change(index + 1)}
+        onClick={(event) => turn(event.currentTarget, index + 1)}
       >
         下一条
       </Button>
