@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { toast } from "sonner";
 
@@ -22,11 +22,13 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 import {
   type ClassChange,
   type ClassNode,
   type ClassRevision,
   classBody,
+  classLabels,
   classReceipt,
   classText,
   sameClassName,
@@ -94,6 +96,52 @@ async function saveClass(
   }
 }
 
+export function ClassSummary({
+  id,
+  parentName,
+  original,
+  review,
+}: {
+  id: string;
+  parentName: string;
+  original?: ClassNode;
+  review?: Pick<ClassChange, "name" | "reason">;
+}) {
+  return (
+    <dl
+      id={id}
+      className="bg-muted/40 [&>dt]:text-muted-foreground grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 rounded-lg p-3 wrap-anywhere [&>dd]:whitespace-pre-wrap"
+    >
+      <dt>上级通用分类</dt>
+      <dd>{parentName}</dd>
+      {original && (
+        <>
+          <dt>分组编号</dt>
+          <dd>
+            {original.id} · <span className="whitespace-nowrap">V{original.version}</span>
+          </dd>
+          <dt>原名称</dt>
+          <dd>{original.name}</dd>
+        </>
+      )}
+      {review && (
+        <>
+          <dt>{original ? "新名称" : "分组名称"}</dt>
+          <dd className="font-medium">{review.name}</dd>
+          <dt>变更原因</dt>
+          <dd>{review.reason}</dd>
+          <dt>生效范围</dt>
+          <dd>
+            {original
+              ? "清单与统计将使用新名称。编号、已绑定设备和绑定版本不变。"
+              : "新组没有设备，需另行绑定。现有设备归属不变。"}
+          </dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
 export function ClassEditor({
   trigger,
   initial,
@@ -110,6 +158,7 @@ export function ClassEditor({
   saved: (rows: ClassNode[], id: string) => void;
 }) {
   const { station, role } = useStation();
+  const summaryId = useId();
   const [catalog, setCatalog] = useState(initial);
   const original = renameId ? catalog.find((r) => r.id === renameId) : undefined;
   const [root, setRoot] = useState(parentId);
@@ -173,7 +222,12 @@ export function ClassEditor({
         onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
       >
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle
+            ref={preview ? resumeTaskFocus : undefined}
+            tabIndex={-1}
+            aria-describedby={preview && change ? summaryId : undefined}
+            className="focus-visible:outline-ring focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
             {title}
             {preview && " · 核对影响"}
           </DialogTitle>
@@ -181,68 +235,63 @@ export function ClassEditor({
             {station.name} · 目录 V{catalog[0].catalogVersion} · 仅填写虚构资料
           </DialogDescription>
         </DialogHeader>
-        {original && (
-          <p className="bg-muted/50 rounded-md p-3 wrap-anywhere">
-            原名称　{original.name} · {original.id} · V{original.version}
-          </p>
-        )}
         <div className="min-w-0 space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="class-root">上级通用分类</Label>
-            <ClassPicker
-              id="class-root"
-              label="上级通用分类"
-              catalog={catalog}
-              options={roots}
-              value={root}
-              change={setRoot}
-              disabled={!!renameId || preview}
-              placeholder="选择设备类型根分类"
+          {parent && (original || preview) && (
+            <ClassSummary
+              id={summaryId}
+              parentName={classLabels(catalog)(parent)}
+              original={original}
+              review={preview ? change : undefined}
             />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="class-name">分组名称</Label>
-            <Input
-              id="class-name"
-              value={name}
-              readOnly={preview}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="同类型下名称唯一，最多 40 字"
-              aria-invalid={!!name && !!nameError && name !== original?.name}
-            />
-            {name && nameError && name !== original?.name && (
-              <p role="alert" className="text-destructive text-sm">
-                {nameError}
-              </p>
-            )}
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="class-reason">变更原因</Label>
-            <Textarea
-              id="class-reason"
-              value={reason}
-              readOnly={preview}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="必填，最多 200 字"
-              aria-invalid={!!reason && invalidReason}
-            />
-            {reason && invalidReason && (
-              <p role="alert" className="text-destructive text-sm">
-                请输入 1 至 200 字的有效原因，不含换行或控制字符。
-              </p>
-            )}
-          </div>
-          {preview && change && (
-            <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
-              <p className="font-medium whitespace-pre-wrap">
-                {change.parent.name} · {original ? `${original.name} → ${label}` : `新增「${label}」`}
-              </p>
-              <p>
-                {original
-                  ? "清单与统计将使用新名称。编号、已绑定设备和绑定版本不变。"
-                  : "新组没有设备，需另行绑定。现有设备归属不变。"}
-              </p>
-            </div>
+          )}
+          {!preview && (
+            <>
+              {!renameId && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="class-root">上级通用分类</Label>
+                  <ClassPicker
+                    id="class-root"
+                    label="上级通用分类"
+                    catalog={catalog}
+                    options={roots}
+                    value={root}
+                    change={setRoot}
+                    placeholder="选择设备类型根分类"
+                  />
+                </div>
+              )}
+              <div className="space-y-1.5">
+                <Label htmlFor="class-name">{original ? "新名称" : "分组名称"}</Label>
+                <Input
+                  ref={resumeTaskFocus}
+                  id="class-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="同类型下名称唯一，最多 40 字"
+                  aria-invalid={!!name && !!nameError && name !== original?.name}
+                />
+                {name && nameError && name !== original?.name && (
+                  <p role="alert" className="text-destructive text-sm">
+                    {nameError}
+                  </p>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="class-reason">变更原因</Label>
+                <Textarea
+                  id="class-reason"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  placeholder="必填，最多 200 字"
+                  aria-invalid={!!reason && invalidReason}
+                />
+                {reason && invalidReason && (
+                  <p role="alert" className="text-destructive text-sm">
+                    请输入 1 至 200 字的有效原因，不含换行或控制字符。
+                  </p>
+                )}
+              </div>
+            </>
           )}
           {preview && <Failure failure={failure} />}
           {issue && change && (
