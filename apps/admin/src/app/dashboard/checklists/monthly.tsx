@@ -126,7 +126,7 @@ export function Results({ items, detail }: { items: Item[]; detail?: { match?: M
   );
   return (
     <div className="overflow-x-auto">
-      <table className="data-table">
+      <table className={detail ? "data-table max-sm:[&_:is(th,td)]:px-1" : "data-table"}>
         <thead>
           <tr>
             <th>检查项目</th>
@@ -137,7 +137,7 @@ export function Results({ items, detail }: { items: Item[]; detail?: { match?: M
         <tbody>
           {items.map((item, index) => (
             <tr key={item.id} className={highlighted.has(item.id) ? "bg-(--series-primary)/10" : undefined}>
-              <td className={`w-1/2 wrap-anywhere whitespace-normal ${detail ? "min-w-28" : "min-w-40"}`}>
+              <td className={`w-1/2 wrap-anywhere whitespace-normal ${detail ? "min-w-24 sm:min-w-28" : "min-w-40"}`}>
                 {detail ? (
                   <>
                     <div className="flex flex-wrap items-baseline gap-x-2">
@@ -159,7 +159,9 @@ export function Results({ items, detail }: { items: Item[]; detail?: { match?: M
               <td className="w-20">
                 <ItemResult result={item.result} />
               </td>
-              <td className="min-w-24 [overflow-wrap:anywhere] whitespace-pre-wrap">{item.note || "—"}</td>
+              <td className={`wrap-anywhere whitespace-pre-wrap ${detail ? "min-w-20 sm:min-w-24" : "min-w-24"}`}>
+                {item.note || "—"}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -393,7 +395,7 @@ function ReportDialog({
                 <ChevronDown aria-hidden className={showTrace ? "rotate-180" : undefined} />
               </Button>
               {!editing && report.status === "submitted" && (
-                <span className="text-muted-foreground basis-full">模板与结果已锁定，导出含当月全部项目。</span>
+                <span className="text-muted-foreground basis-full text-balance">模板与结果已锁定，导出当月全表</span>
               )}
             </div>
             <div id={traceId} hidden={!showTrace} className="shrink-0">
