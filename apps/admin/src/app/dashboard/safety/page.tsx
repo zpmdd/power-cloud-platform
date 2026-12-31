@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ClipboardPlus, FileUp, Plus, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
@@ -20,7 +20,7 @@ import { HazardImportDialog, HazardTemplate } from "./_components/hazard-import"
 import { activePlans } from "./_components/inspection-cancellation";
 import { CancelInspectionDialog, InspectionArchive } from "./_components/inspection-dialogs";
 import { ProjectReport } from "./_components/project-report";
-import { Records } from "./_components/records";
+import { Records, restoreLedgerFocus } from "./_components/records";
 import { ReportPeriod, SafetyReport } from "./_components/report";
 import {
   type DialogState,
@@ -34,6 +34,8 @@ import {
 import { ProjectSelect } from "./_components/scope-select";
 import { useSafetyReport } from "./_components/use-safety-report";
 import styles from "./management.module.css";
+
+type LedgerEntry = { trigger: HTMLButtonElement; stationId: string; tab: string };
 
 export default function SafetyPage() {
   const { station, role, month, update } = useStation();
@@ -67,6 +69,10 @@ export default function SafetyPage() {
     if (next || !reportFirst) preferWeek(next);
   }
   const [dialog, setDialog] = useState<DialogState | undefined>(undefined);
+  const ledgerEntry = useRef<LedgerEntry | null>(null);
+  const pendingReturn = useRef<LedgerEntry | null>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const activeTab = useRef<HTMLButtonElement>(null);
   const includeCancellation = role === "operator" && (ledgerFirst || reportFirst);
   const plans = useResource<Inspection[]>(
     role,
@@ -87,6 +93,31 @@ export default function SafetyPage() {
     ),
   ];
 
+  // 仅从台账打开时记入口。联查和原号查阅替换弹窗时沿用第一次的按钮。
+  function openLedger(next: DialogState, trigger?: HTMLButtonElement) {
+    ledgerEntry.current = trigger ? { trigger, stationId: station.id, tab } : null;
+    setDialog(next);
+  }
+
+  function closeDialog(destination?: string) {
+    const origin = ledgerEntry.current;
+    pendingReturn.current = origin && destination ? { ...origin, tab: destination } : origin;
+    ledgerEntry.current = null;
+    setDialog(undefined);
+  }
+
+  const current = tab === "inspections" ? inspections : hazards;
+  const loading = !current.data && !current.error;
+  useEffect(() => {
+    const origin = pendingReturn.current;
+    if (!origin) return;
+    pendingReturn.current = null;
+    if (dialog || origin.stationId !== station.id || origin.tab !== tab) return;
+    if (restoreLedgerFocus(origin.trigger, loading, addButton.current, activeTab.current) === "waiting") {
+      pendingReturn.current = origin;
+    }
+  }, [dialog, loading, station.id, tab]);
+
   function refresh() {
     setRevision((value) => value + 1);
     inspections.reload();
@@ -95,17 +126,17 @@ export default function SafetyPage() {
   }
 
   function saved(row: SafetyRecord, message: string) {
+    const target = kindOf(row);
     if (ledgerFirst) {
-      const target = kindOf(row);
       if (ledgerProjects[target] && row.project !== ledgerProjects[target]) setProject("", target);
     } else if (project && row.project !== project) setProject("");
-    setTab(kindOf(row));
-    setDialog(undefined);
+    setTab(target);
+    closeDialog(target);
     refresh();
     toast.success(message, { description: `${station.name} · #${row.id.slice(0, 8)}` });
   }
 
-  const dialogProps = { saved, refresh, close: () => setDialog(undefined) };
+  const dialogProps = { saved, refresh, close: () => closeDialog() };
 
   const summary = (
     <SafetyReport
@@ -145,7 +176,11 @@ export default function SafetyPage() {
           {!ledgerFirst &&
             (role === "operator" ? (
               <>
-                <Button variant="outline" onClick={() => setDialog({ type: "create", kind: "inspections" })}>
+                <Button
+                  ref={tab === "inspections" ? addButton : undefined}
+                  variant="outline"
+                  onClick={(event) => openLedger({ type: "create", kind: "inspections" }, event.currentTarget)}
+                >
                   <ClipboardPlus />
                   新建检查
                 </Button>
@@ -153,7 +188,10 @@ export default function SafetyPage() {
                   <FileUp />
                   导入隐患 CSV
                 </Button>
-                <Button onClick={() => setDialog({ type: "create", kind: "hazards" })}>
+                <Button
+                  ref={tab === "hazards" ? addButton : undefined}
+                  onClick={(event) => openLedger({ type: "create", kind: "hazards" }, event.currentTarget)}
+                >
                   <Plus />
                   登记隐患
                 </Button>
@@ -202,8 +240,12 @@ export default function SafetyPage() {
             </div>
           )}
           <TabsList variant="line" aria-label="安全管理台账">
-            <TabsTrigger value="inspections">安全生产检查</TabsTrigger>
-            <TabsTrigger value="hazards">隐患排查治理</TabsTrigger>
+            <TabsTrigger ref={tab === "inspections" ? activeTab : undefined} value="inspections">
+              安全生产检查
+            </TabsTrigger>
+            <TabsTrigger ref={tab === "hazards" ? activeTab : undefined} value="hazards">
+              隐患排查治理
+            </TabsTrigger>
           </TabsList>
         </div>
         {(["inspections", "hazards"] as const).map((kind) => {
@@ -221,7 +263,8 @@ export default function SafetyPage() {
                 toolbar={ledgerFirst || reportFirst}
                 period={report.data}
                 expectedPeriod={week || month}
-                open={setDialog}
+                open={openLedger}
+                addRef={tab === kind ? addButton : undefined}
               />
             </TabsContent>
           );
@@ -251,7 +294,7 @@ export default function SafetyPage() {
         <CreateDialog
           {...dialogProps}
           refresh={() => {
-            setDialog(undefined);
+            dialogProps.close();
             refresh();
           }}
           kind={dialog.kind}

@@ -1,4 +1,4 @@
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, type Ref, useState } from "react";
 
 import { cn } from "cn";
 import { Ban, ChevronDown, FileUp, History, PencilLine, Plus } from "lucide-react";
@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { type Role, timestamp } from "@/lib/power";
 
+import { restoreButtonFocus } from "../../_components/return-focus";
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { ListTools } from "../../organization/list-tools";
@@ -80,13 +81,25 @@ export function HazardSource({ inspectionId }: Pick<Hazard, "inspectionId">) {
   );
 }
 
-export function HazardSourceButton({
-  selected,
-  open,
-}: {
-  selected: SafetyRecord[];
-  open: (next: DialogState) => void;
-}) {
+type OpenLedger = (next: DialogState, trigger?: HTMLButtonElement) => void;
+
+// 重读期间工具栏会卸载。只在焦点仍空闲时等待本区入口重新挂载。
+export function restoreLedgerFocus(
+  trigger: HTMLButtonElement,
+  loading: boolean,
+  add: HTMLButtonElement | null,
+  tab: HTMLButtonElement | null,
+) {
+  const doc = trigger.ownerDocument;
+  restoreButtonFocus(trigger);
+  if (doc.activeElement !== doc.body) return "done";
+  if (loading) return "waiting";
+  restoreButtonFocus(add);
+  restoreButtonFocus(tab);
+  return "done";
+}
+
+export function HazardSourceButton({ selected, open }: { selected: SafetyRecord[]; open: OpenLedger }) {
   const row = selected.length === 1 && !isInspection(selected[0]) ? selected[0] : undefined;
   return (
     <Button
@@ -94,7 +107,7 @@ export function HazardSourceButton({
       variant="outline"
       title={row ? `查看隐患 #${row.id} 的来源与留存` : "请在本页勾选一条隐患"}
       disabled={!row}
-      onClick={() => row && open({ type: "detail", kind: "hazards", id: row.id })}
+      onClick={(event) => row && open({ type: "detail", kind: "hazards", id: row.id }, event.currentTarget)}
     >
       <History />
       查看来源与留存
@@ -164,6 +177,7 @@ export function Records({
   period,
   expectedPeriod,
   open,
+  addRef,
 }: {
   kind: Kind;
   items?: SafetyRecord[];
@@ -175,7 +189,8 @@ export function Records({
   project: string;
   period?: Report;
   expectedPeriod?: string;
-  open: (next: DialogState) => void;
+  open: OpenLedger;
+  addRef?: Ref<HTMLButtonElement>;
 }) {
   const { role, station } = useStation();
   const [query, setQuery] = useState("");
@@ -364,7 +379,7 @@ export function Records({
   );
   const download = !checks && <HazardExport rows={rows.filter((row): row is Hazard => !isInspection(row))} />;
   const archive = checks && (
-    <Button variant="outline" size="sm" onClick={() => open({ type: "inspectionArchive" })}>
+    <Button variant="outline" size="sm" onClick={(event) => open({ type: "inspectionArchive" }, event.currentTarget)}>
       <History />
       原号档案
     </Button>
@@ -387,7 +402,11 @@ export function Records({
             <>
               {role === "operator" ? (
                 <>
-                  <Button size="sm" onClick={() => open({ type: "create", kind })}>
+                  <Button
+                    ref={addRef}
+                    size="sm"
+                    onClick={(event) => open({ type: "create", kind }, event.currentTarget)}
+                  >
                     <Plus />
                     新增
                   </Button>
@@ -396,7 +415,9 @@ export function Records({
                     variant="outline"
                     title={editable ? revisionTitle(editable) : editPrompt}
                     disabled={!editable}
-                    onClick={() => editable && open({ type: "detail", kind, id: editable.id, edit: true })}
+                    onClick={(event) =>
+                      editable && open({ type: "detail", kind, id: editable.id, edit: true }, event.currentTarget)
+                    }
                   >
                     <PencilLine />
                     修改
@@ -409,7 +430,7 @@ export function Records({
                         target ? `核对误排计划 #${target.id}` : "请选择本页一条履历完整、未执行且无关联隐患的待检查计划"
                       }
                       disabled={!target}
-                      onClick={() => target && open({ type: "cancelPlan", row: target })}
+                      onClick={(event) => target && open({ type: "cancelPlan", row: target }, event.currentTarget)}
                     >
                       <Ban />
                       撤销计划
@@ -526,7 +547,7 @@ export function Records({
                 const inspection = isInspection(row);
                 const title = inspection ? row.content : row.description;
                 const action = actionLabel(role, row);
-                const view = () => open({ type: "detail", kind, id: row.id });
+                const view = (trigger: HTMLButtonElement) => open({ type: "detail", kind, id: row.id }, trigger);
                 return (
                   <tr key={row.id}>
                     {toolbar && (
@@ -561,7 +582,7 @@ export function Records({
                     <td className="max-w-64 min-w-24">
                       <button
                         type="button"
-                        onClick={view}
+                        onClick={(event) => view(event.currentTarget)}
                         aria-label={`查看详情 ${title}`}
                         className="block max-w-full text-left font-medium wrap-anywhere whitespace-normal hover:underline"
                       >
@@ -627,7 +648,9 @@ export function Records({
                           size="sm"
                           title={revisionTitle(row)}
                           aria-label={`${revisionTitle(row)} ${title}`}
-                          onClick={() => open({ type: "detail", kind, id: row.id, edit: true })}
+                          onClick={(event) =>
+                            open({ type: "detail", kind, id: row.id, edit: true }, event.currentTarget)
+                          }
                         >
                           {inspection ? "修改计划" : "调整"}
                         </Button>
@@ -636,11 +659,11 @@ export function Records({
                         size="sm"
                         variant="ghost"
                         className="text-(--series-primary)"
-                        onClick={() => {
+                        onClick={(event) => {
                           if (role === "operator" && row.status === "executed") {
-                            open({ type: "create", kind: "hazards", inspectionId: row.id });
+                            open({ type: "create", kind: "hazards", inspectionId: row.id }, event.currentTarget);
                           } else {
-                            view();
+                            view(event.currentTarget);
                           }
                         }}
                         aria-label={`${action} ${title}`}
