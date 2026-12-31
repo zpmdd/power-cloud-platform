@@ -18,6 +18,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { ApiError, download, jsonRequest, stationPath } from "@/lib/api";
 
 import { useDiscardChanges } from "../_components/discard-changes";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { readSample } from "../devices/register-import-file";
@@ -59,7 +60,7 @@ function PreviewTable({ report }: { report: Preview }) {
       </p>
       <div className="max-h-[40dvh] overflow-auto rounded-lg border">
         <table className="data-table" aria-label="部件与线路参数变更">
-          <thead>
+          <thead className="bg-card sticky top-0">
             <tr>
               <th>行号</th>
               <th>登记对象</th>
@@ -88,12 +89,14 @@ function PreviewTable({ report }: { report: Preview }) {
 }
 
 function ImportDialog({
+  trigger,
   deviceId,
   close,
   reset,
 }: {
   deviceId: string;
   close: (refresh: boolean) => void;
+  trigger: HTMLButtonElement;
   reset: () => void;
 }) {
   const { station, role } = useStation();
@@ -173,9 +176,13 @@ function ImportDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto text-sm sm:max-w-3xl" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-3xl"
+        showCloseButton={!busy}
+        onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
+      >
         <DialogHeader>
-          <DialogTitle>部件导入</DialogTitle>
+          <DialogTitle>{checked ? "核对部件导入" : "部件导入"}</DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {station.name} · {deviceId} · 仅限虚构数据。追加参数版本，原设备台账不变。
           </DialogDescription>
@@ -238,7 +245,7 @@ function ImportDialog({
 }
 
 function ImportButton({ deviceId, disabled, onSaved }: Target) {
-  const [step, setStep] = useState(0);
+  const [dialog, setDialog] = useState<{ step: number; trigger: HTMLButtonElement }>();
   return (
     <>
       <Button
@@ -247,18 +254,19 @@ function ImportButton({ deviceId, disabled, onSaved }: Target) {
         variant="outline"
         aria-haspopup="dialog"
         disabled={!deviceId || disabled}
-        onClick={() => setStep(1)}
+        onClick={(event) => setDialog({ step: 1, trigger: event.currentTarget })}
       >
         <FileUp />
         部件导入
       </Button>
-      {deviceId && step > 0 && (
+      {deviceId && dialog && (
         <ImportDialog
-          key={step}
+          key={dialog.step}
+          trigger={dialog.trigger}
           deviceId={deviceId}
-          reset={() => setStep(step + 1)}
+          reset={() => setDialog({ ...dialog, step: dialog.step + 1 })}
           close={(refresh) => {
-            setStep(0);
+            setDialog(undefined);
             if (refresh) onSaved?.();
           }}
         />

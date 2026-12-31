@@ -7,7 +7,9 @@ import type { TerminalRow } from "./terminal";
 
 type Source = { one: TerminalRow | undefined } | { row: TerminalRow };
 
-export function TerminalStatusButton(props: Source & { blocked: boolean; review: (row: TerminalRow) => void }) {
+export function TerminalStatusButton(
+  props: Source & { blocked: boolean; review: (row: TerminalRow, trigger: HTMLButtonElement) => void },
+) {
   const inline = "row" in props;
   const row = inline ? props.row : props.one;
   const enable = inline && props.row.status === "disabled";
@@ -22,7 +24,7 @@ export function TerminalStatusButton(props: Source & { blocked: boolean; review:
         label={`${props.row.code} ${action}`}
         title={target ? `${action} ${target.name} · ${target.code}` : unavailable}
         disabled={!target}
-        choose={() => target && props.review(target)}
+        choose={(trigger) => target && props.review(target, trigger)}
       >
         {action}
       </RowAction>
@@ -36,7 +38,7 @@ export function TerminalStatusButton(props: Source & { blocked: boolean; review:
       aria-haspopup="dialog"
       aria-label="停用所选终端"
       title={target && `${action} ${target.name} · ${target.code}`}
-      onClick={target && (() => props.review(target))}
+      onClick={target && ((event) => props.review(target, event.currentTarget))}
     >
       <Ban />
       停用所选

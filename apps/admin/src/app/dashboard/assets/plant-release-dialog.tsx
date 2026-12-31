@@ -86,7 +86,7 @@ export function AssignmentHistory({ item }: { item: Asset }) {
           归属历史
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>厂站归属历史</DialogTitle>
           <DialogDescription className="wrap-anywhere">
@@ -158,6 +158,7 @@ export function ReleaseSummary({ expected }: { expected: ReleaseExpected }) {
 }
 
 export function ReleaseDialog({
+  focusTrigger,
   item,
   ledger,
   reportEdit,
@@ -166,6 +167,7 @@ export function ReleaseDialog({
 }: {
   item: Asset;
   ledger: Asset[];
+  focusTrigger: (event: Event) => void;
   reportEdit: (notice?: string) => void;
   close: (reload: boolean) => void;
   saved: (expected: ReleaseExpected) => void;
@@ -198,7 +200,11 @@ export function ReleaseDialog({
   }
   return (
     <Dialog open onOpenChange={(open) => !open && cancel()}>
-      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] grid-cols-1 overflow-y-auto">
+      <DialogContent
+        showCloseButton={!busy}
+        onCloseAutoFocus={focusTrigger}
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl"
+      >
         <DialogHeader>
           <DialogTitle>解除厂站归属</DialogTitle>
           <DialogDescription className="wrap-anywhere">

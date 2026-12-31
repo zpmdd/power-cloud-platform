@@ -19,6 +19,7 @@ import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import type { Role } from "@/lib/power";
 
 import { useDiscardChanges } from "../_components/discard-changes";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import {
@@ -94,12 +95,14 @@ async function saveClass(
 }
 
 export function ClassEditor({
+  trigger,
   initial,
   parentId,
   renameId,
   close,
   saved,
 }: {
+  trigger: HTMLButtonElement;
   initial: ClassNode[];
   parentId: string;
   renameId?: string;
@@ -164,18 +167,23 @@ export function ClassEditor({
 
   return (
     <Dialog open onOpenChange={(value) => !value && dismiss()}>
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg"
+        showCloseButton={!busy}
+        onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
+      >
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle>
+            {title}
+            {preview && " · 核对影响"}
+          </DialogTitle>
           <DialogDescription>
             {station.name} · 目录 V{catalog[0].catalogVersion} · 仅填写虚构资料
           </DialogDescription>
         </DialogHeader>
         {original && (
-          <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
-            原名称　{original.name} · 分组 V{original.version}
-            <br />
-            编号　{original.id}
+          <p className="bg-muted/50 rounded-md p-3 wrap-anywhere">
+            原名称　{original.name} · {original.id} · V{original.version}
           </p>
         )}
         <div className="min-w-0 space-y-4">
@@ -203,7 +211,7 @@ export function ClassEditor({
               aria-invalid={!!name && !!nameError && name !== original?.name}
             />
             {name && nameError && name !== original?.name && (
-              <p role="alert" className="text-destructive text-xs">
+              <p role="alert" className="text-destructive text-sm">
                 {nameError}
               </p>
             )}
@@ -219,7 +227,7 @@ export function ClassEditor({
               aria-invalid={!!reason && invalidReason}
             />
             {reason && invalidReason && (
-              <p role="alert" className="text-destructive text-xs">
+              <p role="alert" className="text-destructive text-sm">
                 请输入 1 至 200 字的有效原因，不含换行或控制字符。
               </p>
             )}

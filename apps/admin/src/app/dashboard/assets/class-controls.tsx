@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { type ClassNode, classLabels } from "./class-catalog";
 import { ClassEditor } from "./class-editor";
@@ -31,14 +32,14 @@ export function ClassControls({
   reload: () => void;
 }) {
   const { role, station } = useStation();
-  const [mode, setMode] = useState<"create" | "rename" | "history">();
+  const [dialog, setDialog] = useState<{ mode: "create" | "rename" | "history"; trigger: HTMLButtonElement }>();
   const current = rows.find((item) => item.id === selected);
   const parentId = current?.parentId ?? current?.id ?? "";
   const name = current && classLabels(rows)(current);
   const label = current?.parentId ? `${current.type} / ${name}` : name;
   const editable = role === "operator";
   function close(refresh = false) {
-    setMode(undefined);
+    setDialog(undefined);
     if (refresh) reload();
   }
 
@@ -60,12 +61,22 @@ export function ClassControls({
       )}
       {current?.custom && (
         <>
-          <Button size="sm" variant="outline" onClick={() => setMode("history")}>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-haspopup="dialog"
+            onClick={(event) => setDialog({ mode: "history", trigger: event.currentTarget })}
+          >
             <History />
             分组历史
           </Button>
           {editable && (
-            <Button size="sm" variant="outline" onClick={() => setMode("rename")}>
+            <Button
+              size="sm"
+              variant="outline"
+              aria-haspopup="dialog"
+              onClick={(event) => setDialog({ mode: "rename", trigger: event.currentTarget })}
+            >
               <PencilLine />
               改名
             </Button>
@@ -73,18 +84,26 @@ export function ClassControls({
         </>
       )}
       {editable && (
-        <Button size="sm" variant="outline" onClick={() => setMode("create")}>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-haspopup="dialog"
+          onClick={(event) => setDialog({ mode: "create", trigger: event.currentTarget })}
+        >
           <FolderPlus />
           新增分组
         </Button>
       )}
-      {mode === "history" && current?.custom && (
+      {dialog && dialog.mode === "history" && current?.custom && (
         <Dialog open onOpenChange={(value) => !value && close()}>
-          <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg">
+          <DialogContent
+            className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg"
+            onCloseAutoFocus={(event) => restoreButtonFocus(dialog.trigger, event)}
+          >
             <DialogHeader>
               <DialogTitle>模型分组修订记录</DialogTitle>
               <DialogDescription>
-                {station.name} · {current.type} · 名称修订不改变设备归属
+                {station.name} · {current.type}
               </DialogDescription>
             </DialogHeader>
             <ClassHistory group={current} />
@@ -97,11 +116,12 @@ export function ClassControls({
           </DialogContent>
         </Dialog>
       )}
-      {editable && (mode === "create" || (mode === "rename" && current?.custom)) && (
+      {editable && dialog && (dialog.mode === "create" || (dialog.mode === "rename" && current?.custom)) && (
         <ClassEditor
           initial={rows}
           parentId={parentId}
-          renameId={mode === "rename" ? selected : undefined}
+          trigger={dialog.trigger}
+          renameId={dialog.mode === "rename" ? selected : undefined}
           close={close}
           saved={(next, id) => {
             close();

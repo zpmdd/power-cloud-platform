@@ -251,7 +251,8 @@ export function StationList() {
   const table = business && !cards;
   const [query, setQuery] = useState(() => initialTableQuery(recent, scope));
   useLayoutEffect(() => finishTableRefresh(recent), [recent]);
-  const [trials, setTrials] = useState<"create" | "manage" | null>(null);
+  const [trials, setTrials] = useState<HTMLButtonElement | "manage" | null>(null);
+  const createTrigger = trials === "manage" ? null : trials;
   const access = trialAccess(localIdentity, station.id, role);
   const options = stationOptions(stations);
   const sites = options.sites.filter((site) => options.selectable(site.id));
@@ -313,9 +314,9 @@ export function StationList() {
       {incomplete && <Pending error="部分电站的编号或名称需核对，请刷新授权清单。" reload={refresh} />}
       {trials && access !== "hidden" && (
         <TrialWorkbench
-          key={trials}
+          key={createTrigger ? "create" : "manage"}
           editable={access === "edit"}
-          closeCreate={trials === "create" ? () => setTrials(null) : undefined}
+          create={createTrigger ? { trigger: createTrigger, close: () => setTrials(null) } : undefined}
         />
       )}
       {table ? (
@@ -325,8 +326,8 @@ export function StationList() {
           query={query}
           setQuery={setQuery}
           refresh={refresh}
-          create={access === "edit" ? () => setTrials(trials === "create" ? null : "create") : undefined}
-          creating={trials === "create"}
+          create={access === "edit" ? (button) => setTrials(createTrigger ? null : button) : undefined}
+          creating={!!createTrigger}
         />
       ) : (
         <StationCards stations={sites} />

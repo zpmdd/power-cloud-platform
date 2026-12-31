@@ -762,7 +762,7 @@ export function ClearPositionPreview({ stationName, asset }: { stationName: stri
         V{asset.version} · {positionLabel(asset)} → 未标注
       </p>
       <p className="text-muted-foreground leading-relaxed text-(length:--work-note)">
-        仅移除此相对点，原点可在标注履历中查看。保留设备台账、归属、底图、区域、锁定状态、经纬度及投运资料。
+        仅清除当前标注，原位置保留在履历中。保留设备台账、归属、底图、区域、锁定状态、经纬度及投运资料。
       </p>
     </div>
   );
@@ -900,8 +900,8 @@ function DeviceEditor({
           {operator && !asset.locked && (
             <>
               <div className="grid grid-cols-2 gap-2">
-                <label htmlFor="asset-position-x" className="space-y-1">
-                  X（%）
+                <label htmlFor="asset-position-x" className="min-w-0 space-y-1">
+                  X 向右（%）
                   <Input
                     ref={xInput}
                     id="asset-position-x"
@@ -919,8 +919,8 @@ function DeviceEditor({
                     }}
                   />
                 </label>
-                <label htmlFor="asset-position-y" className="space-y-1">
-                  Y（%）
+                <label htmlFor="asset-position-y" className="min-w-0 space-y-1">
+                  Y 向下（%）
                   <Input
                     id="asset-position-y"
                     aria-describedby="asset-position-current"
@@ -938,7 +938,7 @@ function DeviceEditor({
                   />
                 </label>
               </div>
-              {!dirty && !grid.display.markers && <p className="text-muted-foreground">填写百分比会重新显示标记。</p>}
+              {!dirty && !grid.display.markers && <p className="text-muted-foreground">输入坐标后将显示标记。</p>}
               {dirty && !clearing && !point && (
                 <p role="alert" className="text-destructive text-(length:--work-note)">
                   请输入 0 至 100 的两个数，最多 6 位小数。
@@ -953,7 +953,7 @@ function DeviceEditor({
               )}
               {dirty && !failure?.conflict && point && !clearing && (
                 <p role="status" className="text-(--series-primary) text-(length:--work-note)">
-                  预览尚未保存{relation(asset.stationId, point)}。请先保存或撤销再切换站点、页签或筛选。
+                  预览未保存{relation(asset.stationId, point)}。保存或撤销后可切站、切页和筛选。
                 </p>
               )}
               {clearing && (

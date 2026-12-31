@@ -83,13 +83,16 @@ export function BranchNameDialog({
       <DialogContent
         showCloseButton={!busy}
         onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
-        className="max-h-[90dvh] grid-cols-1 overflow-y-auto text-sm wrap-anywhere"
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-xl"
       >
         <DialogHeader>
           <DialogTitle>
             {editable ? "编辑分支显示名" : "分支显示名"} · V{row.version}
           </DialogTitle>
-          <DialogDescription>{station.name} · 原路径、归属和线路档案不变。</DialogDescription>
+          <DialogDescription>
+            {station.name}
+            {editable && " · 原路径、归属和线路档案不变。"}
+          </DialogDescription>
         </DialogHeader>
         <div className="bg-muted/50 space-y-1 rounded-lg p-3 whitespace-pre-wrap">
           <p>原路径 · {path}</p>
@@ -98,29 +101,33 @@ export function BranchNameDialog({
         </div>
         {editable && (
           <fieldset disabled={disabled} className="min-w-0 space-y-3">
-            <Label htmlFor={id}>新显示名</Label>
-            <Input
-              id={id}
-              value={name}
-              autoComplete="off"
-              placeholder="必填，最多 40 字"
-              onChange={(event) => {
-                setName(event.target.value);
-                confirm(false);
-              }}
-            />
-            <Label htmlFor={reasonId}>变更原因</Label>
-            <Textarea
-              id={reasonId}
-              value={reason}
-              placeholder="必填，最多 200 字"
-              onChange={(event) => {
-                setReason(event.target.value);
-                confirm(false);
-              }}
-            />
+            <div className="space-y-1.5">
+              <Label htmlFor={id}>新显示名</Label>
+              <Input
+                id={id}
+                value={name}
+                autoComplete="off"
+                placeholder="必填，最多 40 字"
+                onChange={(event) => {
+                  setName(event.target.value);
+                  confirm(false);
+                }}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={reasonId}>变更原因</Label>
+              <Textarea
+                id={reasonId}
+                value={reason}
+                placeholder="必填，最多 200 字"
+                onChange={(event) => {
+                  setReason(event.target.value);
+                  confirm(false);
+                }}
+              />
+            </div>
             {dirty && !valid && (
-              <p role="status" className="text-muted-foreground text-xs">
+              <p role="status" className="text-muted-foreground text-(length:--work-note)">
                 请填写不同的显示名（1 至 40 字）和原因（1 至 200 字），不含换行或控制字符。
               </p>
             )}
@@ -159,7 +166,7 @@ export function BranchNameDialog({
                     V{item.version} · {item.previousDisplayName} → {item.displayName}
                   </p>
                   <p>原因 · {item.reason}</p>
-                  <p className="text-muted-foreground text-xs">
+                  <p className="text-muted-foreground text-(length:--work-note)">
                     {item.at && timestamp(item.at)} · {item.role && roles[item.role].name}
                   </p>
                 </li>
@@ -169,7 +176,7 @@ export function BranchNameDialog({
         </section>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={busy} onClick={dismiss}>
-            关闭
+            {editable ? "取消" : "关闭"}
           </Button>
           {editable && (
             <Button type="button" disabled={disabled || !valid || !confirmed} onClick={submit}>

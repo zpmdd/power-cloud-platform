@@ -1,5 +1,6 @@
 import { createElement } from "react";
 
+import { parse } from "postcss";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { businessHref } from "../src/app/dashboard/_components/workspace/business";
@@ -20,7 +21,19 @@ import {
   tableSummary,
 } from "../src/app/dashboard/stations/station-refresh";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+
+test("电站管理在所有容器宽度共用档案布局，主题只调整配色", () => {
+  const css = parse(
+    readFileSync(new URL("../src/app/dashboard/stations/stations.module.css", import.meta.url), "utf8"),
+  );
+  css.walkRules((rule) => {
+    if (rule.selector.includes("data-theme-preset")) {
+      rule.walkDecls(({ prop }) => assert.match(prop, /^(?:color|background-color|border-color)$/));
+    }
+  });
+});
 
 const site = { id: "demo-a", name: "示例甲站（虚构）", capacityMW: 20 };
 const profile: SiteProfile = {

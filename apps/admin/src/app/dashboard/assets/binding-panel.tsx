@@ -119,14 +119,16 @@ export function BindingPanel({
           {binding.version}
           {current?.catalogVersion !== undefined && ` · 目录 V${current.catalogVersion}`}
         </p>
-        {device.locked && <p className="text-muted-foreground text-xs">位置已锁定，变更分类不影响位置和锁定状态。</p>}
+        {device.locked && (
+          <p className="text-muted-foreground text-(length:--work-note)">位置已锁定，变更分类不影响锁定状态。</p>
+        )}
       </div>
       {!current && (
         <p role="alert" className="text-destructive">
           原绑定与本站设备类型或目录不符，请重读。
         </p>
       )}
-      {role !== "operator" && <p className="text-muted-foreground">当前角色只读，运行员可变更模型分类。</p>}
+      {role !== "operator" && <p className="text-muted-foreground">当前角色只读，仅运行员可变更分类。</p>}
       {editable && !options.length && <p role="status">暂无其他同类型分类可选。</p>}
       {editable && options.length > 0 && (
         <form
@@ -158,7 +160,7 @@ export function BindingPanel({
               value={reason}
               maxLength={1000}
               onChange={(event) => setReason(event.target.value)}
-              placeholder="请填写变更依据，最多 1000 字"
+              placeholder="必填，最多 1000 字"
             />
           </div>
           {preview && next && (
@@ -166,21 +168,21 @@ export function BindingPanel({
               <p className="font-medium whitespace-pre-wrap">
                 {device.id} · {current.name} → {next.name}
               </p>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-xs">
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1">
                 <dt className="text-muted-foreground">原分类编号</dt>
                 <dd>{current.id}</dd>
                 <dt className="text-muted-foreground">目标分类编号</dt>
                 <dd>{next.id}</dd>
               </dl>
-              <p className="text-muted-foreground text-xs">
+              <p className="text-muted-foreground text-(length:--work-note)">
                 仅调整本台设备的分类归属和对应统计，型号、位置和锁定状态不变。
               </p>
             </div>
           )}
           {preview && <Failure failure={failure} />}
           {dirty && !busy && !preview && (
-            <p role="status" className="text-muted-foreground text-xs">
-              分类绑定尚未保存，请先确认绑定或撤销更改，再关闭弹窗或切换站点。
+            <p role="status" className="text-muted-foreground text-(length:--work-note)">
+              保存或撤销更改后可关闭或切站。
             </p>
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -271,7 +273,7 @@ export function BindingPanel({
         )}
         {checked && !!history.data?.length && (
           <>
-            <p className="text-muted-foreground text-xs">
+            <p className="text-muted-foreground text-(length:--work-note)">
               历史归属以分类编号为准。括号中为当前名称，曾用名见分组历史。
             </p>
             <ol className="divide-y">
@@ -287,7 +289,7 @@ export function BindingPanel({
                     </span>
                   </p>
                   <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{row.reason}</p>
-                  <p className="text-muted-foreground text-xs">
+                  <p className="text-muted-foreground text-(length:--work-note)">
                     V{row.version} · {roles[row.role].name} · {timestamp(row.at)}
                   </p>
                 </li>

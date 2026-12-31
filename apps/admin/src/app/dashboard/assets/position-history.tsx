@@ -31,7 +31,7 @@ function pointState(point: Point | null, locked: boolean) {
 export function PositionEntries({ rows }: { rows: PositionEntry[] }) {
   if (!rows.length) return <Empty>暂无标注变更记录</Empty>;
   return (
-    <ol className="divide-y text-sm">
+    <ol className="divide-y text-(length:--work-body)">
       {rows.map((row) => (
         <li key={row.version} className="space-y-1 py-3 wrap-anywhere first:pt-0">
           <p className="font-medium">
@@ -43,7 +43,7 @@ export function PositionEntries({ rows }: { rows: PositionEntry[] }) {
           <p className="tabular-nums">变更前　{pointState(row.beforePosition, row.beforeLocked)}</p>
           <p className="tabular-nums">变更后　{pointState(row.position, row.locked)}</p>
           {row.action === "clear" && <p className="whitespace-pre-wrap">清除原因　{row.reason ?? "未填写"}</p>}
-          <p className="text-muted-foreground text-xs">
+          <p className="text-muted-foreground text-(length:--work-note)">
             {roles[row.role].name} · {timestamp(row.at)}（东八区）
           </p>
         </li>
@@ -62,9 +62,9 @@ function HistoryContent({ asset }: { asset: Asset }) {
       <DialogHeader>
         <DialogTitle>标注变更履历</DialogTitle>
         <DialogDescription className="wrap-anywhere">
-          {station.name} · {station.id} · {asset.name} · {asset.id}
+          {station.name} · {asset.name} · {asset.id}
           <br />
-          相对位置和锁定记录，不含经纬度及投运资料。
+          仅含相对位置和锁定记录。
         </DialogDescription>
       </DialogHeader>
       {mismatch && <p role="alert">标注履历与本站设备或位置版本不符，请关闭并刷新核对。</p>}
@@ -87,7 +87,7 @@ export function PositionHistory({ asset, disabled }: { asset: Asset; disabled: b
           <History /> 标注履历
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl">
         <HistoryContent asset={asset} />
       </DialogContent>
     </Dialog>

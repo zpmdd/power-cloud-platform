@@ -61,7 +61,7 @@ function TerminalExport({ path, refresh }: { path?: string; refresh: () => void 
 export default function Page() {
   const { station, role } = useStation();
   const writable = role === "operator";
-  const [panel, setPanel] = useState<Panel>();
+  const [panel, setPanel] = useState<Panel & { trigger: HTMLButtonElement }>();
   const [filters, setFilters] = useState(initial);
   const work = useBusinessView() === "terminals";
   const [query, setQuery] = useState("");
@@ -73,8 +73,8 @@ export default function Page() {
   const one = table.one;
   const enabled = rows?.filter((row) => row.status === "enabled").length;
 
-  function reviewStatus(row: TerminalRow) {
-    setPanel({ view: "status", row });
+  function reviewStatus(row: TerminalRow, trigger: HTMLButtonElement) {
+    setPanel({ view: "status", row, trigger });
   }
 
   function search(next: typeof initial) {
@@ -113,7 +113,11 @@ export default function Page() {
             <>
               {writable && (
                 <>
-                  <Button size="sm" onClick={() => setPanel({ view: "create" })}>
+                  <Button
+                    size="sm"
+                    aria-haspopup="dialog"
+                    onClick={(event) => setPanel({ view: "create", trigger: event.currentTarget })}
+                  >
                     <Plus />
                     新增
                   </Button>
@@ -121,7 +125,8 @@ export default function Page() {
                     variant="outline"
                     size="sm"
                     disabled={!one || pending}
-                    onClick={() => one && setPanel({ view: "edit", id: one.id })}
+                    aria-haspopup="dialog"
+                    onClick={(event) => one && setPanel({ view: "edit", id: one.id, trigger: event.currentTarget })}
                   >
                     <PencilLine />
                     修改
@@ -245,7 +250,7 @@ export default function Page() {
                         dialog
                         label={`查看 ${row.code} 详情`}
                         title="查看详情"
-                        choose={() => setPanel({ view: "detail", id: row.id })}
+                        choose={(trigger) => setPanel({ view: "detail", id: row.id, trigger })}
                       >
                         查看
                       </RowAction>
@@ -255,7 +260,7 @@ export default function Page() {
                             dialog
                             label={`${row.code} 修改`}
                             title="修改终端档案"
-                            choose={() => setPanel({ view: "edit", id: row.id })}
+                            choose={(trigger) => setPanel({ view: "edit", id: row.id, trigger })}
                           >
                             修改
                           </RowAction>
@@ -266,7 +271,7 @@ export default function Page() {
                                 disabled={row.codeConflict && !row.boundPerson}
                                 title={row.codeConflict && !row.boundPerson ? "请先维护重复编号" : undefined}
                                 label={`${row.code} ${row.boundPerson ? "换绑或解绑" : "绑定人员"}`}
-                                choose={() => setPanel({ view: "binding", row })}
+                                choose={(trigger) => setPanel({ view: "binding", row, trigger })}
                               >
                                 {row.boundPerson ? "换绑或解绑" : "绑定人员"}
                               </RowAction>

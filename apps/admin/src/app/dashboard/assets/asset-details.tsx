@@ -164,33 +164,33 @@ function ModelDetails({
           <dl className="grid gap-x-5 gap-y-3 sm:grid-cols-2">
             {[
               ["型号名称", model.model],
-              ["型号厂家（工商）", registeredNameText(setting, settings)],
+              ["厂家工商全称（未核验）", registeredNameText(setting, settings)],
               ["目录厂家", model.manufacturer],
               ["设备类型", model.type],
               ["设备名称", model.productName],
               ["备注", model.modelNote],
             ].map(([label, value]) => (
-              <div key={label}>
-                <dt className="text-muted-foreground text-xs">{label}</dt>
+              <div key={label} className="min-w-0">
+                <dt className="text-muted-foreground text-(length:--work-note)">{label}</dt>
                 <dd className="wrap-anywhere whitespace-pre-wrap">{value?.trim() ? value : "—"}</dd>
               </div>
             ))}
           </dl>
         ) : (
-          <div className="space-y-1">
-            <h3 className="font-semibold">
-              {model.model} · {model.type}
-            </h3>
-            <p>{model.manufacturer}</p>
+          <div className="space-y-1 wrap-anywhere">
+            <h3 className="font-semibold">{model.type}</h3>
+            <p>目录厂家　{model.manufacturer}</p>
+            {setting && <p>工商全称（未核验）　{registeredNameText(setting)}</p>}
           </div>
         ))}
+      {workspace && conflict && <p className="font-medium wrap-anywhere">{model.model}</p>}
       {(!workspace || conflict) && settingsPanel}
       <section className="min-w-0 space-y-2">
         <h3 className="panel-title">{workspace ? "设备参数" : "型号参数"}</h3>
         {supplement?.length ? (
           <>
-            <p className="text-muted-foreground text-xs">
-              前 {supplement.length} 项为型号独立虚构样本，禁止用于运行设定或现场作业。
+            <p className="text-muted-foreground">
+              前 {supplement.length} 项为独立虚构样本，禁止用于运行设定或现场作业。
             </p>
             <Parameters parameters={[...supplement, ...(model.parameters ?? [])]} />
           </>
@@ -576,15 +576,13 @@ export function AssetDetails({
   if (isModel && business === "models") {
     return (
       <PreviewDialog
-        title="查看设备型号"
+        title={`查看设备型号 · ${station.name}`}
         onClose={() => {
           if (!blocked) close();
         }}
       >
-        <div className="bg-card space-y-4 p-4 text-sm">
-          <p className="text-muted-foreground text-xs wrap-anywhere">
-            {station.name} · {selection.id}
-          </p>
+        <div className="bg-card min-w-0 space-y-4 p-4 wrap-anywhere text-(length:--work-body)">
+          {!matched && <p>{selection.id}</p>}
           {content}
           <div className="flex justify-end border-t pt-3">
             <Button variant="outline" disabled={blocked} onClick={close}>
@@ -609,7 +607,10 @@ export function AssetDetails({
         if (!value && !blocked) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl" showCloseButton={!blocked}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-2xl"
+        showCloseButton={!blocked}
+      >
         <DialogHeader>
           <DialogTitle>{titles[selection.kind]}</DialogTitle>
           <DialogDescription>

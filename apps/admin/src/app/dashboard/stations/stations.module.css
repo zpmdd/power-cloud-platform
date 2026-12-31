@@ -100,7 +100,6 @@
 
 .actions [data-slot="button"]:where(:not([data-size^="icon"])),
 .filters :is(button, input),
-.preview button,
 .card [data-slot="button"] {
   border-radius: var(--edge);
   height: 36px;
@@ -126,8 +125,7 @@
 
 .panel,
 .filters,
-.card,
-.preview {
+.card {
   border-radius: var(--edge);
   box-shadow: none;
 }
@@ -146,7 +144,7 @@
   border-bottom: 1px solid var(--border);
 }
 
-/* 两排共用同一组轨道。以筛选区的可用宽度换列，避免受侧栏和详情区宽度变化影响。 */
+/* 两排共用同一组轨道，按筛选区的可用宽度换列。 */
 .filters [data-filter-grid] {
   display: grid;
   max-width: 2272px;
@@ -531,122 +529,12 @@
   border-top: 1px solid var(--border);
 }
 
-.preview {
-  display: none;
-  flex-direction: column;
-  overflow-wrap: anywhere;
-  font-variant-numeric: tabular-nums;
-}
-
-.preview header,
-.preview footer,
-.identity {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 20px;
-}
-
-.preview header,
-.preview dl {
-  border-bottom: 1px solid var(--border);
-}
-
-.preview h2,
-.preview h3 {
-  color: var(--foreground);
-  font-size: max(16px, 0.9rem);
-  font-weight: 600;
-}
-
-.identity h3 {
-  width: 100%;
-  font-size: max(18px, 1.05rem);
-}
-
-.preview > h3 {
-  padding: 16px 20px 0;
-}
-
-.preview header span,
-.preview h3 span,
-.identity > span:first-of-type,
-.preview p {
-  color: var(--muted-foreground);
-  font-size: var(--note-size);
-  font-weight: 400;
-}
-
-.preview p {
-  padding: 20px;
-}
-
-.preview dl {
-  display: grid;
-  margin-inline: 20px;
-  gap: 12px;
-  padding-bottom: 16px;
-}
-
-.preview dl > div {
-  display: grid;
-  grid-template-columns: 5em minmax(0, 1fr);
-  gap: 12px;
-}
-
-.preview dt {
-  color: var(--muted-foreground);
-  font-weight: 500;
-}
-
-.preview .figures {
-  padding-top: 12px;
-  border-bottom: none;
-}
-
-.figures dd {
-  text-align: right;
-  font-weight: 550;
-}
-
-.preview footer {
-  margin-top: auto;
-  padding-block: 12px;
-  border-top: 1px solid var(--border);
-  justify-content: flex-end;
-}
-
-/* 只有左侧能完整展示操作列时，才并排展示档案。 */
-@container (width >= 1440px) {
-  [data-theme-preset="spruce-green"] .layout,
-  [data-theme-preset="obsidian-blue"] .layout {
-    grid-template-columns: minmax(0, 1fr) min(26cqi, 460px);
-  }
-  [data-theme-preset="spruce-green"] .preview,
-  [data-theme-preset="obsidian-blue"] .preview {
-    display: flex;
-  }
-  [data-theme-preset="spruce-green"] .panel {
-    border-radius: var(--edge) 0 0 var(--edge);
-  }
-  [data-theme-preset="spruce-green"] .preview {
-    border-left: 0;
-    border-radius: 0 var(--edge) var(--edge) 0;
-  }
-  [data-theme-preset="obsidian-blue"] .layout {
-    gap: 16px;
-  }
-}
-
 .dialog {
   width: min(880px, calc(100% - 32px));
   max-width: none;
   max-height: 90dvh;
   overflow-y: auto;
-  padding: 20px 24px;
-  gap: 20px;
+  gap: 16px;
   border-radius: var(--radius, 6px);
   background: var(--card);
   font-size: max(14px, 0.8rem);
@@ -666,7 +554,7 @@
 
 .dialog [data-slot="dialog-description"],
 .dialog dt {
-  font-size: max(13px, 0.7rem);
+  font-size: var(--work-note);
   line-height: 1.45;
   color: var(--muted-foreground);
 }
@@ -674,20 +562,21 @@
 .dialog dl[aria-label] {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
   background: transparent;
-  padding: 0 0 20px;
+  padding: 0;
   gap: 16px 24px;
   border-radius: 0;
-  border-bottom: 1px solid var(--border);
 }
 
-.dialog [data-slot="dialog-footer"] {
-  margin: 0 -24px -20px;
-  background: var(--card);
-  padding: 16px 24px;
-  border-radius: 0;
+.dialog details dl[aria-label] {
+  margin-top: 16px;
 }
 
-.dialog :is(input, [data-slot="select-trigger"], [data-slot="dialog-footer"] button) {
+.dialog dl[aria-label] + dl {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.dialog :is(input, [data-slot="select-trigger"]) {
   height: 36px;
   padding-block: 0;
   font-size: inherit;

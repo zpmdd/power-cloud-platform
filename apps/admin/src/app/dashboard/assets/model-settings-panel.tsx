@@ -86,7 +86,7 @@ function SettingHistory({ setting }: { setting: ModelSetting }) {
   )
     return <Pending error="设置历史与本站型号或版本不一致，请重读核对。" reload={history.reload} />;
   return (
-    <section className="min-w-0 space-y-2 border-t pt-2 text-(length:--work-note)">
+    <section className="min-w-0 space-y-2 border-t pt-3 text-(length:--work-body)">
       <div className="flex items-center justify-between gap-2">
         <h4 className="font-medium">型号设置历史 · {rows.length} 条</h4>
         <Button
@@ -134,7 +134,7 @@ export function ModelSettingsPanel({
   setBlocked: (blocked: boolean) => void;
 }) {
   const { role } = useStation();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<HTMLButtonElement>();
   const [history, setHistory] = useState(false);
   if (!setting || !settings.data) return <SettingsUnavailable settings={settings} />;
   const rows = settings.data;
@@ -150,19 +150,13 @@ export function ModelSettingsPanel({
           variant="outline"
           aria-label="刷新型号登记设置"
           title="刷新型号登记设置"
-          disabled={editing}
+          disabled={!!editing}
           onClick={settings.reload}
         >
           <RefreshCw />
         </Button>
       </div>
       {setting.status === "disabled" && <p>已停用新登记，已有登记和现役设备不变。</p>}
-      {!conflict && (
-        <div className="space-y-1 wrap-anywhere">
-          <p>目录厂家　{setting.manufacturer}</p>
-          <p>工商全称（未核验）　{registeredNameText(setting)}</p>
-        </div>
-      )}
       {conflict && (
         <p role="alert" className="text-destructive">
           本站同型号的类型或厂家资料冲突，暂不能设置或登记。
@@ -179,7 +173,7 @@ export function ModelSettingsPanel({
       )}
       <div className="flex flex-wrap items-center gap-2">
         {role === "operator" && !conflict && (
-          <Button size="sm" onClick={() => setEditing(true)}>
+          <Button size="sm" aria-haspopup="dialog" onClick={(event) => setEditing(event.currentTarget)}>
             <PencilLine />
             登记设置
           </Button>
@@ -194,15 +188,16 @@ export function ModelSettingsPanel({
       {editing && (
         <ModelSettingEditor
           key={setting.version}
+          trigger={editing}
           setting={setting}
           setBlocked={setBlocked}
-          close={() => setEditing(false)}
+          close={() => setEditing(undefined)}
           reload={() => {
-            setEditing(false);
+            setEditing(undefined);
             settings.reload();
           }}
           saved={(next) => {
-            setEditing(false);
+            setEditing(undefined);
             settings.replace(rows.map((item) => (item === setting ? next : item)));
           }}
         >

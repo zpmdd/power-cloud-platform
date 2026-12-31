@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useOperation } from "@/hooks/use-resource";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { useTableRows } from "../organization/list-tools";
@@ -133,6 +134,7 @@ export function NodeAssignmentButton({
 }
 
 function AssignmentDialog({
+  focusTrigger,
   ledger,
   preset,
   fixedPath,
@@ -144,6 +146,7 @@ function AssignmentDialog({
   Pick<Props, "assigned" | "reportEdit"> & {
     ledger: Asset[];
     initial?: Asset;
+    focusTrigger: (event: Event) => void;
     close: (reload: boolean) => void;
   }) {
   const { station, role } = useStation();
@@ -183,6 +186,7 @@ function AssignmentDialog({
           list={`${id}-${key}-options`}
           autoComplete="off"
           maxLength={key === "voltageKv" ? 8 : 40}
+          placeholder={key === "voltageKv" ? "正数，最多四位整数和三位小数" : "最多 40 字，首尾不留空格"}
           inputMode={key === "voltageKv" ? "decimal" : "text"}
           value={draft[key] ?? ""}
           onChange={(e) => {
@@ -205,15 +209,20 @@ function AssignmentDialog({
         if (!open) cancel();
       }}
     >
-      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      <DialogContent
+        showCloseButton={!busy}
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg"
+        onCloseAutoFocus={focusTrigger}
+      >
         <DialogHeader>
           <DialogTitle>{fixedPath ? "新增归属" : "绑定设备台账"}</DialogTitle>
           <DialogDescription>
-            {station.name}（{station.id}） · 仅登记本站已接入设备的归属，不更改型号、厂家、位置或接线。
+            {station.name} · {station.id} · 仅调整接入设备归属，型号、厂家、位置和接线不变。
           </DialogDescription>
         </DialogHeader>
         <form
-          className="min-w-0 space-y-4 text-sm"
+          id={id}
+          className="min-w-0 space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
             if (disabled || !confirmed || same || !target || !item) return;
@@ -271,18 +280,21 @@ function AssignmentDialog({
                     ))}
                   </select>
                 </label>
-                {draft.kind === "primary" && field("voltageKv", "电压等级（kV，正数，最多四位整数和三位小数）")}
+                {draft.kind === "primary" && field("voltageKv", "电压等级（kV）")}
                 {(draft.kind === "collector" || draft.kind === "outgoing") && field("lineName", "线路名")}
                 {draft.kind === "collector" && field("arrayName", "方阵名")}
-                {draft.kind && !target && (
-                  <p className="text-muted-foreground text-xs">请补全分组资料，名称限 40 字且首尾不留空格。</p>
+                {draft.kind && !target && [draft.voltageKv, draft.lineName, draft.arrayName].some(Boolean) && (
+                  <p className="text-muted-foreground" role="status">
+                    {draft.kind === "primary"
+                      ? "电压须为正数，最多四位整数和三位小数。"
+                      : "请补全分组资料，名称限 40 字且首尾不留空格。"}
+                  </p>
                 )}
               </>
             )}
             {target && (
               <p className="bg-muted rounded-md p-2 wrap-anywhere" role="status">
-                {same ? "归属未改变" : "将绑定至"} · {fixedPath ?? targetLabel(target)}
-                {fixedPath && same && <span className="block">该设备已在此处，请另选一台本站设备。</span>}
+                {same ? "已属此组" : "目标归属"} · {fixedPath ?? targetLabel(target)}
               </p>
             )}
             <label className="flex items-center gap-2">
@@ -298,15 +310,15 @@ function AssignmentDialog({
           </fieldset>
           <Failure failure={failure} />
           {reload && <p>关闭后重读设备归属，请核对设备编号和最新版本，勿重复提交。</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
-              取消
-            </Button>
-            <Button type="submit" disabled={disabled || !confirmed || same || !item || !target}>
-              {busy ? "保存中…" : "确认绑定"}
-            </Button>
-          </DialogFooter>
         </form>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
+            取消
+          </Button>
+          <Button type="submit" form={id} disabled={disabled || !confirmed || same || !item || !target}>
+            {busy ? "保存中…" : "确认绑定"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -321,7 +333,7 @@ function ChangeDialog({
   change: Change;
   close: (reload: boolean) => void;
   reportEdit: Props["reportEdit"];
-  focusTrigger: () => void;
+  focusTrigger: (event: Event) => void;
 }) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
@@ -338,6 +350,8 @@ function ChangeDialog({
   const canChangePosition = editing
     ? !item.locked && point && (point.x !== item.position?.x || point.y !== item.position?.y)
     : item.marked && item.locked !== (action === "位置锁定");
+  const lockLabel = action === "位置锁定" ? "确认锁定" : "确认解锁";
+  const submitLabel = recording || editing ? "确认保存" : lockLabel;
   const canSubmit = recording ? !item.locked && confirmed && !!patch : canChangePosition;
   useLayoutEffect(() => {
     reportEdit(busy ? "正在保存，请稍候。" : `请先确认或取消“${action}”。`);
@@ -355,15 +369,12 @@ function ChangeDialog({
     >
       <DialogContent
         showCloseButton={!busy}
-        className="max-h-[90dvh] overflow-y-auto sm:max-w-md"
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          focusTrigger();
-        }}
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg"
+        onCloseAutoFocus={focusTrigger}
       >
         <DialogHeader>
-          <DialogTitle className="pr-7 wrap-anywhere">
-            {item.name} · {action}
+          <DialogTitle>
+            {action} · {item.name}
           </DialogTitle>
           <DialogDescription>
             {item.id} · {item.areaName} · 位置 V{item.version} ·{" "}
@@ -371,7 +382,8 @@ function ChangeDialog({
           </DialogDescription>
         </DialogHeader>
         <form
-          className="space-y-4"
+          id={id}
+          className="min-w-0 space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
             if (disabled || !canSubmit) return;
@@ -398,10 +410,10 @@ function ChangeDialog({
           }}
         >
           {recording && (
-            <fieldset className="space-y-3 text-sm" disabled={disabled || item.locked}>
+            <fieldset className="min-w-0 space-y-3" disabled={disabled || item.locked}>
               {action === "设置经纬度" ? (
                 <>
-                  <p className="text-muted-foreground">仅填虚构经纬度，最多 6 位小数。不用于定位，不换算图面坐标。</p>
+                  <p className="text-muted-foreground">经纬度仅作虚构登记，最多 6 位小数，不定位或换算图面坐标。</p>
                   {(["longitude", "latitude"] as const).map((axis) => (
                     <div key={axis} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
                       <label htmlFor={id + axis}>
@@ -489,18 +501,22 @@ function ChangeDialog({
               )}
             </>
           )}
-          {!recording && !editing && <p className="text-sm">确认对上方这一台设备执行{action}？位置坐标保持不变。</p>}
+          {!recording && !editing && (
+            <p className="text-sm">
+              {action === "位置锁定" ? "锁定后无法移动或清除标注。" : "解锁后可移动或清除标注。"}位置坐标保持不变。
+            </p>
+          )}
           <Failure failure={failure} />
           {failure?.conflict && <p className="text-sm">关闭后将重读设备，请核对最新资料与位置。</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
-              取消
-            </Button>
-            <Button type="submit" disabled={disabled || !canSubmit}>
-              {busy ? "保存中…" : "确定"}
-            </Button>
-          </DialogFooter>
         </form>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
+            取消
+          </Button>
+          <Button type="submit" form={id} disabled={disabled || !canSubmit}>
+            {busy ? "保存中…" : submitLabel}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
@@ -582,6 +598,9 @@ function PageRows({
   const labels = classLabels(classes);
   const canBind = selected && bindingClass(classes, selected);
   const canReview = classification && operator && ledger && devices.some((row) => !releaseUnavailable(row));
+  function focusTrigger(event: Event) {
+    restoreButtonFocus(trigger.current, event);
+  }
   function beginAssignment(button: HTMLButtonElement, draft: AssignmentDraft) {
     if (changeNotice) return toast.warning(changeNotice);
     trigger.current = button;
@@ -918,13 +937,13 @@ function PageRows({
       </div>
       {releasing && ledger && (
         <ReleaseDialog
+          focusTrigger={focusTrigger}
           item={releasing}
           ledger={ledger}
           reportEdit={reportEdit}
           close={(reload) => {
             setReleasing(undefined);
             if (reload) refresh();
-            else trigger.current?.focus({ preventScroll: true });
           }}
           saved={(expected) => {
             check([]);
@@ -935,6 +954,7 @@ function PageRows({
       )}
       {assigning && ledger && (
         <AssignmentDialog
+          focusTrigger={focusTrigger}
           ledger={ledger}
           {...assigning}
           initial={selected}
@@ -943,7 +963,6 @@ function PageRows({
           close={(reload) => {
             setAssigning(undefined);
             if (reload) refresh();
-            else trigger.current?.focus({ preventScroll: true });
           }}
         />
       )}
@@ -951,7 +970,7 @@ function PageRows({
         <ChangeDialog
           change={change}
           reportEdit={reportEdit}
-          focusTrigger={() => trigger.current?.focus({ preventScroll: true })}
+          focusTrigger={focusTrigger}
           close={(reload) => {
             setChange(undefined);
             if (reload) refresh();

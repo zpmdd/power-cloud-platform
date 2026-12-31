@@ -14,11 +14,17 @@ import { ProfileDialog } from "./profile-dialog";
 import { CreateTrial } from "./trial-create";
 import { trialCatalog } from "./trial-station";
 
-export function TrialWorkbench({ editable, closeCreate }: { editable: boolean; closeCreate?: () => void }) {
+export function TrialWorkbench({
+  editable,
+  create,
+}: {
+  editable: boolean;
+  create?: { trigger: HTMLButtonElement; close: () => void };
+}) {
   const { role, stations, reload } = useStation();
   const list = useResource<unknown>(role, stationPath("S1", "sites/trials"));
-  const [creating, setCreating] = useState(false);
-  const [selected, setSelected] = useState("");
+  const [creating, setCreating] = useState<HTMLButtonElement>();
+  const [selected, setSelected] = useState<{ id: string; trigger: HTMLButtonElement }>();
   if (list.error)
     return (
       <Pending
@@ -29,14 +35,14 @@ export function TrialWorkbench({ editable, closeCreate }: { editable: boolean; c
   if (list.data === undefined) return <Pending reload={list.reload} />;
   const trials = trialCatalog(list.data, stations);
   if (!trials) return <Pending error="测试站资料不完整或与可选站点不一致，请重新加载站点清单。" reload={reload} />;
-  if (editable && closeCreate) return <CreateTrial catalog={trials} close={closeCreate} />;
-  const current = trials.find((site) => site.stationId === selected);
+  if (editable && create) return <CreateTrial catalog={trials} {...create} />;
+  const current = selected && trials.find((site) => site.stationId === selected.id);
   return (
     <section className="panel min-w-0 p-4" aria-label="一站试验台">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="panel-title">一站试验台 · 全部测试站（{trials.length}，含停用）</h2>
         {editable && (
-          <Button size="sm" onClick={() => setCreating(true)}>
+          <Button size="sm" onClick={(event) => setCreating(event.currentTarget)}>
             <Plus /> 新建测试站
           </Button>
         )}
@@ -62,7 +68,7 @@ export function TrialWorkbench({ editable, closeCreate }: { editable: boolean; c
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setSelected(site.stationId)}
+              onClick={(event) => setSelected({ id: site.stationId, trigger: event.currentTarget })}
               aria-label={`${editable ? "修改与启停" : "查看档案"} · ${site.name}`}
             >
               {editable ? "修改与启停" : "查看档案"}
@@ -70,13 +76,14 @@ export function TrialWorkbench({ editable, closeCreate }: { editable: boolean; c
           </li>
         ))}
       </ul>
-      {editable && creating && <CreateTrial catalog={trials} close={() => setCreating(false)} />}
-      {current && (
+      {editable && creating && <CreateTrial catalog={trials} trigger={creating} close={() => setCreating(undefined)} />}
+      {selected && current && (
         <ProfileDialog
           key={`${current.stationId}:${current.version}`}
           profile={current}
           manageTrial
-          close={() => setSelected("")}
+          returnFocus={selected.trigger}
+          close={() => setSelected(undefined)}
           refresh={reload}
           saved={(next) => {
             toast.success(`${next.name}档案已保存 · 已${statusNames[next.status]} · V${next.version}`);

@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useState } from "react";
+import { type ReactNode, useId, useLayoutEffect, useState } from "react";
 
 import { toast } from "sonner";
 
@@ -18,6 +18,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 
 import { useDiscardChanges } from "../_components/discard-changes";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import {
@@ -30,6 +31,7 @@ import {
 } from "./model-registration";
 
 export function ModelSettingEditor({
+  trigger,
   setting,
   close,
   reload,
@@ -37,6 +39,7 @@ export function ModelSettingEditor({
   setBlocked,
   children,
 }: {
+  trigger: HTMLButtonElement;
   setting: ModelSetting;
   close: () => void;
   reload: () => void;
@@ -45,6 +48,7 @@ export function ModelSettingEditor({
   children: ReactNode;
 }) {
   const { station, role } = useStation();
+  const formId = useId();
   const { busy, failure, execute } = useOperation();
   const initial = setting.status === "enabled" || setting.status === "disabled" ? setting.status : undefined;
   const [status, setStatus] = useState<RegistrationStatus | undefined>(initial);
@@ -98,7 +102,11 @@ export function ModelSettingEditor({
 
   return (
     <Dialog open onOpenChange={(value) => !value && dismiss()}>
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl"
+        showCloseButton={!busy}
+        onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
+      >
         <DialogHeader>
           <DialogTitle>型号登记设置</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
@@ -106,6 +114,7 @@ export function ModelSettingEditor({
           </DialogDescription>
         </DialogHeader>
         <form
+          id={formId}
           className="min-w-0 space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
@@ -120,7 +129,7 @@ export function ModelSettingEditor({
           }}
         >
           <fieldset disabled={disabled} className="min-w-0 space-y-4">
-            <legend className="text-sm font-medium [overflow-wrap:anywhere]">
+            <legend className="mb-3 font-medium wrap-anywhere">
               {setting.type} · 目录厂家　{setting.manufacturer} · 全站关联 {setting.deviceIds.length} 台
             </legend>
             <div className="space-y-2">
@@ -140,18 +149,16 @@ export function ModelSettingEditor({
                   </label>
                 ))}
               </div>
-              <p id="model-registered-name-hint" className="text-muted-foreground text-sm">
-                仅影响本站新登记，已有登记和现役设备不变。仅填虚构资料，未作工商核验。
-              </p>
+              <p className="text-muted-foreground text-sm">仅影响本站新登记，原有登记与现役设备不变。</p>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="model-registered-name">厂家工商登记全称（选填，最多 100 字）</Label>
+              <Label htmlFor="model-registered-name">厂家工商全称（选填，未核验）</Label>
               <Input
                 id="model-registered-name"
                 value={registeredName}
                 onChange={(event) => setRegisteredName(event.target.value)}
                 aria-invalid={!validName}
-                aria-describedby="model-registered-name-hint"
+                placeholder="仅填虚构资料，最多 100 字"
               />
               {!validName && (
                 <p role="alert" className="text-destructive text-sm">
@@ -201,15 +208,15 @@ export function ModelSettingEditor({
             )}
           <Failure failure={failure} onRefresh={dismiss} />
           {review && children}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={dismiss}>
-              取消
-            </Button>
-            <Button type="submit" disabled={disabled || !change}>
-              {busy ? "正在保存…" : "保存设置"}
-            </Button>
-          </DialogFooter>
         </form>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={busy} onClick={dismiss}>
+            取消
+          </Button>
+          <Button type="submit" form={formId} disabled={disabled || !change}>
+            {busy ? "正在保存…" : "保存设置"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
       {discardDialog}
     </Dialog>

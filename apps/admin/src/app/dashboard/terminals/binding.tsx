@@ -9,23 +9,23 @@ import { type Binding, endReasons, type Person, type TerminalRow } from "./termi
 
 export function BindingHistory({ entries }: { entries: Binding[] }) {
   return (
-    <section className="space-y-2 border-t pt-4" aria-label="绑定历史">
+    <section className="min-w-0 space-y-2 border-t pt-4 wrap-anywhere" aria-label="绑定历史">
       <h3 className="font-medium">绑定历史</h3>
-      {entries.length === 0 && <p className="text-muted-foreground text-xs">暂无人员绑定记录</p>}
+      {entries.length === 0 && <p className="text-muted-foreground text-(length:--work-note)">暂无人员绑定记录</p>}
       <ol className="space-y-2">
         {entries.map((entry) => (
           <li key={entry.boundVersion} className="bg-muted/50 space-y-1 rounded-lg p-3">
             <div className="flex flex-wrap justify-between gap-1">
               <span>{entry.personName}</span>
-              <span className="text-muted-foreground text-xs">
+              <span className="text-muted-foreground text-(length:--work-note)">
                 {entry.endReason ? endReasons[entry.endReason] : "当前绑定"}
               </span>
             </div>
-            <p className="text-muted-foreground text-xs tabular-nums">
+            <p className="text-muted-foreground text-(length:--work-note) tabular-nums">
               绑定于 {timestamp(entry.boundAt)} · V{entry.boundVersion}
             </p>
             {entry.endedAt && (
-              <p className="text-muted-foreground text-xs tabular-nums">
+              <p className="text-muted-foreground text-(length:--work-note) tabular-nums">
                 结束于 {timestamp(entry.endedAt)} · V{entry.endVersion}
               </p>
             )}
@@ -65,10 +65,16 @@ export function BindingFields({
           {!row.codeConflict && !candidates && <Pending {...people} />}
           {candidates && candidates.length === 0 && <Empty>本站暂无其他可选人员</Empty>}
           {candidates && candidates.length > 0 && (
-            <fieldset className="grid gap-2">
+            <fieldset className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
               <legend className="mb-2 font-medium">选择本站人员</legend>
               {candidates.map((person) => (
-                <Button key={person.id} type="button" variant="outline" onClick={() => choose(person)}>
+                <Button
+                  key={person.id}
+                  type="button"
+                  className="h-auto min-h-9 wrap-anywhere whitespace-normal"
+                  variant="outline"
+                  onClick={() => choose(person)}
+                >
                   {person.name}
                 </Button>
               ))}

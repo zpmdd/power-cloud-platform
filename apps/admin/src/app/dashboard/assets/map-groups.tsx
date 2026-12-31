@@ -89,7 +89,7 @@ export function GroupMembers({ members, selected, locate }: Selection & { member
         }}
       />
       <div className="grid min-w-0 gap-1.5">
-        {!matches.length && <p role="status">组内没有匹配设备，请修改查询。</p>}
+        {!matches.length && <p role="status">组内没有匹配的设备</p>}
         {matches.slice(start, start + pageSize).map((marker) => {
           const { item, point, control } = marker;
           return (
@@ -98,7 +98,7 @@ export function GroupMembers({ members, selected, locate }: Selection & { member
                 type="button"
                 variant="outline"
                 aria-pressed={selected === item.id}
-                className="h-auto w-full min-w-0 flex-wrap justify-between gap-1 px-2 py-1.5 text-left text-xs whitespace-normal"
+                className="h-auto w-full min-w-0 flex-wrap justify-between gap-1 px-3 py-2 text-left whitespace-normal text-(length:--work-body)"
                 onClick={() => locate(marker)}
               >
                 <span className="min-w-0 [overflow-wrap:anywhere]">
@@ -202,7 +202,7 @@ export function MapGroup({
         </Button>
       </DialogTrigger>
       <DialogContent
-        className="max-h-[85dvh] gap-3 overflow-y-auto sm:max-w-md"
+        className="max-h-[85dvh] grid-cols-1 gap-3 overflow-y-auto sm:max-w-lg"
         onCloseAutoFocus={(event) => {
           const target = pending.current;
           if (!target) return;

@@ -37,7 +37,7 @@ function DocumentPage({ sheet, scope }: { sheet: Sheet; scope?: string }) {
   }, [sheet.pdfBase64]);
   const text = (
     <section className="bg-card space-y-3 p-4 text-sm">
-      <h3 className="panel-title">
+      <h3 className="panel-title wrap-anywhere">
         {scope ? "目录基础参数节选" : "设备型号"} · {sheet.model} · 虚构样例
       </h3>
       <dl className="divide-y">
@@ -48,7 +48,7 @@ function DocumentPage({ sheet, scope }: { sheet: Sheet; scope?: string }) {
           </div>
         ))}
       </dl>
-      <p className="text-muted-foreground text-xs">仅供档案演示，禁止用于现场作业。</p>
+      <p className="text-muted-foreground">仅供档案演示，禁止用于现场作业。</p>
     </section>
   );
   return (
@@ -123,12 +123,7 @@ export function ModelFiles({ model }: { model: Model }) {
             {model.attachments?.map((file, index) => (
               <tr key={file.id}>
                 <td className="text-right">{index + 1}</td>
-                <td className="max-w-64 wrap-anywhere whitespace-normal">
-                  {file.name}
-                  <p className="text-muted-foreground text-xs whitespace-normal empty:hidden">
-                    {sheetScope(file, model)}
-                  </p>
-                </td>
+                <td className="max-w-64 min-w-32 wrap-anywhere whitespace-normal">{file.name}</td>
                 <td>{file.uploadedAt ? timestamp(file.uploadedAt) : "按需生成，未上传"}</td>
                 <td className="text-right">
                   <Button
@@ -136,6 +131,7 @@ export function ModelFiles({ model }: { model: Model }) {
                     size="sm"
                     aria-haspopup="dialog"
                     aria-label={`预览 ${file.name}`}
+                    aria-description={sheetScope(file, model)}
                     onClick={() => setCurrent(file)}
                   >
                     预览

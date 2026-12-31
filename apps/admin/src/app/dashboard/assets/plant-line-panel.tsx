@@ -17,6 +17,7 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 
 import { useDiscardChanges } from "../_components/discard-changes";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { type ManualRow, runStates, validManual } from "../devices/register-manual";
@@ -38,10 +39,12 @@ type Notice = (notice?: string) => void;
 
 function LineEditor({
   row,
+  trigger,
   reportEdit,
   close,
 }: {
   row: LineRecord;
+  trigger: HTMLButtonElement;
   reportEdit: Notice;
   close: (reload: boolean) => void;
 }) {
@@ -75,9 +78,13 @@ function LineEditor({
         if (!open) cancel();
       }}
     >
-      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto">
+      <DialogContent
+        showCloseButton={!busy}
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-2xl"
+        onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
+      >
         <DialogHeader>
-          <DialogTitle className="pr-6 wrap-anywhere">
+          <DialogTitle>
             {row.profile ? "修订" : "登记"}线路本体 · {row.lineName}
           </DialogTitle>
           <DialogDescription>
@@ -85,7 +92,8 @@ function LineEditor({
           </DialogDescription>
         </DialogHeader>
         <form
-          className="min-w-0 space-y-4 text-sm"
+          id={id}
+          className="min-w-0 space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
             if (disabled || !dirty || !confirmed || !profile.name) return;
@@ -101,9 +109,9 @@ function LineEditor({
           <fieldset disabled={disabled} className="min-w-0 space-y-4">
             {options?.length ? (
               <div className="bg-muted space-y-2 rounded-md p-3">
-                <div className="flex gap-2">
+                <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
                   <select
-                    className="bg-background min-w-0 flex-1 rounded-md border px-2"
+                    className="bg-background min-h-9 min-w-0 rounded-md border px-2"
                     aria-label="选择本站手工台账"
                     value={source}
                     onChange={(e) => {
@@ -111,7 +119,7 @@ function LineEditor({
                       confirm(false);
                     }}
                   >
-                    <option value="">从本站手工台账选择（可选）</option>
+                    <option value="">本站手工台账（选填）</option>
                     {options.map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.name} · {item.assetCode}
@@ -138,7 +146,7 @@ function LineEditor({
             ) : (
               <p className="text-muted-foreground text-sm">{options ? "本站暂无手工台账" : "手工台账暂未提供"}</p>
             )}
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid items-end gap-3 sm:grid-cols-2">
               {lineFields.map(([field, label, limit]) => (
                 <label key={field} htmlFor={id + field} className="min-w-0 space-y-1">
                   <span>
@@ -188,15 +196,15 @@ function LineEditor({
           </fieldset>
           <Failure failure={failure} />
           {failure?.conflict && <p>关闭后重新读取目录和线路档案。</p>}
-          <DialogFooter>
-            <Button variant="outline" type="button" disabled={busy} onClick={cancel}>
-              取消
-            </Button>
-            <Button type="submit" disabled={disabled || !confirmed || !dirty || !profile.name}>
-              {busy ? "保存中…" : "确认保存"}
-            </Button>
-          </DialogFooter>
         </form>
+        <DialogFooter>
+          <Button variant="outline" type="button" disabled={busy} onClick={cancel}>
+            取消
+          </Button>
+          <Button type="submit" form={id} disabled={disabled || !confirmed || !dirty || !profile.name}>
+            {busy ? "保存中…" : "确认保存"}
+          </Button>
+        </DialogFooter>
         {discardDialog}
       </DialogContent>
     </Dialog>
@@ -213,9 +221,9 @@ function LineDetails({ row }: { row: LineRecord }) {
           查看
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="pr-6 wrap-anywhere">{row.lineName} · 线路本体</DialogTitle>
+          <DialogTitle>{row.lineName} · 线路本体</DialogTitle>
           <DialogDescription>
             {row.kind === "collector" ? "集电线路" : "送出线路"} · 档案 V{row.version}
           </DialogDescription>
@@ -303,7 +311,7 @@ export function PlantLinePanel(props: PanelProps) {
     role,
     props.readOnly && empty ? null : stationPath(station.id, "assets/plant-lines"),
   );
-  const [editing, setEditing] = useState<LineRecord>();
+  const [editing, setEditing] = useState<{ row: LineRecord; trigger: HTMLButtonElement }>();
   if (empty) return <Empty>{props.readOnly ? "本站尚无送出线路归属目录。" : "本站尚未登记此类线路归属。"}</Empty>;
   if (records.data === undefined) return <Pending error={records.error} reload={records.reload} />;
   const displayed = lineRows(node, station.id, records.data);
@@ -335,7 +343,7 @@ export function PlantLinePanel(props: PanelProps) {
                     <RowAction
                       dialog
                       label={`${row.profile ? "修订" : "登记"}线路档案 ${row.lineName}`}
-                      choose={() => setEditing(row)}
+                      choose={(trigger) => setEditing({ row, trigger })}
                     >
                       {row.profile ? "修订档案" : "登记档案"}
                     </RowAction>
@@ -399,7 +407,7 @@ export function PlantLinePanel(props: PanelProps) {
       )}
       {editing && (
         <LineEditor
-          row={editing}
+          {...editing}
           reportEdit={reportEdit}
           close={(reload) => {
             setEditing(undefined);

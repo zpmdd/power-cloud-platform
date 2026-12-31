@@ -139,9 +139,7 @@ export function ComponentExample() {
       {open && (
         <PreviewDialog title="部件铭牌与线路参数 · 独立虚构样例" onClose={() => setOpen(false)}>
           <div className="bg-card space-y-3 p-4 text-sm">
-            <p className="text-muted-foreground">
-              样例仅演示资料格式，与当前设备无关联，不计入台账，禁止用于运行设定或现场作业。
-            </p>
+            <p className="text-muted-foreground">示例与当前设备无关，不计入台账。禁止用于运行设定或现场作业。</p>
             <h3 className="panel-title">虚构开关柜 · 部件铭牌</h3>
             <ComponentRows parts={[examplePart]} />
             <h3 className="panel-title">虚构集电线路 · 线路参数</h3>

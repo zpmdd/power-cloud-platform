@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type Ref, useRef, useState } from "react";
 
 import { Info } from "lucide-react";
 
@@ -18,6 +18,7 @@ import { useOperation, useResource } from "@/hooks/use-resource";
 import { jsonRequest, stationPath } from "@/lib/api";
 import { timestamp } from "@/lib/power";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { RowInfo } from "../organization/list-tools";
@@ -29,7 +30,7 @@ function Details({ record }: { record: Terminal }) {
     ["终端编号", record.code],
     ["终端名称", record.name],
     ["任务类型", taskNames[record.taskType]],
-    ["台账状态", `${statusNames[record.status]}（与在线情况无关）`],
+    ["台账状态", statusNames[record.status]],
     ["当前绑定", record.boundPerson === undefined ? "暂无绑定信息" : (record.boundPerson?.name ?? "未绑定")],
     ["备注", record.note || "未填写"],
     ["登记时间", timestamp(record.createdAt)],
@@ -41,7 +42,7 @@ function Details({ record }: { record: Terminal }) {
       {record.codeConflict && <p className="text-destructive">历史编号重复，维护编号后才能启用或绑定人员。</p>}
       <dl className="divide-y">
         {fields.map(([label, value]) => (
-          <div key={label} className="grid grid-cols-[5rem_1fr] gap-3 py-2">
+          <div key={label} className="grid grid-cols-[5em_minmax(0,1fr)] gap-3 py-2">
             <dt className="text-muted-foreground">{label}</dt>
             <dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd>
           </div>
@@ -54,7 +55,7 @@ function Details({ record }: { record: Terminal }) {
 
 const codeRule = "编号在系统内唯一，保存为大写。以英文字母或数字开头，可含点、短横线和下划线。";
 
-function Fields({ record, busy }: { record?: Terminal; busy: boolean }) {
+function Fields({ record, busy, codeRef }: { record?: Terminal; busy: boolean; codeRef: Ref<HTMLInputElement> }) {
   return (
     <fieldset disabled={busy} className="min-w-0 space-y-4">
       <div className="space-y-2">
@@ -66,6 +67,7 @@ function Fields({ record, busy }: { record?: Terminal; busy: boolean }) {
         </div>
         <Input
           id="terminal-code"
+          ref={codeRef}
           name="code"
           defaultValue={record?.code}
           required
@@ -85,7 +87,7 @@ function Fields({ record, busy }: { record?: Terminal; busy: boolean }) {
           required
           defaultValue={record?.name}
           maxLength={60}
-          placeholder="填写虚构的终端名称"
+          placeholder="虚构终端名称"
         />
       </div>
       <div className="space-y-2">
@@ -110,7 +112,7 @@ function Fields({ record, busy }: { record?: Terminal; busy: boolean }) {
           name="note"
           defaultValue={record?.note}
           maxLength={200}
-          placeholder="最多 200 字，不填写真实设备或人员信息"
+          placeholder="最多 200 字，仅填虚构资料"
         />
       </div>
     </fieldset>
@@ -123,12 +125,14 @@ export function TerminalDialog({
   refresh,
   saved,
 }: {
-  panel: Panel;
+  panel: Panel & { trigger: HTMLButtonElement };
   close: () => void;
   refresh: () => void;
   saved: (record: Terminal) => void;
 }) {
   const { role, station } = useStation();
+  const title = useRef<HTMLHeadingElement>(null);
+  const code = useRef<HTMLInputElement>(null);
   const root = stationPath(station.id, "terminals");
   const path = "id" in panel ? `${root}/${encodeURIComponent(panel.id)}` : null;
   const detail = useResource<Terminal>(role, path);
@@ -139,9 +143,9 @@ export function TerminalDialog({
   const titles = {
     detail: "终端详情",
     create: "新增终端",
-    edit: "维护终端",
+    edit: "修改终端",
     status: `确认${statusNames[target]}终端台账`,
-    binding: "终端人员绑定",
+    binding: panel.view === "binding" && panel.row.boundPerson ? "换绑或解绑终端" : "绑定终端人员",
   };
   const ready = !path || Boolean(record);
   const writable = role === "operator" && panel.view !== "detail";
@@ -187,12 +191,26 @@ export function TerminalDialog({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      <DialogContent
+        showCloseButton={!busy}
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-lg"
+        onCloseAutoFocus={(event) => restoreButtonFocus(panel.trigger, event)}
+        onOpenAutoFocus={(event) => {
+          const first = code.current ?? title.current;
+          if (first) {
+            event.preventDefault();
+            first.focus();
+          }
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>{titles[panel.view]}</DialogTitle>
+          <DialogTitle ref={title} tabIndex={-1}>
+            {titles[panel.view]}
+          </DialogTitle>
           <DialogDescription>
             {station.name} · {station.id}
-            {panel.view === "create" && " · 默认停用"}
+            {panel.view === "create" && " · 新建后默认停用"}
+            {panel.view === "detail" && " · 台账状态不代表在线情况"}
             {panel.view === "edit" && record && ` · 保持${statusNames[record.status]}状态`}
           </DialogDescription>
         </DialogHeader>
@@ -201,7 +219,7 @@ export function TerminalDialog({
         {writable && ready && (
           <form
             id="save-terminal"
-            className="space-y-4"
+            className="min-w-0 space-y-4"
             onSubmit={(event) => {
               event.preventDefault();
               submit(new FormData(event.currentTarget));
@@ -216,8 +234,7 @@ export function TerminalDialog({
                   </p>
                 </div>
                 <p>
-                  将台账状态从「{statusNames[panel.row.status]}」改为「{statusNames[target]}
-                  」。本次操作不会控制设备或更改现场 PAD 作业。
+                  台账状态将由{statusNames[panel.row.status]}改为{statusNames[target]}，不控制设备或更改现场作业。
                 </p>
                 {target === "disabled" && panel.row.boundPerson && (
                   <p className="text-destructive">
@@ -232,7 +249,9 @@ export function TerminalDialog({
             {panel.view === "binding" && (
               <BindingFields row={panel.row} selected={selected} choose={choose} busy={busy} />
             )}
-            {(panel.view === "create" || panel.view === "edit") && <Fields record={record} busy={busy} />}
+            {(panel.view === "create" || panel.view === "edit") && (
+              <Fields record={record} busy={busy} codeRef={code} />
+            )}
             <Failure failure={failure} onRefresh={refresh} />
           </form>
         )}

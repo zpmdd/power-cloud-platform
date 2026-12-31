@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { ArrowLeft, History, Info } from "lucide-react";
 
@@ -20,6 +20,7 @@ import { ApiError, jsonRequest, localIdentity, stationPath } from "@/lib/api";
 import { roles, timestamp } from "@/lib/power";
 
 import { useDiscardChanges } from "../_components/discard-changes";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { RowInfo } from "../organization/list-tools";
@@ -101,7 +102,7 @@ export function ProfileFacts({
     ["生产部", profile.productionDepartment ?? "未提供"],
     ["项目部", profile.project],
     ...(profile.trial && profile.projectId ? [["项目部编号", profile.projectId]] : []),
-    ["业主", profile.owner],
+    ["业主", profile.owner || "未提供"],
     ["业主简称", fieldValue(profile, "ownerShortName")],
     ...(editingParameters ? [] : parameterFacts(profile)),
     ["核定容量 (MW)", capacityCell(profile.approvedMW)],
@@ -141,6 +142,7 @@ export function ProfileDialog({
 }) {
   const { role, station } = useStation();
   const [history, setHistory] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   const [alias, setAlias] = useState(profile.ownerAlias);
   const [description, setDescription] = useState(profile.description);
   const [parameters, setParameters] = useState(() => parameterDraft(profile));
@@ -149,6 +151,8 @@ export function ProfileDialog({
   const { busy, failure, execute } = useOperation();
   const access = readOnly ? "read" : profileAccess(localIdentity, station.id, role, profile, manageTrial);
   const editable = access !== "read";
+  const editTitle = manageTrial ? "修改与启停测试站" : "修改电站档案";
+  const title = editable ? editTitle : "电站档案详情";
   const status = access === "details" ? "active" : selectedStatus;
   const switching = manageTrial && status !== profile.status;
   const action = status === "active" ? "恢复测试站" : "停用测试站";
@@ -223,22 +227,22 @@ export function ProfileDialog({
       <DialogContent
         className={styles.dialog}
         showCloseButton={!busy}
-        onCloseAutoFocus={(event) => {
-          if (returnFocus?.isConnected && !returnFocus.disabled) {
-            event.preventDefault();
-            returnFocus.focus({ preventScroll: true });
-          }
+        onOpenAutoFocus={(event) => {
+          if (editable || !heading.current) return;
+          event.preventDefault();
+          heading.current.focus();
         }}
+        onCloseAutoFocus={(event) => restoreButtonFocus(returnFocus ?? null, event)}
       >
         <DialogHeader className="pr-6">
-          <DialogTitle className="leading-snug [overflow-wrap:anywhere]">
-            {profile.name} · {history ? "版本历史" : "档案详情"}
+          <DialogTitle ref={heading} tabIndex={-1} className="leading-snug wrap-anywhere">
+            {history ? "电站版本历史" : title} · {profile.name}
           </DialogTitle>
           <DialogDescription>
             {manageTrial && "一站试验台 · "}
             {profile.stationId} · 装机 {capacity(profile.capacityMW)} MW · 设备 {profile.deviceCount} 台
             {!history && ` · V${profile.version}`}
-            {!editable && " · 只读"}
+            {(history || !editable) && " · 只读"}
             {editable && !history && " · 仅填虚构资料"}
           </DialogDescription>
         </DialogHeader>
@@ -246,7 +250,7 @@ export function ProfileDialog({
           <ProfileHistory stationId={profile.stationId} />
         ) : (
           <div className="min-w-0 space-y-4">
-            <ProfileFacts profile={profile} editingParameters={editable && !!parameters} />
+            {!editable && <ProfileFacts profile={profile} />}
             {editable ? (
               <form
                 id="site-profile"
@@ -257,7 +261,7 @@ export function ProfileDialog({
                   void execute(save, saved);
                 }}
               >
-                <div className="grid gap-4 sm:grid-cols-[1fr_9rem]">
+                <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
                   <div className="space-y-2">
                     <Label htmlFor="site-alias">本站业主别名</Label>
                     <Input
@@ -366,7 +370,7 @@ export function ProfileDialog({
                 )}
                 <Failure failure={failure} onRefresh={requestClose} />
                 {failure?.conflict && (
-                  <p className="text-muted-foreground text-xs">
+                  <p className="text-muted-foreground">
                     请在{review}核对最新内容。重新加载会关闭详情并清除本次未保存的修改。
                   </p>
                 )}
@@ -374,22 +378,28 @@ export function ProfileDialog({
             ) : (
               <dl className="space-y-3">
                 <div>
-                  <dt className="text-muted-foreground text-xs">本站业主别名 · 档案{statusNames[profile.status]}</dt>
+                  <dt className="text-muted-foreground">本站业主别名 · 档案{statusNames[profile.status]}</dt>
                   <dd className="mt-1 [overflow-wrap:anywhere]">{profile.ownerAlias}</dd>
                 </div>
                 <div>
-                  <dt className="text-muted-foreground text-xs">业务简介</dt>
+                  <dt className="text-muted-foreground">业务简介</dt>
                   <dd className="mt-1 leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap">
                     {profile.description}
                   </dd>
                 </div>
               </dl>
             )}
-            <p className="text-muted-foreground text-sm leading-relaxed">
-              {!profile.trial && "档案启停不影响站点授权与访问、月度数据、设备状态或生产业务。"}
+            <p className="text-muted-foreground leading-relaxed">
+              {!profile.trial && "档案启停不改变授权、访问、月度数据、设备状态或生产业务。"}
               {profile.trial && !manageTrial && "测试站仅可在一站试验台停用或恢复。"}
               {manageTrial && "停用后所有角色均无法访问本站，档案仅在一站试验台可查。恢复后原记录仍可用。"}
             </p>
+            {editable && (
+              <details className="border-t pt-3">
+                <summary className="cursor-pointer font-medium">电站资料（只读）</summary>
+                <ProfileFacts profile={profile} editingParameters={!!parameters} />
+              </details>
+            )}
           </div>
         )}
         <DialogFooter>
@@ -399,7 +409,10 @@ export function ProfileDialog({
               variant="ghost"
               disabled={busy}
               className="sm:mr-auto"
-              onClick={() => setHistory(!history)}
+              onClick={() => {
+                setHistory(!history);
+                heading.current?.focus();
+              }}
             >
               {history ? <ArrowLeft /> : <History />}
               {history ? "返回档案" : "版本历史"}

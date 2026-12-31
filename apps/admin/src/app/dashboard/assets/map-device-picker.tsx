@@ -82,7 +82,7 @@ export function MapDevicePicker({
       </DialogTrigger>
       {search && results && (
         <DialogContent
-          className="max-h-[90dvh] grid-cols-1 gap-3 overflow-y-auto sm:max-w-md"
+          className="max-h-[90dvh] grid-cols-1 gap-3 overflow-y-auto sm:max-w-lg"
           onCloseAutoFocus={(event) => {
             const target = pending.current;
             if (!target) return;
@@ -96,12 +96,12 @@ export function MapDevicePicker({
         >
           <DialogHeader>
             <DialogTitle>{label}</DialogTitle>
-            <DialogDescription>仅列当前筛选范围内的设备</DialogDescription>
+            <DialogDescription>当前筛选范围 · {devices.length} 台</DialogDescription>
           </DialogHeader>
           <Input
             type="search"
             aria-label="查找设备编号或名称"
-            placeholder="输入设备编号或名称"
+            placeholder="设备编号或名称"
             value={search.query}
             onChange={(event) => setSearch({ devices, query: event.target.value, page: 1 })}
             onKeyDown={(event) => {
@@ -116,7 +116,7 @@ export function MapDevicePicker({
               }
             }}
           />
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-(length:--work-note) tabular-nums">
             {allowAll && (
               <Button type="button" size="sm" variant="outline" aria-pressed={!asset} onClick={() => choose("")}>
                 全部设备
@@ -149,7 +149,7 @@ export function MapDevicePicker({
                 variant="outline"
                 aria-pressed={asset?.id === item.id}
                 onClick={() => choose(item.id)}
-                className="h-auto w-full min-w-0 flex-wrap justify-between gap-1 px-2 py-1.5 text-left text-xs whitespace-normal"
+                className="h-auto w-full min-w-0 flex-wrap justify-between gap-1 px-3 py-2 text-left whitespace-normal text-(length:--work-body)"
               >
                 <span className="min-w-0 wrap-anywhere">
                   {caption(item)}

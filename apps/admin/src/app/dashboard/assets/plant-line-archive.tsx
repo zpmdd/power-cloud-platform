@@ -35,7 +35,7 @@ export function LineVersions({ stationName, rows }: { stationName: string; rows:
       <label className="flex min-w-0 flex-wrap items-center gap-2">
         登记版本
         <select
-          className="bg-background h-9 min-w-0 rounded-md border px-2"
+          className="bg-background h-9 max-w-full min-w-0 rounded-md border px-2"
           value={row.version}
           onChange={(event) => setVersion(Number(event.currentTarget.value))}
         >
@@ -142,10 +142,10 @@ export function LineArchive(props: { line: LineRecord } | { nodes: PlantNode[]; 
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{history ? "线路档案历版" : "无成员线路档案"}</DialogTitle>
-          <DialogDescription>只读 · 同一集电线路共用档案。登记时间不代表成员变动时间。</DialogDescription>
+          <DialogDescription>集电线路共用档案，登记时间仅对应档案版本。</DialogDescription>
         </DialogHeader>
         {history ? <LineHistory line={props.line} /> : <MemberlessLines nodes={props.nodes} />}
       </DialogContent>

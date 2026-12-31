@@ -17,6 +17,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 
 import { useDiscardChanges } from "../_components/discard-changes";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { statusNames } from "./profile";
@@ -29,7 +30,15 @@ import {
   trialRequest,
 } from "./trial-station";
 
-export function CreateTrial({ catalog, close }: { catalog: TrialProfile[]; close: () => void }) {
+export function CreateTrial({
+  catalog,
+  trigger,
+  close,
+}: {
+  catalog: TrialProfile[];
+  trigger: HTMLButtonElement;
+  close: () => void;
+}) {
   const { role, reload } = useStation();
   const [draft, setDraft] = useState({ name: "", capacity: "", projectMode: "" });
   const [attempted, setAttempted] = useState(false);
@@ -82,12 +91,14 @@ export function CreateTrial({ catalog, close }: { catalog: TrialProfile[]; close
 
   return (
     <Dialog open onOpenChange={(open) => !open && requestClose()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg"
+        showCloseButton={!busy}
+        onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
+      >
         <DialogHeader className="pr-6">
           <DialogTitle>新建虚构测试站</DialogTitle>
-          <DialogDescription>
-            三个演示角色均可见。新站含示例设备，不复制历史数据。站名、容量和项目部创建后不可更改。
-          </DialogDescription>
+          <DialogDescription>新站对三个演示角色可见，含示例设备，不复制历史数据。</DialogDescription>
         </DialogHeader>
         <form
           id="trial-create"
@@ -127,8 +138,8 @@ export function CreateTrial({ catalog, close }: { catalog: TrialProfile[]; close
             <fieldset className="min-w-0 space-y-2">
               <legend className="mb-2 text-sm font-medium">项目部归属</legend>
               {[
-                ["shared", "与一站共用示例一部（虚构）"],
-                ["own", "为本站新建独立测试项目部（虚构）"],
+                ["shared", "与一站共用示例一部"],
+                ["own", "新建独立测试项目部"],
               ].map(([value, title]) => (
                 <Label key={value} className="flex items-center gap-2 rounded-lg border p-3 leading-relaxed">
                   <input
@@ -149,9 +160,10 @@ export function CreateTrial({ catalog, close }: { catalog: TrialProfile[]; close
               {fields}
             </p>
           )}
+          <p className="font-medium">创建后，站名、装机容量和项目部均为只读。</p>
           <Failure failure={failure} onRefresh={requestClose} />
           {pending && (
-            <p className="text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere]" role="status">
+            <p className="text-muted-foreground leading-relaxed [overflow-wrap:anywhere]" role="status">
               建站结果尚未确认。{failure?.conflict ? "请重新加载并核对试验台。" : "请用原请求重试，避免重复建站。"}
               请求号 {pending.requestId}
             </p>

@@ -12,7 +12,6 @@ import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { useTableRows } from "../organization/list-tools";
 import {
-  capacity,
   capacityCell,
   defaultFilters,
   type Filters,
@@ -54,82 +53,6 @@ function StationStatus({ profile }: { profile: SiteProfile }) {
   );
 }
 
-function StationPreview({
-  profile,
-  selected,
-  creating,
-  view,
-}: {
-  profile?: SiteProfile;
-  selected: number;
-  creating: boolean;
-  view: (profile: SiteProfile, trigger: HTMLButtonElement) => void;
-}) {
-  return (
-    <aside className={`panel ${styles.preview}`} aria-label="电站档案摘要">
-      <header>
-        <h2>电站档案</h2>
-        {profile && <span>{selected ? "已选电站" : "工作台当前站"}</span>}
-      </header>
-      {profile ? (
-        <>
-          <div className={styles.identity}>
-            <h3>{profile.name}</h3>
-            <span>{profile.stationId}</span>
-            <StationStatus profile={profile} />
-          </div>
-          <dl>
-            <div>
-              <dt>项目部</dt>
-              <dd>{profile.project}</dd>
-            </div>
-            <div>
-              <dt>业主</dt>
-              <dd>{profile.owner || "未提供"}</dd>
-            </div>
-            <div>
-              <dt>服务方式</dt>
-              <dd>{fieldValue(profile, "serviceMode")}</dd>
-            </div>
-            <div>
-              <dt>电压等级</dt>
-              <dd>{fieldValue(profile, "voltageLevel")}</dd>
-            </div>
-          </dl>
-          <h3>
-            容量核对 <span>MW</span>
-          </h3>
-          <dl className={styles.figures}>
-            <div>
-              <dt>装机容量</dt>
-              <dd>{capacity(profile.capacityMW)}</dd>
-            </div>
-            <div>
-              <dt>核定容量</dt>
-              <dd>{capacityCell(profile.approvedMW)}</dd>
-            </div>
-            <div>
-              <dt>实际容量</dt>
-              <dd>{capacityCell(profile.actualMW)}</dd>
-            </div>
-            <div>
-              <dt>并网容量</dt>
-              <dd>{capacityCell(profile.connectedMW)}</dd>
-            </div>
-          </dl>
-          <footer>
-            <Button variant="outline" disabled={creating} onClick={(event) => view(profile, event.currentTarget)}>
-              查看完整档案
-            </Button>
-          </footer>
-        </>
-      ) : (
-        <p>{selected > 1 ? `已选 ${selected} 站，仅支持单站预览。` : "暂无选中电站"}</p>
-      )}
-    </aside>
-  );
-}
-
 export function StationTable({
   sites,
   label,
@@ -144,7 +67,7 @@ export function StationTable({
   query: TableQuery;
   setQuery: (next: TableQuery) => void;
   refresh: () => void;
-  create?: () => void;
+  create?: (trigger: HTMLButtonElement) => void;
   creating: boolean;
 }) {
   const { station, role, reload } = useStation();
@@ -168,7 +91,6 @@ export function StationTable({
   const { visible, first, pager } = useTableRows(rows, {});
   const chosen = rows.filter(({ site }) => selected.includes(site.id));
   const target = chosen.length === 1 ? chosen[0].profile : undefined;
-  const preview = chosen.length ? target : visible.find(({ site }) => site.id === station.id)?.profile;
   const pageIds = visible.map(({ site }) => site.id);
   const checked = pageIds.filter((id) => selected.includes(id)).length;
 
@@ -233,6 +155,16 @@ export function StationTable({
                 <span>
                   已选 <strong>{target ? `${target.name} · ${target.stationId}` : `${chosen.length} 站`}</strong>
                 </span>
+                {target && (
+                  <Button
+                    variant="outline"
+                    aria-haspopup="dialog"
+                    disabled={creating}
+                    onClick={(event) => view(target, event.currentTarget)}
+                  >
+                    查看完整档案
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -247,7 +179,11 @@ export function StationTable({
           </div>
           <div className={styles.actions}>
             {create && (
-              <Button variant="outline" onClick={create} title={creating ? "取消新增" : "新增虚构测试站"}>
+              <Button
+                variant="outline"
+                onClick={(event) => create(event.currentTarget)}
+                title={creating ? "取消新增" : "新增虚构测试站"}
+              >
                 {!creating && <Plus />} {creating ? "取消新增" : "新增测试站"}
               </Button>
             )}
@@ -397,7 +333,6 @@ export function StationTable({
           </>
         )}
       </section>
-      {!loading && <StationPreview profile={preview} selected={chosen.length} creating={creating} view={view} />}
       {dialog && (
         <ProfileDialog
           profile={dialog.profile}
