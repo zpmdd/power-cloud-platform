@@ -2,7 +2,12 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { CategoryCommands, type CategoryView } from "../src/app/dashboard/defects/category-dialog";
+import {
+  CategoryActions,
+  CategoryCommands,
+  type CategoryView,
+  resumeCategoryHistory,
+} from "../src/app/dashboard/defects/category-dialog";
 import { RemovalSummary } from "../src/app/dashboard/defects/category-removal";
 import { CategoryList, categoryTargets } from "../src/app/dashboard/defects/category-work";
 import {
@@ -95,6 +100,54 @@ test("虚构类别的历史、移出和启停沿用本行更多入口", () => {
     { mode: "toggle", item, trigger: original },
   ]);
   assert.deepEqual(removals, [{ target: item, trigger: current }]);
+});
+
+test("虚构同名类别从历史返回原行入口，保留已移到筛选框的焦点", () => {
+  const first = { id: "demo-a", name: "虚构接点", deviceType: "线路", limitHours: 24, enabled: true, version: 1 };
+  const second = { ...first, id: "demo-b", deviceType: "箱变" };
+  const html = renderToStaticMarkup(
+    createElement(CategoryActions, {
+      row: second,
+      item: second,
+      writable: false,
+      show: () => undefined,
+      select: () => undefined,
+    }),
+  );
+  assert.match(html, /<button[^>]*data-category-history=""[^>]*>历史<\/button>/);
+
+  const dialog = {};
+  const doc = { body: {}, activeElement: dialog };
+  function button() {
+    return {
+      isConnected: true,
+      ownerDocument: doc,
+      closest: (selector: string) => (selector === '[role="dialog"]' ? dialog : null),
+      focus() {
+        doc.activeElement = this;
+      },
+    };
+  }
+  const rows = [first, second].map((item) => ({
+    dataset: { categoryId: item.id },
+    history: button(),
+    more: button(),
+    querySelector(selector: string) {
+      if (selector === "button[data-category-history]") return this.history;
+      if (selector === 'button[aria-haspopup="menu"]') return this.more;
+      return null;
+    },
+  }));
+  const list = { rows } as unknown as HTMLTableSectionElement;
+  resumeCategoryHistory(list, second.id, false);
+  assert.equal(doc.activeElement, rows[1].history);
+  doc.activeElement = doc.body;
+  resumeCategoryHistory(list, second.id, true);
+  assert.equal(doc.activeElement, rows[1].more);
+  const filter = {};
+  doc.activeElement = filter;
+  resumeCategoryHistory(list, second.id, false);
+  assert.equal(doc.activeElement, filter);
 });
 
 test("虚构类别按本页单选和操作行分别定位到各自的类别版本", () => {

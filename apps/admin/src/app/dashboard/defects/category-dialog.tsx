@@ -19,6 +19,7 @@ import { roles, timestamp } from "@/lib/power";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { DirectoryAction, DirectoryMore } from "../organization/directory-actions";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 import { CategoryEditor } from "./category-editor";
 import {
   type Category,
@@ -215,6 +216,7 @@ export function CategoryActions({
             variant="ghost"
             size="sm"
             aria-label={`类别历史 ${row.name}`}
+            data-category-history=""
             onClick={() => show({ mode: "history", item })}
           >
             历史
@@ -223,6 +225,13 @@ export function CategoryActions({
       )}
     </div>
   );
+}
+
+export function resumeCategoryHistory(list: HTMLTableSectionElement, id: string, fromMenu: boolean) {
+  // 同窗切回列表时原按钮已卸载，按类别编号找重新挂载的同一入口。
+  const row = Array.from(list.rows).find((entry) => entry.dataset.categoryId === id);
+  const selector = fromMenu ? 'button[aria-haspopup="menu"]' : "button[data-category-history]";
+  resumeTaskFocus(row?.querySelector<HTMLButtonElement>(selector) ?? null);
 }
 
 export function CategoryDialog({
@@ -252,18 +261,14 @@ export function CategoryDialog({
   const [enabled, setEnabled] = useState("");
   const [view, setView] = useState<CategoryView | undefined>(undefined);
   const back = () => setView(undefined);
-  const menuHistoryId = view?.mode === "history" && view.trigger ? view.item.id : undefined;
-  const previousMenuId = useRef(menuHistoryId);
+  const history = view?.mode === "history" ? view : undefined;
+  const previousHistory = useRef(history);
   const list = useRef<HTMLTableSectionElement>(null);
   useLayoutEffect(() => {
-    // 同窗切回列表时原按钮已卸载，只定位原类别行重新挂载的菜单。
-    const id = previousMenuId.current;
-    previousMenuId.current = menuHistoryId;
-    if (!id || menuHistoryId) return;
-    list.current
-      ?.querySelector<HTMLButtonElement>(`[data-category-id="${CSS.escape(id)}"] button[aria-haspopup="menu"]`)
-      ?.focus();
-  }, [menuHistoryId]);
+    const previous = previousHistory.current;
+    previousHistory.current = history;
+    if (previous && !history && list.current) resumeCategoryHistory(list.current, previous.item.id, !!previous.trigger);
+  }, [history]);
   const canWrite = !readOnly && role === "operator" && !!managed;
   const items = new Map(managed?.map((item) => [item.id, item]));
   const rows = categories?.filter(
@@ -278,13 +283,13 @@ export function CategoryDialog({
       open
       onOpenChange={(open) => {
         if (open) return;
-        if (menuHistoryId) back();
+        if (history?.trigger) back();
         else close();
       }}
     >
-      <DialogContent className="sm:max-w-3xl" {...(view?.mode !== "history" && { "aria-describedby": undefined })}>
-        {view?.mode === "history" ? (
-          <CategoryHistory item={view.item} back={back} />
+      <DialogContent className="sm:max-w-3xl" {...(!history && { "aria-describedby": undefined })}>
+        {history ? (
+          <CategoryHistory item={history.item} back={back} />
         ) : (
           <>
             <DialogHeader>
