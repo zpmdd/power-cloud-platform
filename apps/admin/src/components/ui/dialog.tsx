@@ -39,7 +39,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 isolate z-50 bg-black/10 duration-100 supports-backdrop-filter:backdrop-blur-xs motion-safe:data-open:animate-in data-open:fade-in-0 motion-safe:data-closed:animate-out data-closed:fade-out-0",
         className
       )}
       {...props}
@@ -47,23 +47,57 @@ function DialogOverlay({
   )
 }
 
+// 嵌套窗关闭后，只有仍可用的原入口可以接回空闲的焦点。
+function restoreDialogFocus(element: HTMLElement | null, event?: Event) {
+  if (!element?.isConnected || event?.defaultPrevented) return
+  const doc = element.ownerDocument
+  if (
+    doc.activeElement !== doc.body ||
+    element.closest('[hidden], [inert], [aria-hidden=true], [aria-disabled=true], :disabled, [role=dialog][data-state=closed]')
+  ) return
+  event?.preventDefault()
+  element.focus({ preventScroll: true })
+}
+
 function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const opener = React.useRef<{ dialog: EventTarget | null; element: HTMLElement | null } | null>(null)
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-32px)] min-w-0 grid-cols-1 -translate-x-1/2 -translate-y-1/2 gap-[16px] rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm motion-safe:data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 motion-safe:data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          showCloseButton && "[&>[data-slot=dialog-header]]:pe-[36px]",
+          // 矮窗改由整窗滚动，避免固定头尾挤掉中间的表单。
+          "[@media(max-height:30rem)]:[&:has(>[data-slot=dialog-header])]:grid-rows-none [@media(max-height:30rem)]:[&:has(>[data-slot=dialog-header])]:auto-rows-max [@media(max-height:30rem)]:[&:has(>[data-slot=dialog-header])]:overflow-y-auto",
           className
         )}
+        onOpenAutoFocus={(event) => {
+          const element = document.activeElement
+          opener.current = {
+            dialog: event.target,
+            element: element instanceof HTMLElement && element !== document.body ? element : null,
+          }
+          onOpenAutoFocus?.(event)
+        }}
+        onCloseAutoFocus={onCloseAutoFocus ?? ((event) => {
+          // 业务有专用回焦时由业务处理。旧窗延后退出时不能打断新窗口。
+          if (opener.current?.dialog !== event.target || document.activeElement !== document.body) {
+            event.preventDefault()
+            return
+          }
+          restoreDialogFocus(opener.current.element, event)
+        })}
         {...props}
       >
         {children}
@@ -71,11 +105,10 @@ function DialogContent({
           <DialogPrimitive.Close data-slot="dialog-close" asChild>
             <Button
               variant="ghost"
-              className="absolute top-2 right-2"
+              className="absolute top-[12px] right-[12px] z-10 size-[32px]"
               size="icon-sm"
             >
-              <XIcon
-              />
+              <XIcon />
               <span className="sr-only">关闭对话框</span>
             </Button>
           </DialogPrimitive.Close>
@@ -89,10 +122,29 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex min-w-0 flex-col gap-1.5 border-b pb-3 wrap-anywhere", className)}
+      className={cn("flex min-w-0 flex-col gap-1 border-b pb-3 wrap-anywhere [&:has(+[data-slot=dialog-footer])]:border-b-0 [&:has(+[data-slot=dialog-footer])]:pb-0", className)}
       {...props}
     />
   )
+}
+
+// 仅让能留出足够正文空间的操作栏吸底。按实际折行高度给键盘滚动预留位置。
+function positionDialogFooter(footer: HTMLDivElement | null) {
+  const panel = footer?.closest<HTMLElement>('[data-slot="dialog-content"]')
+  if (!footer || !panel) return
+  const update = () => {
+    const height = footer.offsetHeight
+    const pinned = height > 0 && height * 3 <= panel.clientHeight
+    footer.toggleAttribute("data-pinned", pinned)
+    panel.style.scrollPaddingBottom = pinned ? `${height + 8}px` : ""
+  }
+  const observer = new ResizeObserver(update)
+  observer.observe(panel)
+  observer.observe(footer)
+  return () => {
+    observer.disconnect()
+    panel.style.scrollPaddingBottom = ""
+  }
 }
 
 function DialogFooter({
@@ -106,8 +158,9 @@ function DialogFooter({
   return (
     <div
       data-slot="dialog-footer"
+      ref={positionDialogFooter}
       className={cn(
-        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-card px-4 py-3 sm:flex-row sm:flex-wrap sm:justify-end",
+        "-mx-4 -mb-4 flex min-w-0 flex-wrap justify-end gap-2 rounded-b-xl border-t bg-card px-4 py-[12px] data-pinned:sticky data-pinned:bottom-0 data-pinned:z-20",
         className
       )}
       {...props}
@@ -115,7 +168,7 @@ function DialogFooter({
       {children}
       {showCloseButton && (
         <DialogPrimitive.Close asChild>
-          <Button variant="outline">Close</Button>
+          <Button type="button" variant="outline">关闭</Button>
         </DialogPrimitive.Close>
       )}
     </div>
@@ -130,7 +183,7 @@ function DialogTitle({
     <DialogPrimitive.Title
       data-slot="dialog-title"
       className={cn(
-        "font-heading text-[max(18px,1.05rem)] leading-snug font-semibold",
+        "font-heading min-w-0 text-[max(18px,1.05rem)] leading-snug font-semibold wrap-anywhere",
         className
       )}
       {...props}
@@ -146,7 +199,7 @@ function DialogDescription({
     <DialogPrimitive.Description
       data-slot="dialog-description"
       className={cn(
-        "text-[max(14px,0.75rem)] leading-normal text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
+        "min-w-0 text-[max(14px,0.75rem)] leading-normal wrap-anywhere text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
         className
       )}
       {...props}
@@ -165,4 +218,6 @@ export {
   DialogPortal,
   DialogTitle,
   DialogTrigger,
+  positionDialogFooter,
+  restoreDialogFocus,
 }

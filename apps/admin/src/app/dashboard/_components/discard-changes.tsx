@@ -60,7 +60,7 @@ export function useDiscardChanges(dirty: boolean, message = "继续操作会丢�
       <DialogContent showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>确认放弃当前操作？</DialogTitle>
-          <DialogDescription className="[overflow-wrap:anywhere]">{message}</DialogDescription>
+          <DialogDescription>{message}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={cancel}>
