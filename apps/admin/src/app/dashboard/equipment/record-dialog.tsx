@@ -1,16 +1,9 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import { PencilLine } from "lucide-react";
+import { Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -22,6 +15,7 @@ import { roles, timestamp } from "@/lib/power";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
+import { RowInfo } from "../organization/list-tools";
 import {
   accidentOptions,
   actionLabels,
@@ -61,11 +55,11 @@ function Choice({
   required?: boolean;
 }) {
   return (
-    <div className="space-y-2">
+    <div className="min-w-0 space-y-2">
       <Label htmlFor={name}>{label}</Label>
       <Select required={required} name={name} defaultValue={initial}>
         <SelectTrigger id={name} className="w-full">
-          <SelectValue placeholder={`请选择${label}`} />
+          <SelectValue placeholder="请选择" />
         </SelectTrigger>
         <SelectContent position="popper">
           {Object.entries(options).map(([value, text]) => (
@@ -81,7 +75,7 @@ function Choice({
 
 function Project({ project }: { project: string }) {
   return (
-    <div className="space-y-2">
+    <div className="min-w-0 space-y-2">
       <Label htmlFor="project">项目部</Label>
       <Input id="project" name="project" defaultValue={project} maxLength={80} required />
     </div>
@@ -97,7 +91,8 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
       {event && (
         <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
           <p>
-            事件编号 {event.id} · 登记于 {timestamp(event.history[0].at)} · 发生月 {event.occurredAt.slice(0, 7)}
+            事件编号 {event.id} · V{event.version} · 登记于 {timestamp(event.history[0].at)} · 发生月{" "}
+            {event.occurredAt.slice(0, 7)}
             {occurredAt && occurredAt.slice(0, 7) !== event.occurredAt.slice(0, 7) && ` → ${occurredAt.slice(0, 7)}`}
           </p>
           <p className="text-muted-foreground text-sm leading-relaxed">
@@ -105,7 +100,7 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
           </p>
         </div>
       )}
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid items-end gap-4 sm:grid-cols-[1fr_0.8fr_1.2fr]">
         <Project project={event?.project ?? project} />
         <Choice name="type" label="事件类型" options={eventTypes} initial={event?.type} />
         <Choice
@@ -115,51 +110,42 @@ function EventEditor({ project, event }: { project: string; event?: IncidentDeta
           options={accidentOptions}
           initial={event?.accidentType ?? "unrecorded"}
         />
-        <p className="text-muted-foreground self-end text-sm leading-relaxed">自述不作事故认定。</p>
       </div>
-      <div className="space-y-2">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="min-w-0 space-y-2">
-            <Label htmlFor="occurredAt">发生时间（东八区）</Label>
-            <Input
-              type="datetime-local"
-              id="occurredAt"
-              name="occurredAt"
-              min="1000-01-01T00:00"
-              step={1}
-              value={occurredAt}
-              onChange={(e) => setOccurredAt(e.target.value)}
-              required
-            />
-          </div>
-          <div className="min-w-0 space-y-2">
-            <Label htmlFor="foundAt">发现时间（可选）</Label>
-            <Input
-              type="datetime-local"
-              id="foundAt"
-              name="foundAt"
-              aria-describedby="foundAt-hint"
-              min={occurredAt || "1000-01-01T00:00"}
-              step={1}
-              defaultValue={event?.foundAt?.slice(0, 19)}
-            />
-          </div>
+      <div className="grid items-end gap-4 sm:grid-cols-2">
+        <div className="min-w-0 space-y-2">
+          <Label htmlFor="occurredAt">发生时间（东八区）</Label>
+          <Input
+            type="datetime-local"
+            id="occurredAt"
+            name="occurredAt"
+            min="1000-01-01T00:00"
+            step={1}
+            value={occurredAt}
+            onChange={(e) => setOccurredAt(e.target.value)}
+            required
+          />
         </div>
-        <p id="foundAt-hint" className="text-muted-foreground text-xs">
-          发现时间限发生时至今（东八区）。
-          {event?.foundAt && "清空后将标为未知。"}
-        </p>
+        <div className="min-w-0 space-y-2">
+          <div className="flex items-center">
+            <Label htmlFor="foundAt">发现时间（选填）</Label>
+            <RowInfo label="事件填报口径" icon={<Info aria-hidden />}>
+              <p>发现时间限发生时至今（东八区）。{event?.foundAt && "清空后将标为未知。"}</p>
+              <p>事故类别为自述，不作事故认定。</p>
+            </RowInfo>
+          </div>
+          <Input
+            type="datetime-local"
+            id="foundAt"
+            name="foundAt"
+            min={occurredAt || "1000-01-01T00:00"}
+            step={1}
+            defaultValue={event?.foundAt?.slice(0, 19)}
+          />
+        </div>
       </div>
       <div className="space-y-2">
         <Label htmlFor="description">事件描述</Label>
-        <Textarea
-          id="description"
-          name="description"
-          defaultValue={event?.description}
-          placeholder="填写虚构事件的发生情况"
-          required
-          maxLength={1000}
-        />
+        <Textarea id="description" name="description" defaultValue={event?.description} required maxLength={1000} />
       </div>
       {event && (
         <div className="space-y-2">
@@ -236,7 +222,7 @@ export function EventTracking({ event, retention = false }: { event: IncidentDet
       )}
       <section className="space-y-2">
         <h3 className="font-medium">跟踪记录</h3>
-        <ol className="max-h-60 divide-y overflow-y-auto rounded-lg border px-3">
+        <ol className="divide-y rounded-lg border px-3">
           {event.history
             .slice()
             .reverse()
@@ -282,28 +268,12 @@ function ToolEditor({ project, tool, retire }: { project: string; tool?: ToolDet
     <>
       <div className="grid gap-4 sm:grid-cols-2">
         <Project project={tool?.project ?? project} />
-        <div className="space-y-2">
-          <Choice
-            name="status"
-            label="台账状态"
-            options={tool && tool.status !== "retired" ? activeToolStatuses : toolStatuses}
-            initial={tool?.status ?? "stored"}
-          />
-          {tool &&
-            (blocked ? (
-              <p className="text-muted-foreground text-xs">报废 · {blocked}</p>
-            ) : (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-auto max-w-full py-1.5 wrap-anywhere whitespace-normal"
-                onClick={() => retire(tool)}
-              >
-                报废 {tool.code}（单独确认）
-              </Button>
-            ))}
-        </div>
+        <Choice
+          name="status"
+          label="台账状态"
+          options={tool && tool.status !== "retired" ? activeToolStatuses : toolStatuses}
+          initial={tool?.status ?? "stored"}
+        />
         {fields.map(([name, label, required]) => (
           <div className="space-y-2" key={name}>
             <Label htmlFor={name}>
@@ -342,16 +312,27 @@ function ToolEditor({ project, tool, retire }: { project: string; tool?: ToolDet
             min="1000-01-01"
             defaultValue={tool?.lastCheckDate ?? ""}
           />
+          {tool?.lastCheckDate && <p className="text-muted-foreground text-sm">清空后标为未登记，保留历史版本。</p>}
         </div>
-        {tool?.lastCheckDate && (
-          <p className="text-muted-foreground self-end text-sm">清空后标为未登记，保留历史版本。</p>
-        )}
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="remarks">备注（选填）</Label>
-        <Textarea id="remarks" name="remarks" maxLength={1000} defaultValue={tool?.remarks} />
+        <div className="space-y-2">
+          <Label htmlFor="remarks">备注（选填）</Label>
+          <Textarea id="remarks" name="remarks" maxLength={1000} defaultValue={tool?.remarks} />
+        </div>
       </div>
       <MaterialInputs />
+      {tool &&
+        (blocked ? (
+          <p className="text-muted-foreground text-sm">报废 · {blocked}</p>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            className="h-auto max-w-full py-1.5 wrap-anywhere whitespace-normal"
+            onClick={() => retire(tool)}
+          >
+            报废 {tool.code}（单独确认）
+          </Button>
+        ))}
     </>
   );
 }
@@ -416,7 +397,7 @@ export function ToolProfile({ tool }: { tool: ToolDetail }) {
       <ToolMaterials tool={tool} />
       <section className="space-y-2">
         <h3 className="font-medium">校验日期与台账版本</h3>
-        <div className="max-h-56 divide-y overflow-y-auto rounded-lg border px-3">
+        <div className="divide-y rounded-lg border px-3">
           {tool.history
             .slice()
             .reverse()
@@ -482,11 +463,12 @@ export function RecordDialog({
   refresh,
 }: DialogProps) {
   const { station, role } = useStation();
+  const heading = useRef<HTMLHeadingElement>(null);
   const [requestedEdit, setEditing] = useState(startEditing || !!inspection);
   const [retirement, setRetirement] = useState(initialRetirement);
   const [reason, setReason] = useState("");
   const [confirmed, setConfirmed] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState<boolean>(false);
   const { busy, failure, execute } = useOperation();
   const { confirmDiscard, discardDialog } = useDiscardChanges(dirty);
   const notice = dirty ? "有未保存的输入，请先核对当前记录。" : undefined;
@@ -549,6 +531,10 @@ export function RecordDialog({
     saveLabel = "保存检验记录";
   }
 
+  useEffect(() => {
+    if (editing || retirement) heading.current?.focus();
+  }, [editing, retirement]);
+
   function dismiss() {
     if (!busy) confirmDiscard(close);
   }
@@ -599,17 +585,22 @@ export function RecordDialog({
       }}
     >
       <DialogContent
-        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-2xl"
+        className="sm:max-w-2xl"
+        aria-describedby={undefined}
         showCloseButton={!busy}
-        onCloseAutoFocus={inspection || (tool && !requestedEdit) ? onCloseAutoFocus : undefined}
+        onOpenAutoFocus={(event) => {
+          if (id && heading.current) {
+            event.preventDefault();
+            heading.current.focus({ preventScroll: true });
+          }
+        }}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            {station.name}
-            {record && ` · V${record.version}`}
+          <DialogTitle ref={heading} tabIndex={-1}>
+            {title}
             {record && !canSave && !canEditTool && !canCorrect && " · 只读"}
-          </DialogDescription>
+          </DialogTitle>
         </DialogHeader>
         {id && !record ? (
           <Pending
@@ -626,6 +617,11 @@ export function RecordDialog({
                 </p>
               )}
               {event && !editing && <EventTracking event={event} retention={!!retention} />}
+              {editing && tool && !target && (
+                <p className="text-sm wrap-anywhere">
+                  原编号 {tool.code} · V{tool.version}
+                </p>
+              )}
               {kind === "tools" && !target && (!id || editing) && (
                 <ToolEditor
                   project={project}
@@ -660,7 +656,7 @@ export function RecordDialog({
                         setConfirmed(false);
                       }}
                     />
-                    <p id="retirementHint" className="text-muted-foreground text-xs">
+                    <p id="retirementHint" className="text-muted-foreground text-sm">
                       原因将追加到本版备注，合计 {length}/1000 字。{length > 1000 && "请缩短原因，原备注不会截断。"}
                     </p>
                   </div>
@@ -685,7 +681,6 @@ export function RecordDialog({
               </Button>
               {(canEditTool || canCorrect) && !editing && (
                 <Button type="button" variant={canCorrect ? "outline" : "default"} disabled={disabled} onClick={edit}>
-                  <PencilLine />
                   {canCorrect ? "更正资料" : "维护台账"}
                 </Button>
               )}

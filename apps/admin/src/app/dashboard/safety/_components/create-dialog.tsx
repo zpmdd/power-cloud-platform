@@ -1,17 +1,18 @@
 import { type FormEvent, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, type useResource } from "@/hooks/use-resource";
 
@@ -38,6 +39,8 @@ export function CreateDialog({ kind, inspections, inspectionId, project, close, 
   const checks = kind === "inspections";
   const options = inspections.data?.filter((item) => item.status === "executed") ?? [];
   const linked = options.find((item) => item.id === source);
+  const hazardTitle = linked ? "登记关联隐患" : "登记隐患";
+  const saveLabel = checks ? "创建计划" : "登记隐患";
   const foundDate = linked?.checkedDate ?? found;
   const badDate = Boolean(due && foundDate && due < foundDate);
   const blocked = busy || Boolean(failure?.conflict) || role !== "operator";
@@ -66,10 +69,9 @@ export function CreateDialog({ kind, inspections, inspectionId, project, close, 
         if (!value && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
+      <DialogContent aria-describedby={undefined} className="sm:max-w-xl" showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle>{checks ? "新建安全生产检查" : "登记隐患"}</DialogTitle>
-          <DialogDescription>{station.name} · 仅填写虚构演示信息</DialogDescription>
+          <DialogTitle>{checks ? "新建安全生产检查" : hazardTitle}</DialogTitle>
         </DialogHeader>
         <form id="safety-create" className="min-w-0 space-y-4" onSubmit={submit} onInput={() => setInvalid("")}>
           <fieldset className="grid min-w-0 gap-4 sm:grid-cols-2" disabled={blocked}>
@@ -84,23 +86,37 @@ export function CreateDialog({ kind, inspections, inspectionId, project, close, 
                     disabled={blocked}
                     onValueChange={(value) => setSource(value === "independent" ? "" : value)}
                   >
-                    <SelectTrigger id="safety-source" className="w-full min-w-0">
-                      <SelectValue />
+                    <SelectTrigger
+                      id="safety-source"
+                      className="w-full min-w-0 data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none *:data-[slot=select-value]:min-w-0"
+                    >
+                      <SelectValue>
+                        {linked && (
+                          <span className="text-left wrap-anywhere whitespace-normal">
+                            {linked.checkedDate} · #{linked.id}
+                          </span>
+                        )}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent position="popper" className="max-w-(--radix-select-trigger-width)">
                       <SelectItem value="independent">独立登记</SelectItem>
-                      {options.map((item) => (
-                        <SelectItem key={item.id} value={item.id}>
-                          <span className="truncate">
-                            {item.checkedDate} · #{item.id.slice(0, 8)} · {item.content}
-                          </span>
-                        </SelectItem>
-                      ))}
+                      <SelectGroup>
+                        {inspections.data && (
+                          <SelectLabel>{options.length ? "已执行、未归档的检查" : "暂无可关联的检查"}</SelectLabel>
+                        )}
+                        {options.map((item) => (
+                          <SelectItem key={item.id} value={item.id}>
+                            <span className="wrap-anywhere whitespace-normal">
+                              {item.checkedDate} · #{item.id} · {item.content}
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
                     </SelectContent>
                   </Select>
                   {!inspections.data && !inspections.error && <p role="status">正在加载可关联的检查…</p>}
                   {inspections.error && (
-                    <div role="alert" className="text-destructive flex flex-wrap items-center gap-2 text-xs">
+                    <div role="alert" className="text-destructive flex flex-wrap items-center gap-2 text-sm">
                       {inspections.error}
                       <Button type="button" size="sm" variant="outline" onClick={inspections.reload}>
                         重试
@@ -114,14 +130,14 @@ export function CreateDialog({ kind, inspections, inspectionId, project, close, 
                     />
                   )}
                   {linked && (
-                    <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
-                      沿用检查的项目部和实际检查日。检查单位为{linked.unit}。
-                    </p>
+                    <details className="text-sm wrap-anywhere">
+                      <summary className="cursor-pointer">检查单位 · {linked.unit}</summary>
+                      <p className="mt-1 whitespace-pre-wrap">{linked.content}</p>
+                    </details>
                   )}
-                  {!source && <p className="text-muted-foreground text-xs">可关联已执行且尚未归档的检查。</p>}
                 </div>
                 <div className="min-w-0 space-y-2">
-                  <Label htmlFor="safety-project">项目部{!linked && "（选填）"}</Label>
+                  <Label htmlFor="safety-project">项目部{linked ? "（同检查）" : "（选填）"}</Label>
                   <Input
                     id="safety-project"
                     name="project"
@@ -132,7 +148,7 @@ export function CreateDialog({ kind, inspections, inspectionId, project, close, 
                   />
                 </div>
                 <div className="min-w-0 space-y-2">
-                  <Label htmlFor="safety-found">发现日期</Label>
+                  <Label htmlFor="safety-found">发现日期{linked && "（同检查）"}</Label>
                   <Input
                     id="safety-found"
                     name="foundDate"
@@ -169,7 +185,7 @@ export function CreateDialog({ kind, inspections, inspectionId, project, close, 
             取消
           </Button>
           <Button type="submit" form="safety-create" disabled={!canSave}>
-            {busy ? "保存中…" : "确认保存"}
+            {busy ? "保存中…" : saveLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

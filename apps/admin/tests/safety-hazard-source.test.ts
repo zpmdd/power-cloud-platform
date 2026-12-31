@@ -2,10 +2,21 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { AssignmentFields, PlanFields } from "../src/app/dashboard/safety/_components/record-fields";
 import { HazardSource, HazardSourceButton } from "../src/app/dashboard/safety/_components/records";
 import type { Hazard } from "../src/app/dashboard/safety/_components/safety";
 import assert from "node:assert/strict";
 import test from "node:test";
+
+test("虚构检查计划和隐患初填保留必填项与日期下限，空白时不预报输入错误", () => {
+  const plan = renderToStaticMarkup(createElement(PlanFields, { project: "虚构项目" }));
+  const assignment = renderToStaticMarkup(
+    createElement(AssignmentFields, { foundDate: "2032-04-02", due: "", changeDue: () => undefined }),
+  );
+  assert.match(plan, /检查单位.*<input(?=[^>]*name="unit")[^>]*required="".*计划检查日期.*检查内容/);
+  assert.match(assignment, /整改期限.*<input(?=[^>]*name="dueDate")(?=[^>]*min="2032-04-02")[^>]*required=""/);
+  assert.doesNotMatch(plan + assignment, /role="alert"|aria-invalid="true"|aria-describedby="safety-due-error"/);
+});
 
 test("本页勾选一条虚构隐患，入口标明原号，来源保留完整检查编号", () => {
   const row: Hazard = {

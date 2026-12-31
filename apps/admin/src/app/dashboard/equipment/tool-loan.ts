@@ -4,8 +4,7 @@ import { type Movement, type Tool, type ToolDetail, toolStatuses } from "./recor
 
 export const loanStates = { ready: "可领用", borrowed: "领用中", blocked: "不可领用" };
 export const loanActions = { borrow: "领用", return: "归还" };
-export const demoRule =
-  "仅供本机虚构演练。台账在库、已登记校验且下次校验日期晚于今天才可领用。已领用的仍可归还。记录不授予现场资格，不更改证书或通告。";
+export const demoRule = "仅限虚构演练，不授予现场资格，不更改证书或通告。";
 
 export type LoanRow = Movement &
   Pick<Tool, "stationId" | "code" | "name" | "project" | "version" | "status" | "nextCheckDate"> & {

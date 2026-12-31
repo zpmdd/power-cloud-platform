@@ -141,8 +141,13 @@ function ImportRows({
                   </td>
                   <td className="max-w-56 min-w-32 [overflow-wrap:anywhere] whitespace-normal">
                     {hazard && (
-                      <Button size="sm" variant="link" className="px-0" onClick={() => openRecord(hazard.id)}>
-                        详情 #{hazard.id.slice(0, 8)}
+                      <Button
+                        size="sm"
+                        variant="link"
+                        className="h-auto max-w-full px-0 text-left wrap-anywhere whitespace-normal"
+                        onClick={() => openRecord(hazard.id)}
+                      >
+                        详情 #{hazard.id}
                       </Button>
                     )}
                     {!hazard && !row.errors.length && "通过"}
@@ -215,15 +220,12 @@ function ImportSession({ close, reset, refresh, imported, openRecord, openReport
 
   return (
     <Dialog open onOpenChange={(value) => !value && dismiss()}>
-      <DialogContent
-        className={`max-h-[90dvh] overflow-y-auto ${report ? "sm:max-w-5xl" : "sm:max-w-xl"}`}
-        showCloseButton={!busy}
-      >
-        <DialogHeader className="min-w-0 pr-6">
+      <DialogContent className={report ? "sm:max-w-5xl" : "sm:max-w-xl"} showCloseButton={!busy}>
+        <DialogHeader>
           <DialogTitle>{receipt ? "独立隐患登记结果" : "导入独立隐患 CSV"}</DialogTitle>
           <DialogDescription>
             {station.name}（{station.id}） ·{" "}
-            {receipt ? "登记快照 · 详情为当前状态 · 周月报按发现日统计" : "登记为待整改，不关联检查。预检不写入台账。"}
+            {receipt ? "登记快照 · 详情为当前状态 · 周月报按发现日统计" : "登记为待整改，不关联检查。"}
           </DialogDescription>
         </DialogHeader>
         {!checked && (
@@ -239,7 +241,7 @@ function ImportSession({ close, reset, refresh, imported, openRecord, openReport
             </div>
             <HazardTemplate disabled={busy} />
             <div className="min-w-0 space-y-2">
-              <Label htmlFor="hazard-csv">选择虚构隐患样表</Label>
+              <Label htmlFor="hazard-csv">隐患 CSV 文件</Label>
               <Input
                 id="hazard-csv"
                 type="file"
@@ -248,15 +250,15 @@ function ImportSession({ close, reset, refresh, imported, openRecord, openReport
                 disabled={busy || Boolean(failure?.conflict)}
                 onChange={(event) => setFile(event.currentTarget.files?.[0])}
               />
-              <p id="hazard-csv-limits" className="text-muted-foreground text-xs">
-                UTF-8 编码，最多 20 条记录，文件不超过 16 KiB。空行自动跳过。
+              <p id="hazard-csv-limits" className="text-muted-foreground text-sm">
+                UTF-8 · 最多 20 条 · 不超过 16 KiB · 跳过空行
               </p>
             </div>
           </>
         )}
         {report && (
           <>
-            <p className="text-muted-foreground truncate text-xs">{file?.name}</p>
+            <p className="text-sm wrap-anywhere">{file?.name}</p>
             <ImportRows report={report} receipt={receipt} openRecord={openRecord} openReport={openReport} />
             {!receipt && ready && !failure && (
               <p className="text-muted-foreground text-sm">

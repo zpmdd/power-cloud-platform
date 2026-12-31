@@ -38,29 +38,32 @@ export function InspectionArchive({ close, open }: Props) {
   }
   return (
     <Dialog open onOpenChange={(value) => !value && close()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>检查原号档案</DialogTitle>
-          <DialogDescription>{station.name} · 按完整编号查询，不受台账筛选影响。</DialogDescription>
+          <DialogDescription>查询范围不受台账筛选影响。</DialogDescription>
         </DialogHeader>
         <form
-          className="flex gap-2"
+          className="flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             view(id);
           }}
         >
-          <Input
-            aria-label="检查原号"
-            placeholder="输入完整检查编号"
-            value={number}
-            onChange={(event) => setNumber(event.target.value)}
-          />
+          <div className="min-w-0 flex-1 basis-48 space-y-2">
+            <Label htmlFor="inspection-number">检查原号</Label>
+            <Input
+              id="inspection-number"
+              placeholder="输入完整检查编号"
+              value={number}
+              onChange={(event) => setNumber(event.target.value)}
+            />
+          </div>
           <Button disabled={!id} type="submit">
             按原号查看
           </Button>
         </form>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-medium">已撤销计划 · 不计入待检查</h3>
           <Button size="sm" variant="outline" onClick={plans.reload}>
             刷新档案
@@ -69,7 +72,7 @@ export function InspectionArchive({ close, open }: Props) {
         {!rows && <Pending {...plans} />}
         {rows && !verified && <p role="alert">本站已撤销计划未核清，请刷新档案。</p>}
         {verified && !rows.length && <Empty>本站暂无已撤销的检查计划</Empty>}
-        {verified && (
+        {verified && rows.length > 0 && (
           <div className="min-w-0 divide-y">
             {rows.map((row) => (
               <button
@@ -82,12 +85,13 @@ export function InspectionArchive({ close, open }: Props) {
                   计划日 {row.plannedDate} · {row.unit} · {row.content}
                 </span>
                 <span className="text-muted-foreground block text-xs">
-                  #{row.id} · V{row.version} · 查看记录
+                  #{row.id} · V{row.version}
                 </span>
               </button>
             ))}
           </div>
         )}
+        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );
@@ -155,10 +159,10 @@ export function CancelInspectionDialog({ row, close, open, refresh, done }: Canc
   }
   return (
     <Dialog open onOpenChange={(value) => !value && leave()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
-        <DialogHeader className="min-w-0 pr-6">
+      <DialogContent className="sm:max-w-xl" showCloseButton={!busy}>
+        <DialogHeader>
           <DialogTitle>撤销误排检查计划</DialogTitle>
-          <DialogDescription className="[overflow-wrap:anywhere]">
+          <DialogDescription>
             {station.name} · #{row.id} · V{row.version}
           </DialogDescription>
         </DialogHeader>
@@ -167,18 +171,20 @@ export function CancelInspectionDialog({ row, close, open, refresh, done }: Canc
         {ready && (
           <>
             <CancellationBasis row={ready} />
-            <Label htmlFor="cancel-reason">撤销原因（必填）</Label>
-            <Textarea
-              id="cancel-reason"
-              required
-              maxLength={1000}
-              value={reason}
-              disabled={blocked}
-              onChange={(event) => {
-                setReason(event.target.value);
-                setConfirmed(false);
-              }}
-            />
+            <div className="space-y-2">
+              <Label htmlFor="cancel-reason">撤销原因（必填）</Label>
+              <Textarea
+                id="cancel-reason"
+                required
+                maxLength={1000}
+                value={reason}
+                disabled={blocked}
+                onChange={(event) => {
+                  setReason(event.target.value);
+                  setConfirmed(false);
+                }}
+              />
+            </div>
             <label className="flex items-start gap-2 text-sm">
               <input
                 type="checkbox"

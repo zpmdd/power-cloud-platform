@@ -44,6 +44,8 @@ test("虚构工器具行末登记检验对应本行原号，仅日期和单份�
   assert.match(action, /aria-label="登记检验 DEMO-A"/);
   const html = renderToStaticMarkup(createElement(InspectionEditor, { tool }));
   assert.match(html, /编号 DEMO-A · V1.*检验周期 3 个月.*本次校验日期.*本次校验报告或合格证.*历版检验记录.*暂无数据/);
+  assert.doesNotMatch(html, /role="alert"|aria-invalid="true"|text-destructive/);
+  assert.match(html, /虚构 PNG 或 JPEG 原图.*40 KiB/);
   const inputs = html.match(/<input\b[^>]*>/g) ?? [];
   assert.deepEqual(
     inputs.map((input) => input.match(/name="([^"]+)"/)?.[1]),

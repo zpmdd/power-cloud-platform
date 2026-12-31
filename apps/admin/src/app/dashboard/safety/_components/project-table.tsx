@@ -1,10 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Download } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useOperation } from "@/hooks/use-resource";
 import { download, isSnapshot } from "@/lib/api";
 
@@ -394,6 +401,7 @@ export function ProjectHazards({ rows }: { rows: ProjectRow[] }) {
 
 export function ProjectTable({ data, rows }: { data: ProjectData; rows: ProjectRow[] }) {
   const [detail, select] = useState<ProjectRow>();
+  const title = useRef<HTMLHeadingElement>(null);
   if (data.periodType === "week") return <BreakdownTable rows={rows} ticketColumns={data.ticketColumns} />;
   return (
     <>
@@ -439,12 +447,19 @@ export function ProjectTable({ data, rows }: { data: ProjectData; rows: ProjectR
             if (!open) select(undefined);
           }}
         >
-          <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-5xl">
+          <DialogContent
+            className="sm:max-w-5xl"
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              title.current?.focus({ preventScroll: true });
+            }}
+          >
             <DialogHeader>
-              <DialogTitle>安全管理月报 · {data.period}</DialogTitle>
-              <DialogDescription className="wrap-anywhere">
-                {data.stationId} · {projectName(detail)} · {data.startDate} 至 {data.endDate} · 版本{" "}
-                {detail.snapshot.slice(0, 12)}
+              <DialogTitle ref={title} tabIndex={-1}>
+                安全管理月报 · {data.period}
+              </DialogTitle>
+              <DialogDescription>
+                {projectName(detail)} · {data.startDate} 至 {data.endDate}
               </DialogDescription>
             </DialogHeader>
             <BreakdownTable rows={[detail]} />
@@ -462,11 +477,12 @@ export function ProjectTable({ data, rows }: { data: ProjectData; rows: ProjectR
             </dl>
             <details className="space-y-2 text-sm">
               <summary className="cursor-pointer">统计口径</summary>
+              <p className="wrap-anywhere">
+                {data.stationId} · 版本 {detail.snapshot.slice(0, 12)}
+              </p>
               <ReportBasis />
             </details>
-            <Button className="justify-self-end" variant="outline" onClick={() => select(undefined)}>
-              关闭
-            </Button>
+            <DialogFooter showCloseButton />
           </DialogContent>
         </Dialog>
       )}

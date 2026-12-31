@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { ChevronRight, History, PencilLine, Plus } from "lucide-react";
 
@@ -10,6 +10,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  restoreDialogFocus,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -49,6 +50,8 @@ type Props = DialogProps & RecordKey & { edit?: boolean; archive?: boolean; open
 
 export function DetailDialog({ kind, id, refresh, ...props }: Props) {
   const { station, role } = useStation();
+  // 加载、详情与修订会替换弹窗，保留第一次打开时的台账入口。
+  const opener = useRef<HTMLElement | null>(null);
   const request = useResource<SafetyRecord>(role, safetyPath(station.id, `${kind}/${encodeURIComponent(id)}`));
   const row = request.data;
   if (!row || row.id !== id || row.stationId !== station.id || kindOf(row) !== kind)
@@ -59,10 +62,17 @@ export function DetailDialog({ kind, id, refresh, ...props }: Props) {
           if (!value) props.close();
         }}
       >
-        <DialogContent>
+        <DialogContent
+          aria-describedby={undefined}
+          onOpenAutoFocus={() => {
+            const target = document.activeElement;
+            if (target instanceof HTMLElement && target !== document.body && !target.closest('[role="dialog"]')) {
+              opener.current = target;
+            }
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{kind === "inspections" ? "检查详情" : "隐患详情"}</DialogTitle>
-            <DialogDescription>{station.name}</DialogDescription>
           </DialogHeader>
           <Pending error={row ? "详情与当前站点或记录不符，请重新加载。" : request.error} reload={request.reload} />
         </DialogContent>
@@ -71,6 +81,7 @@ export function DetailDialog({ kind, id, refresh, ...props }: Props) {
   return (
     <DetailContent
       row={row}
+      onCloseAutoFocus={(event) => restoreDialogFocus(opener.current, event)}
       {...props}
       refresh={() => {
         refresh();
@@ -105,38 +116,40 @@ const fieldNames = {
 export function Changes({ before, after, plan }: { before: Snapshot; after: Snapshot; plan: boolean }) {
   const fields = plan ? planFields : assignmentFields;
   return (
-    <table className="w-full table-fixed text-left text-xs leading-relaxed [overflow-wrap:anywhere]">
-      <thead className="text-muted-foreground bg-muted/50">
-        <tr>
-          <th scope="col" className="w-20 px-2 py-1 font-medium">
-            字段
-          </th>
-          <th scope="col" className="px-2 py-1 font-medium">
-            变更前
-          </th>
-          <th scope="col" className="px-2 py-1 font-medium">
-            变更后
-          </th>
-        </tr>
-      </thead>
-      <tbody className="divide-y">
-        {fields.map((key) => (
-          <tr key={key} className="align-top">
-            <th scope="row" className="px-2 py-1 font-medium">
-              {fieldNames[key]}
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-96 table-fixed text-left text-sm leading-relaxed wrap-anywhere">
+        <thead className="text-muted-foreground bg-muted/50">
+          <tr>
+            <th scope="col" className="w-20 px-2 py-1 font-medium">
+              字段
             </th>
-            <td className="text-muted-foreground px-2 py-1 whitespace-pre-wrap">{before[key] || "未填"}</td>
-            <td className="px-2 py-1 whitespace-pre-wrap">
-              {before[key] === after[key] ? (
-                after[key] || "未填"
-              ) : (
-                <strong className="font-semibold text-(--series-primary)">{after[key] || "已清空"}</strong>
-              )}
-            </td>
+            <th scope="col" className="px-2 py-1 font-medium">
+              变更前
+            </th>
+            <th scope="col" className="px-2 py-1 font-medium">
+              变更后
+            </th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody className="divide-y">
+          {fields.map((key) => (
+            <tr key={key} className="align-top">
+              <th scope="row" className="px-2 py-1 font-medium">
+                {fieldNames[key]}
+              </th>
+              <td className="text-muted-foreground px-2 py-1 whitespace-pre-wrap">{before[key] || "未填"}</td>
+              <td className="px-2 py-1 whitespace-pre-wrap">
+                {before[key] === after[key] ? (
+                  after[key] || "未填"
+                ) : (
+                  <strong className="font-semibold text-(--series-primary)">{after[key] || "已清空"}</strong>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -146,7 +159,7 @@ export function Timeline({ row, expanded }: { row: SafetyRecord; expanded?: bool
   const firstSubmission = row.history.findIndex((entry) => entry.action === "submit");
   return (
     <details className="border-t pt-3" open={expanded}>
-      <summary className="cursor-pointer text-[0.8125rem] font-medium">
+      <summary className="cursor-pointer text-sm font-medium">
         <History className="mx-1.5 inline size-4" />
         处理记录（{row.history.length}）· 北京时间
       </summary>
@@ -226,17 +239,17 @@ export function Summary({ row }: { row: SafetyRecord }) {
       ];
   const result = check ? row.result : row.rectification;
   return (
-    <div className="min-w-0 space-y-3 text-[0.8125rem] [overflow-wrap:anywhere]">
+    <div className="min-w-0 space-y-3 text-sm wrap-anywhere">
       <p className="text-sm font-medium whitespace-pre-wrap">{check ? row.content : row.description}</p>
-      <dl className="bg-muted/50 grid gap-2 rounded-lg p-3 sm:grid-cols-2">
+      <dl className="bg-muted/50 grid gap-x-4 gap-y-3 rounded-lg p-3 sm:grid-cols-2">
         {[["项目部", row.project || "未填项目部"], ...facts].map(([label, value]) => (
-          <div key={label} className="flex gap-2">
-            <dt className="text-muted-foreground shrink-0">{label}</dt>
-            <dd className="tabular-nums">{value}</dd>
+          <div key={label} className="min-w-0 space-y-1">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="whitespace-pre-wrap tabular-nums">{value}</dd>
           </div>
         ))}
         {row.archivedAt && (
-          <div className="flex gap-2 sm:col-span-2">
+          <div className="min-w-0 space-y-1">
             <dt className="text-muted-foreground">{check ? "归档时间" : "销号时间"}</dt>
             <dd>{timestamp(row.archivedAt)}</dd>
           </div>
@@ -254,13 +267,14 @@ export function Summary({ row }: { row: SafetyRecord }) {
   );
 }
 
-type DetailProps = Omit<Props, keyof RecordKey> & { row: SafetyRecord };
+type DetailProps = Omit<Props, keyof RecordKey> & { row: SafetyRecord; onCloseAutoFocus: (event: Event) => void };
 
 const countLabels = { problemCount: "发现问题数量", rectifiedCount: "整改数量" };
 const countFields = Object.keys(countLabels) as (keyof typeof countLabels)[];
 const validCount = (value: string) => !value || (/^\d+$/.test(value) && Number.isSafeInteger(Number(value)));
 
-function DetailContent({ row, open, saved, refresh, close, edit = false, archive }: DetailProps) {
+function DetailContent({ row, open, saved, refresh, close, edit = false, archive, onCloseAutoFocus }: DetailProps) {
+  const title = useRef<HTMLHeadingElement>(null);
   const { station, role } = useStation();
   const check = isInspection(row);
   const inspectionId = check ? null : row.inspectionId;
@@ -319,6 +333,7 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
     return (
       <RevisionDialog
         row={row}
+        onCloseAutoFocus={onCloseAutoFocus}
         back={() => setEditing(false)}
         saved={saved}
         close={close}
@@ -337,14 +352,22 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
         if (!value && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
-        <DialogHeader className="min-w-0 pr-6">
-          <DialogTitle className="flex flex-wrap items-center gap-2">
+      <DialogContent
+        className="sm:max-w-2xl"
+        showCloseButton={!busy}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          title.current?.focus({ preventScroll: true });
+        }}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        <DialogHeader>
+          <DialogTitle ref={title} tabIndex={-1} className="flex flex-wrap items-center gap-2">
             {check ? "检查详情" : "隐患详情"}
             <Status row={row} />
           </DialogTitle>
-          <DialogDescription className="text-sm wrap-anywhere">
-            {station.name} · #{row.id} · V{row.version}
+          <DialogDescription>
+            #{row.id} · V{row.version}
             {readOnly && " · 只读"}
           </DialogDescription>
         </DialogHeader>
@@ -388,7 +411,8 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
               )}
             </div>
             {linked.data ? (
-              <div className="max-h-40 divide-y overflow-y-auto">
+              <div className="divide-y">
+                {!linked.data.length && <p className="text-muted-foreground text-sm">暂无关联隐患</p>}
                 {linked.data.map((item) => (
                   <button
                     type="button"
@@ -407,7 +431,7 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
               <Pending {...linked} />
             )}
             {Boolean(outstanding) && (
-              <p className="text-destructive text-sm">尚有 {outstanding} 项隐患未销号，全部销号后才可归档检查。</p>
+              <p className="text-sm font-medium">还有 {outstanding} 项隐患未销号，全部销号后才可归档检查。</p>
             )}
           </section>
         )}
@@ -437,8 +461,13 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
               disabled={blocked}
               required
               aria-invalid={!dateValid}
+              aria-describedby={!dateValid ? "safety-date-error" : undefined}
             />
-            {!dateValid && <p className="text-destructive text-sm">请填写不晚于今天的检查日期。</p>}
+            {!dateValid && (
+              <p id="safety-date-error" role="alert" className="text-destructive text-sm">
+                请填写不晚于今天的检查日期。
+              </p>
+            )}
             <div className="grid gap-3 pt-1 sm:grid-cols-2">
               {countFields.map((key) => (
                 <div key={key} className="space-y-2">
@@ -449,16 +478,15 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
                     value={counts[key]}
                     disabled={blocked}
                     aria-invalid={!validCount(counts[key])}
+                    aria-describedby={!validCount(counts[key]) ? "safety-count-error" : undefined}
                     onChange={(event) => setCounts({ ...counts, [key]: event.target.value })}
                   />
                 </div>
               ))}
             </div>
-            <p className="text-muted-foreground text-sm">
-              虚构自报项按检查日计入项目周月报。留空不计，填 0 表示实报零项。
-            </p>
+            <p className="text-muted-foreground text-sm">按检查日计入周月报，留空不计，0 表示实报零项。</p>
             {!countsValid && (
-              <p role="alert" className="text-destructive text-sm">
+              <p id="safety-count-error" role="alert" className="text-destructive text-sm">
                 数量须为可准确表示的非负整数。
               </p>
             )}
@@ -476,16 +504,17 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
               min={`${row.foundDate}T00:00`}
               disabled={blocked}
               aria-invalid={!completionValid}
+              aria-describedby={!completionValid ? "safety-completed-error" : undefined}
               onInput={(event) => {
                 const input = event.currentTarget;
                 setCompletedAt(input.validity.valid ? input.value : null);
               }}
             />
             <p className="text-muted-foreground text-sm">
-              虚构整改自报按完成日列入周月报，仍需复查。重提留空仅保留历史。
+              按自报完成日计入周月报，仍需复查。{row.status === "returned" && "重提留空仅保留历史。"}
             </p>
             {!completionValid && (
-              <p role="alert" className="text-destructive text-sm">
+              <p id="safety-completed-error" role="alert" className="text-destructive text-sm">
                 请填写发现日开始至当前之间的有效完成时间，或清空此项。
               </p>
             )}
@@ -501,17 +530,17 @@ function DetailContent({ row, open, saved, refresh, close, edit = false, archive
               value={note}
               onChange={(event) => setNote(event.target.value)}
               disabled={blocked || confirm}
-              placeholder={canArchive ? reviewHint : `请填写${notesLabel}`}
+              placeholder={canArchive ? reviewHint : undefined}
             />
           </div>
         )}
-        {confirm && (
-          <p className="bg-muted rounded-lg p-3 text-[0.8125rem]">
-            {check ? "确认归档本次检查？归档后无法再关联新隐患。" : "确认复查通过并销号？销号后无法继续提交整改。"}
-          </p>
-        )}
         <Failure failure={failure} onRefresh={refresh} />
         <DialogFooter>
+          {confirm && (
+            <p role="status" className="bg-muted w-full rounded-lg p-3 text-sm">
+              {check ? "归档后无法再关联新隐患。" : "复查通过并销号后无法继续提交整改。"}
+            </p>
+          )}
           <Button variant="outline" disabled={busy} onClick={() => (confirm ? setConfirm(false) : close())}>
             {confirm ? "返回核对" : "关闭"}
           </Button>

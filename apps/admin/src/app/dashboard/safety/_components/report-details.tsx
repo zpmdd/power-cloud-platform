@@ -3,7 +3,14 @@ import { useState } from "react";
 import { ArrowLeft, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useResource } from "@/hooks/use-resource";
 
@@ -60,17 +67,14 @@ export function ReportDetails({ target, report, project, query, close, openRecor
         if (!open) close();
       }}
     >
-      <DialogContent
-        className={`max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto ${ticket ? "sm:max-w-5xl" : "sm:max-w-3xl"}`}
-      >
-        <DialogHeader className="pr-6">
+      <DialogContent className={ticket ? "sm:max-w-5xl" : "sm:max-w-3xl"}>
+        <DialogHeader>
           <DialogTitle>
             {title} · {count} {unit}
           </DialogTitle>
           <DialogDescription className="text-sm leading-relaxed wrap-anywhere tabular-nums">
-            {station.name} · {project ? `项目部「${project}」` : "本站全部项目"} · {report.startDate} 至{" "}
-            {report.endDate}（北京时间）
-            {"count" in target && " · 打开时查询最新记录"}
+            {project ? `项目部「${project}」` : "本站全部项目"} · {report.startDate} 至 {report.endDate}（北京时间）
+            {"count" in target && " · 当前记录"}
           </DialogDescription>
         </DialogHeader>
         {scopeMismatch && <Pending error="明细与所选项目部不符，请重试。" reload={request.reload} />}
@@ -87,7 +91,7 @@ export function ReportDetails({ target, report, project, query, close, openRecor
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="relative min-w-0 flex-auto basis-48 sm:max-w-80">
-                <Search className="text-muted-foreground pointer-events-none absolute top-2 left-2.5 size-4" />
+                <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
                 <Input
                   type="search"
                   className="pl-8"
@@ -159,7 +163,7 @@ export function ReportDetails({ target, report, project, query, close, openRecor
                         <tr key={`${row.kind}-${row.id}-${version}`}>
                           <td className="align-top">{row.date}</td>
                           <td className="max-w-64 min-w-40 [overflow-wrap:anywhere] whitespace-normal">
-                            <span className="line-clamp-2">{row.title}</span>
+                            {row.title}
                             <span className="text-muted-foreground text-sm">
                               #{row.id}
                               {version && ` · V${version}`}
@@ -195,6 +199,7 @@ export function ReportDetails({ target, report, project, query, close, openRecor
             )}
           </>
         )}
+        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );

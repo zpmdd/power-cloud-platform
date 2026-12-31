@@ -24,7 +24,7 @@ import { eventStatuses, eventTypes, type Incident, type Kind, type Tool, toolSta
 
 const paths = { events: "equipment/event-imports", tools: "equipment/imports" };
 const labels = { events: "不安全事件", tools: "工器具" };
-const sampleWarning = "样表含虚构示例行，请替换后再导入。";
+const sampleWarning = "请替换样表中的 2 条虚构示例，未替换的示例也会入账。";
 type ToolRow = Partial<Tool> & { line: number; code: string; name: string; project: string };
 type EventRow = Pick<Incident, "project" | "occurredAt" | "foundAt" | "description"> & {
   line: number;
@@ -66,13 +66,9 @@ function EventCells({ row, saved }: { row: EventRow; saved: boolean }) {
 function ToolCells({ row }: { row: ToolRow }) {
   return (
     <>
-      <td className="max-w-44">
-        <p className="truncate font-medium" title={row.code}>
-          {row.code || "—"}
-        </p>
-        <p className="text-muted-foreground truncate text-xs" title={row.name}>
-          {row.name || "—"}
-        </p>
+      <td className="max-w-44 min-w-32 wrap-anywhere whitespace-normal">
+        <p className="font-medium">{row.code || "—"}</p>
+        <p className="text-muted-foreground text-sm">{row.name || "—"}</p>
         {row.status && (
           <details className="mt-1 space-y-1 text-xs [overflow-wrap:anywhere] whitespace-normal">
             <summary className="cursor-pointer text-(--series-primary)">更多字段</summary>
@@ -84,10 +80,8 @@ function ToolCells({ row }: { row: ToolRow }) {
           </details>
         )}
       </td>
-      <td className="max-w-44">
-        <p className="truncate" title={row.project}>
-          {row.project || "—"}
-        </p>
+      <td className="max-w-44 min-w-32 wrap-anywhere whitespace-normal">
+        <p>{row.project || "—"}</p>
         <p className="text-muted-foreground text-xs">{row.status && toolStatuses[row.status]}</p>
       </td>
       <td>
@@ -228,16 +222,14 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl" showCloseButton={!busy}>
+      <DialogContent className="sm:max-w-4xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{events ? "导入不安全事件" : "导入安全工器具"}</DialogTitle>
-          <DialogDescription>
-            {station.name} · 本地演示仅使用虚构数据。每批最多 100 条，UTF-8 CSV 文件上限 24 KiB。
-          </DialogDescription>
+          <DialogDescription>{station.name} · 仅限虚构数据 · UTF-8 CSV · 最多 100 条 · 不超过 24 KiB</DialogDescription>
         </DialogHeader>
         <div className="flex min-w-0 flex-wrap items-end gap-3">
           <div className="min-w-44 flex-1 space-y-2">
-            <Label htmlFor={`${kind}-csv`}>选择文件后自动预检</Label>
+            <Label htmlFor={`${kind}-csv`}>CSV 文件（自动预检）</Label>
             <Input
               id={`${kind}-csv`}
               aria-describedby={sampleHintId}
@@ -249,7 +241,7 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
           </div>
           <Button
             variant="outline"
-            className="h-auto max-w-full py-1.5 whitespace-normal"
+            className="max-w-full"
             aria-describedby={sampleHintId}
             disabled={busy}
             onClick={() =>
@@ -260,13 +252,12 @@ function ImportDialog({ kind, close, done }: { kind: Kind; close: () => void; do
             }
           >
             <Download />
-            <span>下载{labels[kind]} CSV 样表（含 2 条虚构记录）</span>
+            下载 CSV 样表
           </Button>
         </div>
         <div className="text-muted-foreground space-y-2 text-sm">
           <p id={sampleHintId}>
             <strong className="text-foreground font-medium">{sampleWarning}</strong>
-            确认后示例也会写入本站台账。
           </p>
           <details className="space-y-1">
             <summary className="text-foreground cursor-pointer">样表格式与去重规则</summary>
@@ -342,15 +333,13 @@ function ImportHistory({
 
   return (
     <Dialog open onOpenChange={close}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
+      <DialogContent className="sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>
             {labels[kind]}
             {id ? "批次详情" : "导入记录"}
           </DialogTitle>
-          <DialogDescription>
-            {station.name} · {id ? "表格保留入库时的内容，当前详情显示最新台账。" : "只列出已确认入库的批次。"}
-          </DialogDescription>
+          <DialogDescription>{id ? "表中为入库时的记录，详情显示最新台账。" : "仅含已入库批次。"}</DialogDescription>
         </DialogHeader>
         {id && !batch && <Pending {...detail} />}
         {batch && (
@@ -359,8 +348,8 @@ function ImportHistory({
               <span className="font-medium">
                 已入库 {batch.imported} / {batch.total} 条
               </span>
-              <span className="text-muted-foreground text-xs">
-                {timestamp(batch.at)} · 批次 {batch.id.slice(0, 12)}
+              <span className="text-muted-foreground text-sm wrap-anywhere">
+                {timestamp(batch.at)} · 批次 {batch.id}
               </span>
             </div>
             <ImportRows kind={kind} rows={batch.rows} openRecord={openRecord} />
@@ -383,7 +372,7 @@ function ImportHistory({
                   {batches.data.items.map((entry) => (
                     <tr key={entry.id}>
                       <td>{timestamp(entry.at)}</td>
-                      <td>{entry.id.slice(0, 12)}</td>
+                      <td className="min-w-32 wrap-anywhere whitespace-normal">{entry.id}</td>
                       <td className="text-right">{entry.imported}</td>
                       <td className="text-right">
                         <Button size="sm" variant="ghost" onClick={() => setId(entry.id)}>
@@ -404,7 +393,9 @@ function ImportHistory({
               全部批次
             </Button>
           )}
-          <Button onClick={close}>关闭</Button>
+          <Button variant="outline" onClick={close}>
+            关闭
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

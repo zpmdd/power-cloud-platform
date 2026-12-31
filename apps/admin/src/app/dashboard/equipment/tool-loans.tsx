@@ -99,18 +99,19 @@ function LoanDialog({ tool, close, reload }: { tool: Tool; close: () => void; re
           if (!next) dismiss();
         }}
       >
-        <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto">
+        <DialogContent showCloseButton={!busy} className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{label}工器具</DialogTitle>
-            <DialogDescription>{demoRule}</DialogDescription>
+            <DialogDescription>
+              {demoRule}
+              {!returning && "仅在库、已登记校验且下次校验日期晚于今天才可领用。"}
+            </DialogDescription>
           </DialogHeader>
           <div className="bg-muted/50 space-y-1 rounded-lg p-3 text-sm [overflow-wrap:anywhere]">
             <p className="font-medium">
               {tool.name} · {tool.code} · V{tool.version}
             </p>
-            <p>
-              {station.name} · {tool.project}
-            </p>
+            <p>{tool.project}</p>
             <p>
               台账{toolStatuses[tool.status]} · 下次校验 {tool.nextCheckDate ?? "未登记"}
             </p>
@@ -131,7 +132,6 @@ function LoanDialog({ tool, close, reload }: { tool: Tool; close: () => void; re
                   id="loan-borrower"
                   required
                   maxLength={40}
-                  placeholder="仅填虚构称呼"
                   disabled={disabled}
                   value={borrower}
                   onChange={(e) => setBorrower(e.target.value)}
@@ -197,7 +197,7 @@ function RecordsDialog({ close }: { close: () => void }) {
         if (!next) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>领还记录</DialogTitle>
           <DialogDescription>按领还时的台账资料查询 · 东八区</DialogDescription>
@@ -214,7 +214,7 @@ function RecordsDialog({ close }: { close: () => void }) {
           />
           <select
             aria-label="领还动作"
-            className="border-input bg-background h-9 rounded-md border px-2 text-sm"
+            className="border-input bg-background h-8 rounded-lg border px-2 text-sm"
             value={action}
             onChange={(e) => setAction(e.target.value)}
           >
@@ -223,7 +223,7 @@ function RecordsDialog({ close }: { close: () => void }) {
             <option value="return">归还</option>
           </select>
           <Button
-            variant="ghost"
+            variant="outline"
             disabled={!action && !keyword}
             onClick={() => {
               setKeyword("");
@@ -245,7 +245,7 @@ function RecordsDialog({ close }: { close: () => void }) {
             <p className="text-muted-foreground text-xs" role="status">
               共 {rows.length} 条操作
             </p>
-            <ol className="max-h-[50dvh] divide-y overflow-y-auto text-sm [overflow-wrap:anywhere]">
+            <ol className="divide-y text-sm wrap-anywhere">
               {rows.map((row) => (
                 <li key={`${row.toolId}/${row.version}`} className="space-y-1 py-3">
                   <div className="flex flex-wrap justify-between gap-2">
@@ -272,7 +272,9 @@ function RecordsDialog({ close }: { close: () => void }) {
           <Button variant="outline" onClick={records.reload}>
             刷新记录
           </Button>
-          <Button onClick={close}>关闭</Button>
+          <Button variant="outline" onClick={close}>
+            关闭
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

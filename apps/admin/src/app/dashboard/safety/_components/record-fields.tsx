@@ -92,10 +92,11 @@ export function AssignmentFields({
           required
           value={due}
           aria-invalid={badDate}
+          aria-describedby={badDate ? "safety-due-error" : undefined}
           onChange={(event) => changeDue(event.target.value)}
         />
         {badDate && (
-          <p role="alert" className="text-destructive text-xs">
+          <p id="safety-due-error" role="alert" className="text-destructive text-sm">
             整改期限不能早于发现日期。
           </p>
         )}

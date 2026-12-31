@@ -31,9 +31,9 @@ import {
   safetyPath,
 } from "./safety";
 
-type Props = DialogProps & { row: SafetyRecord; back: () => void };
+type Props = DialogProps & { row: SafetyRecord; back: () => void; onCloseAutoFocus: (event: Event) => void };
 
-export function RevisionDialog({ row, back, saved, close, refresh }: Props) {
+export function RevisionDialog({ row, back, saved, close, refresh, onCloseAutoFocus }: Props) {
   const { station, role } = useStation();
   const { busy, failure, execute } = useOperation();
   const check = isInspection(row);
@@ -84,18 +84,18 @@ export function RevisionDialog({ row, back, saved, close, refresh }: Props) {
         if (!value && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
-        <DialogHeader className="min-w-0 pr-6">
+      <DialogContent className="sm:max-w-xl" showCloseButton={!busy} onCloseAutoFocus={onCloseAutoFocus}>
+        <DialogHeader>
           <DialogTitle className="flex flex-wrap items-center gap-2">
             {revisionTitle(row)}
             <Status row={row} />
           </DialogTitle>
-          <DialogDescription className="text-xs [overflow-wrap:anywhere]">
-            {station.name} · #{check ? row.id.slice(0, 8) : row.id} · V{row.version} · 仅填写虚构演示信息
+          <DialogDescription>
+            #{row.id} · V{row.version}
           </DialogDescription>
         </DialogHeader>
         {!check && (
-          <div className="bg-muted/50 min-w-0 space-y-1 rounded-lg p-3 text-[0.8125rem] [overflow-wrap:anywhere]">
+          <div className="bg-muted/50 min-w-0 space-y-1 rounded-lg p-3 text-sm wrap-anywhere">
             <p className="font-medium whitespace-pre-wrap">{row.description}</p>
             <p className="text-muted-foreground">
               {row.location} · 发现于 {row.foundDate}
@@ -117,7 +117,7 @@ export function RevisionDialog({ row, back, saved, close, refresh }: Props) {
             <div className="min-w-0 space-y-2 sm:col-span-2">
               <Label htmlFor="safety-reason">变更原因（必填）</Label>
               <Textarea id="safety-reason" name="reason" required maxLength={1000} />
-              <p className="text-muted-foreground text-sm">保存不改变状态，修改内容与原因留档。</p>
+              <p className="text-muted-foreground text-sm">变更和原因留档，状态不变。</p>
             </div>
           </fieldset>
           {invalid && (

@@ -13,24 +13,25 @@ const accept = "image/png,image/jpeg";
 
 function ReportInput({ required = false }: { required?: boolean }) {
   return (
-    <>
+    <div className="min-w-0 space-y-2">
       <Label htmlFor="inspectionReport">
         {required ? "本次校验报告或合格证（必填，一张）" : "追加校验报告或合格证（选填，一张）"}
       </Label>
       <Input id="inspectionReport" name="inspectionReport" type="file" accept={accept} required={required} />
-    </>
+    </div>
   );
 }
 
 export function MaterialInputs() {
   return (
-    <div className="space-y-2 rounded-lg border p-3">
-      <Label htmlFor="toolImages">追加工器具图片（选填，至多两张）</Label>
-      <Input id="toolImages" name="toolImages" type="file" accept={accept} multiple />
+    <div className="grid items-end gap-4 rounded-lg border p-3 sm:grid-cols-2">
+      <div className="min-w-0 space-y-2">
+        <Label htmlFor="toolImages">追加工器具图片（选填，至多两张）</Label>
+        <Input id="toolImages" name="toolImages" type="file" accept={accept} multiple />
+      </div>
       <ReportInput />
-      <p className="text-muted-foreground text-xs leading-relaxed">
-        仅限虚构 PNG 或 JPEG 原图，每次合计至多 40
-        KiB。图片随版本保留。附报告时请核对上方校验日期和周期，保存后将新增一条检验记录。
+      <p className="text-muted-foreground col-span-full text-sm">
+        仅限虚构 PNG 或 JPEG 原图，合计不超过 40 KiB。图片随版本保留，附报告将按所填日期和周期新增检验记录。
       </p>
     </div>
   );
@@ -47,12 +48,14 @@ export function InspectionEditor({ tool }: { tool: ToolDetail }) {
           检验周期 {tool.cycleMonths} 个月 · 上次校验 {tool.lastCheckDate ?? "未登记"}
         </p>
       </div>
-      <div className="space-y-2">
-        <Label htmlFor="lastCheckDate">本次校验日期（必填）</Label>
-        <Input id="lastCheckDate" name="lastCheckDate" type="date" min="1000-01-01" required />
+      <div className="grid items-end gap-4 sm:grid-cols-2">
+        <div className="min-w-0 space-y-2">
+          <Label htmlFor="lastCheckDate">本次校验日期（必填）</Label>
+          <Input id="lastCheckDate" name="lastCheckDate" type="date" min="1000-01-01" required />
+        </div>
         <ReportInput required />
-        <p className="text-muted-foreground text-xs leading-relaxed">
-          只选本次凭据的虚构 PNG 或 JPEG 原图，最多 40 KiB。保存后按原周期计算下次日期，保留历版材料和台账状态。
+        <p className="text-muted-foreground col-span-full text-sm">
+          仅限虚构 PNG 或 JPEG 原图，不超过 40 KiB。按原周期计算下次日期，保留历版材料和台账状态。
         </p>
       </div>
       <ToolMaterials tool={tool} reportsOnly />
@@ -124,34 +127,24 @@ export function ToolMaterials({
     <>
       {!reportsOnly && (
         <dl className="space-y-2">
-          <dt className="text-muted-foreground text-xs">工器具图片</dt>
+          <dt className="text-muted-foreground text-sm">工器具图片</dt>
           <dd className="flex flex-wrap gap-2">
             {images.length ? images.map((src, i) => thumbnail(src, `工器具图片 ${i + 1}`)) : "暂无图片"}
           </dd>
-          <dt className="text-muted-foreground text-xs">备注</dt>
+          <dt className="text-muted-foreground text-sm">备注</dt>
           <dd className="wrap-anywhere whitespace-pre-wrap">{tool.remarks || "—"}</dd>
         </dl>
       )}
       <section className="space-y-2">
         <h3 className="font-medium">{reportsOnly ? "历版检验记录" : "检验记录"}</h3>
         <div className="overflow-x-auto rounded-lg border">
-          <table className="data-table" aria-label="检验记录">
+          <table className="data-table whitespace-nowrap" aria-label="检验记录">
             <thead>
               <tr>
                 <th>序号</th>
-                <th>
-                  <span className="text-destructive" aria-hidden>
-                    *
-                  </span>
-                  校验日期
-                </th>
+                <th>校验日期</th>
                 <th>下次校验日期</th>
-                <th>
-                  <span className="text-destructive" aria-hidden>
-                    *
-                  </span>
-                  校验报告/合格证
-                </th>
+                <th>校验报告/合格证</th>
               </tr>
             </thead>
             <tbody>
@@ -163,7 +156,7 @@ export function ToolMaterials({
                   <td>
                     {row.inspectionReport && thumbnail(row.inspectionReport, `V${row.version} 校验报告或合格证`)}
                     {reportsOnly && (
-                      <p className="text-muted-foreground text-xs wrap-anywhere">
+                      <p className="text-muted-foreground text-sm wrap-anywhere whitespace-normal">
                         V{row.version} · {row.cycleMonths} 个月
                         {row.code !== tool.code && ` · 当时编号 ${row.code}`}
                       </p>
