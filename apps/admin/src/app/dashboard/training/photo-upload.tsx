@@ -8,7 +8,10 @@ import { ApiError, errorMessage } from "@/lib/api";
 
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
+import { useSidebarSections } from "../_components/sidebar/section-navigation";
 import { useBusinessView } from "../_components/workspace/business-view";
+import { useMenuApplication } from "../_components/workspace/menu-application";
+import type { Page } from "../_components/workspace/navigation";
 import { Originals, PhotoInfo } from "./photo-originals";
 import { type PhotoSession, photoSession } from "./photo-requests";
 import { resumeOriginalFocus } from "./return-focus";
@@ -30,12 +33,21 @@ const blockedReason: Partial<Record<number, string>> = {
   409: "培训记录已变更",
 };
 
+export function completedOriginalsHint(target?: Page) {
+  const reason = "已完成的培训在工作台只读。";
+  return target?.id === "training" ? `${reason}可在“${target.title}”追加原件。` : reason;
+}
+
 export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDetail) => void) {
   const { role, station } = useStation();
   const workspace = !!useBusinessView();
+  const menu = useMenuApplication();
+  const { related } = useSidebarSections();
   const canAppend = item && canAppendOriginals(item) && canMaintainLesson(role, workspace, item.workStatus);
   const maintenanceHint =
-    role === "operator" ? "已完成的培训在工作台只读，补充原件请到“安全培训与持证”。" : "原件只读，仅本站运行员可追加。";
+    role === "operator"
+      ? completedOriginalsHint(menu && !menu.status?.checking ? related?.target : undefined)
+      : "原件只读，仅本站运行员可追加。";
   const [session] = useState(() => photoSession(role, station.id));
   const input = useRef<HTMLInputElement>(null);
   const pdfInput = useRef<HTMLInputElement>(null);
