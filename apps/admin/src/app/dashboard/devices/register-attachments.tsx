@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Download, RefreshCw } from "lucide-react";
 
@@ -29,6 +29,7 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
 import { focusDirectoryTitle } from "../organization/directory-actions";
+import { resumeTaskFocus } from "../tasks/_components/task-focus";
 import {
   type Attachment,
   checkedManifest,
@@ -163,6 +164,12 @@ function AttachmentList({
   );
 }
 
+export function resumeAttachmentFocus(request: RefObject<boolean>, waiting: boolean, target: HTMLElement | null) {
+  if (!request.current || waiting) return;
+  request.current = false;
+  resumeTaskFocus(target);
+}
+
 export function RegisterAttachments({
   row,
   close,
@@ -178,6 +185,9 @@ export function RegisterAttachments({
   const path = stationPath(stationId, `assets/register/${encodeURIComponent(deviceId)}/attachments`);
   const [list, setList] = useState<Manifest>();
   const [file, setFile] = useState<Selection>();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const cancelSelection = useRef<HTMLButtonElement>(null);
+  const returnToSelection = useRef(false);
   const [needsCheck, setNeedsCheck] = useState(false);
   const { guard, step, run, error, notice, clear } = useAttachmentOperation();
   const busy = !!step;
@@ -189,6 +199,15 @@ export function RegisterAttachments({
       : `将放弃设备 ${deviceId} 的本次文件选择。已保存的资料仍会保留。`,
   );
   useScopeChangeNotice(protecting ? "请先完成补充资料核对或取消本次选择。" : undefined, { navigation: true });
+
+  // 放弃选择会替换取消按钮。等确认窗卸载后再接回焦点，关闭整窗时仍由原入口接回。
+  useEffect(() => {
+    resumeAttachmentFocus(
+      returnToSelection,
+      busy || !!discardDialog,
+      file ? cancelSelection.current : fileInput.current,
+    );
+  }, [busy, discardDialog, file]);
 
   const read = useCallback(
     async (signal: AbortSignal, previous?: Manifest) => {
@@ -260,6 +279,7 @@ export function RegisterAttachments({
       "读取文件",
       (signal) => prepareFile(selected, list, signal),
       (prepared) => {
+        returnToSelection.current = true;
         setFile(prepared);
         return "";
       },
@@ -336,11 +356,15 @@ export function RegisterAttachments({
                     确认追加
                   </Button>
                   <Button
+                    ref={cancelSelection}
                     type="button"
                     disabled={busy}
                     size="sm"
                     variant="outline"
-                    onClick={() => confirmDiscard(resetSelection)}
+                    onClick={() => {
+                      returnToSelection.current = true;
+                      confirmDiscard(resetSelection);
+                    }}
                   >
                     取消选择
                   </Button>
@@ -355,6 +379,7 @@ export function RegisterAttachments({
                   </span>
                 </div>
                 <Input
+                  ref={fileInput}
                   type="file"
                   id="register-file"
                   disabled={!writable}
