@@ -25,7 +25,7 @@ import { type Entry, FilterChoice } from "./shared";
 import type { Holder } from "./statistics";
 
 type Fields = Holder & { number: string; reviewDate: string; category: string };
-const actions = { baseline: "原有记录", create: "新增", update: "修改", void: "已作废" };
+const actions = { baseline: "原有记录（首次留存）", create: "新增", update: "修改", void: "已作废" };
 type HistoryEvent = {
   stationId: string;
   certificateId: string;
@@ -97,14 +97,15 @@ export function CertificateHistory({ panel, path, close }: PanelProps & { panel:
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl"
+        {...(id && { "aria-describedby": undefined })}
+      >
         <DialogHeader>
           <DialogTitle ref={heading} tabIndex={-1} aria-live="polite">
             {id ? "证件历史" : "作废记录"}
           </DialogTitle>
-          <DialogDescription>
-            {id ? "自首次留存起，最新版本在前" : "按作废时的信息查询，独立于在册筛选"}
-          </DialogDescription>
+          {!id && <DialogDescription>按作废时的信息查询，独立于在册筛选</DialogDescription>}
         </DialogHeader>
         {picked && (
           <Button variant="outline" size="sm" className="justify-self-start" onClick={() => showRecord("")}>
@@ -166,46 +167,78 @@ export function CertificateHistory({ panel, path, close }: PanelProps & { panel:
         )}
         {events?.length === 0 && <Empty>{id ? "暂无证件历史" : "本站暂无作废记录"}</Empty>}
         {voided.length > 0 && !rows.length && <Empty>未找到符合条件的作废记录</Empty>}
-        {!!rows.length && (
-          <ol className="min-w-0 divide-y text-sm">
-            {rows.map(({ fields, at, role: actor, action, version, reason, certificateId }) => (
-              <li key={`${certificateId}/${version}`} className="space-y-2 py-3 wrap-anywhere">
-                <div className="flex flex-wrap items-center gap-2">
-                  <strong>
-                    V{version} · {actions[action]}
-                  </strong>
-                  <span className="text-muted-foreground text-sm">
-                    {timestamp(at)} {actor && roles[actor].name}
-                  </span>
-                  {!id && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="ml-auto"
-                      aria-label={`查看历史 · ${fields.person}（${fields.personId}） · ${fields.category} · ${fields.number}`}
-                      onClick={() => showRecord(certificateId)}
-                    >
-                      查看历史
-                    </Button>
-                  )}
-                </div>
-                <p>
-                  {fields.person}（{fields.personId}） · {fields.department} / {fields.project}
-                </p>
-                <p className="whitespace-pre-wrap">
-                  <strong>
-                    {fields.category} · {fields.number}
-                  </strong>{" "}
-                  · 复审日期 {fields.reviewDate}
-                </p>
-                {reason && <p className="bg-muted rounded-md p-2 whitespace-pre-wrap">作废原因 · {reason}</p>}
-              </li>
-            ))}
-          </ol>
-        )}
+        {!!rows.length && <CertificateVersions rows={rows} showRecord={id ? undefined : showRecord} />}
         <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
+  );
+}
+
+export function CertificateVersions({ rows, showRecord }: { rows: HistoryEvent[]; showRecord?: (id: string) => void }) {
+  return (
+    <ol className="min-w-0 divide-y text-sm" aria-label={showRecord ? "本站作废记录" : "自首次留存起的证件版本"}>
+      {rows.map(({ fields, at, role, action, version, reason, certificateId }) => (
+        <li key={`${certificateId}/${version}`} className="space-y-2 py-3 wrap-anywhere">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <strong className="whitespace-nowrap">
+              V{version} {actions[action]}
+            </strong>
+            <time dateTime={at} className="text-muted-foreground whitespace-nowrap tabular-nums">
+              {timestamp(at)}
+            </time>
+            {role && <span className="text-muted-foreground whitespace-nowrap">{roles[role].name}</span>}
+            {showRecord && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="ml-auto"
+                aria-label={`查看历史 · ${fields.person}（${fields.personId}） · ${fields.category} · ${fields.number}`}
+                onClick={() => showRecord(certificateId)}
+              >
+                查看历史
+              </Button>
+            )}
+          </div>
+          <div className="grid gap-x-4 gap-y-1 whitespace-pre-wrap sm:grid-cols-2">
+            <p className="flex flex-wrap items-baseline gap-x-2">
+              <span>{fields.person}</span>
+              <span className="text-muted-foreground">
+                <span className="sr-only">人员编号 </span>
+                {fields.personId}
+              </span>
+            </p>
+            <p className="flex flex-wrap gap-x-2">
+              <span>
+                <span className="sr-only">部门 </span>
+                {fields.department}
+              </span>
+              <span>
+                <span className="sr-only">项目部 </span>
+                {fields.project}
+              </span>
+            </p>
+            <p className="flex flex-wrap items-baseline gap-x-2">
+              <span>{fields.category}</span>
+              <strong>
+                <span className="sr-only">证件编号 </span>
+                {fields.number}
+              </strong>
+            </p>
+            <p>
+              复审日期{" "}
+              <time dateTime={fields.reviewDate} className="whitespace-nowrap tabular-nums">
+                {fields.reviewDate}
+              </time>
+            </p>
+          </div>
+          {reason && (
+            <p className="bg-muted rounded-md p-2 whitespace-pre-wrap">
+              <strong>作废原因</strong> {reason}
+            </p>
+          )}
+        </li>
+      ))}
+    </ol>
   );
 }
 
