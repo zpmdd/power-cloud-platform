@@ -68,12 +68,12 @@ test("虚构方案与追加任务长号保留连续原文，主任务周期与�
   const suffix = "0123456789abcdef".repeat(2);
   const id = `prod-plan-${suffix}`;
   const plan = renderToStaticMarkup(createElement(PlanRecordNumber, { id }));
-  assert.ok(plan.includes(`text-balance break-all">${id}</span>`));
+  assert.ok(plan.includes(`text-balance break-all select-all">${id}</span>`));
 
   const item = { ...original, id: `work-${suffix}`, months: [11] };
   const extra = renderToStaticMarkup(createElement(RevisionTask, { item, main: false }));
   assert.match(extra, /whitespace-nowrap">任务编号<\/span>/);
-  assert.ok(extra.includes(`text-balance break-all">${item.id}</span>`));
+  assert.ok(extra.includes(`text-balance break-all select-all">${item.id}</span>`));
   const main = renderToStaticMarkup(createElement(RevisionTask, { item: { ...original, months: [11] }, main: true }));
   assert.match(main, /主任务/);
   assert.match(main, /每月 · <span class="inline-block max-w-full text-balance">11 月<\/span>/);

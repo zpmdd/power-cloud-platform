@@ -237,7 +237,7 @@ export function PlanEditor(props: Props) {
 }
 
 export function PlanRecordNumber({ id, label }: { id: string; label?: string }) {
-  const number = <span className="min-w-0 text-balance break-all">{id}</span>;
+  const number = <span className="min-w-0 text-balance break-all select-all">{id}</span>;
   if (!label) return number;
   return (
     <span className="flex min-w-0 items-baseline gap-x-2">
