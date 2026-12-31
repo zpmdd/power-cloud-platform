@@ -30,6 +30,7 @@ import { RowCommand, RowMore } from "../safety/_components/row-more";
 import { Materials } from "./materials";
 import { detailPath } from "./photo-requests";
 import { usePhotos } from "./photo-upload";
+import { RecordNumber } from "./record-number";
 import { resumeTrainingEdit, useTrainingOpener } from "./return-focus";
 import { ChoiceInput, choiceLabel, Editor, Field, TrainingPeriod, useVisibleSelection } from "./shared";
 import { canCheckTermination } from "./termination";
@@ -713,16 +714,18 @@ export function TerminationDetails({ item }: { item: LessonEvidence }) {
 }
 
 export function RecordDetailLayout({
-  description,
+  record,
   busy,
   onClose,
   children,
-}: PropsWithChildren<{ description: string; busy: boolean; onClose: () => void }>) {
+}: PropsWithChildren<{ record: Pick<Lesson, "id" | "version">; busy: boolean; onClose: () => void }>) {
   return (
     <>
       <DialogHeader>
         <DialogTitle>查看月度培训工作填报</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
+        <DialogDescription className="text-balance">
+          <RecordNumber label={`培训号 V${record.version}`} value={record.id} />
+        </DialogDescription>
       </DialogHeader>
       <section
         aria-label="培训详情与附件"
@@ -789,11 +792,7 @@ function RecordDetail({
           showCloseButton={!photos.busy}
           className="max-h-[90dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-5xl"
         >
-          <RecordDetailLayout
-            description={`培训号 ${record.id} · V${record.version}`}
-            busy={!!photos.busy}
-            onClose={requestClose}
-          >
+          <RecordDetailLayout record={record} busy={!!photos.busy} onClose={requestClose}>
             {changed && <Pending error="培训详情与所选记录或版本不符，请刷新列表后重新查看。" reload={refresh} />}
             {current === undefined && <Pending {...report} />}
             {item && (

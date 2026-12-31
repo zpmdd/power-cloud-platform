@@ -14,6 +14,7 @@ import { useMenuApplication } from "../_components/workspace/menu-application";
 import type { Page } from "../_components/workspace/navigation";
 import { Originals, PhotoInfo } from "./photo-originals";
 import { type PhotoSession, photoSession } from "./photo-requests";
+import { RecordNumber } from "./record-number";
 import { resumeOriginalFocus } from "./return-focus";
 import {
   canAppendOriginals,
@@ -291,8 +292,9 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
             </p>
           )}
           {step === "confirm" && (
-            <p id={confirmationId} className="text-sm">
-              本站培训号 {item.id} · V{item.version}。核对顺序与摘要后整批追加，不能删除或替换。
+            <p id={confirmationId} className="text-sm text-balance">
+              <RecordNumber label={`本站培训号 V${item.version}`} value={item.id} />{" "}
+              核对顺序与摘要后整批追加，不能删除或替换。
             </p>
           )}
           {!!files.length && (

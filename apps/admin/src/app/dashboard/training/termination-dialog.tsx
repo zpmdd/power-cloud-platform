@@ -22,6 +22,7 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Failure, Pending } from "../_components/state";
 import { detailPath } from "./photo-requests";
+import { RecordNumber } from "./record-number";
 import {
   type CheckedSource,
   canCheckTermination,
@@ -36,27 +37,35 @@ function Facts({ source, stage }: { source: CheckedSource["source"]; stage: stri
   const step = source.workHistory[0];
   return (
     <div className="bg-muted/50 space-y-2 rounded-lg border p-3 text-sm">
-      <p className="font-medium">
-        {source.date} · {source.project} · {source.title}
+      <p className="font-medium text-balance">
+        <time className="whitespace-nowrap">{source.date}</time>{" "}
+        <span className="inline-block max-w-full">{source.project}</span> {source.title}
       </p>
-      <p>
-        负责人 · {source.owner}　更新于 {timestamp(source.updatedAt)}
+      <p className="flex flex-wrap gap-x-3">
+        <span>负责人 {source.owner}</span>
+        <span>更新于 {timestamp(source.updatedAt)}</span>
       </p>
       <p className="whitespace-pre-wrap">培训内容 · {source.content}</p>
-      <p>
-        原进度 · 处理中（V{step.version} · {roles[step.role].name} · {timestamp(step.at)}）
+      <p className="flex flex-wrap gap-x-2">
+        <span>原进度 处理中 V{step.version}</span>
+        <span>{roles[step.role].name}</span>
+        <time dateTime={step.at}>{timestamp(step.at)}</time>
       </p>
       <p>
         签到 {source.attendees} 人 · {stage}
       </p>
       <p className="whitespace-pre-wrap">效果评估 · {source.assessment || "未填写"}</p>
-      <p>
-        已存原件 · 图片 {source.photos.length} 张，PDF {source.pdfs.length} 份
+      <p className="flex flex-wrap gap-x-2">
+        <span>已存原件</span>
+        <span>图片 {source.photos.length} 张</span>
+        <span>PDF {source.pdfs.length} 份</span>
       </p>
       {[...source.photos, ...source.pdfs].map((file) => (
-        <p key={file.id} className="text-muted-foreground">
-          {file.mime === "application/pdf" ? "PDF" : "图片"} · V{file.version} 第 {file.position} 份 · {file.name} ·
-          原件号 {file.id}
+        <p key={file.id} className="text-muted-foreground text-balance">
+          <span className="inline-block max-w-full">
+            {file.mime === "application/pdf" ? "PDF" : "图片"} V{file.version} 第 {file.position} 份
+          </span>{" "}
+          {file.name} <RecordNumber label="原件号" value={file.id} />
         </p>
       ))}
     </div>
@@ -181,8 +190,9 @@ export function TerminationDialog({ record, stage, current, readList, close }: P
         >
           <DialogHeader>
             <DialogTitle>核对培训终止条件</DialogTitle>
-            <DialogDescription className="wrap-anywhere">
-              {station.name} · 培训号 {record.id} · V{record.version}
+            <DialogDescription className="text-balance">
+              <span className="inline-block max-w-full">{station.name}</span>{" "}
+              <RecordNumber label={`培训号 V${record.version}`} value={record.id} />
             </DialogDescription>
           </DialogHeader>
           <section

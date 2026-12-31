@@ -13,6 +13,7 @@ import { PreviewDialog } from "../_components/preview-dialog";
 import { ImagePreview } from "./image-preview";
 import type { PhotoSession } from "./photo-requests";
 import { readPdf } from "./read-pdf";
+import { RecordNumber } from "./record-number";
 import { useTrainingOpener } from "./return-focus";
 import { type PhotoDetail, type TrainingPhoto, uploadedOriginals } from "./training-photo";
 
@@ -242,8 +243,9 @@ function Original({
           <summary className="cursor-pointer">
             {pdf ? "上传 PDF 原件" : `上传原图 · 第 ${photo.position} 张`} · V{photo.version}
           </summary>
-          <p>
-            原件号 {photo.id} · {photo.size.toLocaleString("zh-CN")} 字节
+          <p className="text-balance">
+            <RecordNumber label="原件号" value={photo.id} />{" "}
+            <span className="whitespace-nowrap">{photo.size.toLocaleString("zh-CN")} 字节</span>
           </p>
           <p className="font-mono break-all select-all">SHA-256 {photo.sha256}</p>
         </details>

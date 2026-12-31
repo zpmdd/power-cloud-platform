@@ -82,11 +82,11 @@ test("虚构培训附件行的预览浮签保留文件名读屏标签，下载�
 
 test("虚构培训长文和单件表同在可聚焦滚动区，标题和关闭按钮留在区外", () => {
   const sample = originalSample();
-  const item = { ...sample, version: 2, photos: sample.photos.slice(0, 1), pdfs: [] };
+  const item = { ...sample, id: "0123456789abcdef".repeat(2), version: 2, photos: sample.photos.slice(0, 1), pdfs: [] };
   const session = photoSession("operator", item.stationId);
   const detail = createElement(
     RecordDetailLayout,
-    { description: item.title, busy: false, onClose: () => undefined },
+    { record: item, busy: false, onClose: () => undefined },
     "虚构色卡练习\n".repeat(10),
     "\n虚构末行",
     createElement(Originals, { session, item }),
@@ -96,10 +96,13 @@ test("虚构培训长文和单件表同在可聚焦滚动区，标题和关闭�
   );
   const [header, body, footer] = html.split(/<section\b|<\/section>/);
   assert.match(header, /查看月度培训工作填报/);
+  assert.match(header, /培训号 V2<\/span>/);
+  assert.ok(header.includes(`>${item.id}</span>`));
   assert.match(body, /aria-label="培训详情与附件"/);
   assert.match(body, /tabindex="0"/i);
   assert.match(body, /overflow-y-auto/);
   assert.match(body, /虚构色卡练习\n\n虚构末行/);
+  assert.ok(body.includes(`>${item.photos[0].id}</span>`));
   assert.match(body, /aria-label="预览原图 虚构图片\.jpg"/);
   assert.match(footer, />关闭<\/button>/);
 });
