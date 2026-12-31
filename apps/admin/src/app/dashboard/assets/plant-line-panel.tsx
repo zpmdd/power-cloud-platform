@@ -111,7 +111,7 @@ function LineEditor({
               <div className="bg-muted space-y-2 rounded-md p-3">
                 <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
                   <select
-                    className="bg-background min-h-9 min-w-0 rounded-md border px-2"
+                    className="bg-background h-8 w-full min-w-0 rounded-md border px-2"
                     aria-label="选择本站手工台账"
                     value={source}
                     onChange={(e) => {
@@ -148,7 +148,7 @@ function LineEditor({
             )}
             <div className="grid items-end gap-3 sm:grid-cols-2">
               {lineFields.map(([field, label, limit]) => (
-                <label key={field} htmlFor={id + field} className="min-w-0 space-y-1">
+                <label key={field} htmlFor={id + field} className="grid min-w-0 gap-1">
                   <span>
                     {label}
                     {field === "name" && <span className="text-destructive"> *</span>}
@@ -166,11 +166,11 @@ function LineEditor({
                   />
                 </label>
               ))}
-              <label className="min-w-0 space-y-1">
-                运行状态（档案）
+              <label className="grid min-w-0 gap-1">
+                <span>运行状态（档案）</span>
                 <select
                   value={values.runState}
-                  className="bg-background h-9 w-full rounded-md border px-2"
+                  className="bg-background h-8 w-full min-w-0 rounded-md border px-2"
                   onChange={(e) => {
                     const state = runStates.find((value) => value === e.target.value);
                     if (state) setValues({ ...values, runState: state });
