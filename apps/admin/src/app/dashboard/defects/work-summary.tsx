@@ -9,41 +9,25 @@ import { type Defect, type OrderDetail as Detail, levels, powerText, timeText } 
 import { StatusLabel } from "./fields";
 import { departmentMarkText } from "./historical-result";
 
-function StepRecord({
-  defectId,
-  event,
-  label,
-}: {
-  defectId: string;
-  event?: Detail["history"][number];
-  label: string;
-}) {
-  const source = event ? `${label} V${event.version}` : "";
-  const photos = event?.action === "progress" || event?.action === "submit" ? event.photos : undefined;
+function StepRecord({ defectId, event, label }: { defectId: string; event: Detail["history"][number]; label: string }) {
+  const source = `${label} V${event.version}`;
   return (
-    <dl aria-label={source || undefined} className="grid gap-3 border-t pt-3 @xl:grid-cols-2">
-      <div className="col-span-full flex gap-2">
-        <dt className="text-muted-foreground shrink-0">附件</dt>
-        <dd className="min-w-0 flex-1">
-          {source && <span className="mr-2 font-medium">{source}</span>}
-          {photos?.length ? <DefectPhotos defectId={defectId} photos={photos} origin={source} /> : "未提供"}
-        </dd>
+    <section aria-label={source} className="min-w-0 space-y-1 border-t pt-3">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 tabular-nums">
+        <strong className="font-medium">{source}</strong>
+        <span className="text-muted-foreground">{roles[event.role].name}岗位</span>
+        <span className="text-muted-foreground">{timeText(event.at)}</span>
+        {(event.action === "progress" || event.action === "submit") &&
+          (event.photos?.length ? (
+            <div className="min-w-0 flex-1 basis-40 [&>details]:mt-0">
+              <DefectPhotos defectId={defectId} photos={event.photos} origin={source} />
+            </div>
+          ) : (
+            <span className="text-muted-foreground">{event.photos ? "无附图" : "附图未提供"}</span>
+          ))}
       </div>
-      <div className="flex gap-2">
-        <dt className="text-muted-foreground">操作人</dt>
-        <dd>姓名未提供{event && `（${roles[event.role].name}岗位）`}</dd>
-      </div>
-      <div className="flex gap-2">
-        <dt className="text-muted-foreground">操作时间</dt>
-        <dd>{event ? timeText(event.at) : "—"}</dd>
-      </div>
-      {event?.note && event.action !== "submit" && (
-        <div className="col-span-full flex gap-2">
-          <dt className="text-muted-foreground shrink-0">处理进展</dt>
-          <dd className="wrap-anywhere whitespace-pre-wrap">{event.note}</dd>
-        </div>
-      )}
-    </dl>
+      {event.note && event.action !== "submit" && <p className="wrap-anywhere whitespace-pre-wrap">{event.note}</p>}
+    </section>
   );
 }
 
@@ -127,7 +111,9 @@ export function WorkSummary({
               </dd>
             </div>
           </dl>
-          {events.length === 0 && <StepRecord defectId={item.id} label="" />}
+          {events.length === 0 && (
+            <p className="text-muted-foreground">{history ? "暂无开始或进展记录。" : "当前原单未提供处理历史。"}</p>
+          )}
           {events.map((event) => (
             <StepRecord
               key={event.version}
@@ -141,19 +127,14 @@ export function WorkSummary({
           <ReviewRecords defectId={item.id} history={history} />
         </TabsContent>
       </Tabs>
-      {submissions.length > 0 && (
-        <section className="space-y-3 border-t pt-3">
-          <h3 className="font-medium">提交审核附件</h3>
-          {submissions.map((event, index) => (
-            <StepRecord
-              key={event.version}
-              defectId={item.id}
-              event={event}
-              label={index === 0 ? "提交审核" : "重新提交"}
-            />
-          ))}
-        </section>
-      )}
+      {submissions.map((event, index) => (
+        <StepRecord
+          key={event.version}
+          defectId={item.id}
+          event={event}
+          label={index === 0 ? "提交审核" : "重新提交"}
+        />
+      ))}
     </div>
   );
 }

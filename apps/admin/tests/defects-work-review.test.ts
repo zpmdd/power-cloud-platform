@@ -60,6 +60,7 @@ test("两处原单默认打开第一步并提供第二步入口，原有附件�
     assert.match(html, /<button[^>]*data-state="active"[^>]*>第一步<\/button>/);
     assert.match(html, /<button(?![^>]* disabled="")[^>]*data-state="inactive"[^>]*>第二步<\/button>/);
   }
-  assert.match(summary, /提交审核附件.*提交审核 V2.*重新提交 V4/);
+  assert.match(summary, /暂无开始或进展记录.*提交审核 V2.*重新提交 V4/);
+  assert.doesNotMatch(summary, /提交审核附件|姓名未提供|本步附图/);
   assert.match(shared, /虚构报缺.*虚构首次提交.*虚构退回说明.*虚构再次提交.*虚构归档说明/);
 });
