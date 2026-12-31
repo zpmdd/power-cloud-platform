@@ -163,7 +163,7 @@ export function Materials({
           ))}
         </div>
       );
-    if (!continuous) return <PdfPage key={index} sheet={sheet} page={index + 1} />;
+    if (!continuous) return <PdfPage sheet={sheet} page={index + 1} />;
     return (
       <object
         type="application/pdf"
@@ -287,7 +287,9 @@ export function Materials({
                 <SummaryPager index={index} count={pages.length} heading={sheet.heading} change={setIndex} />
               )}
             </div>
+            {/* 只在翻页时重建 PDF 和文字共用的滚动区，同页切换阅读方式保留位置。 */}
             <section
+              key={index}
               aria-label="培训摘要正文"
               // biome-ignore lint/a11y/noNoninteractiveTabindex: 键盘用户可从翻页按钮进入正文滚动阅读。
               tabIndex={0}
