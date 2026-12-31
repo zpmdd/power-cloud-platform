@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 
-import { Check, FilePenLine, TriangleAlert } from "lucide-react";
+import { Check, ChevronDown, FilePenLine, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -34,7 +34,6 @@ import {
   ItemResult,
   type Match,
   ReviewStage,
-  SnapshotIds,
   Status,
   useHistory,
 } from "./history";
@@ -92,7 +91,21 @@ export function ResultPicker({
   );
 }
 
-function Results({ items, match }: { items: Item[]; match?: Match }) {
+function ItemTrace({ item }: { item: Item }) {
+  return (
+    <div className="text-muted-foreground mt-1 grid gap-1 text-sm wrap-anywhere">
+      <span>
+        类别编号 {item.categoryId} · V{item.categoryVersion}
+      </span>
+      <span>
+        项目编号 {item.id} · V{item.version}
+      </span>
+    </div>
+  );
+}
+
+export function Results({ items, detail }: { items: Item[]; detail?: { match?: Match; showTrace: boolean } }) {
+  const match = detail?.match;
   const highlighted = new Set(
     items
       .filter(
@@ -116,16 +129,26 @@ function Results({ items, match }: { items: Item[]; match?: Match }) {
           </tr>
         </thead>
         <tbody>
-          {items.map((item) => (
+          {items.map((item, index) => (
             <tr key={item.id} className={highlighted.has(item.id) ? "bg-(--series-primary)/10" : undefined}>
-              <td className="w-1/2 min-w-40 [overflow-wrap:anywhere] whitespace-normal">
-                <div className="text-muted-foreground mb-1 text-xs">
-                  {highlighted.has(item.id) && <span className="font-medium text-(--series-primary)">匹配 · </span>}
-                  {item.category}
-                  {match && ` · 类别 V${item.categoryVersion} · 项目 V${item.version}`}
-                </div>
-                <span className="font-medium">{item.name}</span>
-                {match && <SnapshotIds item={item} />}
+              <td className={`w-1/2 wrap-anywhere whitespace-normal ${detail ? "min-w-28" : "min-w-40"}`}>
+                {detail ? (
+                  <>
+                    <div className="flex flex-wrap items-baseline gap-x-2">
+                      {highlighted.has(item.id) && <span className="font-medium text-(--series-primary)">匹配</span>}
+                      <span className="font-medium">
+                        {index + 1}. {item.name}
+                      </span>
+                      <span className="text-muted-foreground">{item.category}</span>
+                    </div>
+                    {detail.showTrace && <ItemTrace item={item} />}
+                  </>
+                ) : (
+                  <>
+                    <div className="text-muted-foreground mb-1 text-xs">{item.category}</div>
+                    <span className="font-medium">{item.name}</span>
+                  </>
+                )}
               </td>
               <td className="w-20">
                 <ItemResult result={item.result} />
@@ -178,7 +201,9 @@ function ReportDialog({
     source.origin &&
     sameDraftOrigin(report, source.origin);
   const draft = useDraftChange(withdrawal ?? (canRefill ? archive.view : undefined), refresh);
-  const registrationId = archive?.view?.projectId ?? projectId;
+  const registrationId = withdrawal?.projectId ?? archive?.view?.projectId ?? projectId;
+  const [showTrace, setShowTrace] = useState(false);
+  const traceId = useId();
   let title = regular ? "月度检查填报" : "月度检查详情";
   if (withdrawal) title = "撤回整份月检草稿";
   if (refilling) title = "按原月重填";
@@ -298,22 +323,18 @@ function ReportDialog({
           }
         }}
       >
-        <DialogHeader>
+        <DialogHeader className="shrink-0">
           <DialogTitle ref={heading} tabIndex={-1}>
             {title}
           </DialogTitle>
-          <DialogDescription className="flex flex-wrap gap-x-3 gap-y-1">
-            <span>
-              {station.name} · {station.id}
-            </span>
+          <DialogDescription className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+            <span>{station.name}</span>
             {report && (
               <>
-                <span>{monthLabel(report.month)}</span>
+                <span className="whitespace-nowrap">{monthLabel(report.month)}</span>
                 <span>{report.project}</span>
-                <span>模板 V{report.templateVersion}</span>
-                {report.id && <span>记录 V{report.version}</span>}
-                {registrationId && <span>项目部编号 {registrationId}</span>}
-                {report.id && <span>报告编号 {report.id}</span>}
+                <span className="whitespace-nowrap">模板 V{report.templateVersion}</span>
+                {report.id && <span className="whitespace-nowrap">记录 V{report.version}</span>}
               </>
             )}
           </DialogDescription>
@@ -321,7 +342,7 @@ function ReportDialog({
         {!report && <Pending {...detail} />}
         {report && (
           <>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm tabular-nums">
+            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm tabular-nums">
               <Status value={report.status} />
               <span aria-live="polite">
                 {refilling ? "本次重填" : progressLabel}已填 {filled} / {items.length} 项 · 异常 {issues} 项
@@ -351,10 +372,29 @@ function ReportDialog({
               {report.submittedAt && (
                 <span className="text-muted-foreground">提交于 {timestamp(report.submittedAt)}</span>
               )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className={editing ? undefined : "ml-auto"}
+                aria-expanded={showTrace}
+                aria-controls={traceId}
+                onClick={() => setShowTrace(!showTrace)}
+              >
+                核对编号与版本
+                <ChevronDown aria-hidden className={showTrace ? "rotate-180" : undefined} />
+              </Button>
+              {!editing && report.status === "submitted" && (
+                <span className="text-muted-foreground basis-full">模板与结果已锁定，导出含当月全部项目。</span>
+              )}
             </div>
-            {!editing && report.status === "submitted" && (
-              <p className="text-muted-foreground text-sm">已锁定模板和结果 · 导出含当月全部项目</p>
-            )}
+            <div id={traceId} hidden={!showTrace} className="shrink-0">
+              <div className="bg-muted flex flex-wrap gap-x-4 gap-y-1 rounded-md px-3 py-2 text-sm wrap-anywhere">
+                <span>电站编号 {report.stationId}</span>
+                <span>项目部编号 {registrationId ?? "未取得"}</span>
+                <span>报告编号 {report.id ?? "未生成"}</span>
+              </div>
+            </div>
             {report.status === "withdrawn" && (
               <p className="text-muted-foreground text-sm">
                 {refilling
@@ -363,7 +403,7 @@ function ReportDialog({
               </p>
             )}
             {editing ? (
-              <div className="min-h-24 min-w-0 divide-y overflow-y-auto border-y px-1">
+              <div className="min-h-24 min-w-0 divide-y overflow-y-auto border-t px-1">
                 {items.map((item, index) => (
                   <fieldset
                     key={item.id}
@@ -388,6 +428,7 @@ function ReportDialog({
                         onValueChange={(result) => change({ ...item, result })}
                       />
                     </div>
+                    {showTrace && <ItemTrace item={item} />}
                     <Textarea
                       rows={1}
                       maxLength={300}
@@ -403,7 +444,7 @@ function ReportDialog({
               </div>
             ) : (
               <div className="min-w-0 shrink-0">
-                <Results items={items} match={"reportId" in source ? source : undefined} />
+                <Results items={items} detail={{ match: "reportId" in source ? source : undefined, showTrace }} />
               </div>
             )}
             {withdrawal && (

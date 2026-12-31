@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { DepartmentNotice, isReportAvailable } from "../src/app/dashboard/checklists/department";
 import { changeHistoryFilter, ItemResult } from "../src/app/dashboard/checklists/history";
-import { ResultPicker } from "../src/app/dashboard/checklists/monthly";
+import { ResultPicker, Results } from "../src/app/dashboard/checklists/monthly";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -69,4 +69,31 @@ test("月检选中项保留单选名称和标志，浅深色均覆盖通用选�
   const issue = renderToStaticMarkup(createElement(ItemResult, { result: "issue" }));
   assert.match(issue, /text-red-800 dark:text-red-200/);
   assert.match(issue, /异常/);
+});
+
+test("虚构月检详情按原序区分同名项目，展开后按本行核对类别和项目版本", () => {
+  const items = ["a", "b"].map((key, index) => ({
+    id: `item-${key}`,
+    categoryId: `category-${key}`,
+    name: "虚构标牌",
+    category: "虚构设施",
+    version: index + 2,
+    categoryVersion: index + 4,
+    result: index ? "issue" : "ok",
+    note: index ? "虚构备注" : "",
+  }));
+  const match = { reportId: "sample", itemId: items[1].id };
+  for (const showTrace of [false, true]) {
+    const html = renderToStaticMarkup(createElement(Results, { items, detail: { match, showTrace } }));
+    const [first, second] = html.split("<tbody>")[1].split("</tr>");
+    assert.match(first, /1\. 虚构标牌.*虚构设施.*正常/);
+    assert.doesNotMatch(first, /匹配/);
+    assert.match(second, /匹配.*2\. 虚构标牌.*虚构设施.*异常.*虚构备注/);
+    if (showTrace) {
+      assert.match(first, /类别编号 category-a · V4.*项目编号 item-a · V2/);
+      assert.match(second, /类别编号 category-b · V5.*项目编号 item-b · V3/);
+    } else {
+      assert.doesNotMatch(html, /编号|category-|item-|V\d/);
+    }
+  }
 });
