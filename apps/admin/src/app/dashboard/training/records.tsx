@@ -827,7 +827,7 @@ function RecordDetail({
                 </div>
                 <div className="space-y-1">
                   <h3 className="font-medium">
-                    效果评估 · 签到 {item.attendees} 人次 · {stages[item.status]}
+                    效果评估 · 签到 {item.attendees} 人 · {stages[item.status]}
                   </h3>
                   <p className="leading-relaxed whitespace-pre-wrap">{item.assessment || "暂无评估记录"}</p>
                 </div>

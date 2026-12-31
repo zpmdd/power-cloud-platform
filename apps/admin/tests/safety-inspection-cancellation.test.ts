@@ -74,11 +74,11 @@ test("虚构待检查详情仅在录入时省去空结果，保留计划、实�
   const counted = renderToStaticMarkup(
     createElement(Summary, { row: { ...record, problemCount: 0 }, enteringResults: true }),
   );
-  assert.match(counted, /发现问题数量（自述）.*>0</);
+  assert.match(counted, /发现问题数量（自述，项）.*>0</);
   assert.doesNotMatch(counted, /实际检查日|整改数量/);
 
   const readOnly = renderToStaticMarkup(createElement(Summary, { row: record }));
-  assert.match(readOnly, /实际检查日.*尚未执行.*发现问题数量（自述）.*未填.*整改数量（自述）.*未填/);
+  assert.match(readOnly, /实际检查日.*尚未执行.*发现问题数量（自述，项）.*>未填<.*整改数量（自述，项）.*>未填</);
 
   const checked: Inspection = {
     ...record,
@@ -88,7 +88,7 @@ test("虚构待检查详情仅在录入时省去空结果，保留计划、实�
     rectifiedCount: 0,
   };
   const saved = renderToStaticMarkup(createElement(Summary, { row: checked }));
-  assert.match(saved, /实际检查日.*2032-05-10.*发现问题数量（自述）.*>3<.*整改数量（自述）.*>0</);
+  assert.match(saved, /实际检查日.*2032-05-10.*发现问题数量（自述，项）.*>3<.*整改数量（自述，项）.*>0</);
 });
 
 test("虚构单份待检计划按原号展示最近修订和本站关联数", () => {
@@ -102,8 +102,8 @@ test("虚构单份待检计划按原号展示最近修订和本站关联数", ()
     first.plannedDate,
     plan.plannedDate,
     "尚未执行",
-    "发现问题数量（自述）",
-    "整改数量（自述）",
+    "发现问题数量（自述，项）",
+    "整改数量（自述，项）",
     "最近修订 V2",
     "虚构日期调整",
     "本站关联隐患 0 项",

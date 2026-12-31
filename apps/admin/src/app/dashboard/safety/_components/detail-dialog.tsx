@@ -230,8 +230,8 @@ export function Summary({ row, enteringResults = false }: { row: SafetyRecord; e
         ["检查人", row.inspector?.length ? row.inspector : "未填"],
         ["计划日期", row.plannedDate],
         ...resultField("实际检查日", row.checkedDate, retainedInspection(row) ? "未执行" : "尚未执行"),
-        ...resultField("发现问题数量（自述）", row.problemCount),
-        ...resultField("整改数量（自述）", row.rectifiedCount),
+        ...resultField("发现问题数量（自述，项）", row.problemCount),
+        ...resultField("整改数量（自述，项）", row.rectifiedCount),
       ]
     : [
         ["整改责任人", row.owner],
