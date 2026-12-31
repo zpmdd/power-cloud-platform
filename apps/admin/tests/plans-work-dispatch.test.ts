@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { dispatchLabel } from "../src/app/dashboard/plans/dispatch-counts";
 import { DispatchValue } from "../src/app/dashboard/plans/dispatch-value";
-import { ReceiptStatus } from "../src/app/dashboard/plans/import-tasks";
+import { ReceiptStatus, restoreImportFocus } from "../src/app/dashboard/plans/import-tasks";
 import { legacyCounts, type PlanRow } from "../src/app/dashboard/plans/plan-data";
 import type { PlannedTask } from "../src/app/dashboard/plans/plan-dates";
 import { receiptState } from "../src/app/dashboard/plans/receipt-status";
@@ -151,4 +151,38 @@ test("虚构原号的首派计划和后续版本分别展示，撤派按已核�
     /已核撤派 · 只读 · 任务 V3.*虚构留存原因/,
   );
   assert.equal(first.plannedDate, "2027-12-31");
+});
+
+test("巡检导入重选留在文件窗口，退出用本次入口重建后的按钮，不打断已转移的焦点", () => {
+  const body = {};
+  const doc = { body, activeElement: body };
+  const focused: string[] = [];
+  function button(label: string, open: boolean) {
+    return {
+      isConnected: true,
+      ownerDocument: doc,
+      closest: () => null,
+      getAttribute: (name: string) => (name === "aria-expanded" ? String(open) : null),
+      focus(options: FocusOptions) {
+        assert.equal(options.preventScroll, true);
+        focused.push(label);
+        doc.activeElement = this;
+      },
+    } as unknown as HTMLButtonElement;
+  }
+
+  const trigger = { current: button("虚构巡检方案", true) };
+  function close() {
+    const event = new Event("closeAutoFocus", { cancelable: true });
+    restoreImportFocus(trigger, event);
+    assert.equal(event.defaultPrevented, true);
+  }
+  close();
+  assert.deepEqual(focused, []);
+  trigger.current = button("虚构巡检方案 · 导入巡检任务", false);
+  close();
+  assert.equal(doc.activeElement, trigger.current);
+  doc.activeElement = { label: "其他操作" };
+  close();
+  assert.deepEqual(focused, ["虚构巡检方案 · 导入巡检任务"]);
 });

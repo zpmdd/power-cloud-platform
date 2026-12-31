@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 
 import { Download, FileUp } from "lucide-react";
 import { toast } from "sonner";
@@ -19,6 +19,7 @@ import { useOperation } from "@/hooks/use-resource";
 import { ApiError } from "@/lib/api";
 import { statusNames, timestamp } from "@/lib/power";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { useWorkspace } from "../_components/workspace/workspace";
@@ -195,12 +196,21 @@ function Receipt({ tasks, close }: { tasks: PlannedTask[]; close: () => void }) 
 
 type ImportProps = { reload: () => void; visibleIds: ReadonlySet<string> };
 
+export function restoreImportFocus(trigger: RefObject<HTMLButtonElement | null>, event: Event) {
+  // 重置会连同入口一起重建。重选文件时新窗口仍开着，旧窗口不能把焦点移回列表。
+  const button = trigger.current;
+  if (button?.getAttribute("aria-expanded") === "false") restoreButtonFocus(button, event);
+  event.preventDefault();
+}
+
 export function ImportTasks({ reload, visibleIds }: ImportProps) {
+  const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [round, setRound] = useState(0);
   return (
     <ImportDialog
       key={round}
+      trigger={trigger}
       open={open}
       setOpen={setOpen}
       reset={() => setRound((value) => value + 1)}
@@ -211,12 +221,18 @@ export function ImportTasks({ reload, visibleIds }: ImportProps) {
 }
 
 function ImportDialog({
+  trigger,
   open,
   setOpen,
   reset,
   reload,
   visibleIds,
-}: ImportProps & { open: boolean; setOpen: (open: boolean) => void; reset: () => void }) {
+}: ImportProps & {
+  trigger: RefObject<HTMLButtonElement | null>;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  reset: () => void;
+}) {
   const { station, role } = useStation();
   const { execute, busy, failure } = useOperation();
   const [file, setFile] = useState<File>();
@@ -265,12 +281,16 @@ function ImportDialog({
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" disabled={!visibleIds.size && !retry}>
+        <Button ref={trigger} variant="outline" disabled={!visibleIds.size && !retry}>
           <FileUp />
           {retry ? "核对派单结果" : "导入巡检任务"}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[92dvh] grid-cols-1 overflow-y-auto text-sm sm:max-w-2xl" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[92dvh] grid-cols-1 overflow-y-auto text-sm sm:max-w-2xl"
+        showCloseButton={!busy}
+        onCloseAutoFocus={(event) => restoreImportFocus(trigger, event)}
+      >
         <DialogHeader>
           <DialogTitle>{tasks ? "巡检派单结果" : title}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
