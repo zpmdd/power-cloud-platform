@@ -2,7 +2,7 @@ import { createElement } from "react";
 
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { CategoryCommands } from "../src/app/dashboard/defects/category-dialog";
+import { CategoryCommands, type CategoryView } from "../src/app/dashboard/defects/category-dialog";
 import { RemovalSummary } from "../src/app/dashboard/defects/category-removal";
 import { CategoryList, categoryTargets } from "../src/app/dashboard/defects/category-work";
 import {
@@ -70,6 +70,31 @@ test("虚构类别按所选设备类型分页，行首可勾选并显示时限�
   assert.match(html, /虚构类别0<\/td><td>24<\/td>/);
   assert.match(html, /第 2 页/);
   assert.doesNotMatch(html, /虚构箱变类别/);
+});
+
+test("虚构类别的历史、移出和启停沿用本行更多入口", () => {
+  const item = { id: "demo-line", name: "虚构接点", deviceType: "线路", limitHours: 24, enabled: true, version: 2 };
+  const views: CategoryView[] = [];
+  const show = (view: CategoryView) => views.push(view);
+  const current = { name: "虚构现行目录行" } as HTMLButtonElement;
+  const original = { name: "虚构管理窗行" } as HTMLButtonElement;
+  const removals: unknown[] = [];
+  const [history, remove] = CategoryCommands({
+    item,
+    show,
+    remove: { disabled: false, open: (target, trigger) => removals.push({ target, trigger }) },
+  }).props.children;
+  history.props.select(current);
+  remove.props.select(current);
+  const [versions, toggle] = CategoryCommands({ item, show }).props.children;
+  versions.props.select(original);
+  toggle.props.select(original);
+  assert.deepEqual(views, [
+    { mode: "history", item, trigger: current },
+    { mode: "history", item, trigger: original },
+    { mode: "toggle", item, trigger: original },
+  ]);
+  assert.deepEqual(removals, [{ target: item, trigger: current }]);
 });
 
 test("虚构类别按本页单选和操作行分别定位到各自的类别版本", () => {

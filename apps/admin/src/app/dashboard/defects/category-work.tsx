@@ -10,6 +10,7 @@ import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import type { Device } from "@/lib/power";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { ListTools, useTableRows } from "../organization/list-tools";
@@ -406,7 +407,10 @@ export function CategoryList({
             if (!open) close();
           }}
         >
-          <DialogContent className="max-h-[90dvh] min-w-0 grid-cols-1 overflow-y-auto sm:max-w-3xl">
+          <DialogContent
+            className="max-h-[90dvh] min-w-0 grid-cols-1 overflow-y-auto sm:max-w-3xl"
+            onCloseAutoFocus={view.trigger ? (event) => restoreButtonFocus(view.trigger ?? null, event) : undefined}
+          >
             <CategoryHistory item={view.item} back={close} />
           </DialogContent>
         </Dialog>

@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation } from "@/hooks/use-resource";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Failure } from "../_components/state";
 import { type ManagedCategory, type RemovedCategory, saveCategory } from "./defects";
@@ -23,6 +24,7 @@ import { Choice } from "./fields";
 
 export function CategoryEditor({
   item,
+  trigger,
   initialType,
   toggle,
   types,
@@ -32,6 +34,7 @@ export function CategoryEditor({
   reload,
 }: {
   item?: ManagedCategory;
+  trigger?: HTMLButtonElement;
   initialType?: string;
   toggle: boolean;
   types: { id: string; name: string }[];
@@ -79,7 +82,11 @@ export function CategoryEditor({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="wrap-anywhere sm:max-w-md" showCloseButton={!busy}>
+      <DialogContent
+        className="wrap-anywhere sm:max-w-md"
+        showCloseButton={!busy}
+        onCloseAutoFocus={trigger ? (event) => restoreButtonFocus(trigger, event) : undefined}
+      >
         <DialogHeader>
           <DialogTitle>{operation}缺陷类别</DialogTitle>
           <DialogDescription>{item ? `${item.deviceType} · V${item.version}` : "新增后在本站启用。"}</DialogDescription>

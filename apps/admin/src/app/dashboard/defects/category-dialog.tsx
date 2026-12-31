@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { Plus } from "lucide-react";
 
@@ -135,9 +135,11 @@ export function OrderCategoryReference({ item, canReadHistory }: { item: Defect;
   );
 }
 
-export type CategoryView = { mode: "create" } | { mode: "edit" | "toggle" | "history"; item: ManagedCategory };
+export type CategoryView =
+  | { mode: "create" }
+  | { mode: "edit" | "toggle" | "history"; item: ManagedCategory; trigger?: HTMLButtonElement };
 
-type Removal = { disabled: boolean; open: (item: ManagedCategory) => void };
+type Removal = { disabled: boolean; open: (item: ManagedCategory, trigger?: HTMLButtonElement) => void };
 
 export function CategoryCommands({
   item,
@@ -150,19 +152,23 @@ export function CategoryCommands({
 }) {
   return (
     <>
-      <DirectoryAction name="历史" label={`类别历史 ${item.name}`} select={() => show({ mode: "history", item })} />
+      <DirectoryAction
+        name="历史"
+        label={`类别历史 ${item.name}`}
+        select={(trigger) => show({ mode: "history", item, trigger: trigger ?? undefined })}
+      />
       {remove ? (
         <DirectoryAction
           name="移出目录"
           label={`将类别 ${item.name} 移出目录`}
           disabled={remove.disabled}
-          select={() => remove.open(item)}
+          select={(trigger) => remove.open(item, trigger ?? undefined)}
         />
       ) : (
         <DirectoryAction
           name={item.enabled ? "停用" : "启用"}
           label={`${item.enabled ? "停用" : "启用"}类别 ${item.name}`}
-          select={() => show({ mode: "toggle", item })}
+          select={(trigger) => show({ mode: "toggle", item, trigger: trigger ?? undefined })}
         />
       )}
     </>
@@ -246,6 +252,18 @@ export function CategoryDialog({
   const [enabled, setEnabled] = useState("");
   const [view, setView] = useState<CategoryView | undefined>(undefined);
   const back = () => setView(undefined);
+  const menuHistoryId = view?.mode === "history" && view.trigger ? view.item.id : undefined;
+  const previousMenuId = useRef(menuHistoryId);
+  const list = useRef<HTMLTableSectionElement>(null);
+  useLayoutEffect(() => {
+    // 同窗切回列表时原按钮已卸载，只定位原类别行重新挂载的菜单。
+    const id = previousMenuId.current;
+    previousMenuId.current = menuHistoryId;
+    if (!id || menuHistoryId) return;
+    list.current
+      ?.querySelector<HTMLButtonElement>(`[data-category-id="${CSS.escape(id)}"] button[aria-haspopup="menu"]`)
+      ?.focus();
+  }, [menuHistoryId]);
   const canWrite = !readOnly && role === "operator" && !!managed;
   const items = new Map(managed?.map((item) => [item.id, item]));
   const rows = categories?.filter(
@@ -259,7 +277,9 @@ export function CategoryDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) close();
+        if (open) return;
+        if (menuHistoryId) back();
+        else close();
       }}
     >
       <DialogContent className="sm:max-w-3xl" {...(view?.mode !== "history" && { "aria-describedby": undefined })}>
@@ -318,11 +338,11 @@ export function CategoryDialog({
                       <th className="text-right">操作</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody ref={list}>
                     {rows.map((category) => {
                       const item = items.get(category.id);
                       return (
-                        <tr key={category.id}>
+                        <tr key={category.id} data-category-id={category.id}>
                           <td className="wrap-anywhere whitespace-normal">{category.deviceType}</td>
                           <td className="max-w-48 min-w-28 [overflow-wrap:anywhere] whitespace-normal">
                             {category.name}
@@ -358,6 +378,7 @@ export function CategoryDialog({
       </DialogContent>
       {view && view.mode !== "history" && canWrite && (
         <CategoryEditor
+          trigger={view.mode === "toggle" ? view.trigger : undefined}
           item={view.mode === "create" ? undefined : view.item}
           toggle={view.mode === "toggle"}
           types={types}
