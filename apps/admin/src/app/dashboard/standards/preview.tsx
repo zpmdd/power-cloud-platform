@@ -97,7 +97,7 @@ function UpdateDialog({ impact, ...actions }: EditorActions & { impact: PlanImpa
     <SaveDialog
       {...actions}
       title="确认更新标准引用"
-      detail={`${plan.name} · 方案 V${plan.version} → V${plan.version + 1}。仅更新勾选的引用，顺序和其他配置不变。`}
+      detail={`${plan.name} · 方案 V${plan.version} → V${plan.version + 1}。仅更新勾选的引用，顺序和其他配置不变。新引用只用于后续派单，已派任务不变。`}
       path={`standards/plans/${plan.id}/references`}
       body={{ version: plan.version, bindings }}
       expectedPlan={{
@@ -158,7 +158,7 @@ function PlanContents({ impact, historical, update }: { impact: PlanImpact; hist
           {plan.enabled ? "启用" : "停用"}
         </span>
       </div>
-      <Issued impact={impact} readOnly />
+      <Issued impact={impact} />
       <StoppedReferences impact={impact} />
       {!historical && plan.standards.length > 0 && updates.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">

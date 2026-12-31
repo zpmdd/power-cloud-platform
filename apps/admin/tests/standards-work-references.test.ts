@@ -88,11 +88,9 @@ test("虚构方案全期零单只显示一次，有历史时区分本版快照�
     unversionedTaskCount: 0,
     referenceCounts: plan.bindings.map((ref) => ({ ...ref, taskCount: 0 })),
   };
-  const summary = renderToStaticMarkup(createElement(Issued, { impact })).replace(/<[^>]+>/g, "");
-  assert.match(summary, /全期各版本累计已派 0 单 · 状态未分列 · 仅影响后续派单/);
-  assert.equal(summary.match(/0 单/g)?.length, 1);
-  const detail = renderToStaticMarkup(createElement(Issued, { impact, readOnly: true })).replace(/<[^>]+>/g, "");
-  assert.equal(detail, "全期各版本累计已派 0 单 · 状态未分列");
+  const summary = (row: PlanImpact) =>
+    renderToStaticMarkup(createElement(Issued, { impact: row })).replace(/<[^>]+>/g, "");
+  assert.equal(summary(impact), "全期各版本累计已派 0 单");
   const snapshot = (row: PlanImpact, standard: Standard) =>
     renderToStaticMarkup(createElement(SnapshotCount, { impact: row, standard }));
   for (const standard of plan.standards) assert.equal(snapshot(impact, standard), "");
@@ -102,6 +100,7 @@ test("虚构方案全期零单只显示一次，有历史时区分本版快照�
     taskCount: 4,
     referenceCounts: [{ ...plan.bindings[0], taskCount: 2 }, impact.referenceCounts[1]],
   };
+  assert.match(summary(history), /全期各版本累计已派 4 单 · V2 已派 0 单.*有效、撤派及待核未分列/);
   assert.match(snapshot(history, original), /全期含标准 V1 项目快照 2 单/);
   assert.match(snapshot(history, other), /项目快照 0 单/);
   assert.match(snapshot({ ...history, referenceCounts: [] }, original), /项目快照 未提供/);

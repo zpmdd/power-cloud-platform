@@ -16,6 +16,7 @@ export function ExecutionScope() {
 
 export function DispatchValue({ plan, detailed = false }: { plan: PlanRow; detailed?: boolean }) {
   const { issued, note, detail, breakdown } = dispatchSummary(plan);
+  const summary = detail ?? (issued === 0 ? null : "明细未分列");
   return (
     <span className="inline-block max-w-full wrap-anywhere whitespace-normal tabular-nums" title={breakdown}>
       {issued}
@@ -23,7 +24,7 @@ export function DispatchValue({ plan, detailed = false }: { plan: PlanRow; detai
       {note ? (
         <span className="block font-normal">{note}</span>
       ) : (
-        detailed && <span className="text-muted-foreground"> · {detail ?? "明细未分列"}</span>
+        detailed && summary && <span className="text-muted-foreground"> · {summary}</span>
       )}
     </span>
   );

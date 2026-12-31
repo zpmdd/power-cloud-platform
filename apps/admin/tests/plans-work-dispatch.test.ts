@@ -30,7 +30,8 @@ test("虚构方案在清单显示派发数，详情区分未分列、有效清�
     renderToStaticMarkup(createElement(DispatchValue, { plan: row, detailed })).replace(/<[^>]+>/g, "");
   const empty = { ...plan, taskCount: 0, executedCount: 0 };
   assert.equal(render(empty), "0");
-  assert.equal(render(empty, true), "0 单 · 明细未分列");
+  assert.equal(render(empty, true), "0 单");
+  assert.equal(render({ ...empty, taskCount: 5 }, true), "5 单 · 明细未分列");
   const split = { ...empty, taskCount: 5, issuedCount: 5, effectiveCount: 4, withdrawnCount: 1 };
   assert.equal(render(split), "5");
   assert.equal(render(split, true), "5 单 · 仍有效 4 单 · 已核撤派 1 单 · 待核 0 单");

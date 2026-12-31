@@ -63,7 +63,7 @@ export function PlanSwitch({ plan, saved, reload }: Props) {
       {open && allowed && (
         <SaveDialog
           title={`${action}巡检方案`}
-          detail={`${plan.name} · #${plan.id} · V${plan.version} · ${plan.enabled ? stopEffect : "启用后可手动派单，不会自动派单"}`}
+          detail={`${plan.name} · #${plan.id} · ${plan.enabled ? stopEffect : "启用后仅可手动派单，已生成任务不受影响"}`}
           path={`standards/plans/${encodeURIComponent(plan.id)}`}
           {...revision}
           submitLabel={`确认${action}`}

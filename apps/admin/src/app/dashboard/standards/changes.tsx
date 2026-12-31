@@ -161,7 +161,7 @@ export function StoppedReferences({ impact, enabling = false }: { impact: PlanIm
   );
 }
 
-export function Issued({ impact, readOnly = false }: { impact: PlanImpact; readOnly?: boolean }) {
+export function Issued({ impact }: { impact: PlanImpact }) {
   const { issued, note, detail, breakdown } = dispatchSummary(impact);
   const { plan, taskCount, versionTaskCount, unversionedTaskCount } = impact;
   const empty = issued === 0 && !note && versionTaskCount === 0 && unversionedTaskCount === 0;
@@ -170,14 +170,8 @@ export function Issued({ impact, readOnly = false }: { impact: PlanImpact; readO
   return (
     <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-sm leading-relaxed wrap-anywhere tabular-nums">
       <p>
-        {empty && !readOnly && `方案 V${plan.version} · `}
         全期各版本{pending ? "历史留存" : "累计已派"} <strong>{units(taskCount)}</strong>
-        {empty ? (
-          <>
-            {!detail && " · 状态未分列"}
-            {!readOnly && " · 仅影响后续派单"}
-          </>
-        ) : (
+        {!empty && (
           <>
             {" · "}V{plan.version} {pending ? "留存" : "已派"} {units(versionTaskCount)}
             {" · "}未记录方案版本 {units(unversionedTaskCount)}
@@ -190,7 +184,6 @@ export function Issued({ impact, readOnly = false }: { impact: PlanImpact; readO
           {detail && "（有效含归档，撤派留存）"}
         </p>
       )}
-      {!empty && !readOnly && <p>变更仅影响后续派单，原单及引用保留。</p>}
     </div>
   );
 }

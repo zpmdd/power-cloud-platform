@@ -127,7 +127,11 @@ function PlanEditor({ impact, catalog, ...actions }: EditorActions & { impact?: 
         !!name.trim() && !duplicate && !!fields.workPlan && bindings.length > 0 && validCount && changed && !busy
       }
       submitLabel={plan ? "保存配置" : "创建方案"}
-      detail={plan ? `${plan.name} · 保存即生效，停用后不能新派。` : "默认停用，启用后须手动派单。"}
+      detail={
+        plan
+          ? `${plan.name} · V${plan.version} · 保存即生效，停用后不能新派。已派任务及其引用不变。`
+          : "默认停用，启用后须手动派单。"
+      }
       body={plan ? { version: plan.version, ...fields } : { name: name.trim(), ...fields }}
       rawFields={{ name, workPlan, description, plannedExecutionCount: count }}
       expectedPlan={proposal ?? { name: name.trim(), version: 1, ...fields }}

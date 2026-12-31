@@ -69,7 +69,7 @@ test("虚构巡检方案按首派月列单数与其中执行数，详情保留�
     unversionedTaskCount: 0,
     referenceCounts: [],
   };
-  const detail = renderToStaticMarkup(createElement(Issued, { impact, readOnly: true }));
+  const detail = renderToStaticMarkup(createElement(Issued, { impact }));
   assert.match(text(detail), /全期各版本累计已派 4 单/);
 });
 
