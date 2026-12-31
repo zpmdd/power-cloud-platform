@@ -379,6 +379,22 @@ export function Certificates({ statistics }: { statistics: boolean }) {
   );
 }
 
+export function certificateDrillText(
+  station: string,
+  drill: Drill,
+  query: URLSearchParams,
+  data?: Pick<Ledger, "summary" | "asOf">,
+) {
+  // 人员筛选也可带入部门、类别和矩阵，只有人员行的标题已标明本人。
+  const { personId } = drill.criteria;
+  const personInTitle = !!personId && query.get("personId") === personId && drill.label.includes(` · ${personId} · `);
+  const description = [station, certificateScope(query, personInTitle)].filter(Boolean).join(" · ");
+  if (!data) return { description };
+  const { total, people } = data.summary;
+  const headcount = personInTitle && people === 1 ? "" : ` · 去重 ${people} 人`;
+  return { description, summary: `${total} 份证件${headcount} · 状态计算日 ${data.asOf}` };
+}
+
 function Details({
   drill,
   path,
@@ -397,6 +413,7 @@ function Details({
   for (const [key, value] of Object.entries(drill.criteria)) query.set(key, value);
   const request = useResource<Ledger>(role, `${path}?${query}`);
   const data = request.data;
+  const text = certificateDrillText(station.name, drill, query, data);
   return (
     <Dialog
       open
@@ -407,9 +424,7 @@ function Details({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>{drill.label}</DialogTitle>
-          <DialogDescription className="wrap-anywhere whitespace-pre-wrap">
-            {station.name} · {certificateScope(query)}
-          </DialogDescription>
+          <DialogDescription className="wrap-anywhere whitespace-pre-wrap">{text.description}</DialogDescription>
         </DialogHeader>
         {!data &&
           (request.error ? (
@@ -425,9 +440,7 @@ function Details({
         {data && (
           <div className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span>
-                {data.summary.total} 份证件 · 去重 {data.summary.people} 人 · 状态计算日 {data.asOf}
-              </span>
+              <span>{text.summary}</span>
               <FileButton
                 path={`${path}/export?${query}`}
                 filename={`${station.id}-certificates-${data.asOf}.csv`}

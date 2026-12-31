@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { certificateScope, organizationChoices } from "../src/app/dashboard/training/certificate-filters";
-import { CertificateMatrix, certificateMatrix } from "../src/app/dashboard/training/statistics";
+import { certificateDrillText } from "../src/app/dashboard/training/certificates";
+import { CertificateMatrix, certificateMatrix, type Drill } from "../src/app/dashboard/training/statistics";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -50,6 +51,53 @@ test("明细显示生效范围，人员条件只提示已限定", () => {
     certificateScope(query),
     "部门「虚构部门甲」 / 项目部「虚构项目一」 · 证件类别「虚构甲证」 · 已限定人员编号 · 复审状态「即将到期」 · 复审日期 2026-11-01 至 2026-11-30",
   );
+});
+
+const station = "虚构示范站";
+const ledger = {
+  asOf: "2026-11-01",
+  summary: { total: 2, people: 1, valid: 2, due: 0, urgent: 0, expired: 0 },
+};
+const person = { label: `虚构学员 · ${sample.personId} · 全部证件`, criteria: { personId: sample.personId } };
+
+test("持证人员明细标题已标本人，单人多证只补充站名、证件数和计算日", () => {
+  const query = new URLSearchParams({ ...person.criteria, asOf: ledger.asOf });
+  assert.deepEqual(certificateDrillText(station, person, query, ledger), {
+    description: station,
+    summary: "2 份证件 · 状态计算日 2026-11-01",
+  });
+  assert.equal(query.get("personId"), sample.personId);
+});
+
+test("持证人员明细保留叠加的独立筛选", () => {
+  const query = new URLSearchParams({
+    ...person.criteria,
+    department,
+    project,
+    category,
+    person: "虚构",
+    status: "valid",
+    reviewFrom: ledger.asOf,
+  });
+  assert.equal(
+    certificateDrillText(station, person, query, ledger).description,
+    "虚构示范站 · 部门「虚构部门甲」 / 项目部「虚构项目一」 · 证件类别「虚构甲证」 · 已筛选人员关键词 · 复审状态「有效」 · 复审日期 2026-11-01 至 不限",
+  );
+});
+
+test("持证部门、类别、合计及矩阵明细即使筛到一人仍显示去重人数", () => {
+  const groups: Drill[] = [
+    { label: `「${department}」 · 全部证件`, criteria: { department } },
+    { label: `「${category}」 · 全部证件`, criteria: { category } },
+    { label: "合计 · 全部证件", criteria: {} },
+    { label: `「${department}」 / 「${project}」 · 「${category}」`, criteria: { department, project, category } },
+  ];
+  for (const drill of groups) {
+    const query = new URLSearchParams({ ...person.criteria, ...drill.criteria });
+    const text = certificateDrillText(station, drill, query, ledger);
+    assert.match(text.description, /已限定人员编号/);
+    assert.equal(text.summary, "2 份证件 · 去重 1 人 · 状态计算日 2026-11-01");
+  }
 });
 
 test("同名项目分别合计，虚构持证人多证时人数去重、证件按份统计", () => {
