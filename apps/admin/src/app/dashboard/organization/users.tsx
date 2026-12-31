@@ -105,7 +105,7 @@ function ProfileRoleTable({ roles, title }: { roles: ProfileRole[]; title: strin
           <tr key={role.id} className="align-top">
             <th scope="row" className="font-medium whitespace-pre-wrap">
               {role.name}
-              {!role.assignable && <span className="text-muted-foreground inline-block">（已停用）</span>}
+              {!role.assignable && <span className="text-muted-foreground inline-block">（停止新分配）</span>}
             </th>
             <td>{role.code}</td>
             <td>{roleScope(role)}</td>

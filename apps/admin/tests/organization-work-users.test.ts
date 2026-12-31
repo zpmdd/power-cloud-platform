@@ -90,7 +90,7 @@ test("只读虚构档案先列所属部门和已分配角色，菜单动作与�
   const html = renderToStaticMarkup(createElement(ProfileReadout, { data, user }));
   const [current, menus, others] = html.split("<details");
   assert.match(current, /档案状态.*启用.*主部门.*虚构班组（D1）.*兼职部门.*虚构班组（D2）/);
-  assert.match(current, /档案角色（2）.*虚构值班岗.*DUTY.*本级.*虚构原岗位.*（已停用）/);
+  assert.match(current, /档案角色（2）.*虚构值班岗.*DUTY.*本级.*虚构原岗位.*（停止新分配）/);
   assert.match(current, /仅供试算，不代表实际权限/);
   assert.doesNotMatch(current, /虚构其他/);
   assert.match(menus, /档案角色的菜单与动作（1）.*虚构清单.*查看/);
