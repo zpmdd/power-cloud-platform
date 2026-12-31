@@ -64,6 +64,7 @@ test("虚构原日初填与有效独立版分开，实报零、十分位和未�
   assert.equal(fillMode(empty), "initial");
   assert.ok(canWithdraw(active, row));
   const history = renderToStaticMarkup(createElement(TraceHistory, { trace: active, unit: "kWh" }));
+  assert.match(history, /<p>当前 V1 · 本段首版<\/p>.*<summary[^>]*>V1 · 首版<\/summary>.*虚构首录/);
   assert.match(history, /首版.*上网电量.*>0<.*下网电量.*>2\.3<.*未限电.*虚构晴天/);
 });
 
@@ -77,6 +78,7 @@ test("虚构撤回留痕按原版核对，保留同日发电零值或无有效�
   const kept = renderToStaticMarkup(createElement(GenerationKept, { day: generation, unit: "kWh" }));
   assert.match(kept, /V3 · 0 kWh/);
   const history = renderToStaticMarkup(createElement(TraceHistory, { trace: retained, unit: "kWh" }));
+  assert.match(history, /原末版 V1 · 当前未填/);
   assert.match(history, /已撤回.*虚构晴天.*撤回 V1 后独立日报未填.*虚构整日误录/);
 });
 

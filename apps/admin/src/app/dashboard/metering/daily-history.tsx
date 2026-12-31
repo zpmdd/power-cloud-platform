@@ -73,12 +73,23 @@ export function TraceHistory({ trace, unit }: { trace: DailyTrace; unit: Unit })
   const reentries = new Map(
     trace.events.filter((event) => event.action === "reentry").map((event) => [event.version, event]),
   );
+  const singleFirst =
+    trace.events.length === 0 &&
+    trace.versions.length === 1 &&
+    trace.versions[0].version === 1 &&
+    trace.latestVersion === 1 &&
+    trace.activeVersion === trace.latestVersion &&
+    trace.firstVersion === trace.activeVersion;
   return (
     <section className="space-y-2 text-sm">
-      <p>
-        原末版 V{trace.latestVersion} · {trace.activeVersion === null ? "当前未填" : `当前 V${trace.activeVersion}`}
-        {trace.firstVersion !== null && ` · 本段首版 V${trace.firstVersion}`}
-      </p>
+      {singleFirst ? (
+        <p>当前 V{trace.activeVersion} · 本段首版</p>
+      ) : (
+        <p>
+          原末版 V{trace.latestVersion} · {trace.activeVersion === null ? "当前未填" : `当前 V${trace.activeVersion}`}
+          {trace.firstVersion !== null && ` · 本段首版 V${trace.firstVersion}`}
+        </p>
+      )}
       {!trace.manualHistoryVerified && <p>人工首录或历版依据不完整，仅供查阅。</p>}
       {trace.versions
         .slice()

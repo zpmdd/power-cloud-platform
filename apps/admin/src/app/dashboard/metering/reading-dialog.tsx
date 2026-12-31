@@ -64,7 +64,8 @@ function precisionHint(digits: number) {
 
 function display(key: ReadingKey, values: ChangedValues | null, unit: Unit) {
   if (key === "limited") return flag(values?.limited ?? null);
-  return amount(values?.[key] ?? null, unit);
+  const value = values?.[key];
+  return value == null ? "—" : `${amount(value, unit)} ${unit}`;
 }
 
 function Changes({ path, unit }: { path: string; unit: Unit }) {
@@ -108,13 +109,15 @@ export function ChangeList({
                 (key): key is ReadingKey => key !== "details" && (entry.before?.[key] ?? null) !== entry.after[key],
               )
               .map((key) => (
-                <div key={key} className="flex flex-wrap items-center gap-x-2 text-sm tabular-nums">
+                <div key={key} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm tabular-nums">
                   <span className="text-muted-foreground mr-auto">
                     {key === "generationKwh" ? "发电量" : labels[key]}
                   </span>
-                  {display(key, entry.before, unit)}
-                  <ArrowRight className="text-muted-foreground size-3.5" />
-                  {display(key, entry.after, unit)}
+                  <span className="whitespace-nowrap">{display(key, entry.before, unit)}</span>
+                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                    <ArrowRight aria-label="变更为" className="text-muted-foreground size-3.5" />
+                    {display(key, entry.after, unit)}
+                  </span>
                 </div>
               ))}
             {detailKeys
@@ -273,7 +276,7 @@ function ReadingForm({
           <DialogDescription>
             {stationOptions(stations).label(station)}
             {reentry && `（${station.id}）`} · {period}
-            {history && ` · ${unit}`}
+            {history && isPlan && ` · ${unit}`}
             {target.version && ` · V${target.version}`}
           </DialogDescription>
         </DialogHeader>

@@ -61,7 +61,7 @@ test("虚构日报修订前后的缺报、零值与十分位同时可见", () =>
   assert.match(detail.replace(/<[^>]+>/g, ""), /日上网电量（万 kWh）12\.34567日下网电量（万 kWh）0\.02014/);
   const history = renderToStaticMarkup(createElement(ChangeList, { changes: [change], unit: "kWh" }));
   const text = history.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-  assert.match(text, /V2 · 修订.*上网电量 — 123,456\.7 下网电量 0 201\.4/);
+  assert.match(text, /V2 · 修订.*上网电量 — 123,456\.7 kWh 下网电量 0 kWh 201\.4 kWh/);
   const trend = renderToStaticMarkup(
     createElement(DailyTrend, {
       data: { month: "2028-04", calendarDays: 30, days: [day, { ...day, date: "2028-04-04", exportKwh: 0 }] },
@@ -72,6 +72,26 @@ test("虚构日报修订前后的缺报、零值与十分位同时可见", () =>
   assert.ok(trend.includes("2028-04-02，实绩 12.34567 万 kWh"));
   assert.ok(trend.includes("2028-04-03，实绩 无数据"));
   assert.ok(trend.includes("2028-04-04，实绩 0 万 kWh"));
+});
+
+test("虚构日报修订按所选单位显示发电读数，限电和明细沿用各自口径", () => {
+  const entry = { version: 2, role: "operator" as const, reason: "虚构修订", at: "2028-04-03T09:00:00+08:00" };
+  const render = (change: Change, unit: "kWh" | "万 kWh") =>
+    renderToStaticMarkup(createElement(ChangeList, { changes: [change], unit }))
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ");
+  const generation = { ...entry, before: { generationKwh: 0 }, after: { generationKwh: 10000 } };
+  assert.match(render(generation, "kWh"), /发电量 0 kWh 10,000 kWh/);
+  assert.match(render(generation, "万 kWh"), /发电量 0\.0000 万 kWh 1\.0000 万 kWh/);
+  const independent = {
+    ...entry,
+    before: { exportKwh: 123456.7, limited: false },
+    after: { exportKwh: null, limited: true, details: { peakLoadMW: 2, dispatchLimitLossKwh: 0 } },
+  };
+  assert.match(
+    render(independent, "万 kWh"),
+    /上网电量 12\.34567 万 kWh — 限电状态 未限电 限电 日最高负荷（MW） 原值 — 现值 2 日调度限负荷损失电量（万 kWh） 原值 — 现值 0\.0000 虚构修订/,
+  );
 });
 
 test("虚构年报月行及导出保留上下网实际第五位", () => {
