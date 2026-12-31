@@ -3,7 +3,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { trimFormText } from "@/lib/service-text";
 
-import { type DailyTimes, timeLabels, timeValues } from "./daily-times";
+import type { DailyTimes } from "./daily-times";
 import { amount, type DailyDetails, decimal, parseReading, type Reading, type Unit } from "./metering";
 
 type DetailKey = keyof DailyDetails;
@@ -89,7 +89,7 @@ export function DetailFields({
   const previewUnit = unit === "万 kWh" ? "kWh" : "万 kWh";
   return (
     <fieldset disabled={disabled} className="grid min-w-0 gap-3 border-t pt-4 sm:grid-cols-2">
-      <legend className="pr-3 text-sm font-medium">当日生产情况</legend>
+      <legend className="pr-3 text-sm font-medium">当日生产情况（仅填虚构内容）</legend>
       {detailKeys.map((key) => {
         const long = key === "brief" || key === "note" || key === "onDuty";
         const kwh = isLoss(key) ? parseReading(trimFormText(inputs[key]), unit) : null;
@@ -98,27 +98,35 @@ export function DetailFields({
           id,
           value: inputs[key],
           "aria-invalid": !!errors[key],
+          "aria-describedby": errors[key] ? `${id}-error` : undefined,
           onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
             change({ ...inputs, [key]: event.target.value }),
         };
         return (
-          <div key={key} className={long ? "space-y-1.5 sm:col-span-2" : "space-y-1.5"}>
-            <Label htmlFor={id}>{detailLabel(key, unit)}</Label>
-            {long ? (
-              <Textarea
-                {...props}
-                rows={key === "brief" ? 4 : 2}
-                placeholder={`选填，最多 ${textSizes[key]} 字，仅填虚构内容`}
-              />
-            ) : (
-              <Input {...props} inputMode={key in textSizes ? "text" : "decimal"} placeholder="选填" />
-            )}
-            {errors[key] && <p className="text-destructive text-sm">{errors[key]}</p>}
-            {kwh != null && (
-              <p className="text-muted-foreground text-xs tabular-nums">
-                {amount(kwh, previewUnit)} {previewUnit}
-              </p>
-            )}
+          <div
+            key={key}
+            className={`row-span-2 grid min-w-0 grid-rows-subgrid gap-y-1.5 ${long ? "sm:col-span-2" : ""}`}
+          >
+            <Label htmlFor={id} className="self-end leading-snug">
+              {detailLabel(key, unit)}
+            </Label>
+            <div className="space-y-1.5">
+              {long ? (
+                <Textarea {...props} rows={key === "brief" ? 4 : 2} placeholder={`选填，最多 ${textSizes[key]} 字`} />
+              ) : (
+                <Input {...props} inputMode={key in textSizes ? "text" : "decimal"} placeholder="选填" />
+              )}
+              {errors[key] && (
+                <p id={`${id}-error`} className="text-destructive text-sm">
+                  {errors[key]}
+                </p>
+              )}
+              {kwh != null && (
+                <p className="text-muted-foreground text-(length:--work-label) tabular-nums">
+                  {amount(kwh, previewUnit)} {previewUnit}
+                </p>
+              )}
+            </div>
           </div>
         );
       })}
@@ -142,12 +150,8 @@ export function DailyValues({
   unit: Unit;
   times?: DailyTimes;
 }) {
-  const values = timeValues(times);
   const field = (key: DetailKey) => [detailLabel(key, unit), detailText(day.details, key, unit)];
   const rows = [
-    ["电站名称", stationName],
-    ["填报日期", day.date],
-    ...Object.values(timeLabels).map((label, index) => [label, values[index]]),
     field("weather"),
     field("irradiationMethod"),
     field("irradiationMJPerM2"),
@@ -164,16 +168,51 @@ export function DailyValues({
   ];
   const wide = [field("onDuty"), ["是否限电", limitedLabel(day.limited)], field("brief"), field("note")];
   return (
-    <dl className="bg-border grid gap-px overflow-hidden rounded-lg border text-sm sm:grid-cols-2">
-      {[...rows, ...wide].map(([label, value], index) => (
-        <div
-          key={label}
-          className={`bg-background grid min-w-0 grid-cols-[min(45%,10rem)_minmax(0,1fr)] gap-3 px-3 py-2 ${index >= rows.length ? "sm:col-span-2" : ""}`}
-        >
-          <dt className="text-muted-foreground">{label}</dt>
-          <dd className="min-w-0 [overflow-wrap:anywhere] whitespace-pre-wrap tabular-nums">{value}</dd>
+    <div className="@container grid min-w-0 gap-3 text-sm tabular-nums">
+      <dl className="flex flex-wrap gap-x-6 gap-y-1">
+        <div className="flex min-w-0 gap-2">
+          <dt className="text-muted-foreground shrink-0">电站名称</dt>
+          <dd className="font-medium wrap-anywhere">{stationName}</dd>
         </div>
-      ))}
-    </dl>
+        <div className="flex gap-2 whitespace-nowrap">
+          <dt className="text-muted-foreground">填报日期</dt>
+          <dd className="font-medium">{day.date}</dd>
+        </div>
+      </dl>
+      <div className="overflow-x-auto rounded-md border">
+        <table className="w-full text-left whitespace-nowrap text-(length:--work-body) [&_:is(th,td)]:px-3 [&_:is(th,td)]:py-1.5 [&_th]:font-medium">
+          <thead className="bg-muted">
+            <tr>
+              <th scope="col">记录时间（东八区）</th>
+              <th scope="col">首次填报</th>
+              <th scope="col">最近修订</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {[
+              ["发电日报", times?.generationFirstAt, times?.generationRevisedAt],
+              ["独立电量日报", times?.independentFirstAt, times?.independentRevisedAt],
+            ].map(([source, first, revised]) => (
+              <tr key={source}>
+                <th scope="row">{source}</th>
+                <td>{first || "—"}</td>
+                <td>{revised || "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <dl className="bg-border grid gap-px rounded-lg border @[740px]:grid-cols-2">
+        {[...rows, ...wide].map(([label, value], index) => (
+          <div
+            key={label}
+            className={`bg-card grid min-w-0 grid-cols-[min(48%,11rem)_minmax(0,1fr)] gap-3 px-3 py-1.5 ${index >= rows.length ? "col-span-full" : ""}`}
+          >
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="min-w-0 [overflow-wrap:anywhere] whitespace-pre-wrap tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }

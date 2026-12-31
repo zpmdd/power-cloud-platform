@@ -38,7 +38,11 @@ test("虚构日报的列表、小窗和筛选导出按来源显示所属日之�
   assert.ok(cells.includes(`发电　${times.generationFirstAt}`));
   assert.ok(cells.includes(`独立电量　${times.independentRevisedAt}`));
   assert.ok(detail.includes(`填报日期${day.date}`));
-  assert.ok(detail.includes(`独立电量日报最近修订（东八区）${times.independentRevisedAt}`));
+  assert.ok(detail.includes("记录时间（东八区）首次填报最近修订"));
+  assert.ok(detail.includes(`发电日报${times.generationFirstAt}—`));
+  assert.ok(detail.includes(`独立电量日报${times.independentFirstAt}${times.independentRevisedAt}`));
+  const undated = renderToStaticMarkup(createElement(DailyValues, { day, stationName, unit: "kWh" }));
+  assert.ok(undated.replace(/<[^>]+>/g, "").includes("发电日报——独立电量日报——"));
   const csv = csvText(stationName, ["所属日", ...Object.values(timeLabels)], [[day.date, ...timeValues(times)]]);
   assert.equal(
     csv.split("\r\n")[1],

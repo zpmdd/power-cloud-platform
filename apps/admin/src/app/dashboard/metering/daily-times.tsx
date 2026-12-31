@@ -5,7 +5,7 @@ import { ReportBasis } from "../reports/energy-chart";
 export function DailyBasis({ children }: { children?: ReactNode }) {
   return (
     <ReportBasis label="日报口径">
-      <p>虚构日报按东八区所属日查询和导出。发电与独立电量分别记录填报、修订时刻，未记录的时刻留空。</p>
+      <p>按东八区所属日查询和导出。发电与独立电量分别记录填报、修订时刻，未记录的时刻在详情中显示为 —，导出留空。</p>
       <p>缺报为 —，实报零值保留。两份日报都未报的日期不列出，限电状态以填报值为准。</p>
       {children}
     </ReportBasis>

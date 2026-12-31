@@ -158,7 +158,7 @@ export function ProgressDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>整组考核进度</DialogTitle>
+          <DialogTitle>{editable ? "登记整组考核进度" : "整组考核进度"}</DialogTitle>
           <DialogDescription>整组进度不改动原单或逐笔确认状态，不参与结算。</DialogDescription>
         </DialogHeader>
         <div className="space-y-1 text-sm wrap-anywhere">
@@ -189,9 +189,10 @@ export function ProgressDialog({
         )}
         {editable && (
           <>
-            <div className="flex items-center gap-2 text-sm">
-              新进度
+            <div className="grid gap-2 text-sm [&_button]:w-full">
+              <Label htmlFor="progress-status">新进度</Label>
               <Choice
+                id="progress-status"
                 label="登记整组考核状态"
                 options={{ none: "请选择", ...progressLabels }}
                 value={status}
@@ -202,19 +203,21 @@ export function ProgressDialog({
                 disabled={busy}
               />
             </div>
-            <Label htmlFor="progress-reason">变更原因</Label>
-            <Textarea
-              id="progress-reason"
-              required
-              maxLength={1000}
-              value={reason}
-              disabled={busy}
-              onChange={(event) => {
-                setReason(event.target.value);
-                setConfirmed(false);
-              }}
-            />
-            <Label className="items-start">
+            <div className="space-y-2">
+              <Label htmlFor="progress-reason">变更原因</Label>
+              <Textarea
+                id="progress-reason"
+                required
+                maxLength={1000}
+                value={reason}
+                disabled={busy}
+                onChange={(event) => {
+                  setReason(event.target.value);
+                  setConfirmed(false);
+                }}
+              />
+            </div>
+            <Label className="items-start leading-snug">
               <input
                 type="checkbox"
                 checked={confirmed}

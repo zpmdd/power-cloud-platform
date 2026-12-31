@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { ChevronDown, History, PencilLine, Plus } from "lucide-react";
 
@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 import { type Energy, number, reconcile } from "@/lib/power";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { EmptyPlanDialog } from "../metering/plan-change";
 import type { PlanCheck } from "../metering/plan-trace";
@@ -39,7 +40,11 @@ function MissingDates({ dates }: { dates: string[] }) {
           缺报 {dates.length} 天<ChevronDown />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-64 gap-2 p-3" aria-label="缺报日期">
+      <PopoverContent
+        collisionPadding={12}
+        className="max-h-(--radix-popover-content-available-height) w-64 max-w-[calc(100vw-1.5rem)] gap-2 overflow-y-auto p-3"
+        aria-label="缺报日期"
+      >
         <h3 className="text-sm font-medium">{dates[0].slice(0, 7)} 缺报日期</h3>
         <p className="text-sm leading-6 tabular-nums">{dates.map((date) => date.slice(-2)).join("、")} 日</p>
       </PopoverContent>
@@ -60,6 +65,7 @@ export function GenerationControls({
 }) {
   const { role, station } = useStation();
   const [action, setAction] = useState<"plan" | "fill" | "history">();
+  const planTrigger = useRef<HTMLButtonElement>(null);
   const close = () => setAction(undefined);
   const canWrite = role === "operator";
   const exists = data.planKwh !== null;
@@ -81,7 +87,14 @@ export function GenerationControls({
     return refresh;
   };
   const editor = (action === "plan" || action === "fill") && (
-    <GenerationEditor data={data} fill={action === "fill"} close={close} refresh={refresh} onFilled={onFilled} />
+    <GenerationEditor
+      data={data}
+      fill={action === "fill"}
+      close={close}
+      refresh={refresh}
+      onFilled={onFilled}
+      onCloseAutoFocus={action === "plan" ? (event) => restoreButtonFocus(planTrigger.current, event) : undefined}
+    />
   );
 
   return (
@@ -100,13 +113,27 @@ export function GenerationControls({
           </span>
         )}
         {exists && (
-          <Button size="sm" variant="ghost" onClick={() => setAction("history")}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={(event) => {
+              planTrigger.current = event.currentTarget;
+              setAction("history");
+            }}
+          >
             <History />
             计划历史
           </Button>
         )}
         {canWrite && (
-          <Button size="sm" variant="outline" onClick={() => setAction("plan")}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={(event) => {
+              planTrigger.current = event.currentTarget;
+              setAction("plan");
+            }}
+          >
             {exists ? <PencilLine /> : <Plus />}
             {exists ? "修订计划" : "新建发电计划"}
           </Button>

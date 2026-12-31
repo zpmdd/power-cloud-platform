@@ -10,6 +10,7 @@ import { isSnapshot, stationPath } from "@/lib/api";
 import { type Day, type Energy, number, reconcile, signed } from "@/lib/power";
 
 import { ExportButton, MonthSelect, PageHeading } from "../../_components/controls";
+import { restoreButtonFocus } from "../../_components/return-focus";
 import { useStation } from "../../_components/scope";
 import { Empty, Pending } from "../../_components/state";
 import { GenerationControls, matchesMonth } from "../../daily/generation-controls";
@@ -30,7 +31,7 @@ export function EnergyReport({ daily = false }: { daily?: boolean }) {
 function ReportMonth({ daily }: { daily: boolean }) {
   const { month, role, station, update } = useStation();
   const report = useResource<MonthlyReport>(role, stationPath(station.id, `energy?month=${month}&includeGeneration=1`));
-  const [dialog, setDialog] = useState<{ day: Day; view: DayView }>();
+  const [dialog, setDialog] = useState<{ day: Day; view: DayView; trigger?: HTMLElement }>();
   const [selectedDate, setSelectedDate] = useState<string>();
   const raw = report.data;
   const inScope =
@@ -57,7 +58,8 @@ function ReportMonth({ daily }: { daily: boolean }) {
   const snapshot = !legacy && isSnapshot(energy?.snapshot) ? energy.snapshot : undefined;
   const selected = energy && !daily ? selectedDay(energy.days, selectedDate) : undefined;
   function open(day: Day, view: DayView) {
-    setDialog({ day, view });
+    const active = document.activeElement;
+    setDialog({ day, view, trigger: view === "history" && active instanceof HTMLElement ? active : undefined });
   }
   function refresh() {
     reload(energy ? selected?.date : selectedDate);
@@ -109,7 +111,7 @@ function ReportMonth({ daily }: { daily: boolean }) {
               day={dialog.day}
               close={() => setDialog(undefined)}
               refresh={refresh}
-              edit={() => open(dialog.day, "edit")}
+              edit={() => setDialog({ ...dialog, view: "edit" })}
             />
           )}
           {dialog && (dialog.view === "edit" || !state) && (
@@ -117,6 +119,9 @@ function ReportMonth({ daily }: { daily: boolean }) {
               day={dialog.day}
               energy={energy}
               view={dialog.view}
+              onCloseAutoFocus={
+                dialog.trigger && state ? (event) => restoreButtonFocus(dialog.trigger ?? null, event) : undefined
+              }
               close={() => setDialog(undefined)}
               refresh={refresh}
               saved={(next) => {

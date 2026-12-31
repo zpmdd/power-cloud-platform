@@ -1,4 +1,4 @@
-import { ArrowRight, RefreshCw } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -166,7 +166,7 @@ export function PlanHistory(props: HistoryProps) {
   return (
     <>
       {changed && (
-        <p role="status" className="bg-muted rounded-md p-2 text-xs">
+        <p role="status" className="bg-muted rounded-md p-2 text-sm">
           计划已更新。下方为最新值，请刷新年表同步。
         </p>
       )}
@@ -255,7 +255,6 @@ export function PlanDetail({ row, unit, refresh }: Props & { refresh: () => void
         <DialogFooter>
           <DialogClose asChild>
             <Button variant="outline" onClick={refresh}>
-              <RefreshCw />
               刷新年表
             </Button>
           </DialogClose>

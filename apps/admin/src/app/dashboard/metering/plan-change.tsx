@@ -119,7 +119,7 @@ export function PlanChangeForm({
             <p className="wrap-anywhere whitespace-pre-wrap">原撤回原因　{trace.lastWithdrawal?.reason}</p>
           </>
         )}
-        <p>只处理这一月、这一种计划。实际电量、其他计划、年度备注和原月历史均保留。</p>
+        <p>仅变更本月该项计划，保留实绩、其他计划、年度备注和原月历史。</p>
         <details>
           <summary className="cursor-pointer">查看原月版本和依据</summary>
           <PlanVersions history={trace} unit="kWh" />
@@ -148,20 +148,22 @@ export function PlanChangeForm({
           {next === 0 && <p className="text-muted-foreground text-sm">将登记为零计划。</p>}
         </div>
       )}
-      <Label htmlFor="plan-change-reason">{title}原因</Label>
-      <Textarea
-        id="plan-change-reason"
-        required
-        maxLength={1000}
-        value={reason}
-        disabled={busy}
-        onChange={(event) => {
-          explain(event.target.value);
-          confirm(false);
-          guard.onEdit(Boolean(event.target.value || value));
-        }}
-      />
-      <Label className="leading-5">
+      <div className="space-y-2">
+        <Label htmlFor="plan-change-reason">{title}原因</Label>
+        <Textarea
+          id="plan-change-reason"
+          required
+          maxLength={1000}
+          value={reason}
+          disabled={busy}
+          onChange={(event) => {
+            explain(event.target.value);
+            confirm(false);
+            guard.onEdit(Boolean(event.target.value || value));
+          }}
+        />
+      </div>
+      <Label className="items-start leading-snug">
         <input
           type="checkbox"
           checked={confirmed}

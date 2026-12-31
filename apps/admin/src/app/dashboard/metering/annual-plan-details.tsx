@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { toast } from "sonner";
 
@@ -34,6 +34,10 @@ export function AnnualPlanDetails({ line, label, editable, close, reload }: Prop
   const { site, year, kind, annualNote } = line;
   const displayedNote = annualNote ? (annualNote.note ?? "未提供") : "当前服务未提供年度备注";
   const [editing, setEditing] = useState(false);
+  const noteInput = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (editing) noteInput.current?.focus();
+  }, [editing]);
   const [value, setValue] = useState(annualNote?.note ?? "");
   const { busy, failure, execute } = useOperation();
   const note = trimFormText(value) || null;
@@ -107,6 +111,7 @@ export function AnnualPlanDetails({ line, label, editable, close, reload }: Prop
               {editing ? (
                 <>
                   <Textarea
+                    ref={noteInput}
                     aria-label="年度备注"
                     placeholder="选填，最多 1000 字"
                     maxLength={1000}

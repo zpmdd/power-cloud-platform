@@ -126,8 +126,9 @@ export function TraceDialog(props: Props) {
               else setLookup(input.trim());
             }}
           >
-            <span className="font-medium">原电站</span>
+            <Label htmlFor="trace-site">原电站</Label>
             <Choice
+              id="trace-site"
               label="原电站"
               value={siteId}
               options={Object.fromEntries(props.sites.map((s) => [s.id, s.name]))}
@@ -172,19 +173,21 @@ export function TraceDialog(props: Props) {
               撤回后，该站 {trace.month} 的{kinds[trace.record.kind]}有效记录减少一笔，{kinds[trace.record.kind]}
               合计减少 {yuan(trace.record.amountFen)} 元。明细、年度汇总和导出均不再计入。保留原号，不自动重录。
             </p>
-            <Label htmlFor="withdrawal-reason">撤回原因（必填）</Label>
-            <Textarea
-              id="withdrawal-reason"
-              maxLength={1000}
-              required
-              value={reason}
-              disabled={busy || !!failure}
-              onChange={(event) => {
-                setReason(event.target.value);
-                setConfirmed(false);
-              }}
-            />
-            <Label className="items-start">
+            <div className="space-y-2">
+              <Label htmlFor="withdrawal-reason">撤回原因（必填）</Label>
+              <Textarea
+                id="withdrawal-reason"
+                maxLength={1000}
+                required
+                value={reason}
+                disabled={busy || !!failure}
+                onChange={(event) => {
+                  setReason(event.target.value);
+                  setConfirmed(false);
+                }}
+              />
+            </div>
+            <Label className="items-start leading-snug">
               <input
                 type="checkbox"
                 checked={confirmed}

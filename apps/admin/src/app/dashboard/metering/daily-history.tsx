@@ -1,12 +1,11 @@
 import { useState } from "react";
 
-import { History } from "lucide-react";
-
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -134,31 +133,34 @@ export function DailyHistoryButton({
     <Dialog open={day !== undefined} onOpenChange={(open) => setDay(open ? (initial ?? endDate) : undefined)}>
       <DialogTrigger asChild>
         <Button type="button" size="sm" variant="outline">
-          <History />
           按日查留痕
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-2xl">
+      <DialogContent className="wrap-anywhere sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>独立日报原日留痕</DialogTitle>
           <DialogDescription>
-            {station.name}（{station.id}） · {startDate} 至 {endDate}（东八区） · 不受限电条件影响
+            {station.name}（{station.id}） · {startDate === endDate ? startDate : `${startDate} 至 ${endDate}`}
+            （东八区） · 不受限电条件影响
           </DialogDescription>
         </DialogHeader>
-        <Label htmlFor="independent-history-day">日报原日期</Label>
-        <Input
-          id="independent-history-day"
-          type="date"
-          min={startDate}
-          max={endDate}
-          value={day ?? ""}
-          onChange={(event) => setDay(event.target.value)}
-        />
+        <div className="space-y-2">
+          <Label htmlFor="independent-history-day">日报原日期</Label>
+          <Input
+            id="independent-history-day"
+            type="date"
+            min={startDate}
+            max={endDate}
+            value={day ?? ""}
+            onChange={(event) => setDay(event.target.value)}
+          />
+        </div>
         {day && day.length === 10 && day >= startDate && day <= endDate ? (
           <OriginalHistory date={day} unit={unit} />
         ) : (
           <p>请在查询区间内选择原日期。</p>
         )}
+        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );

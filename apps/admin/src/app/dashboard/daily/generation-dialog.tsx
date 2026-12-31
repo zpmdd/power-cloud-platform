@@ -138,7 +138,8 @@ export function GenerationEditor({
   close,
   refresh,
   onFilled,
-}: DialogProps & { fill: boolean; onFilled: (date: string) => void }) {
+  onCloseAutoFocus,
+}: DialogProps & { fill: boolean; onFilled: (date: string) => void; onCloseAutoFocus?: (event: Event) => void }) {
   const { role, station } = useStation();
   const [date, setDate] = useState(data.missingDates.length === 1 ? data.missingDates[0] : "");
   const [value, setValue] = useState(fill ? "" : String(data.planKwh ?? ""));
@@ -194,6 +195,7 @@ export function GenerationEditor({
       }}
     >
       <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
         className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md"
         showCloseButton={!busy}
       >
@@ -243,7 +245,7 @@ export function GenerationEditor({
               placeholder="0 至 1,000,000,000 的整数"
             />
             {value && !valid && <p className="text-destructive text-sm">请输入 0 至 1,000,000,000 的整数。</p>}
-            {unchanged && <p className="text-muted-foreground text-sm">电量与当前计划相同。</p>}
+            {unchanged && reason.trim() && <p className="text-muted-foreground text-sm">电量与当前计划相同。</p>}
           </div>
           <div className="space-y-2">
             <Label htmlFor="generation-reason">{fill ? "补录原因" : "计划依据或调整原因"}</Label>

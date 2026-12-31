@@ -7,6 +7,7 @@ import { useResource } from "@/hooks/use-resource";
 import { ApiError, jsonRequest, stationPath } from "@/lib/api";
 
 import { MonthSelect, PageHeading } from "../_components/controls";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
@@ -33,6 +34,13 @@ export default function Page() {
   const [start, setStart] = useState("1");
   const [end, setEnd] = useState("12");
   const [target, setTarget] = useState<Target>();
+  const planTrigger = useRef<HTMLElement | null>(null);
+  function openPlan(next: Target) {
+    // 空月核对后会更换弹窗，保留月表或年表的原入口。
+    const active = document.activeElement;
+    planTrigger.current = active instanceof HTMLElement ? active : null;
+    setTarget(next);
+  }
   const reloadRange = useRef<(() => void) | null>(null);
   const year = month.slice(0, 4);
   const plans = view === "plans";
@@ -156,7 +164,7 @@ export default function Page() {
                 kind={kind}
                 choose={setKind}
                 unit={unit}
-                open={setTarget}
+                open={openPlan}
                 daily={() => setView("daily")}
               />
             </TabsContent>
@@ -172,7 +180,7 @@ export default function Page() {
               unit={unit}
               kind={kind}
               refresh={refresh}
-              open={setTarget}
+              open={openPlan}
               visit={(period) => {
                 update({ month: period });
                 setView("month");
@@ -184,6 +192,11 @@ export default function Page() {
       {target && (
         <ReadingDialog
           target={target}
+          onCloseAutoFocus={
+            target.kind === "plans" && target.version === null
+              ? (event) => restoreButtonFocus(planTrigger.current, event)
+              : undefined
+          }
           unit={unit}
           close={() => setTarget(undefined)}
           refresh={refresh}

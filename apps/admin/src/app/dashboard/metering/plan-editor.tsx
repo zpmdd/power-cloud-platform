@@ -65,7 +65,7 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
           if (edited) event.preventDefault();
         }}
         showCloseButton={!locked}
-        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere"
+        className="wrap-anywhere sm:max-w-md"
       >
         <DialogHeader>
           <DialogTitle>{titles[mode]}</DialogTitle>
@@ -74,9 +74,10 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
             {history && " · 含已撤回月份"}
           </DialogDescription>
         </DialogHeader>
-        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 text-sm [&_button]:w-full">
-          电站名称
+        <div className="grid min-w-0 items-center gap-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-3 [&_button]:w-full">
+          <Label htmlFor="plan-station">电站名称</Label>
           <Choice
+            id="plan-station"
             disabled={locked || edited || fixed}
             label="计划电站"
             value={id}
@@ -86,8 +87,9 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
               if (history) setPeriod("*");
             }}
           />
-          类型
+          <Label htmlFor="plan-kind">计划类型</Label>
           <Choice
+            id="plan-kind"
             disabled={locked || edited || fixed}
             label="计划类型"
             value={line.kind}
@@ -97,8 +99,9 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
               if (history) setPeriod("*");
             }}
           />
-          {create ? "空缺月份" : "计划月份"}
+          <Label htmlFor="plan-month">{create ? "空缺月份" : "计划月份"}</Label>
           <Choice
+            id="plan-month"
             disabled={locked || edited}
             label="计划月份"
             value={selected?.month ?? "*"}
@@ -285,18 +288,20 @@ function OrdinaryForm({
           </p>
         )}
       </div>
-      <Label htmlFor="plan-reason">{kwh === null ? "新增依据" : "修改原因"}</Label>
-      <Textarea
-        id="plan-reason"
-        value={reason}
-        maxLength={1000}
-        required
-        disabled={busy}
-        onChange={(e) => {
-          explain(e.target.value);
-          onEdit(value !== initial || !!e.target.value);
-        }}
-      />
+      <div className="space-y-2">
+        <Label htmlFor="plan-reason">{kwh === null ? "新增依据" : "修改原因"}</Label>
+        <Textarea
+          id="plan-reason"
+          value={reason}
+          maxLength={1000}
+          required
+          disabled={busy}
+          onChange={(e) => {
+            explain(e.target.value);
+            onEdit(value !== initial || !!e.target.value);
+          }}
+        />
+      </div>
       <Failure failure={failure} onRefresh={refresh} />
       <DialogFooter>
         <Button type="button" disabled={busy} variant="outline" onClick={cancel}>

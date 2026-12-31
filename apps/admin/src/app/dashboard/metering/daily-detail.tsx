@@ -1,4 +1,6 @@
-import { ChevronDown, RefreshCw } from "lucide-react";
+import { useRef } from "react";
+
+import { ChevronDown } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -40,7 +42,7 @@ function SourceHistory({
   if (!source)
     return (
       <p className="text-muted-foreground rounded-lg border border-dashed px-3 py-2.5 text-sm">
-        {name} · {independent ? "暂无有效日值，可按日查留痕" : "当日未报"}
+        {name} · {independent ? "暂无有效日值" : "当日未报"}
       </p>
     );
   const count = source.history.length;
@@ -111,6 +113,7 @@ export function DailyDetail({
   refresh: () => void;
 }) {
   const { role, station, stations } = useStation();
+  const heading = useRef<HTMLHeadingElement>(null);
   const result = useResource<(Partial<Detail> & { stationId: string }) | null>(
     role,
     stationPath(station.id, `metering/daily/${row.date}`),
@@ -122,7 +125,7 @@ export function DailyDetail({
       : undefined;
   const mismatch = data !== undefined && !detail;
   const changed =
-    detail && (row.generationVersion !== detail.day.generationVersion || row.version !== detail.day.version);
+    !!detail && (row.generationVersion !== detail.day.generationVersion || row.version !== detail.day.version);
   return (
     <Dialog
       open
@@ -130,34 +133,44 @@ export function DailyDetail({
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] min-w-0 grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-4xl">
+      <DialogContent
+        className="grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-4xl"
+        onOpenAutoFocus={(event) => {
+          if (!heading.current) return;
+          event.preventDefault();
+          heading.current.focus();
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>生产日报详情</DialogTitle>
-          <DialogDescription>调度限负荷与设备故障损失单列，不与原读数相加。</DialogDescription>
+          <DialogTitle ref={heading} tabIndex={-1}>
+            生产日报详情
+          </DialogTitle>
+          <DialogDescription>调度限负荷与设备故障损失单列，不计入原读数。</DialogDescription>
         </DialogHeader>
-        {changed && (
-          <p role="status" className="bg-muted rounded-lg p-3 text-sm">
-            本日数据已更新，详情展示最新版本。请刷新列表。
-          </p>
-        )}
-        {detail ? (
-          <>
-            <DailyValues
-              day={detail.day}
-              times={detail.times}
-              stationName={stationOptions(stations).label(station)}
-              unit={unit}
-            />
-            <DayValues detail={detail} unit={unit} />
-          </>
-        ) : (
-          <Pending reload={result.reload} error={mismatch ? "返回的电站或日期与所选日报不符。" : result.error} />
-        )}
+        <div className="-mx-1 min-h-0 space-y-3 overflow-y-auto overscroll-contain px-1">
+          {changed && (
+            <p role="status" className="bg-muted rounded-lg p-3 text-sm">
+              本日数据已更新，详情展示最新版本。请刷新列表。
+            </p>
+          )}
+          {detail ? (
+            <>
+              <DailyValues
+                day={detail.day}
+                times={detail.times}
+                stationName={stationOptions(stations).label(station)}
+                unit={unit}
+              />
+              <DayValues detail={detail} unit={unit} />
+            </>
+          ) : (
+            <Pending reload={result.reload} error={mismatch ? "返回的电站或日期与所选日报不符。" : result.error} />
+          )}
+        </div>
         <DialogFooter>
           <DailyHistoryButton startDate={row.date} endDate={row.date} unit={unit} />
           {changed && (
             <Button variant="outline" onClick={refresh}>
-              <RefreshCw />
               刷新列表
             </Button>
           )}

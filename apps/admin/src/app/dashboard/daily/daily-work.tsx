@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type Ref, useRef, useState } from "react";
 
 import { PencilLine, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -15,6 +15,7 @@ import { ApiError, isSnapshot, jsonRequest, stationPath } from "@/lib/api";
 import { stationOptions } from "@/lib/station-options";
 
 import { MonthSelect, PageHeading } from "../_components/controls";
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
 import { useBusinessView } from "../_components/workspace/business-view";
@@ -89,7 +90,9 @@ function AddReport({
   days,
   automatic,
   open,
+  trigger,
 }: {
+  trigger: Ref<HTMLButtonElement>;
   filters: Filters;
   days: Reading[];
   automatic: boolean;
@@ -153,7 +156,7 @@ function AddReport({
   }
   return (
     <>
-      <Button size="sm" onClick={add} disabled={busy}>
+      <Button ref={trigger} size="sm" onClick={add} disabled={busy}>
         <Plus />
         {busy ? "核对日期中…" : "新增"}
       </Button>
@@ -192,6 +195,7 @@ function ProductionList() {
   const [selected, setSelected] = useState<Reading[]>([]);
   const [lastDay, setLastDay] = useState<string | undefined>(undefined);
   const [dialog, setDialog] = useState<Reading | Edit>();
+  const addButton = useRef<HTMLButtonElement>(null);
   const detail = dialog && "date" in dialog ? dialog : undefined;
   const edit = dialog && "kind" in dialog ? dialog : undefined;
   const error = rangeError(filters);
@@ -280,6 +284,7 @@ function ProductionList() {
                 {writable && (
                   <>
                     <AddReport
+                      trigger={addButton}
                       key={`${stationChosen}:${automatic}:${query}:${data.snapshot}`}
                       automatic={automatic}
                       filters={filters}
@@ -510,6 +515,7 @@ function ProductionList() {
           target={edit}
           list={list}
           availableDates={edit.availableDates}
+          onCloseAutoFocus={edit.availableDates ? (event) => restoreButtonFocus(addButton.current, event) : undefined}
           unit={unit}
           close={() => setDialog(undefined)}
           refresh={reload}

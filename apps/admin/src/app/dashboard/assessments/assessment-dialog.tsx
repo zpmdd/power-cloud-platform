@@ -137,8 +137,10 @@ export function AssessmentDialog({
   close,
   refresh,
   target,
+  onCloseAutoFocus,
 }: {
   selection: Selection;
+  onCloseAutoFocus?: (event: Event) => void;
   target?: { id: string; name: string; month: string };
   close: () => void;
   refresh: () => void;
@@ -232,14 +234,18 @@ export function AssessmentDialog({
       }}
     >
       <DialogContent
-        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-2xl"
+        className="wrap-anywhere sm:max-w-2xl [&_label]:leading-snug"
+        onCloseAutoFocus={onCloseAutoFocus}
         showCloseButton={!busy}
       >
         <DialogHeader>
-          <DialogTitle>{register ? "登记奖惩" : "考核明细"}</DialogTitle>
+          <DialogTitle>
+            {register ? "登记奖惩" : "考核明细"}
+            {!register && writing && ` · ${actionLabel}`}
+          </DialogTitle>
           <DialogDescription>
             {station.name} · {monthLabel(month)}
-            {register && " · 虚构登记，不参与结算"}
+            {register && " · 登记后待处理，不参与结算"}
           </DialogDescription>
         </DialogHeader>
         {path && !detail.data && <Pending {...detail} />}
@@ -368,10 +374,13 @@ export function AssessmentDialog({
                       value={value}
                       placeholder="输入正整数"
                       aria-invalid={Boolean(value) && !validValue}
+                      aria-describedby={value && !validValue ? "assessment-value-error" : undefined}
                       onChange={(event) => setValue(event.target.value)}
                     />
                     {value && !validValue && (
-                      <p className="text-destructive text-sm">请输入 1 至 999,999,999 的整数。</p>
+                      <p id="assessment-value-error" className="text-destructive text-sm">
+                        请输入 1 至 999,999,999 的整数。
+                      </p>
                     )}
                   </div>
                   <div className="space-y-2">
@@ -425,9 +434,7 @@ export function AssessmentDialog({
               </>
             )}
             {attach && (
-              <p className="text-muted-foreground text-sm">
-                此待处理记录可补登一次原单，保留台账数值、单价和附件。补登不会确认处理。
-              </p>
+              <p className="text-muted-foreground text-sm">仅可补登一次，保留台账数值、单价和附件，记录仍待处理。</p>
             )}
             {withOriginal && (
               <OriginalFields

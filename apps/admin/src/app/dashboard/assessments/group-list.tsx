@@ -1,4 +1,4 @@
-import { type MouseEventHandler, useCallback, useState } from "react";
+import { type MouseEventHandler, useCallback, useRef, useState } from "react";
 
 import { Plus } from "lucide-react";
 
@@ -11,10 +11,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isSnapshot, jsonRequest, stationPath } from "@/lib/api";
 import type { Role, Station } from "@/lib/power";
 
+import { restoreButtonFocus } from "../_components/return-focus";
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
 import { ViewHint } from "../_components/view-hint";
@@ -69,7 +71,17 @@ async function readGroups(site: Station, role: Role, signal: AbortSignal, query:
 type Scope = ReturnType<typeof useYearQuery<typeof defaults>>;
 type SiteReport = Awaited<ReturnType<typeof readGroups>>;
 
-function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Scope; close: () => void }) {
+function Register({
+  reports,
+  scope,
+  close,
+  onCloseAutoFocus,
+}: {
+  reports: SiteReport[];
+  scope: Scope;
+  close: () => void;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
   const { station, month } = useStation();
   const { label, filters } = scope;
   const range = months.slice(Number(filters.start) - 1, Number(filters.end));
@@ -91,6 +103,7 @@ function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Sco
         target={{ id, name: label(target.site), month: `${filters.year}-${period.padStart(2, "0")}` }}
         close={close}
         refresh={scope.reload}
+        onCloseAutoFocus={onCloseAutoFocus}
       />
     );
   return (
@@ -100,21 +113,24 @@ function Register({ reports, scope, close }: { reports: SiteReport[]; scope: Sco
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere">
+      <DialogContent className="wrap-anywhere sm:max-w-md">
         <DialogHeader>
           <DialogTitle>新增考核</DialogTitle>
-          <DialogDescription>{filters.year} 年 · 新增记录为待处理</DialogDescription>
+          <DialogDescription>
+            {filters.year} 年 {filters.start} 月{filters.start !== filters.end && `至 ${filters.end} 月`}
+          </DialogDescription>
         </DialogHeader>
-        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 text-sm [&_button]:w-full">
-          电站名称
+        <div className="grid min-w-0 items-center gap-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-3 [&_button]:w-full">
+          <Label htmlFor="registration-site">电站名称</Label>
           <Choice
+            id="registration-site"
             label="登记电站"
             value={id}
             change={setId}
             options={Object.fromEntries(reports.map((r) => [r.site.id, label(r.site)]))}
           />
-          考核月份
-          <Choice label="登记月份" value={period} change={setPeriod} options={options(range)} />
+          <Label htmlFor="registration-month">考核月份</Label>
+          <Choice id="registration-month" label="登记月份" value={period} change={setPeriod} options={options(range)} />
         </div>
         {!target?.items.length && <Empty>所选电站暂无可登记的考核项。</Empty>}
         <DialogFooter>
@@ -177,6 +193,7 @@ function List({ scope }: { scope: Scope }) {
     .sort((a, b) => b.month.localeCompare(a.month));
   const { visible, pager } = useTableRows(groups, {});
   const [dialog, open] = useState<GroupView | "add" | "lookup" | null>(null);
+  const registerButton = useRef<HTMLButtonElement>(null);
   const traceSites =
     reports
       ?.filter((r) => r.supportsRecordTrace === true)
@@ -200,7 +217,7 @@ function List({ scope }: { scope: Scope }) {
           reports && (
             <>
               {role === "operator" && (
-                <Button size="sm" disabled={!reports.length} onClick={() => open("add")}>
+                <Button ref={registerButton} size="sm" disabled={!reports.length} onClick={() => open("add")}>
                   <Plus />
                   新增
                 </Button>
@@ -387,7 +404,14 @@ function List({ scope }: { scope: Scope }) {
           {pager}
         </>
       )}
-      {dialog === "add" && reports && <Register reports={reports} scope={scope} close={close} />}
+      {dialog === "add" && reports && (
+        <Register
+          reports={reports}
+          scope={scope}
+          close={close}
+          onCloseAutoFocus={(event) => restoreButtonFocus(registerButton.current, event)}
+        />
+      )}
       {dialog === "lookup" && traceSites.length > 0 && <TraceDialog sites={traceSites} close={close} />}
       {dialog && typeof dialog === "object" && (
         <GroupDetail {...dialog} report={groupReport} name={label(dialog.group.site)} close={close} reload={reload} />

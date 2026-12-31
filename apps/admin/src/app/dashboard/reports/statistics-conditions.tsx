@@ -71,7 +71,12 @@ function PeriodPicker({
           {value}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" aria-label={`选择${label}`} className="w-64 max-w-[calc(100vw-1rem)] gap-2">
+      <PopoverContent
+        align="start"
+        collisionPadding={12}
+        aria-label={`选择${label}`}
+        className="max-h-(--radix-popover-content-available-height) w-64 max-w-[calc(100vw-1.5rem)] gap-2 overflow-y-auto"
+      >
         {!range && (
           <div className="flex items-center justify-between text-sm font-medium tabular-nums">
             <Button

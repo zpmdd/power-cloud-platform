@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
-import { ArrowRight, History } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -50,6 +50,7 @@ export function RevisionDialog({
   day,
   energy,
   view,
+  onCloseAutoFocus,
   saved,
   close,
   refresh,
@@ -57,6 +58,7 @@ export function RevisionDialog({
   day: Day;
   energy: Energy;
   view: DayView;
+  onCloseAutoFocus?: (event: Event) => void;
   saved: (report: Energy) => void;
   close: () => void;
   refresh: () => void;
@@ -65,6 +67,7 @@ export function RevisionDialog({
   const [value, setValue] = useState(String(day.kwh));
   const [reason, setReason] = useState("");
   const [panel, setPanel] = useState<DayView | "editHistory">(view);
+  const heading = useRef<HTMLHeadingElement>(null);
   const history = panel !== "edit";
   const records = useResource<Revision[]>(role, history ? stationPath(station.id, `energy/${day.date}/history`) : null);
   const [seenVersion, setSeenVersion] = useState(day.version);
@@ -86,11 +89,14 @@ export function RevisionDialog({
       }}
     >
       <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
         className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto wrap-anywhere sm:max-w-md"
         showCloseButton={!busy}
       >
         <DialogHeader>
-          <DialogTitle>{history ? "日报修订记录" : "修订生产日报"}</DialogTitle>
+          <DialogTitle ref={heading} tabIndex={-1}>
+            {history ? "日报修订记录" : "修订生产日报"}
+          </DialogTitle>
           <DialogDescription>
             {station.name} · {day.date}
             {!changed && ` · V${day.version}`}
@@ -125,7 +131,7 @@ export function RevisionDialog({
             }}
           >
             <div className="space-y-2">
-              <Label htmlFor="energy">修订后发电量 (kWh)</Label>
+              <Label htmlFor="energy">修订后发电量（kWh）</Label>
               <Input
                 id="energy"
                 value={value}
@@ -176,9 +182,11 @@ export function RevisionDialog({
               disabled={busy}
               variant="ghost"
               className="sm:mr-auto"
-              onClick={() => setPanel("editHistory")}
+              onClick={() => {
+                heading.current?.focus();
+                setPanel("editHistory");
+              }}
             >
-              <History />
               修订记录
             </Button>
           )}
@@ -188,6 +196,7 @@ export function RevisionDialog({
           {history && role === "operator" && (panel === "editHistory" || !changed) && (
             <Button
               onClick={() => {
+                heading.current?.focus();
                 setSeenVersion(latest);
                 setPanel("edit");
               }}

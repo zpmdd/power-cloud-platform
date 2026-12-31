@@ -30,12 +30,14 @@ export function EnergyColumn({ title }: { title: string }) {
 }
 
 export function Choice({
+  id,
   label,
   value,
   options,
   change,
   disabled,
 }: {
+  id?: string;
   label: string;
   value: string;
   options: Record<string, string>;
@@ -44,7 +46,7 @@ export function Choice({
 }) {
   return (
     <Select value={value} onValueChange={change} disabled={disabled}>
-      <SelectTrigger aria-label={label} title={options[value]} className="max-w-full min-w-0">
+      <SelectTrigger id={id} aria-label={label} title={options[value]} className="max-w-full min-w-0">
         <SelectValue />
       </SelectTrigger>
       <SelectContent position="popper" className="max-w-[calc(100vw-1rem)] wrap-anywhere">

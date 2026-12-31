@@ -98,22 +98,24 @@ function ConfirmWithdrawal({
           <>
             <GenerationKept day={row} unit={unit} />
             <p className="text-sm">
-              以下整份独立日值与明细将回到未填，原版留痕可查。只错一项请用修订。
+              撤回后，整份独立日值与明细恢复未填，原版留痕可查。
               {row.generationVersion === null
                 ? "当天没有发电记录，撤回后该日退出有效清单。"
                 : "该日仍保留发电记录，列表按原限电条件刷新。"}
             </p>
             <IndependentValues values={row} unit={unit} />
-            <Label htmlFor="daily-withdrawal-reason">撤回原因（必填）</Label>
-            <Textarea
-              id="daily-withdrawal-reason"
-              value={reason}
-              maxLength={1000}
-              required
-              disabled={blocked}
-              onChange={(e) => setReason(e.target.value)}
-            />
-            <Label className="leading-5">
+            <div className="space-y-2">
+              <Label htmlFor="daily-withdrawal-reason">撤回原因（必填）</Label>
+              <Textarea
+                id="daily-withdrawal-reason"
+                value={reason}
+                maxLength={1000}
+                required
+                disabled={blocked}
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </div>
+            <Label className="items-start leading-snug">
               <input
                 type="checkbox"
                 checked={confirmed}

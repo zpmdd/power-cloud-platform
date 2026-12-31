@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { ArrowRight } from "lucide-react";
 import { toast } from "sonner";
@@ -135,6 +135,7 @@ export function ChangeList({
 
 type DialogProps = {
   target: Target;
+  onCloseAutoFocus?: (event: Event) => void;
   availableDates?: string[];
   list?: DailyListCheck;
   checkPlan?: PlanCheck;
@@ -157,6 +158,7 @@ export function ReadingDialog(props: DialogProps) {
 
 function ReadingForm({
   target,
+  onCloseAutoFocus,
   availableDates,
   list,
   unit,
@@ -180,6 +182,13 @@ function ReadingForm({
   const { patch, errors } = detailPatch(draft, original.details, unit);
   const changedDetails = !isPlan && Object.keys(patch).length > 0;
   const [history, setHistory] = useState(target.history);
+  const heading = useRef<HTMLHeadingElement>(null);
+  function switchPanel() {
+    heading.current?.focus();
+    setHistory(!history);
+  }
+  const [planTouched, setPlanTouched] = useState(false);
+  const firstReading = useRef<HTMLInputElement>(null);
   const dayHistory = !isPlan && history;
   const lookup = useDailyTrace(filling || dayHistory ? period : undefined);
   const trace = lookup.trace;
@@ -244,20 +253,30 @@ function ReadingForm({
     >
       <DialogContent
         showCloseButton={!busy}
-        className={`max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto ${isPlan ? "sm:max-w-lg" : "sm:max-w-3xl"}`}
+        className={`grid-rows-[auto_minmax(0,1fr)_auto] wrap-anywhere ${isPlan ? "sm:max-w-lg" : "sm:max-w-3xl"}`}
+        onCloseAutoFocus={onCloseAutoFocus}
+        onOpenAutoFocus={(event) => {
+          if (availableDates && !history) return;
+          const first = firstReading.current;
+          const start = first && !first.disabled ? first : heading.current;
+          if (!start) return;
+          event.preventDefault();
+          start.focus({ preventScroll: true });
+        }}
       >
         <DialogHeader>
-          <DialogTitle>{history ? `${name}记录` : action + name}</DialogTitle>
+          <DialogTitle ref={heading} tabIndex={-1}>
+            {history ? `${name}记录` : action + name}
+          </DialogTitle>
           <DialogDescription>
             {stationOptions(stations).label(station)}
             {reentry && `（${station.id}）`} · {period}
             {history && ` · ${unit}`}
             {target.version && ` · V${target.version}`}
-            {mode === "initial" && " · 初填"}
           </DialogDescription>
         </DialogHeader>
         {history ? (
-          <>
+          <div className="min-h-0 overflow-y-auto overscroll-contain">
             {isPlan && (
               <PlanHistory
                 source="export"
@@ -270,11 +289,11 @@ function ReadingForm({
             {dayHistory && (lookup.legacy || trace?.events.length === 0) && <Changes path={path} unit={unit} />}
             {trace && trace.events.length > 0 && <TraceHistory trace={trace} unit={unit} />}
             {dayHistory && !lookup.legacy && !trace && <Pending {...lookup} />}
-          </>
+          </div>
         ) : (
           <form
             id="metering-edit"
-            className="space-y-4"
+            className="-mx-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain px-1 py-1"
             onSubmit={(event) => {
               event.preventDefault();
               if (!canSave) return;
@@ -328,8 +347,9 @@ function ReadingForm({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 {availableDates && (
                   <div className="flex flex-wrap items-center gap-2 text-sm">
-                    缺报日期
+                    <Label htmlFor="reading-date">缺报日期</Label>
                     <Choice
+                      id="reading-date"
                       label="填报日期"
                       value={period}
                       options={Object.fromEntries(availableDates.map((date) => [date, date]))}
@@ -346,7 +366,7 @@ function ReadingForm({
                     留空为缺报，0 为实报。电量范围 {range} {unit}，上网和下网
                     {precisionHint(readingDigits(unit, "exportKwh"))}，其他电量{precisionHint(readingDigits(unit))}。
                   </p>
-                  {availableDates && <p>仅列暂无有效独立日报的日期。切换日期后从空白起填。</p>}
+                  {availableDates && <p>仅列缺报日期，切换日期后从空白起填。</p>}
                 </ReportBasis>
               </div>
             )}
@@ -378,43 +398,55 @@ function ReadingForm({
                 </details>
               </div>
             )}
-            <div className={`grid gap-3 ${isPlan ? "" : "sm:grid-cols-2"}`}>
+            <div className={`grid gap-3 [&_label]:leading-snug ${isPlan ? "" : "sm:grid-cols-2"}`}>
               {fields.map((field) => {
                 const value = values[field];
                 const digits = readingDigits(unit, field);
-                const error = value === undefined || (isPlan && value === null);
+                const error = value === undefined || (isPlan && planTouched && value === null);
                 return (
-                  <div key={field} className="space-y-1.5">
-                    <Label htmlFor={field}>
-                      {labels[field]}（{unit}）
-                    </Label>
-                    <Input
-                      id={field}
-                      inputMode={digits ? "decimal" : "numeric"}
-                      value={inputs[field]}
-                      aria-invalid={error}
-                      disabled={blocked}
-                      placeholder={isPlan ? `${range}，${precisionHint(digits)}` : "未填"}
-                      required={isPlan}
-                      onChange={(event) => setInputs({ ...inputs, [field]: event.target.value })}
-                    />
-                    {error && (
-                      <p className="text-destructive text-sm">
-                        请输入 {range}，{precisionHint(digits)}。
-                      </p>
-                    )}
-                    {value != null && digits > 0 && (
-                      <p className="text-muted-foreground text-xs tabular-nums">
-                        {amount(value, previewUnit)} {previewUnit}
-                      </p>
-                    )}
+                  <div key={field} className="row-span-2 grid min-w-0 grid-rows-subgrid gap-y-1.5">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 self-end">
+                      <Label htmlFor={field}>
+                        {labels[field]}（{unit}）
+                      </Label>
+                      {value != null && digits > 0 && (
+                        <span className="text-muted-foreground text-(length:--work-label) tabular-nums">
+                          {amount(value, previewUnit)} {previewUnit}
+                        </span>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <Input
+                        ref={field === fields[0] ? firstReading : undefined}
+                        id={field}
+                        inputMode={digits ? "decimal" : "numeric"}
+                        value={inputs[field]}
+                        aria-invalid={error}
+                        aria-describedby={error ? `${field}-error` : undefined}
+                        disabled={blocked}
+                        placeholder={isPlan ? `${range}，${precisionHint(digits)}` : "未填"}
+                        required={isPlan}
+                        onChange={(event) => {
+                          if (isPlan) setPlanTouched(true);
+                          setInputs({ ...inputs, [field]: event.target.value });
+                        }}
+                      />
+                      {error && (
+                        <p id={`${field}-error`} className="text-destructive text-sm">
+                          请输入 {range}，{precisionHint(digits)}。
+                        </p>
+                      )}
+                    </div>
                   </div>
                 );
               })}
               {!isPlan && (
-                <div className="space-y-1.5">
-                  <span className="block text-sm font-medium">限电状态</span>
+                <div className="row-span-2 grid min-w-0 grid-rows-subgrid gap-y-1.5 [&_button]:w-full">
+                  <Label className="self-end" htmlFor="reading-limited">
+                    限电状态
+                  </Label>
                   <Choice
+                    id="reading-limited"
                     label="限电状态"
                     value={status}
                     options={{ unknown: "未填", true: "限电", false: "未限电" }}
@@ -431,7 +463,7 @@ function ReadingForm({
               <p className="text-muted-foreground text-sm">读数、限电状态或日报明细至少填一项。</p>
             )}
             <div className="space-y-2">
-              <Label htmlFor="metering-reason">{action}依据</Label>
+              <Label htmlFor="metering-reason">{action}依据（必填）</Label>
               <Textarea
                 id="metering-reason"
                 value={reason}
@@ -442,7 +474,7 @@ function ReadingForm({
               />
             </div>
             {reentry && (
-              <Label className="leading-5">
+              <Label className="items-start leading-snug">
                 <input
                   type="checkbox"
                   disabled={blocked}
@@ -457,7 +489,7 @@ function ReadingForm({
         )}
         <DialogFooter>
           {!history && target.version !== null && (
-            <Button disabled={busy} variant="ghost" className="sm:mr-auto" onClick={() => setHistory(true)}>
+            <Button disabled={busy} variant="ghost" className="sm:mr-auto" onClick={switchPanel}>
               修订记录
             </Button>
           )}
@@ -465,7 +497,7 @@ function ReadingForm({
             {history ? "关闭" : "取消"}
           </Button>
           {history && role === "operator" && (
-            <Button onClick={() => setHistory(false)}>{target.history ? action + name : "返回编辑"}</Button>
+            <Button onClick={switchPanel}>{target.history ? action + name : "返回编辑"}</Button>
           )}
           {!history && (
             <Button form="metering-edit" type="submit" disabled={!canSave}>
