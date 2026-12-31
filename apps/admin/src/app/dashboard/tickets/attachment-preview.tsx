@@ -124,7 +124,7 @@ export function AttachmentTile(props: AttachmentProps) {
         className="focus-visible:ring-ring flex w-fit max-w-full min-w-0 items-center gap-3 rounded-lg text-left hover:underline focus-visible:ring-2"
         onClick={() => setOpen(true)}
       >
-        <span className="grid size-16 shrink-0 place-content-center justify-items-center rounded-md bg-orange-600 text-xs font-semibold text-white">
+        <span className="bg-warning text-primary-foreground grid size-16 shrink-0 place-content-center justify-items-center rounded-md text-xs font-semibold">
           <FileText className="size-6" /> PDF
         </span>
         <span className="min-w-0 wrap-anywhere">

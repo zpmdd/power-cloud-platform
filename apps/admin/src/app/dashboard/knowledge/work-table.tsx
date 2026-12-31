@@ -256,9 +256,9 @@ export function WorkTable({ rows, manage, query, refresh, view }: Props) {
                               onCheckedChange={(value) => {
                                 if ("source" in row) preview(value, [row]);
                               }}
-                              className="bg-muted-foreground/50 focus-visible:ring-ring h-5 w-9 shrink-0 rounded-full p-0.5 focus-visible:ring-2 disabled:opacity-50 data-[state=checked]:bg-(--series-primary)"
+                              className="bg-muted-foreground/90 focus-visible:ring-ring h-5 w-9 shrink-0 rounded-full p-0.5 focus-visible:ring-2 disabled:opacity-50 data-[state=checked]:bg-(--series-primary)"
                             >
-                              <Switch.Thumb className="block size-4 rounded-full bg-white transition-transform data-[state=checked]:translate-x-4" />
+                              <Switch.Thumb className="bg-primary-foreground block size-4 rounded-full transition-transform data-[state=checked]:translate-x-4" />
                             </Switch.Root>
                           )}
                           <span className="text-xs">

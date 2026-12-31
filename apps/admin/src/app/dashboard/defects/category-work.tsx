@@ -350,10 +350,10 @@ export function CategoryList({
                           aria-label={`${row.name} 启用状态`}
                           title={`${item.enabled ? "已启用" : "已停用"} · V${item.version}`}
                           disabled={!writable}
-                          className="bg-muted-foreground inline-flex h-5 w-9 items-center rounded-full p-0.5 align-middle disabled:opacity-65 aria-checked:justify-end aria-checked:bg-(--series-primary)"
+                          className="bg-muted-foreground/90 inline-flex h-5 w-9 items-center rounded-full p-0.5 align-middle disabled:opacity-65 aria-checked:justify-end aria-checked:bg-(--series-primary)"
                           onClick={() => setView({ mode: "toggle", item })}
                         >
-                          <span className="size-4 rounded-full bg-white" />
+                          <span className="bg-primary-foreground size-4 rounded-full" />
                         </button>
                       ) : (
                         "—"
