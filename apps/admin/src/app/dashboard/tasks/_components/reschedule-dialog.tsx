@@ -17,6 +17,7 @@ import { timestamp } from "@/lib/power";
 
 import { restoreButtonFocus } from "../../_components/return-focus";
 import { useStation } from "../../_components/scope";
+import { focusDialogTitle } from "../../production/dialog-focus";
 import { useTaskForm } from "../../production/task-dialog";
 import { samePeriod } from "./plan-period";
 import { type AdjustableTask, adjustPlan, type PlanChange, planChangeProblem } from "./task-action";
@@ -152,10 +153,11 @@ export function RescheduleDialog({ task, trigger, stale, close, refresh }: Props
       <DialogContent
         className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
         showCloseButton={!form.busy}
+        onOpenAutoFocus={focusDialogTitle}
         onCloseAutoFocus={(event) => restoreButtonFocus(trigger, event)}
       >
         <DialogHeader>
-          <DialogTitle>调整巡检计划日期</DialogTitle>
+          <DialogTitle tabIndex={-1}>调整巡检计划日期</DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {station.name} · #{task.id} · 任务 V{task.version} · 待填报
           </DialogDescription>
