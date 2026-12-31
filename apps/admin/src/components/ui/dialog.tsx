@@ -132,8 +132,11 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-// 固定头尾的窗口由中间正文滚动，Tab 时浏览器可能只露出多行框的插入点。
-function revealTextarea(target: Element, panel: HTMLElement, footer: HTMLElement, view: Window) {
+// 固定头尾的窗口由中间正文滚动，原生换焦可能只露出插入点或日期的某一段。
+function revealField(target: Element, panel: HTMLElement, footer: HTMLElement, view: Window) {
+  const input = target.localName === "input" &&
+    ["text", "number", "date", "datetime-local", "time", "month"].includes(target.getAttribute("type") || "text")
+  if ((!input && target.localName !== "textarea") || target.getAttribute("aria-hidden") === "true") return
   for (let body = target.parentElement; body && body !== panel; body = body.parentElement) {
     if (body.scrollHeight <= body.clientHeight || !["auto", "scroll"].includes(view.getComputedStyle(body).overflowY))
       continue
@@ -143,11 +146,20 @@ function revealTextarea(target: Element, panel: HTMLElement, footer: HTMLElement
     const bottom = Math.min(start + body.clientHeight, bounds.bottom, footer.getBoundingClientRect().top)
     const box = target.getBoundingClientRect()
     const room = bottom - top - box.height
-    if (room < 0) return
+    if (box.width <= 1 || box.height <= 1 || room < 0) return
     // 为焦点轮廓和偏移各留 2px，空间不足时优先显示整个输入框。
     const inset = Math.min(4, room / 2)
-    if (box.top < top + inset) body.scrollTop -= top + inset - box.top
-    else if (box.bottom > bottom - inset) body.scrollTop += box.bottom - bottom + inset
+    if (box.top < top + inset) {
+      // 仅在上沿受裁时，顺带露出紧邻且明确关联的上方标签。
+      let first = box.top - inset
+      const label = target.previousElementSibling
+      if (target.id && label?.localName === "label" && label.getAttribute("for") === target.id) {
+        const caption = label.getBoundingClientRect()
+        if (caption.height > 1 && caption.bottom <= box.top && box.bottom + inset - caption.top <= bottom - top)
+          first = Math.min(first, caption.top)
+      }
+      body.scrollTop -= top - first
+    } else if (box.bottom > bottom - inset) body.scrollTop += box.bottom - bottom + inset
     return
   }
 }
@@ -174,7 +186,7 @@ function positionDialogFooter(footer: HTMLDivElement | null) {
       const target = panel.ownerDocument.activeElement
       if (!target || target === event.target || footer.contains(target) ||
         target.closest('[data-slot="dialog-content"]') !== panel) return
-      if (target.localName === "textarea") revealTextarea(target, panel, footer, view)
+      revealField(target, panel, footer, view)
       if (!footer.hasAttribute("data-pinned") || panel.scrollHeight <= panel.clientHeight) return
       const box = target.getBoundingClientRect()
       const bar = footer.getBoundingClientRect()
