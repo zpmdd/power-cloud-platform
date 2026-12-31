@@ -57,10 +57,10 @@ export function ArchiveFields({ ticket }: { ticket: Ticket & { stationName: stri
     ["票种大类", types[ticket.type]],
   ];
   return (
-    <dl className="grid gap-3 border-y py-4 sm:grid-cols-3">
+    <dl className="grid gap-3 border-b pb-4 sm:grid-cols-3">
       {fields.map(([name, value]) => (
         <div key={name} className="space-y-1 wrap-anywhere">
-          <dt className="text-muted-foreground text-xs">{name}</dt>
+          <dt className="text-muted-foreground">{name}</dt>
           <dd className="tabular-nums">{value}</dd>
         </div>
       ))}

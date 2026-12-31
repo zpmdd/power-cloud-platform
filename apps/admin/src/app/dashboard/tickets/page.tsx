@@ -7,7 +7,14 @@ import dynamic from "next/dynamic";
 import { History } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useResource } from "@/hooks/use-resource";
 import { ApiError, errorMessage, jsonRequest, stationPath } from "@/lib/api";
@@ -124,9 +131,9 @@ function TicketDialog({ view, onClose }: { view: SourceView; onClose: (item?: Ti
         onCloseAutoFocus={
           "reference" in view ? (event) => restoreButtonFocus(view.trigger, event) : view.onCloseAutoFocus
         }
-        className="max-h-[94dvh] grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto p-3 sm:max-w-3xl sm:p-4"
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl"
       >
-        <DialogHeader className="pr-6">
+        <DialogHeader>
           <DialogTitle>两票档案详情</DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {id}
@@ -141,7 +148,7 @@ function TicketDialog({ view, onClose }: { view: SourceView; onClose: (item?: Ti
             <AttachmentTile attachment={ticket.attachment} ticketPath={path} />
             <p className="text-sm wrap-anywhere whitespace-pre-wrap">
               <span className="text-muted-foreground mr-4">备注</span>
-              {ticket.remark ?? <span className="sr-only">未提供</span>}
+              {ticket.remark?.trim() ? ticket.remark : "未提供"}
             </p>
           </>
         ) : (
@@ -150,9 +157,7 @@ function TicketDialog({ view, onClose }: { view: SourceView; onClose: (item?: Ti
             reload={detail.reload}
           />
         )}
-        <Button variant="outline" className="justify-self-center" onClick={close}>
-          关闭
-        </Button>
+        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );

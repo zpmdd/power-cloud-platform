@@ -186,6 +186,7 @@ function ReportDialog({
   const [confirmation, setConfirmation] = useState<"submit" | "discard" | null>(null);
   const [changes, setChanges] = useState<Record<string, Answer>>({});
   const formId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
   const currentItem = useRef<string | null>(null);
   const { busy: saving, failure: saveFailure, execute } = useOperation();
   const busy = saving || draft.busy;
@@ -290,22 +291,29 @@ function ReportDialog({
       <DialogContent
         className="flex max-h-[90dvh] min-w-0 flex-col overflow-y-auto overscroll-contain sm:max-w-3xl"
         showCloseButton={!busy && !review.busy}
+        onOpenAutoFocus={(event) => {
+          if (!editing && heading.current) {
+            event.preventDefault();
+            heading.current.focus();
+          }
+        }}
       >
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className="[overflow-wrap:anywhere]">
-            {station.name} · {station.id}
+          <DialogTitle ref={heading} tabIndex={-1}>
+            {title}
+          </DialogTitle>
+          <DialogDescription className="flex flex-wrap gap-x-3 gap-y-1">
+            <span>
+              {station.name} · {station.id}
+            </span>
             {report && (
               <>
-                {" "}
-                · {monthLabel(report.month)} · {report.project} · 模板 V{report.templateVersion}
-                {report.id && ` · 记录 V${report.version}`}
-                {(registrationId ?? report.id) && (
-                  <span className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
-                    {registrationId && <span>项目部编号 {registrationId}</span>}
-                    {report.id && <span>报告编号 {report.id}</span>}
-                  </span>
-                )}
+                <span>{monthLabel(report.month)}</span>
+                <span>{report.project}</span>
+                <span>模板 V{report.templateVersion}</span>
+                {report.id && <span>记录 V{report.version}</span>}
+                {registrationId && <span>项目部编号 {registrationId}</span>}
+                {report.id && <span>报告编号 {report.id}</span>}
               </>
             )}
           </DialogDescription>
@@ -350,8 +358,8 @@ function ReportDialog({
             {report.status === "withdrawn" && (
               <p className="text-muted-foreground text-sm">
                 {refilling
-                  ? "沿用原号和原模板，从空白开始。保存重填草稿后才生成下一版，未保存退出仍为已撤回。"
-                  : "以下为撤回前的答案与备注，仅供查看。本站及项目部该月登记仍保留。"}
+                  ? "沿用原号和原模板。至少填一项结果或备注，保存后生成新草稿，未保存仍为已撤回。"
+                  : "撤回前的答案与备注只读，本站及项目部仍占用该月。"}
               </p>
             )}
             {editing ? (
@@ -369,7 +377,7 @@ function ReportDialog({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0 flex-1 basis-52 [overflow-wrap:anywhere]">
-                        <p className="text-muted-foreground mb-1 text-xs">{item.category}</p>
+                        <p className="text-muted-foreground mb-1 text-sm">{item.category}</p>
                         <p className="font-medium">
                           {index + 1}. {item.name}
                         </p>
@@ -408,7 +416,7 @@ function ReportDialog({
               />
             )}
             {!editing && archive?.view && <DraftRecords view={archive.view} />}
-            {archive?.error && <p className="text-muted-foreground text-xs">{archive.error}</p>}
+            {archive?.error && <p className="text-muted-foreground text-sm">{archive.error}</p>}
             {report.status === "withdrawn" && registration.state === "error" && (
               <p role="alert">{registration.message}</p>
             )}
@@ -434,18 +442,14 @@ function ReportDialog({
                 </Button>
               </div>
             )}
-            {editing && !unverified && !draft.uncertain && (
-              <p role="status" className="text-muted-foreground text-sm">
-                {!confirmation &&
-                  (refilling ? "请填写至少一项结果或备注，首存后可继续填报或提交。" : "填完全部项目后可提交。")}
-                {confirmation === "submit" &&
-                  `${monthLabel(report.month)}共 ${items.length} 项，异常 ${issues} 项。提交后不能修改，确认提交吗？`}
-                {confirmation === "discard" && "本次修改尚未保存，确认放弃吗？"}
-              </p>
-            )}
             <DialogFooter>
               {confirmation ? (
                 <>
+                  <p role="status" className="w-full">
+                    {confirmation === "discard"
+                      ? "本次修改尚未保存，确认放弃吗？"
+                      : `${monthLabel(report.month)}共 ${items.length} 项，异常 ${issues} 项。提交后不能修改。`}
+                  </p>
                   <Button variant="outline" onClick={() => setConfirmation(null)}>
                     返回填写
                   </Button>
@@ -474,7 +478,16 @@ function ReportDialog({
                       确认撤回草稿
                     </Button>
                   )}
-                  {canRefill && !refilling && <Button onClick={() => setRefilling(true)}>按原月空白重填</Button>}
+                  {canRefill && !refilling && (
+                    <Button
+                      onClick={() => {
+                        heading.current?.focus();
+                        setRefilling(true);
+                      }}
+                    >
+                      按原月空白重填
+                    </Button>
+                  )}
                   {refilling && (
                     <Button
                       disabled={lock || !canRefill || !items.some((item) => item.result || stripServiceText(item.note))}
@@ -484,7 +497,14 @@ function ReportDialog({
                     </Button>
                   )}
                   {!withdrawal && !editing && report.status === "draft" && role === "operator" && (
-                    <Button onClick={() => setEditRequested(true)}>继续填报</Button>
+                    <Button
+                      onClick={() => {
+                        heading.current?.focus();
+                        setEditRequested(true);
+                      }}
+                    >
+                      继续填报
+                    </Button>
                   )}
                   {regular && (
                     <>

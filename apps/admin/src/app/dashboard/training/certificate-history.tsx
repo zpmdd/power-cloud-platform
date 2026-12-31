@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { toast } from "sonner";
 
@@ -74,6 +74,11 @@ function filterVoided(events: HistoryEvent[], filters: typeof emptyFilters) {
 export function CertificateHistory({ panel, path, close }: PanelProps & { panel: HistoryPanel }) {
   const { role, station } = useStation();
   const [picked, setPicked] = useState("");
+  const heading = useRef<HTMLHeadingElement>(null);
+  function showRecord(id: string) {
+    setPicked(id);
+    heading.current?.focus();
+  }
   const [filters, setFilters] = useState(emptyFilters);
   const id = panel.kind === "history" ? panel.id : picked;
   const report = useResource<unknown>(role, id ? `${path}/${encodeURIComponent(id)}/history` : `${path}/voided`);
@@ -93,13 +98,15 @@ export function CertificateHistory({ panel, path, close }: PanelProps & { panel:
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{id ? "证件历史" : "作废记录"}</DialogTitle>
+          <DialogTitle ref={heading} tabIndex={-1} aria-live="polite">
+            {id ? "证件历史" : "作废记录"}
+          </DialogTitle>
           <DialogDescription>
-            {station.name} · {id ? "从首次留存版本起，最新在前。" : "按作废时的信息查询，不受在册筛选影响。"}
+            {id ? "自首次留存起，最新版本在前" : "按作废时的信息查询，独立于在册筛选"}
           </DialogDescription>
         </DialogHeader>
         {picked && (
-          <Button variant="outline" size="sm" className="justify-self-start" onClick={() => setPicked("")}>
+          <Button variant="outline" size="sm" className="justify-self-start" onClick={() => showRecord("")}>
             返回作废记录
           </Button>
         )}
@@ -142,8 +149,8 @@ export function CertificateHistory({ panel, path, close }: PanelProps & { panel:
               </div>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span role="status" className="text-muted-foreground text-xs tabular-nums">
-                本站共 {voided.length} 条作废记录，匹配 {rows.length} 条
+              <span role="status" className="text-muted-foreground tabular-nums">
+                匹配 {rows.length} / {voided.length} 条
               </span>
               <Button
                 variant="outline"
@@ -158,41 +165,44 @@ export function CertificateHistory({ panel, path, close }: PanelProps & { panel:
         )}
         {events?.length === 0 && <Empty>{id ? "暂无证件历史" : "本站暂无作废记录"}</Empty>}
         {voided.length > 0 && !rows.length && <Empty>未找到符合条件的作废记录</Empty>}
-        <ol className="min-w-0 divide-y text-sm">
-          {rows.map(({ fields, at, role: actor, action, version, reason, certificateId }) => (
-            <li key={`${certificateId}/${version}`} className="space-y-2 py-3 wrap-anywhere">
-              <div className="flex flex-wrap items-center gap-2">
-                <strong>
-                  V{version} · {actions[action]}
-                </strong>
-                <span className="text-muted-foreground text-xs">
-                  {timestamp(at)} {actor && roles[actor].name}
-                </span>
-                {!id && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="ml-auto"
-                    aria-label={`查看历史 · ${fields.person}（${fields.personId}） · ${fields.category} · ${fields.number}`}
-                    onClick={() => setPicked(certificateId)}
-                  >
-                    查看历史
-                  </Button>
-                )}
-              </div>
-              <p>
-                {fields.person}（{fields.personId}） · {fields.department} / {fields.project}
-              </p>
-              <p className="whitespace-pre-wrap">
-                <strong>
-                  {fields.category} · {fields.number}
-                </strong>{" "}
-                · 复审日期 {fields.reviewDate}
-              </p>
-              {reason && <p className="bg-muted rounded-md p-2 whitespace-pre-wrap">作废原因 · {reason}</p>}
-            </li>
-          ))}
-        </ol>
+        {!!rows.length && (
+          <ol className="min-w-0 divide-y text-sm">
+            {rows.map(({ fields, at, role: actor, action, version, reason, certificateId }) => (
+              <li key={`${certificateId}/${version}`} className="space-y-2 py-3 wrap-anywhere">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong>
+                    V{version} · {actions[action]}
+                  </strong>
+                  <span className="text-muted-foreground text-sm">
+                    {timestamp(at)} {actor && roles[actor].name}
+                  </span>
+                  {!id && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="ml-auto"
+                      aria-label={`查看历史 · ${fields.person}（${fields.personId}） · ${fields.category} · ${fields.number}`}
+                      onClick={() => showRecord(certificateId)}
+                    >
+                      查看历史
+                    </Button>
+                  )}
+                </div>
+                <p>
+                  {fields.person}（{fields.personId}） · {fields.department} / {fields.project}
+                </p>
+                <p className="whitespace-pre-wrap">
+                  <strong>
+                    {fields.category} · {fields.number}
+                  </strong>{" "}
+                  · 复审日期 {fields.reviewDate}
+                </p>
+                {reason && <p className="bg-muted rounded-md p-2 whitespace-pre-wrap">作废原因 · {reason}</p>}
+              </li>
+            ))}
+          </ol>
+        )}
+        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );
@@ -229,11 +239,12 @@ export function VoidDialog({ item, path, close, refresh }: PanelProps & { item: 
       <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>作废证件</DialogTitle>
-          <DialogDescription>
-            {station.name} · V{item.version} · 此操作不可撤销。证件将退出在册统计，历史记录与培训资料保留。
-          </DialogDescription>
+          <DialogDescription>作废不可撤销。证件退出在册统计，历史和培训资料保留。</DialogDescription>
         </DialogHeader>
         <div className="bg-muted space-y-1 rounded-lg p-3 wrap-anywhere">
+          <p>
+            {station.name} · V{item.version}
+          </p>
           <p className="font-medium">
             {item.person} · {item.personId} · {item.category}
           </p>
@@ -242,7 +253,7 @@ export function VoidDialog({ item, path, close, refresh }: PanelProps & { item: 
           </p>
         </div>
         <div className="space-y-2">
-          <Label htmlFor="training-void-reason">作废原因</Label>
+          <Label htmlFor="training-void-reason">作废原因（必填，最多 240 字）</Label>
           <Textarea
             id="training-void-reason"
             required
@@ -252,9 +263,10 @@ export function VoidDialog({ item, path, close, refresh }: PanelProps & { item: 
             onChange={(event) => setReason(event.target.value)}
           />
         </div>
-        <Label htmlFor="training-void-confirm">
+        <Label htmlFor="training-void-confirm" className="items-start leading-relaxed">
           <input
             id="training-void-confirm"
+            className="mt-1 size-4 shrink-0"
             type="checkbox"
             disabled={busy}
             checked={confirm}

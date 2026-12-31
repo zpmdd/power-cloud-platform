@@ -148,7 +148,7 @@ function ReviewHistory({ timeline }: { timeline: Timeline }) {
               第 {Math.ceil(entry.version / 2)} 轮 · {actionLabel(entry.action)}
             </span>
             <span>{roles[entry.role].name}</span>
-            <time className="text-muted-foreground text-xs tabular-nums" dateTime={entry.at}>
+            <time className="text-muted-foreground text-sm tabular-nums" dateTime={entry.at}>
               {timestamp(entry.at)}
             </time>
           </div>
@@ -176,7 +176,7 @@ function ReviewControls({ review, refresh, supplement }: ReviewProps & { supplem
     return (
       <div className="space-y-2">
         <p role="status">请先核对结果。核对只查询记录，不会再次提交。</p>
-        <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">请求号 {uncertain.requestId}</p>
+        <p className="text-muted-foreground text-sm [overflow-wrap:anywhere]">请求号 {uncertain.requestId}</p>
         <Button variant="outline" disabled={busy} onClick={review.recover}>
           <RefreshCw />
           {busy ? "核对中…" : "按请求号核对"}
@@ -235,14 +235,13 @@ function ReviewEditor({ review, refresh, supplement }: ReviewProps & { supplemen
         <label htmlFor={inputId} className="font-medium">
           {supplement ? "补充说明（必填）" : "复核意见（退回时必填）"}
         </label>
-        <span className="text-muted-foreground text-xs tabular-nums">{Array.from(note).length} / 500</span>
+        <span className="text-muted-foreground text-sm tabular-nums">{Array.from(note).length} / 500</span>
       </div>
       <Textarea
         id={inputId}
         value={note}
         readOnly={busy || !!uncertain || !!failure?.conflict || !!action}
         aria-invalid={!!invalid}
-        placeholder={supplement ? "请说明本轮补充内容" : "请写明需补充的内容，复核通过时可留空"}
         onChange={(event) => review.setNote(event.target.value)}
         className="bg-background min-h-20 [overflow-wrap:anywhere]"
       />
@@ -291,8 +290,8 @@ function ReviewBody({ report, review, refresh, role }: PanelProps) {
   return (
     <>
       <ReviewHistory timeline={timeline} />
-      <p className="text-muted-foreground text-xs leading-5">
-        复核和补充不会改动原表。复核通过不代表异常已整改。
+      <p className="text-muted-foreground text-sm">
+        复核与补充不改原表，通过不代表异常已整改。
         {!canReview &&
           !canSupplement &&
           timeline.status !== "confirmed" &&
@@ -310,7 +309,7 @@ export function ReviewPanel(props: PanelProps) {
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-semibold">月检复核</h3>
         {timeline && <ReviewStage review={timeline} />}
-        {timeline && <span className="text-muted-foreground text-xs">复核 V{timeline.version} · 北京时间</span>}
+        {timeline && <span className="text-muted-foreground text-sm">复核 V{timeline.version} · 北京时间</span>}
       </div>
       <ReviewBody {...props} />
     </section>

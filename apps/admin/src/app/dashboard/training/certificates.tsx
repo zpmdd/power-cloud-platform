@@ -3,7 +3,14 @@ import { useState } from "react";
 import { Ban, History, Info, Pencil, Plus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { TabsContent } from "@/components/ui/tabs";
@@ -361,8 +368,8 @@ export function Certificates({ statistics }: { statistics: boolean }) {
             max="9999-12-31"
             defaultValue={editor.entry?.reviewDate}
           />
-          <details className="self-end text-sm">
-            <summary className="cursor-pointer font-medium">人员与证件编号规则</summary>
+          <details className="min-w-0 self-end text-sm">
+            <summary className="cursor-pointer py-2 font-medium">编号规则</summary>
             <p>同一人员共用人员编号。两种编号均以字母或数字开头，可含点、短横线和下划线。</p>
           </details>
         </Editor>
@@ -398,7 +405,7 @@ function Details({
     >
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
-          <DialogTitle className="pr-5 leading-snug wrap-anywhere">{drill.label}</DialogTitle>
+          <DialogTitle>{drill.label}</DialogTitle>
           <DialogDescription className="wrap-anywhere whitespace-pre-wrap">
             {station.name} · {certificateScope(query)}
           </DialogDescription>
@@ -418,7 +425,7 @@ function Details({
           <div className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>
-                去重 {data.summary.people} 人 · {data.summary.total} 份证件 · 状态计算日 {data.asOf}
+                {data.summary.total} 份证件 · 去重 {data.summary.people} 人 · 状态计算日 {data.asOf}
               </span>
               <FileButton
                 path={`${path}/export?${query}`}
@@ -429,6 +436,7 @@ function Details({
             {data.summary.total ? <CertificateTable items={data.certificates} /> : <Empty>暂无证件明细</Empty>}
           </div>
         )}
+        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );

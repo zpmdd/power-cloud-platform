@@ -93,11 +93,7 @@ function EntryDialog({
             {action}
             {label}
           </DialogTitle>
-          <DialogDescription>
-            {toggle && !enabled
-              ? "停用后，新月检模板不再包含此项目。已有草稿和已提交的月检保留原模板。"
-              : "新模板仅含类别与项目均启用的检查项，已保存的月检不变。"}
-          </DialogDescription>
+          <DialogDescription>仅影响新模板，已有草稿和已提交的月检不变。</DialogDescription>
         </DialogHeader>
         <form
           id="checklist-entry"
@@ -117,6 +113,7 @@ function EntryDialog({
                 <div className="space-y-2">
                   <p className="font-medium">检查类别</p>
                   <Choice
+                    fullWidth
                     label="检查类别"
                     value={categoryId}
                     onChange={setCategoryId}
@@ -141,9 +138,10 @@ function EntryDialog({
                   disabled={blocked}
                 />
               </div>
-              <div className="flex items-center justify-between">
+              <div className="space-y-2">
                 <p className="font-medium">{label}状态</p>
                 <Choice
+                  fullWidth
                   label={`${label}状态`}
                   value={enabled ? "true" : "false"}
                   onChange={(value) => setEnabled(value === "true")}
@@ -156,13 +154,15 @@ function EntryDialog({
               </div>
             </>
           )}
-          {edit.kind === "categories" && !enabled && (
-            <p className="text-muted-foreground text-xs">
-              停用后，该类别下的全部项目将从新模板移除，项目自身的开关保持不变。
+          {!enabled && (
+            <p role="status">
+              {edit.kind === "categories"
+                ? "该类别下全部项目将退出新模板，项目自身的开关不变。"
+                : "停用后，新模板不再包含此项目。"}
             </p>
           )}
-          {edit.kind === "items" && enabled && !group?.enabled && (
-            <p className="text-muted-foreground text-xs">所属类别已停用。请先启用类别，项目才会出现在新模板中。</p>
+          {edit.kind === "items" && enabled && group && !group.enabled && (
+            <p role="status">所属类别已停用，启用类别后此项目才会进入新模板。</p>
           )}
           <Failure failure={failure} onRefresh={refresh} />
         </form>

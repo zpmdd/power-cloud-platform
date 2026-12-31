@@ -54,7 +54,7 @@ function Facts({ source, stage }: { source: CheckedSource["source"]; stage: stri
         已存原件 · 图片 {source.photos.length} 张，PDF {source.pdfs.length} 份
       </p>
       {[...source.photos, ...source.pdfs].map((file) => (
-        <p key={file.id} className="text-muted-foreground text-xs">
+        <p key={file.id} className="text-muted-foreground">
           {file.mime === "application/pdf" ? "PDF" : "图片"} · V{file.version} 第 {file.position} 份 · {file.name} ·
           原件号 {file.id}
         </p>
@@ -179,19 +179,26 @@ export function TerminationDialog({ record, stage, current, readList, close }: P
           showCloseButton={!busy}
           className="max-h-[90dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-2xl"
         >
-          <DialogHeader className="min-w-0 pr-6">
+          <DialogHeader>
             <DialogTitle>核对培训终止条件</DialogTitle>
             <DialogDescription className="wrap-anywhere">
-              {station.name} · 培训号 {record.id} · V{record.version} · 仅此一场
+              {station.name} · 培训号 {record.id} · V{record.version}
             </DialogDescription>
           </DialogHeader>
-          <div className="min-w-0 space-y-3 overflow-y-auto text-sm wrap-anywhere">
+          <section
+            aria-label="培训资料与终止原因"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: 先查看长文与原件，再填写终止原因。
+            tabIndex={0}
+            className="focus-visible:outline-ring min-h-0 min-w-0 space-y-3 overflow-y-auto overscroll-contain p-1 text-sm wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
             {warning && <p role="alert">{warning}</p>}
             {!warning && !checked && <Pending reload={requestClose} />}
             {!warning && checked && (
               <>
                 <Facts source={checked.source} stage={stage} />
-                <p>终止后不再修改或追加材料。原号、原进度、签到、评估与原件仍可查看。终止不代表已完成或未开展。</p>
+                <p>
+                  本场终止后只读，不能再修改或追加材料。原号、进度、签到、评估与原件保留，终止不代表已完成或未开展。
+                </p>
                 <Label htmlFor="training-end-reason">终止原因（必填，最多 240 字）</Label>
                 <Textarea
                   id="training-end-reason"
@@ -214,14 +221,14 @@ export function TerminationDialog({ record, stage, current, readList, close }: P
                     required
                     checked={confirmed}
                     disabled={locked || !note || length > 240}
-                    className="mt-1"
+                    className="mt-1 size-4 shrink-0"
                     onChange={(event) => setConfirmed(event.target.checked)}
                   />
-                  我已核对原号和资料，确认仅终止本场后续填报。
+                  已核对原号和资料，仅终止本场填报
                 </label>
               </>
             )}
-          </div>
+          </section>
           <div className="min-w-0 space-y-2">
             <Failure failure={failure} />
             <DialogFooter>

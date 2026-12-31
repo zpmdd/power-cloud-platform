@@ -104,9 +104,7 @@ export function WithdrawalFields({
   const error = reason && reasonError(reason);
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-2 rounded-md border p-3 text-sm">
-      <p>
-        撤回整份草稿，保留原号、模板、撤前整表、答案、备注、原因和版本。本站及项目部该月仍占用，只能按原模板空白重填。
-      </p>
+      <p>撤回整份草稿，保留整表、原因和版本。本站及项目部该月仍占用，只能按原号和原模板空白重填。</p>
       <label htmlFor={reasonId} className="block">
         撤回原因（必填，最多 500 字）
       </label>
@@ -143,8 +141,7 @@ export function DraftRecords({ view }: { view: DraftArchive }) {
   if (!view.history.length) return null;
   return (
     <section className="min-w-0 shrink-0 text-sm">
-      <h3 className="font-medium">草稿档案 · 只读</h3>
-      <p className="text-muted-foreground text-xs">仅列撤回前及首次重填保存的整表，普通续填不逐版列示。</p>
+      <h3 className="font-medium">草稿档案 · 仅列撤前整表和重填首版（只读）</h3>
       {[...view.history].reverse().map((entry) => (
         <details key={entry.requestId} className="border-b py-2">
           <summary className="cursor-pointer [overflow-wrap:anywhere]">

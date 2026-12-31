@@ -8,12 +8,14 @@ export function Choice({
   options,
   onChange,
   disabled = false,
+  fullWidth = false,
 }: {
   label: string;
   value: string;
   options: ChoiceOption[];
   onChange: (value: string) => void;
   disabled?: boolean;
+  fullWidth?: boolean;
 }) {
   const selected = options.find(([id]) => id === value);
   return (
@@ -22,9 +24,19 @@ export function Choice({
         aria-label={label}
         aria-description={selected?.[2]}
         title={selected?.[2] ? `${selected[1]}\n${selected[2]}` : selected?.[1]}
-        className="max-w-[min(24rem,80vw,100%)] min-w-0 text-[0.8125rem]"
+        className={
+          fullWidth
+            ? "min-h-8 w-full min-w-0 text-left data-[size=default]:h-auto"
+            : "max-w-[min(24rem,80vw,100%)] min-w-0 text-[0.8125rem]"
+        }
       >
-        <SelectValue>{selected && <span className="truncate whitespace-pre">{selected[1]}</span>}</SelectValue>
+        <SelectValue>
+          {selected && (
+            <span className={fullWidth ? "wrap-anywhere whitespace-pre-wrap" : "truncate whitespace-pre"}>
+              {selected[1]}
+            </span>
+          )}
+        </SelectValue>
         {selected?.[2] && (
           <span className="text-muted-foreground shrink-0 font-mono text-xs">
             {value.length > 10 ? `…${value.slice(-8)}` : value}

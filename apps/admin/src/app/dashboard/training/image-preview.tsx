@@ -23,7 +23,7 @@ export function previewSize(image: Size, viewport: Size, turns: number, zoom: nu
 
 // 弹窗通过 Portal 稍后挂载，跟随实际视口节点注册和清理监听。
 export function createPreviewViewportRef(onSize: (size: Size) => void) {
-  return (node: HTMLDivElement | null) => {
+  return (node: HTMLElement | null) => {
     if (!node) return;
     const observer = new ResizeObserver(([entry]) => onSize(entry.contentRect));
     observer.observe(node);
@@ -54,7 +54,13 @@ export function ImagePreview({
   return (
     <PreviewDialog title={name} onClose={close} actions={download}>
       <div className="flex h-full min-h-0 flex-col">
-        <div ref={viewport} className="relative min-h-0 flex-1 overflow-auto">
+        <section
+          ref={viewport}
+          aria-label="图片预览"
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: 图片放大后可用键盘滚动。
+          tabIndex={0}
+          className="focus-visible:outline-ring relative min-h-0 flex-1 overflow-auto focus-visible:outline-2 focus-visible:-outline-offset-2"
+        >
           {failed ? (
             <p role="alert" className="text-destructive p-4">
               浏览器无法显示此图片，请核对原件。
@@ -84,7 +90,7 @@ export function ImagePreview({
               </div>
             </div>
           )}
-        </div>
+        </section>
         <div className="bg-popover flex flex-wrap items-center justify-center gap-1 border-t p-2">
           <Button
             size="icon-sm"
@@ -96,7 +102,7 @@ export function ImagePreview({
           >
             <ZoomOut />
           </Button>
-          <span className="min-w-12 text-center text-xs tabular-nums" aria-live="polite">
+          <span className="min-w-12 text-center text-sm tabular-nums" aria-live="polite">
             {zoom}%
           </span>
           <Button

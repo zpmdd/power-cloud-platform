@@ -1,7 +1,14 @@
 import { useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useOperation, useResource } from "@/hooks/use-resource";
@@ -70,7 +77,7 @@ export function RegistrationVersions({
       <ol className="divide-y border-t">
         {versions.map((entry) => (
           <li key={entry.version} className="space-y-1 py-3 whitespace-pre-wrap">
-            <p className="text-muted-foreground text-xs">
+            <p className="text-muted-foreground text-sm">
               V{entry.version} · {entry.version === 1 ? "登记" : "修订"} · {timestamp(entry.at)} ·{" "}
               {roles[entry.role].name}
             </p>
@@ -223,14 +230,15 @@ export function RegistrationDialog({ view, projects, close, refresh, saved, open
     <>
       <Dialog open onOpenChange={(open) => !open && cancel()}>
         <DialogContent
-          className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-xl"
+          className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
           showCloseButton={!busy}
           onCloseAutoFocus={(event) => restoreButtonFocus(view.trigger, event)}
         >
-          <DialogHeader className="pr-6">
+          <DialogHeader>
             <DialogTitle>{reading || view.mode === "view" ? "本地两票资料历版" : formTitle}</DialogTitle>
             <DialogDescription>
-              {station.name} · 仅登记虚构卷内资料，时间为东八区。不改变来源票、原件或作业许可。
+              {station.name} ·{" "}
+              {reading || view.mode === "view" ? "虚构登记 · 东八区" : "仅登记虚构资料，不改来源票、原件或作业许可。"}
             </DialogDescription>
           </DialogHeader>
           {confirmed && (
@@ -249,7 +257,7 @@ export function RegistrationDialog({ view, projects, close, refresh, saved, open
                 save();
               }}
             >
-              <fieldset disabled={locked} className="grid min-w-0 gap-3 text-sm">
+              <fieldset disabled={locked} className="grid min-w-0 gap-3 text-sm [&_input]:h-9">
                 {row ? (
                   <div className="bg-muted space-y-1 rounded-md p-3 wrap-anywhere">
                     <p>
@@ -307,8 +315,8 @@ export function RegistrationDialog({ view, projects, close, refresh, saved, open
                     {type && candidates?.length === 0 && <p>本站该票种暂无来源，可独立登记。</p>}
                     {source ? (
                       <p className="wrap-anywhere">
-                        {source.id} · {source.status && statuses[source.status]} · 项目部随来源保留为“
-                        {source.project ?? "未记录"}”，仅供追溯。
+                        {source.id} · {source.status && statuses[source.status]} · 来源项目部{" "}
+                        {source.project ?? "未记录"}
                       </p>
                     ) : (
                       <label className="grid min-w-0 gap-1">
@@ -368,13 +376,12 @@ export function RegistrationDialog({ view, projects, close, refresh, saved, open
                 </label>
                 {row && (
                   <label className="grid gap-1" htmlFor={`${formId}-reason`}>
-                    修订原因
+                    修订原因（必填）
                     <Textarea
                       id={`${formId}-reason`}
                       required
                       value={reason}
                       maxLength={500}
-                      placeholder="请先修改题名、卷内索引或本地说明，再填写原因"
                       onChange={(event) => setReason(event.target.value)}
                     />
                   </label>
@@ -387,16 +394,16 @@ export function RegistrationDialog({ view, projects, close, refresh, saved, open
           {pending && !busy && !confirmed && (
             <p role="status">保存结果待核对，请勿重复登记。{pending.receipt?.current.registrationId}</p>
           )}
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button variant="outline" disabled={busy} onClick={cancel}>
-              关闭
+              {editing ? "取消" : "关闭"}
             </Button>
             {editing && (
               <Button type="submit" form={formId} disabled={!ready}>
                 {busy ? "正在核对…" : saveLabel}
               </Button>
             )}
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
       {discardDialog}

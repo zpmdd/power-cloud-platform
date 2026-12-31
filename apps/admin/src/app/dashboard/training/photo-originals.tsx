@@ -20,7 +20,7 @@ export function PhotoInfo({ file }: { file: Pick<TrainingPhoto, "name" | "size" 
   return (
     <div className="min-w-0 space-y-1">
       <p className="font-medium whitespace-pre-wrap">{file.name}</p>
-      <p className="text-muted-foreground text-xs tabular-nums">
+      <p className="text-muted-foreground text-sm tabular-nums">
         {file.size.toLocaleString("zh-CN")} 字节 · SHA-256{" "}
         <span className="font-mono break-all select-all">{file.sha256}</span>
       </p>
@@ -131,7 +131,7 @@ export function OriginalPdf({ file, url, name }: { file: Blob; url: string; name
             >
               上一页
             </Button>
-            <span className="text-xs tabular-nums" aria-live="polite">
+            <span className="text-sm tabular-nums" aria-live="polite">
               第 {page} / {viewer.pagesCount} 页
             </span>
             <Button
@@ -238,7 +238,7 @@ function Original({
       <td>{index + 1}</td>
       <td className="max-w-96 min-w-48 wrap-anywhere whitespace-normal">
         <span className="font-medium whitespace-pre-wrap">{photo.name}</span>
-        <details className="text-muted-foreground mt-1 text-xs">
+        <details className="text-muted-foreground mt-1 text-sm">
           <summary className="cursor-pointer">
             {pdf ? "上传 PDF 原件" : `上传原图 · 第 ${photo.position} 张`} · V{photo.version}
           </summary>

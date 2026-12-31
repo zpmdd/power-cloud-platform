@@ -155,18 +155,17 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
   const section = item && (
     <section className="space-y-3 border-t pt-4">
       <h3 className="font-medium">
-        原件 · 图片 {item.photos.length} 张{item.pdfs && ` · PDF 原件 ${item.pdfs.length} 份`}
+        原件 · 图片 {item.photos.length} 张{item.pdfs && ` · PDF ${item.pdfs.length} 份`}
       </h3>
       {!item.pdfs && <p className="text-muted-foreground text-sm">当前服务不支持 PDF 原件清单。</p>}
       <Originals key={item.version} session={session} item={item} />
-      <p className="text-muted-foreground text-sm leading-relaxed">
-        仅限本机虚构样例。原件可能含附加信息，禁用现场照片和人员资料。附件不能证明逐人签到或审批完成。
-      </p>
+      <p className="text-muted-foreground text-sm leading-relaxed">附件仅供虚构演示，不证明个人签到或审批。</p>
       {canAppend ? (
         <div className="bg-muted/30 space-y-2 rounded-lg border p-3">
           <div className="flex flex-wrap items-center gap-2">
             <p className="mr-auto text-sm font-medium">
-              {locked ? "待核对" : "待追加"} {files.length} / {selectingPdf ? "1 份 PDF" : "3 张图片"}
+              {locked ? "待核对" : "追加原件"}
+              {!!files.length && ` · ${files.length} ${selectingPdf ? "份 PDF" : "张图片"}`}
             </p>
             {step === "edit" && (
               <>
@@ -223,8 +222,8 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
             )}
           </div>
           <p className="text-muted-foreground text-sm">
-            每次 1–3 张 PNG 或 JPEG，每张不超过 512 KiB。{item.pdfs && "PDF 须单独追加，每次 1 份，不超过 512 KiB。"}
-            原样保存，追加后不能删除或替换。
+            每批 1–3 张 PNG/JPEG{item.pdfs && "，或单独 1 份 PDF"}，单件上限 512 KiB。
+            原件原样保留，勿含现场照片、人员资料或相关元数据。
           </p>
           {!!files.length && (
             <ol className="divide-y">
@@ -264,7 +263,7 @@ export function usePhotos(item: PhotoDetail | undefined, saved: (item: PhotoDeta
           )}
           {step === "confirm" && (
             <p className="text-sm">
-              请核对本站培训号 {item.id}、版本 V{item.version}、原件顺序与摘要。确认后整批追加。
+              本站培训号 {item.id} · V{item.version}。核对顺序与摘要后整批追加，不能删除或替换。
             </p>
           )}
           {!!files.length && (

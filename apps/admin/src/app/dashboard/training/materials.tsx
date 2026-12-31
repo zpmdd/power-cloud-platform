@@ -51,7 +51,7 @@ function PdfPage({ sheet, page }: { sheet: Sheet; page: number }) {
   if (url === null)
     return (
       <>
-        <p role="alert" className="text-destructive text-xs">
+        <p role="alert" className="text-destructive text-sm">
           此页 PDF 无法打开，已显示同页文字。
         </p>
         <TextPage sheet={sheet} />
@@ -219,9 +219,9 @@ export function Materials({
           actions={download(pdf, full, "下载完整 PDF")}
         >
           <div className="bg-popover sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b p-2">
-            <span className="mr-auto text-xs">生成摘要 · 共 {pages.length} 页</span>
+            <span className="mr-auto text-sm">生成摘要{continuous && ` · 共 ${pages.length} 页`}</span>
             {canPreview && full && !textOnly && continuous && loading && (
-              <span role="status" className="text-xs">
+              <span role="status" className="text-sm">
                 正在加载 PDF…
               </span>
             )}
@@ -235,7 +235,7 @@ export function Materials({
                 {textOnly ? "查看 PDF" : "查看文字"}
               </Button>
             ) : (
-              <span className="text-muted-foreground text-xs">PDF 预览不可用，显示同页文字。</span>
+              <span className="text-muted-foreground text-sm">PDF 预览不可用，显示同页文字。</span>
             )}
             {!continuous && (
               <>
@@ -243,7 +243,7 @@ export function Materials({
                   <ChevronLeft />
                   上一页
                 </Button>
-                <span aria-live="polite" className="text-xs tabular-nums">
+                <span aria-live="polite" className="text-sm tabular-nums">
                   第 {index + 1} / {pages.length} 页 · {sheet.heading}
                 </span>
                 <Button

@@ -623,7 +623,7 @@ export function Records() {
           <Field label="负责人" name="owner" defaultValue={editor.entry?.owner} />
           {data?.workStatuses && (
             <div className="grid min-w-0 gap-2">
-              <Label htmlFor="training-progress">状态（工作进度）</Label>
+              <Label htmlFor="training-progress">工作进度</Label>
               <Select name="workStatus" defaultValue={initialWorkStatus ?? "unregistered"}>
                 <SelectTrigger id="training-progress" className="w-full">
                   <SelectValue />
@@ -633,6 +633,7 @@ export function Records() {
                   {Object.entries(data.workStatuses).map(([value, label]) => (
                     <SelectItem key={value} value={value}>
                       {label}
+                      {value === "completed" && "（工作台只读）"}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -667,9 +668,6 @@ export function Records() {
               maxLength={500}
               defaultValue={editor.entry?.assessment}
             />
-            {data?.workStatuses && (
-              <p className="text-muted-foreground text-sm">工作进度独立于签到和评估，已完成的培训在工作台只读。</p>
-            )}
           </div>
         </Editor>
       )}
@@ -688,9 +686,9 @@ export function TerminationDetails({ item }: { item: LessonEvidence }) {
         终止前 V{event.beforeVersion} → 终止版 V{event.version} · {roles[event.role].name} · {timestamp(event.at)}
       </p>
       <p className="whitespace-pre-wrap">终止原因 · {event.reason}</p>
-      <p className="text-muted-foreground text-xs">
+      <p>
         {saved
-          ? `终止前资料更新于 ${timestamp(saved.updatedAt)}，原进度、签到与评估已保留。原件清单含图片 ${saved.photos.length} 张、PDF ${saved.pdfs.length} 份。`
+          ? `终止前更新于 ${timestamp(saved.updatedAt)} · 原图 ${saved.photos.length} 张 · PDF ${saved.pdfs.length} 份`
           : "终止前快照未能核对，下方仅列本版已存资料。"}
       </p>
     </section>
@@ -705,9 +703,9 @@ export function RecordDetailLayout({
 }: PropsWithChildren<{ description: string; busy: boolean; onClose: () => void }>) {
   return (
     <>
-      <DialogHeader className="min-w-0 pr-6">
-        <DialogTitle className="leading-snug wrap-anywhere">查看月度培训工作填报</DialogTitle>
-        <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
+      <DialogHeader>
+        <DialogTitle>查看月度培训工作填报</DialogTitle>
+        <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <section
         aria-label="培训详情与附件"
@@ -775,7 +773,7 @@ function RecordDetail({
           className="max-h-[90dvh] grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden sm:max-w-5xl"
         >
           <RecordDetailLayout
-            description={`${station.name} · 培训号 ${record.id} · V${record.version}`}
+            description={`培训号 ${record.id} · V${record.version}`}
             busy={!!photos.busy}
             onClose={requestClose}
           >
@@ -784,7 +782,7 @@ function RecordDetail({
             {item && (
               <div className="min-w-0 space-y-4 wrap-anywhere">
                 <TerminationDetails item={item} />
-                <dl className="grid gap-3 sm:grid-cols-3">
+                <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   <div>
                     <dt className="text-muted-foreground text-sm">项目部</dt>
                     <dd>{item.project}</dd>
@@ -801,7 +799,7 @@ function RecordDetail({
                     <dt className="text-muted-foreground text-sm">培训日期</dt>
                     <dd>{item.date}</dd>
                   </div>
-                  <div className="sm:col-span-2">
+                  <div className="col-span-2">
                     <dt className="text-muted-foreground text-sm">培训项目</dt>
                     <dd className="whitespace-pre-wrap">{item.title}</dd>
                   </div>

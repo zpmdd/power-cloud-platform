@@ -27,8 +27,8 @@ import { type Draft, prepare, resolveRequest, type Submission } from "./submit";
 
 export function History({ row, ctx }: { row: Drill; ctx: Context }) {
   return (
-    <section aria-label="历史版本" className="space-y-2 border-t pt-3">
-      <h3 className="font-medium">历史版本 · 最新在前</h3>
+    <details open className="space-y-2 border-t pt-3">
+      <summary className="cursor-pointer font-medium">历史版本 · {row.history.length} 条</summary>
       <ol className="divide-y">
         {row.history
           .slice()
@@ -39,7 +39,7 @@ export function History({ row, ctx }: { row: Drill; ctx: Context }) {
                 <span className="font-medium">
                   V{step.version} · {steps[step.action].label} · {states[step.status]}
                 </span>
-                <span className="text-muted-foreground text-xs">
+                <span className="text-muted-foreground text-sm">
                   {roles[step.role].name} · {timestamp(step.at)}
                 </span>
               </div>
@@ -51,11 +51,11 @@ export function History({ row, ctx }: { row: Drill; ctx: Context }) {
                   {step.action === "return" ? "退回原因" : "演练说明"}　{step.note}
                 </p>
               )}
-              <p className="text-muted-foreground text-xs">请求号 {step.requestId}</p>
+              <p className="text-muted-foreground text-sm">请求号 {step.requestId}</p>
             </li>
           ))}
       </ol>
-    </section>
+    </details>
   );
 }
 
@@ -140,11 +140,8 @@ export function DrillDialog({ ctx, selected, close, refresh, saved }: Props) {
         if (!open && !busy) confirmDiscard(close);
       }}
     >
-      <DialogContent
-        showCloseButton={!busy}
-        className="max-h-[92dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-2xl"
-      >
-        <DialogHeader className="bg-popover sticky top-0 pr-6 pb-1">
+      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
           <DialogTitle>{selected ? "演练明细" : "填票演练"}</DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {ctx.stationId} · {row?.notice ?? notice}
@@ -164,96 +161,104 @@ export function DrillDialog({ ctx, selected, close, refresh, saved }: Props) {
             <p>
               {ctx.devices.get(row.deviceId)}（{row.deviceId}）
             </p>
-            <p className="text-muted-foreground text-xs">演练编号 {row.id}</p>
+            <p className="text-muted-foreground text-sm">演练编号 {row.id}</p>
             {last?.action === "return" && <p className="text-destructive whitespace-pre-wrap">退回原因　{last.note}</p>}
             <FlowGuide row={row} actions={actions} />
           </div>
         )}
         {actions.length > 0 && (
-          <>
-            <fieldset disabled={locked} className="grid min-w-0 gap-3">
-              <legend className="text-muted-foreground mb-2 text-xs">
-                仅填写虚构内容，请勿输入个人信息、签名或现场指令。
-              </legend>
-              {!row && (
+          <fieldset disabled={locked} className="grid min-w-0 gap-3">
+            <legend className="text-muted-foreground mb-2">勿填个人信息、签名或现场指令。</legend>
+            {!row && (
+              <div className="grid gap-1.5">
+                <Label htmlFor="drill-type">票种</Label>
+                <Select
+                  value={draft.type}
+                  disabled={locked}
+                  onValueChange={(value) => change({ type: value as Draft["type"] })}
+                >
+                  <SelectTrigger id="drill-type" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(types).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            {(!row || actions.includes("resubmit")) && (
+              <>
                 <div className="grid gap-1.5">
-                  <Label htmlFor="drill-type">票种</Label>
-                  <Select
-                    value={draft.type}
-                    disabled={locked}
-                    onValueChange={(value) => change({ type: value as Draft["type"] })}
-                  >
-                    <SelectTrigger id="drill-type" className="w-full">
-                      <SelectValue />
+                  <Label htmlFor="drill-device">本站设备</Label>
+                  <Select value={draft.deviceId} disabled={locked} onValueChange={(deviceId) => change({ deviceId })}>
+                    <SelectTrigger id="drill-device" className="w-full">
+                      <SelectValue placeholder="选择演练设备" />
                     </SelectTrigger>
                     <SelectContent>
-                      {Object.entries(types).map(([value, label]) => (
-                        <SelectItem key={value} value={value}>
-                          {label}
+                      {Array.from(ctx.devices, ([id, name]) => (
+                        <SelectItem key={id} value={id}>
+                          {name} · {id}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 </div>
-              )}
-              {(!row || actions.includes("resubmit")) && (
-                <>
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="drill-device">本站设备</Label>
-                    <Select value={draft.deviceId} disabled={locked} onValueChange={(deviceId) => change({ deviceId })}>
-                      <SelectTrigger id="drill-device" className="w-full">
-                        <SelectValue placeholder="选择演练设备" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Array.from(ctx.devices, ([id, name]) => (
-                          <SelectItem key={id} value={id}>
-                            {name} · {id}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Label htmlFor="drill-title">虚构主题（最多 100 字）</Label>
-                    <Input
-                      id="drill-title"
-                      value={draft.title}
-                      onChange={(e) => change({ title: e.target.value })}
-                      placeholder="例如　月度资料核对（虚构）"
-                    />
-                  </div>
-                </>
-              )}
-              <div className="grid gap-1.5">
-                <Label htmlFor="drill-note">
-                  演练说明（{actions.includes("return") ? "退回时必填" : "选填"}，最多 500 字）
-                </Label>
-                <Textarea
-                  id="drill-note"
-                  rows={2}
-                  value={draft.note}
-                  onChange={(e) => change({ note: e.target.value })}
-                />
-              </div>
-            </fieldset>
-            {(message || failure) && (
-              <p role="alert" className="text-destructive wrap-anywhere">
-                {message || failure?.message}
-              </p>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="drill-title">虚构主题（最多 100 字）</Label>
+                  <Input
+                    id="drill-title"
+                    value={draft.title}
+                    onChange={(e) => change({ title: e.target.value })}
+                    placeholder="例如　月度资料核对（虚构）"
+                  />
+                </div>
+              </>
             )}
-            {pending && (
-              <div className="text-muted-foreground space-y-1 text-xs wrap-anywhere">
-                <p>
-                  {steps[pending.request.action].label} · 请求号 {pending.request.body.requestId}
+            <div className="grid gap-1.5">
+              <Label htmlFor="drill-note">
+                演练说明（{actions.includes("return") ? "退回时必填" : "选填"}，最多 500 字）
+              </Label>
+              <Textarea
+                id="drill-note"
+                rows={2}
+                value={draft.note}
+                onChange={(e) => change({ note: e.target.value })}
+              />
+            </div>
+          </fieldset>
+        )}
+        {row && <History row={row} ctx={ctx} />}
+        <DialogFooter>
+          {actions.length > 0 && (
+            <>
+              {(message || failure) && (
+                <p role="alert" className="text-destructive w-full wrap-anywhere">
+                  {message || failure?.message}
                 </p>
-                <p>
-                  {pending.conflict
-                    ? "请先核对历史，重新读取后再决定下一步。"
-                    : "请先核对回执。按原请求重试会使用同一请求号和内容。"}
-                </p>
-              </div>
-            )}
-            <div className="flex flex-wrap justify-end gap-2">
+              )}
+              {pending && (
+                <div className="text-muted-foreground w-full space-y-1 wrap-anywhere">
+                  <p>
+                    {steps[pending.request.action].label} · 请求号 {pending.request.body.requestId}
+                  </p>
+                  <p>
+                    {pending.conflict
+                      ? "请先核对历史，重新读取后再决定下一步。"
+                      : "请先核对回执。按原请求重试会使用同一请求号和内容。"}
+                  </p>
+                </div>
+              )}
+            </>
+          )}
+          <Button variant="outline" disabled={busy} onClick={() => confirmDiscard(close)}>
+            返回清单
+          </Button>
+          {actions.length > 0 && (
+            <>
               {busy && <p role="status">正在处理演练请求…</p>}
               {!busy && pending && (
                 <>
@@ -277,14 +282,8 @@ export function DrillDialog({ ctx, selected, close, refresh, saved }: Props) {
                     {steps[action].label}
                   </Button>
                 ))}
-            </div>
-          </>
-        )}
-        {row && <History row={row} ctx={ctx} />}
-        <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={() => confirmDiscard(close)}>
-            返回清单
-          </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
       {discardDialog}

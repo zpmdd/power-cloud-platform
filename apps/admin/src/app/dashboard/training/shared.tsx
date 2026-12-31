@@ -160,30 +160,39 @@ export function Editor({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+      <DialogContent
+        showCloseButton={!busy}
+        className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] overflow-y-auto sm:max-w-xl"
+      >
         <DialogHeader>
           <DialogTitle>
             {entry ? "修改" : "新增"}
             {label}
           </DialogTitle>
-          <DialogDescription>
-            {station.name} {entry && ` · V${entry.version}`} · 仅填写虚构信息
+          <DialogDescription className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span>{station.name}</span>
+            {entry && <span>V{entry.version}</span>}
+            <span className="whitespace-nowrap">仅填虚构资料</span>
           </DialogDescription>
         </DialogHeader>
         <form
           id="training-editor"
-          className="space-y-3"
+          className="min-h-0 min-w-0 space-y-3 overflow-y-auto overscroll-contain p-1"
           onSubmit={(event) => {
             event.preventDefault();
             submit(event.currentTarget);
           }}
         >
-          <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
+          <fieldset disabled={busy} className="grid min-w-0 items-start gap-4 sm:grid-cols-2">
             {children}
           </fieldset>
-          <Failure failure={failure} onRefresh={refresh} />
         </form>
         <DialogFooter>
+          {failure && (
+            <div className="w-full">
+              <Failure failure={failure} onRefresh={refresh} />
+            </div>
+          )}
           <Button variant="outline" disabled={busy} onClick={close}>
             取消
           </Button>

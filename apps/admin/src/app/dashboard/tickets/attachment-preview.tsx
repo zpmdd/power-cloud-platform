@@ -37,7 +37,7 @@ function TextPage({ sheet }: { sheet: Sheet }) {
           </div>
         ))}
       </dl>
-      <p className="text-muted-foreground text-xs">仅供档案演示，禁止用于现场作业。</p>
+      <p className="text-muted-foreground text-sm">仅供档案演示，禁止用于现场作业。</p>
     </div>
   );
 }
@@ -113,15 +113,15 @@ export function AttachmentTile(props: AttachmentProps) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <div className="flex min-w-0 items-center gap-4">
-      <span className="text-muted-foreground shrink-0">上传附件</span>
+    <div className="grid min-w-0 items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-4">
+      <span className="text-muted-foreground">预览附件</span>
       <button
         ref={trigger}
         type="button"
         aria-haspopup="dialog"
         aria-describedby={sourceId}
         aria-label={`预览 PDF 附件 ${filename}，共 ${pageCount} 页`}
-        className="flex min-w-0 items-center gap-3 rounded-lg text-left hover:underline"
+        className="focus-visible:ring-ring flex w-fit max-w-full min-w-0 items-center gap-3 rounded-lg text-left hover:underline focus-visible:ring-2"
         onClick={() => setOpen(true)}
       >
         <span className="grid size-16 shrink-0 place-content-center justify-items-center rounded-md bg-orange-600 text-xs font-semibold text-white">
@@ -129,8 +129,8 @@ export function AttachmentTile(props: AttachmentProps) {
         </span>
         <span className="min-w-0 wrap-anywhere">
           {filename}
-          <span className="text-muted-foreground block text-xs">
-            <span id={sourceId}>虚构档案 · 只读</span> · 共 {pageCount} 页
+          <span className="text-muted-foreground block text-sm">
+            <span id={sourceId}>程序生成的虚构档案 · 只读</span> · 共 {pageCount} 页
           </span>
         </span>
       </button>
@@ -221,7 +221,7 @@ export function AttachmentReader({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
           <div className="min-w-0">
             <h3 className="font-medium wrap-anywhere">{attachment.filename}</h3>
-            <p className="text-muted-foreground text-xs">PDF · 共 {attachment.pageCount} 页 · 下载包含全部页面</p>
+            <p className="text-muted-foreground text-sm">PDF · 共 {attachment.pageCount} 页 · 下载包含全部页面</p>
           </div>
           <FileButton path={path} filename={attachment.filename} attachment />
         </div>
@@ -229,12 +229,12 @@ export function AttachmentReader({
       <div
         className={`flex flex-wrap items-center justify-between gap-2 ${continuous ? "bg-background border-b p-2" : ""}`}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => jump(page - 1)}>
             <ChevronLeft className="hidden @xs:inline" />
             上一页
           </Button>
-          <span className="text-xs tabular-nums" aria-live="polite">
+          <span className="text-sm tabular-nums" aria-live="polite">
             第 {page} / {attachment.pageCount} 页
           </span>
           <Button size="sm" variant="outline" disabled={page >= attachment.pageCount} onClick={() => jump(page + 1)}>
@@ -279,7 +279,7 @@ export function AttachmentReader({
             {textOnly ? "查看 PDF" : "查看文字"}
           </Button>
         ) : (
-          <span className="text-muted-foreground text-xs">当前浏览器未启用 PDF 预览，显示同页文字。</span>
+          <span className="text-muted-foreground text-sm">当前浏览器未启用 PDF 预览，显示同页文字。</span>
         )}
       </div>
       {continuous ? (
@@ -293,7 +293,7 @@ export function AttachmentReader({
         >
           {Array.from({ length: count }, (_, i) => i + 1).map((number) => (
             <article key={number} aria-label={`第 ${number} 页`} className="bg-background rounded-md shadow-sm">
-              <p className="text-muted-foreground sticky left-0 w-fit px-3 py-1 text-xs">第 {number} 页 · 虚构档案</p>
+              <p className="text-muted-foreground sticky left-0 w-fit px-3 py-1 text-sm">第 {number} 页 · 虚构档案</p>
               <AttachmentPage {...props} page={number} />
             </article>
           ))}
