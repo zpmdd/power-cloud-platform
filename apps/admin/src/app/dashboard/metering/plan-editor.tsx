@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 
 import { toast } from "sonner";
 
@@ -36,6 +36,27 @@ type EditorProps = {
   close: () => void;
   reload: () => void;
 };
+
+type StationFieldProps = Omit<ComponentProps<typeof Choice>, "id" | "label"> & { fixed: boolean };
+
+export function PlanStationField({ fixed, ...choice }: StationFieldProps) {
+  return (
+    <>
+      <Label htmlFor="plan-station">电站名称</Label>
+      {fixed ? (
+        <output
+          id="plan-station"
+          aria-label="计划电站"
+          className="min-h-8 min-w-0 content-center px-2.5 wrap-anywhere whitespace-pre-wrap"
+        >
+          {choice.options[choice.value]}
+        </output>
+      ) : (
+        <Choice id="plan-station" label="计划电站" {...choice} />
+      )}
+    </>
+  );
+}
 
 export function PlanEditor({ lines, label, mode, close, reload, check }: EditorProps) {
   const create = mode === "add";
@@ -75,11 +96,9 @@ export function PlanEditor({ lines, label, mode, close, reload, check }: EditorP
           </DialogDescription>
         </DialogHeader>
         <div className="grid min-w-0 items-center gap-2 text-sm sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-3 [&_button]:w-full">
-          <Label htmlFor="plan-station">电站名称</Label>
-          <Choice
-            id="plan-station"
-            disabled={locked || edited || fixed}
-            label="计划电站"
+          <PlanStationField
+            fixed={fixed}
+            disabled={locked || edited}
             value={id}
             options={Object.fromEntries(lines.map(({ site }) => [site.id, label(site)]))}
             change={(id) => {
