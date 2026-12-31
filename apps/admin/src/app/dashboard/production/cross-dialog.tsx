@@ -304,6 +304,17 @@ export function WorkDispatchScope({
   const { station } = useStation();
   const { revision, projects, error, loading, unsupported, reload } = useDispatchCatalog(editable);
   const [projectId, setProjectId] = useState<string | undefined>(undefined);
+  const stationTasks = useRef<HTMLInputElement>(null);
+  const returning = useRef(false);
+  useEffect(() => {
+    if (projectId !== undefined || !returning.current) return;
+    returning.current = false;
+    // 返回本站会卸载整段批次表单和原触发按钮，等本站选框重新挂载。
+    const toggle = stationTasks.current;
+    restoreButtonFocus(toggle);
+    if (toggle && toggle.ownerDocument.activeElement === toggle)
+      toggle.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [projectId]);
   if (editable && projectId !== undefined) {
     return (
       <CrossDialog
@@ -313,6 +324,7 @@ export function WorkDispatchScope({
         reload={reload}
         inline={{ projectId, select: setProjectId }}
         close={(refreshNeeded) => {
+          returning.current = !refreshNeeded;
           setProjectId(undefined);
           if (refreshNeeded) refresh();
         }}
@@ -334,6 +346,7 @@ export function WorkDispatchScope({
           stationLabel={`${currentProject ?? "本站未提供"} · ${station.name}（本站）`}
           disabled={disabled}
           select={setProjectId}
+          toggleRef={stationTasks}
           toggle={() => setProjectId(local?.id ?? "")}
         />
         {available && help && (!error || dirty) && <p className="text-muted-foreground text-sm">{help}</p>}

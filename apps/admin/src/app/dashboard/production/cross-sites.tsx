@@ -1,3 +1,5 @@
+import type { Ref } from "react";
+
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { statusNames } from "@/lib/power";
 
@@ -13,6 +15,7 @@ export function ProjectFields({
   stationLabel,
   expanded = false,
   toggle,
+  toggleRef,
   checked = false,
   onAll,
 }: {
@@ -23,6 +26,7 @@ export function ProjectFields({
   stationLabel?: string;
   expanded?: boolean;
   toggle?: () => void;
+  toggleRef?: Ref<HTMLInputElement>;
   checked?: boolean;
   onAll?: (checked: boolean) => void;
 }) {
@@ -63,6 +67,7 @@ export function ProjectFields({
       {toggle && (
         <label className="flex min-h-9 items-center gap-2">
           <input
+            ref={toggleRef}
             type="checkbox"
             className="accent-primary size-4 shrink-0"
             checked={expanded}

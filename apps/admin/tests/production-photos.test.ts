@@ -16,7 +16,7 @@ import {
   retainsPhotos,
   validPhotoGroup,
 } from "../src/app/dashboard/production/production-photos";
-import { SubmissionPhotos } from "../src/app/dashboard/production/production-photos-view";
+import { PhotoToggle, SubmissionPhotos } from "../src/app/dashboard/production/production-photos-view";
 import { checkTaskReceipt } from "../src/app/dashboard/production/task-dialog";
 import { identityState } from "../src/lib/api";
 import assert from "node:assert/strict";
@@ -139,6 +139,25 @@ test("图片引用必须包含原始摘要、大小、类型和可展示名称",
   }
   for (const photos of [null, [null], [a, b, c, { ...a, id: "d".repeat(32) }]])
     assert.equal(validPhotoGroup(photos as ProductionPhoto[]), false);
+});
+
+test("原图按钮核对时保留键盘入口，展开后显示同一张图的收起动作", () => {
+  const name = "V2 第 1 张 · 虚构色块";
+  const render = (busy: boolean, expanded: boolean) =>
+    renderToStaticMarkup(
+      createElement(PhotoToggle, { name, busy, expanded, disabled: false, issue: "", open: () => undefined }),
+    );
+
+  const checking = render(true, false);
+  assert.match(checking, /aria-busy="true"/);
+  assert.match(checking, /aria-disabled="true"/);
+  assert.doesNotMatch(checking, /<button[^>]*\sdisabled(?:=|\s|>)/);
+  assert.ok(checking.includes(`aria-label="正在核对 · ${name}"`));
+
+  const opened = render(false, true);
+  assert.match(opened, /aria-expanded="true"/);
+  assert.match(opened, /aria-busy="false"/);
+  assert.ok(opened.includes(`aria-label="收起原图 · ${name}"`));
 });
 
 test("按轮静态渲染，重名保留图号与摘要，未附图、原件失效和异常引用均不提供预览", () => {
