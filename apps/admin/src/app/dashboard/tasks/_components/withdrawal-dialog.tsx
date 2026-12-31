@@ -21,9 +21,10 @@ import { useStation } from "../../_components/scope";
 import { Pending } from "../../_components/state";
 import { inspectionTime } from "../../inspections/inspection";
 import { useTaskForm } from "../../production/task-dialog";
+import { PlanDateLine } from "./reschedule-dialog";
 import type { AdjustableTask } from "./task-action";
 import { type Confirmation, confirmed, type WithdrawalView, withdrawalCheck, withdrawInspection } from "./withdrawal";
-import { taskCaption } from "./work-task";
+import { workTag } from "./work-task";
 
 type Props = {
   task: AdjustableTask;
@@ -36,30 +37,32 @@ type Props = {
 
 export function WithdrawalFacts({ task, check }: { task: AdjustableTask; check?: ReturnType<typeof withdrawalCheck> }) {
   const original = check?.original;
+  const [issuedDate, issuedTime] = inspectionTime(task.history[0].at).split(" ");
   return (
     <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-sm tabular-nums">
-      <p className="select-all">
-        原单号　{task.id} · V{task.version}
+      <p className="text-balance select-all">
+        原单号　<span className="break-all">{task.id}</span> · V{task.version}
       </p>
-      <p>
-        {task.workPlan} · 方案 {task.planId} V{task.planVersion} · {task.inspectionItems?.length} 项
+      <p className="text-balance">
+        {task.workPlan} · 方案 <span className="break-all">{task.planId}</span>{" "}
+        <span className="whitespace-nowrap">
+          V{task.planVersion} · {task.inspectionItems?.length} 项
+        </span>
       </p>
       <p>派发来源　{check?.source ?? "尚未核实"}</p>
-      <p>首次派发　{inspectionTime(task.history[0].at)}</p>
-      {original && (
-        <p>
-          首派计划　{original.plannedDate} 至 {original.plannedEndDate ?? original.plannedDate}
-        </p>
-      )}
-      <p>
-        所选计划　{task.plannedDate} 至 {task.plannedEndDate ?? task.plannedDate}
+      <p className="flex flex-wrap gap-x-1 whitespace-nowrap">
+        <span>首次派发　{issuedDate}</span>
+        <span>{issuedTime}</span>
       </p>
+      {original && <PlanDateLine label="首派计划" start={original.plannedDate} end={original.plannedEndDate} />}
+      <PlanDateLine label="所选计划" start={task.plannedDate} end={task.plannedEndDate} />
     </div>
   );
 }
 
 export function WithdrawalDialog({ task, trigger, stale, close, refresh, verified }: Props) {
   const { station, role, actorId, username } = useStation();
+  const tag = workTag(task);
   const [input, setInput] = useState<Confirmation>({
     reason: "",
     confirmedNotStarted: false,
@@ -101,8 +104,11 @@ export function WithdrawalDialog({ task, trigger, stale, close, refresh, verifie
       >
         <DialogHeader>
           <DialogTitle>核对单张巡检任务撤派</DialogTitle>
-          <DialogDescription>
-            {station.name}（{station.id}） · {taskCaption(task)}
+          <DialogDescription className="flex flex-wrap gap-x-3">
+            <span>{station.name}</span>
+            <span className="text-balance">站号 {station.id}</span>
+            <span>{task.title}</span>
+            {tag && <span className="break-keep">{tag}</span>}
           </DialogDescription>
         </DialogHeader>
         <WithdrawalFacts task={task} check={check} />

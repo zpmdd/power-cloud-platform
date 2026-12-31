@@ -31,6 +31,17 @@ type Props = {
   refresh: () => void;
 };
 
+export function PlanDateLine({ label, start, end }: { label: string; start?: string; end?: string }) {
+  return (
+    <span className="flex flex-wrap gap-x-1 whitespace-nowrap">
+      <span>
+        {label} {start ?? "未记录"}
+      </span>
+      {start && end && start !== end && <span>至 {end}</span>}
+    </span>
+  );
+}
+
 export function PlanChangeFields({
   task,
   value,
@@ -44,22 +55,23 @@ export function PlanChangeFields({
   const end = value.plannedEndDate || value.plannedDate;
   return (
     <>
-      <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-sm wrap-anywhere">
-        <p className="font-medium">
-          {task.title} · 方案 {task.planId} V{task.planVersion}
+      <div className="bg-muted/60 space-y-1 rounded-lg p-3 text-sm wrap-anywhere tabular-nums">
+        <p className="font-medium text-balance">
+          {task.title} · 方案 <span className="break-all">{task.planId}</span> V{task.planVersion}
         </p>
-        <p>
-          {task.workPlan} · {task.cycle} · 巡检次数 {task.occurrence ?? "未记录"}
+        <p className="flex flex-wrap gap-x-3">
+          <span>{task.workPlan}</span>
+          <span>{task.cycle}</span>
+          <span className="whitespace-nowrap">巡检次数 {task.occurrence ?? "未记录"}</span>
         </p>
-        <p>
-          派单日 {timestamp(task.history[0].at).slice(0, 10)} · 业务年度 {task.workYear ?? "未记录"}
+        <p className="flex flex-wrap gap-x-3 whitespace-nowrap">
+          <span>派单日 {timestamp(task.history[0].at).slice(0, 10)}</span>
+          <span>业务年度 {task.workYear ?? "未记录"}</span>
         </p>
-        <p>
-          原计划 {task.plannedDate} 至 {task.plannedEndDate ?? task.plannedDate}
-        </p>
+        <PlanDateLine label="原计划" start={task.plannedDate} end={task.plannedEndDate} />
         {value.plannedDate && !samePeriod(task, { plannedDate: value.plannedDate, plannedEndDate: end }) && (
           <p className="font-medium text-(--series-primary)">
-            新计划 {value.plannedDate} 至 {end}
+            <PlanDateLine label="新计划" start={value.plannedDate} end={end} />
           </p>
         )}
       </div>
@@ -158,8 +170,10 @@ export function RescheduleDialog({ task, trigger, stale, close, refresh }: Props
       >
         <DialogHeader>
           <DialogTitle tabIndex={-1}>调整巡检计划日期</DialogTitle>
-          <DialogDescription className="wrap-anywhere">
-            {station.name} · #{task.id} · 任务 V{task.version} · 待填报
+          <DialogDescription className="flex flex-wrap gap-x-3 wrap-anywhere">
+            <span>{station.name}</span>
+            <span className="whitespace-nowrap">任务 V{task.version} · 待填报</span>
+            <span className="text-balance break-all">#{task.id}</span>
           </DialogDescription>
         </DialogHeader>
         <form

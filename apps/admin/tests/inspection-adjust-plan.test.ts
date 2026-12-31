@@ -71,8 +71,9 @@ test("虚构巡检初次调整保留原计划，日期未变时不重复显示�
       change: () => undefined,
     }),
   );
-  assert.match(html, /原计划 2026-11-01 至 2026-11-01/);
-  assert.doesNotMatch(html, /新计划 2026-11-01/);
+  const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(text, /原计划 2026-11-01 新开始日期/);
+  assert.doesNotMatch(text, /新计划 \d{4}-/);
   assert.match(html, /新开始日期.*新结束日期.*调整原因/);
 });
 
@@ -91,13 +92,13 @@ test("维护行更多菜单标明本单调整计划，业务年度和原计划�
   assert.match(button, /aria-haspopup="menu"[^>]*>更多<\/button>/);
   const fields = renderToStaticMarkup(
     createElement(PlanChangeFields, {
-      task: { ...task, workYear: "2027" },
+      task: { ...task, ...original, workYear: "2027" },
       value: { ...change, confirmedNotStarted: false, confirmedOfflineDrafts: false },
       change: () => undefined,
     }),
   );
-  assert.match(fields, /巡检次数 2.*派单日 2026-10-15 · 业务年度 2027.*原计划 2026-11-01 至 2026-11-01/);
-  assert.match(fields, /新计划 2027-12-31 至 2028-01-02/);
+  const text = fields.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(text, /巡检次数 2 派单日 2026-10-15 业务年度 2027 原计划 2026-11-01 新计划 2027-12-31 至 2028-01-02/);
   assert.match(fields, /min="2027-01-01" max="2027-12-31".*value="2028-01-02"/);
   assert.equal(fields.match(/type="checkbox"/g)?.length, 2);
   assert.match(fields, /尚未开工.*离线草稿.*不代表终端已回执/);

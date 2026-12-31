@@ -78,8 +78,11 @@ test("虚构巡检清单按本页唯一勾选核对单张派发来源及原号",
   assert.equal(target, task);
   const check = withdrawalCheck(target, { task, original: first, candidate: true, source: "single" });
   assert.equal(check.original, first);
-  const text = renderToStaticMarkup(createElement(WithdrawalFacts, { task: target, check }));
-  assert.match(text, /fictional-single · V1.*单张派发.*首派计划.*2026-11-03 至 2026-11-03/);
+  const text = renderToStaticMarkup(createElement(WithdrawalFacts, { task: target, check }))
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+  assert.match(text, /首次派发 2026-11-01 08:00:00/);
+  assert.match(text, /fictional-single · V1.*单张派发.*首派计划 2026-11-03 所选计划 2026-11-03\s*$/);
 });
 
 test("虚构维护行按本行原号核对导入首版和调期后的当前计划", () => {
@@ -97,11 +100,10 @@ test("虚构维护行按本行原号核对导入首版和调期后的当前计�
   assert.match(button, /aria-label="更多操作 · fictional-import"/);
   assert.match(button, /aria-description="处理记录、核对撤派"/);
   const check = withdrawalCheck(imported, { task: imported, original, candidate: true, source: "import" });
-  const text = renderToStaticMarkup(createElement(WithdrawalFacts, { task: imported, check }));
-  assert.match(
-    text,
-    /fictional-import · V2.*导入派发.*首派计划.*2026-11-03 至 2026-11-03.*所选计划.*2026-11-06 至 2026-11-08/,
-  );
+  const text = renderToStaticMarkup(createElement(WithdrawalFacts, { task: imported, check }))
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+  assert.match(text, /fictional-import · V2.*导入派发.*首派计划 2026-11-03 所选计划 2026-11-06 至 2026-11-08/);
 });
 
 test("虚构留存版按原号串联首派、调期与末次原因，核对历史和有效清单", () => {
