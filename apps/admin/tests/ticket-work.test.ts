@@ -91,6 +91,6 @@ test("两票管理图块标明只读附件名，连续阅读保留按页按钮�
   assert.match(tile, /aria-haspopup="dialog"/);
   const pages = renderToStaticMarkup(createElement(AttachmentReader, { ...props, continuous: true, role: "manager" }));
   assert.match(pages, /连续阅读 PDF/);
-  assert.match(pages, /上一页.*下一页/);
+  assert.match(pages, /上一页.*第 1 \/ 2 页.*下一页/);
   assert.match(pages, /第 1 页 · 虚构档案.*第 2 页 · 虚构档案/);
 });

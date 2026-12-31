@@ -102,6 +102,18 @@ test("两票本页单选本地登记启用修改，来源和混选保留只读�
   }
 });
 
+test("两票单版登记仅在履历展示一次版号、登记时间和岗位，保留来源与索引", () => {
+  const history = { current: original, versions: [original] };
+  const html = renderToStaticMarkup(createElement(RegistrationVersions, { history, openSource: idle }));
+  assert.ok(html.includes(`登记号 ${original.registrationId}`));
+  assert.match(
+    html,
+    /原票号 demo-work.*查看来源档案（只读）.*V1 · 登记 · 2026-12-10 09:00:00 · 运行员.*虚构乙卷第 03 件/,
+  );
+  assert.equal(html.match(/V1/g)?.length, 1);
+  assert.equal(html.match(/2026-12-10 09:00:00/g)?.length, 1);
+});
+
 test("两票同号修订按保存版核回执，重读清单和历版展示最新修订与初版", () => {
   const second = {
     ...original,
@@ -125,6 +137,7 @@ test("两票同号修订按保存版核回执，重读清单和历版展示最�
   assert.ok(matchesReceipt(receipt, requestId, stationId, second, { current: original, versions: [original] }));
   assert.ok(matchesReadback(receipt, history, { stationId, items: [current] }));
   const html = renderToStaticMarkup(createElement(RegistrationVersions, { history, openSource: idle }));
+  assert.match(html, /首次登记 2026-12-10 09:00:00.*V3 · 修订 · 2026-12-10 11:00:00/);
   assert.match(
     html,
     /当前 V3.*查看来源档案（只读）.*虚构补充说明.*V2.*虚构乙卷第 04 件.*虚构编目更正.*V1.*虚构乙卷第 03 件/,

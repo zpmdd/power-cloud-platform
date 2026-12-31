@@ -54,13 +54,16 @@ export function RegistrationVersions({
 }) {
   const { current, versions } = history;
   const { type, sourceTicketId } = current;
+  const revised = current.version > 1;
   return (
     <div className="space-y-3 text-sm wrap-anywhere">
       <p className="font-medium">
-        登记号 {current.registrationId} · 当前 V{current.version}
+        登记号 {current.registrationId}
+        {revised && ` · 当前 V${current.version}`}
       </p>
       <p>
-        {types[type]} · 项目部 {current.project ?? "未指定"} · 首次登记 {timestamp(current.registeredAt)}
+        {types[type]} · 项目部 {current.project ?? "未指定"}
+        {revised && ` · 首次登记 ${timestamp(current.registeredAt)}`}
       </p>
       {sourceTicketId ? (
         <div className="flex flex-wrap items-center gap-2">

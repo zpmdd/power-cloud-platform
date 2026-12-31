@@ -258,7 +258,7 @@ export function AttachmentReader({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
           <div className="min-w-0">
             <h3 className="font-medium wrap-anywhere">{attachment.filename}</h3>
-            <p className="text-muted-foreground text-sm">PDF · 共 {attachment.pageCount} 页 · 下载包含全部页面</p>
+            <p className="text-muted-foreground text-sm">PDF · 下载包含全部页面</p>
           </div>
           <FileButton path={path} filename={attachment.filename} attachment />
         </div>
