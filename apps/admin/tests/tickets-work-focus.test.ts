@@ -1,5 +1,6 @@
 import type { Ticket } from "../src/app/dashboard/tickets/archive-filters";
 import { archiveView, resumeArchiveTurn } from "../src/app/dashboard/tickets/archive-list";
+import { readerStepFocus } from "../src/app/dashboard/tickets/attachment-preview";
 import { restoreRegistrationFocus } from "../src/app/dashboard/tickets/registration-dialog";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -99,4 +100,32 @@ test("虚构登记关闭优先回原入口，核实升版重建工具栏后回�
   restoreRegistrationFocus(oldEdit, saved, close());
   assert.equal(doc.activeElement, saved);
   assert.deepEqual(scrolled, ["按登记号查看"]);
+});
+
+test("虚构两页 PDF 翻页与缩放各自只在首尾接续可用方向", () => {
+  const { button, doc } = ticketControls();
+  for (const [source, opposite] of [
+    [button("下一页"), button("上一页")],
+    [button("上一页"), button("下一页")],
+    [button("放大 PDF"), button("缩小 PDF")],
+    [button("缩小 PDF"), button("放大 PDF")],
+  ]) {
+    source.focus();
+    readerStepFocus(source, opposite)?.();
+    assert.equal(doc.activeElement, source);
+    const resume = readerStepFocus(source, opposite);
+    source.disabled = true;
+    doc.activeElement = doc.body;
+    resume?.();
+    assert.equal(doc.activeElement, opposite);
+  }
+
+  const next = button("下一页");
+  const text = button("查看文字");
+  next.focus();
+  const resume = readerStepFocus(next, button("上一页"));
+  text.focus();
+  next.disabled = true;
+  resume?.();
+  assert.equal(doc.activeElement, text);
 });

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { ChevronLeft, ChevronRight, FileText, ZoomIn, ZoomOut } from "lucide-react";
 
@@ -10,6 +10,7 @@ import { FileButton } from "../_components/controls";
 import { PreviewDialog } from "../_components/preview-dialog";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
+import { resumeArchiveTurn } from "./archive-list";
 
 export type TicketAttachment = {
   id: string;
@@ -181,6 +182,40 @@ export function AttachmentPreview(props: AttachmentProps & { continuous?: boolea
   return <AttachmentReader {...props} role={role} />;
 }
 
+export function readerStepFocus(source: HTMLButtonElement, opposite: HTMLButtonElement | null) {
+  if (source.ownerDocument.activeElement !== source) return;
+  return () => resumeArchiveTurn(source, opposite);
+}
+
+function useReaderSteps(value: number, min: number, max: number, step: number, change: (target: number) => void) {
+  const lower = useRef<HTMLButtonElement>(null);
+  const higher = useRef<HTMLButtonElement>(null);
+  const pending = useRef<(() => void) | undefined>(undefined);
+
+  // 等反向按钮启用后只交接一次，滚动更新页码不参与。
+  useLayoutEffect(() => {
+    pending.current?.();
+    pending.current = undefined;
+  });
+
+  function move({ currentTarget }: MouseEvent<HTMLButtonElement>, target: number) {
+    pending.current = readerStepFocus(currentTarget, target < value ? higher.current : lower.current);
+    change(target);
+  }
+  return {
+    decrease: {
+      ref: lower,
+      disabled: value <= min,
+      onClick: (event: MouseEvent<HTMLButtonElement>) => move(event, value - step),
+    },
+    increase: {
+      ref: higher,
+      disabled: value >= max,
+      onClick: (event: MouseEvent<HTMLButtonElement>) => move(event, value + step),
+    },
+  };
+}
+
 export function AttachmentReader({
   ticketPath,
   attachment,
@@ -214,6 +249,8 @@ export function AttachmentReader({
     if (index >= 0) setPage(index + 1);
   }
 
+  const pages = useReaderSteps(page, 1, count, 1, jump);
+  const scale = useReaderSteps(zoom, 75, 300, 25, setZoom);
   const props = { role, path, count, pdf, zoom, continuous };
   return (
     <div className={continuous ? "@container flex h-full min-w-0 flex-col" : "@container min-w-0 space-y-3"}>
@@ -230,27 +267,21 @@ export function AttachmentReader({
         className={`flex flex-wrap items-center justify-between gap-2 ${continuous ? "bg-background border-b p-2" : ""}`}
       >
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => jump(page - 1)}>
+          <Button size="sm" variant="outline" {...pages.decrease}>
             <ChevronLeft className="hidden @xs:inline" />
             上一页
           </Button>
           <span className="text-sm tabular-nums" aria-live="polite">
             第 {page} / {attachment.pageCount} 页
           </span>
-          <Button size="sm" variant="outline" disabled={page >= attachment.pageCount} onClick={() => jump(page + 1)}>
+          <Button size="sm" variant="outline" {...pages.increase}>
             下一页
             <ChevronRight className="hidden @xs:inline" />
           </Button>
         </div>
         {pdf && (
           <div className="inline-flex items-center gap-1">
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="缩小 PDF"
-              disabled={zoom <= 75}
-              onClick={() => setZoom(zoom - 25)}
-            >
+            <Button variant="outline" size="icon" aria-label="缩小 PDF" {...scale.decrease}>
               <ZoomOut />
             </Button>
             <Button
@@ -263,13 +294,7 @@ export function AttachmentReader({
             >
               {zoom}%
             </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="放大 PDF"
-              disabled={zoom >= 300}
-              onClick={() => setZoom(zoom + 25)}
-            >
+            <Button variant="outline" size="icon" aria-label="放大 PDF" {...scale.increase}>
               <ZoomIn />
             </Button>
           </div>
