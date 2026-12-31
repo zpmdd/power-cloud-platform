@@ -6,12 +6,14 @@ import type { ManualRow } from "./register-manual";
 import type { DeviceRow } from "./register-rows";
 
 export function RegisterMoreActions({
+  dialog,
   one,
   count,
   pending,
   view,
   history,
 }: {
+  dialog?: boolean;
   one?: Pick<DeviceRow | ManualRow, "id" | "name" | "source">;
   count: number;
   pending: boolean;
@@ -33,6 +35,7 @@ export function RegisterMoreActions({
           variant="ghost"
           className="w-full justify-start"
           disabled={!row}
+          aria-haspopup={dialog ? "dialog" : undefined}
           aria-describedby={selectionHint}
           onClick={() => row && view(row.id)}
         >

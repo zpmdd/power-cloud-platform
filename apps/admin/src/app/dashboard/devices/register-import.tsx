@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ChevronDown, Download, FileUp, History } from "lucide-react";
 import { toast } from "sonner";
@@ -11,6 +11,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  restoreDialogFocus,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -30,6 +31,7 @@ import {
   type Preview,
   readSample,
 } from "./register-import-file";
+import { focusStep } from "./register-navigation";
 import type { RegisterRow } from "./registration";
 
 async function withFormatHint<T>(excel: boolean, work: () => Promise<T>): Promise<T> {
@@ -108,11 +110,10 @@ function PreviewTable({ report, previous, excel }: { report: Preview; previous: 
           <p className="text-destructive">整批未写入。请按行号修正后重选文件并预检。若记录已变更，请重新下载样表。</p>
         )}
         {!report.invalid && !report.changed && <p>样表与当前台账一致，无需导入。</p>}
-        {!previous && !report.invalid && report.changed > 0 && <p>预检通过。确认后将整批更新，未变更的行会跳过。</p>}
       </div>
       {report.invalid > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-muted-foreground text-xs">
+          <p className="text-muted-foreground text-sm">
             {excel ? "行号与 Excel 工作表一致，包含空行。" : "表头为第 1 行，跨行备注按该条记录的起始行定位。"}
           </p>
           {report.valid > 0 && (
@@ -164,6 +165,7 @@ function PreviewTable({ report, previous, excel }: { report: Preview; previous: 
 type ImportProps = {
   disabled: boolean;
   close: (refresh: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
   reset: () => void;
   showBatches: (id: string, report: Preview) => void;
 };
@@ -179,7 +181,7 @@ const confirmationReasons = new Map([
   ["导入结果无法核对，请查询导入记录。", "导入回执与预检不符。"],
 ]);
 
-function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
+function ImportDialog({ disabled, close, reset, showBatches, onCloseAutoFocus }: ImportProps) {
   const { role, station } = useStation();
   const { busy, failure, execute } = useOperation();
   const [file, setFile] = useState<File | undefined>(undefined);
@@ -191,7 +193,7 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
   const displayFailure = needsReview
     ? {
         ...failure,
-        message: `请勿重复提交。${confirmationReasons.get(failure.message) ?? failure.message} 请点“核对导入记录”，按设备编号和行号查看批次明细。`,
+        message: `${confirmationReasons.get(failure.message) ?? failure.message} 请按设备编号和行号核对导入记录，勿重复提交。`,
       }
     : failure;
   const dirty = Boolean(file || checked);
@@ -271,26 +273,49 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
         if (!open) dismiss();
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-2xl" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl"
+        showCloseButton={!busy}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
-          <DialogTitle>{report ? "台账导入预检" : "导入台账资料"}</DialogTitle>
+          <DialogTitle ref={report ? focusStep : undefined} tabIndex={-1}>
+            {report ? "台账导入预检" : "导入台账资料"}
+          </DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
-            {station.name} · {report ? file?.name : "预检不会写入台账。确认后只更新有变更的行。"}
+            {station.name}
+            {report && (
+              <>
+                {" "}
+                · <bdi>{file?.name}</bdi>
+              </>
+            )}
+            <span id="import-scope" className="block">
+              仅限本站已接入设备的虚构资料，不含手工台账。
+            </span>
           </DialogDescription>
         </DialogHeader>
         <Failure failure={displayFailure} onRefresh={report ? undefined : reselect} />
-        {needsReview && <p className="text-sm">未找到批次时请先核对台账，勿重复导入。后续修改须使用最新样表。</p>}
+        {needsReview && <p>未找到批次时请先核对台账，后续修改须使用最新样表。</p>}
         {report ? (
           <PreviewTable report={report} previous={needsReview} excel={!!checked && "xlsx" in checked.source.content} />
         ) : (
-          <div className="space-y-3">
-            <div className="bg-muted/50 flex flex-wrap items-center gap-3 rounded-lg p-3">
-              <p id="import-scope" className="min-w-0 flex-1 basis-56 text-sm leading-relaxed">
-                仅限本站已接入设备的虚构资料，不含手工台账。
-              </p>
-              <TemplateButton disabled={disabled || busy} describedBy="import-scope" />
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="register-sample">Excel 或 CSV 样表（最多 100 行）</Label>
+              <Input
+                id="register-sample"
+                aria-describedby="import-scope sample-format"
+                type="file"
+                accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                disabled={busy || Boolean(file)}
+                onChange={(event) => setFile(event.target.files?.[0])}
+              />
             </div>
-            <p className="font-medium">日期、运维单位和备注留空会清除原值。</p>
+            <div className="bg-muted/50 flex flex-wrap items-center justify-between gap-3 rounded-lg p-3">
+              <p id="import-template">样表含本站全部已接入设备的登记现值</p>
+              <TemplateButton disabled={disabled || busy} describedBy="import-template" />
+            </div>
             <details>
               <summary className="w-fit cursor-pointer text-(--series-primary)">文件限制与填写规则</summary>
               <ol id="sample-format" className="mt-2 list-decimal space-y-1.5 pl-5 leading-relaxed">
@@ -303,16 +328,13 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
                 <li>投运日期和登记日期用 YYYY-MM-DD。</li>
               </ol>
             </details>
-            <Label htmlFor="register-sample">Excel 或 CSV 样表（最多 100 行）</Label>
-            <Input
-              id="register-sample"
-              aria-describedby="sample-format"
-              type="file"
-              accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-              disabled={busy || Boolean(file)}
-              onChange={(event) => setFile(event.target.files?.[0])}
-            />
           </div>
+        )}
+        {(!report || (!report.invalid && report.changed > 0 && !needsReview)) && (
+          <p className="font-medium" id="import-effects">
+            {report ? "确认后仅更新变更行。" : "预检不会写入台账。"}
+            导入时，投运日期、登记日期、运维单位和备注留空会清除原值。
+          </p>
         )}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={dismiss}>
@@ -323,9 +345,17 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
               重选文件
             </Button>
           )}
-          {needsReview && <Button onClick={() => setReviewing(true)}>核对导入记录</Button>}
+          {needsReview && (
+            <Button aria-haspopup="dialog" onClick={() => setReviewing(true)}>
+              核对导入记录
+            </Button>
+          )}
           {report && !failure && (
-            <Button disabled={!canConfirm} onClick={confirmImport}>
+            <Button
+              aria-describedby={canConfirm ? "import-effects" : undefined}
+              disabled={!canConfirm}
+              onClick={confirmImport}
+            >
               {busy ? "正在导入…" : "确认整批导入"}
             </Button>
           )}
@@ -344,9 +374,14 @@ function ImportDialog({ disabled, close, reset, showBatches }: ImportProps) {
 
 export function RegisterActions({ disabled, reload }: { disabled: boolean; reload: () => void }) {
   const { role } = useStation();
+  const importTrigger = useRef<HTMLButtonElement>(null);
   const [upload, setUpload] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [batches, setBatches] = useState<{ id?: string; report?: Preview }>();
+  // 重选会重建表单，导入完成后又会换成批次窗，保留进入这段操作的原按钮。
+  function focusImport(event: Event) {
+    restoreDialogFocus(importTrigger.current, event);
+  }
   return (
     <>
       <TemplateButton disabled={disabled} />
@@ -355,7 +390,7 @@ export function RegisterActions({ disabled, reload }: { disabled: boolean; reloa
         导入记录
       </Button>
       {role === "operator" && (
-        <Button aria-haspopup="dialog" disabled={disabled} onClick={() => setUpload(true)}>
+        <Button ref={importTrigger} aria-haspopup="dialog" disabled={disabled} onClick={() => setUpload(true)}>
           <FileUp />
           导入台账
         </Button>
@@ -363,6 +398,7 @@ export function RegisterActions({ disabled, reload }: { disabled: boolean; reloa
       {upload && role === "operator" && (
         <ImportDialog
           key={attempt}
+          onCloseAutoFocus={attempt ? focusImport : undefined}
           disabled={disabled}
           close={(refresh) => {
             setUpload(false);
@@ -380,7 +416,12 @@ export function RegisterActions({ disabled, reload }: { disabled: boolean; reloa
         />
       )}
       {batches && (
-        <RegisterBatches initialId={batches.id} report={batches.report} close={() => setBatches(undefined)} />
+        <RegisterBatches
+          initialId={batches.id}
+          report={batches.report}
+          close={() => setBatches(undefined)}
+          onCloseAutoFocus={batches.id ? focusImport : undefined}
+        />
       )}
     </>
   );

@@ -25,6 +25,7 @@ import { type CatalogDevice, validConfirmation } from "../_components/asset-mode
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure, Pending } from "../_components/state";
+import { focusDirectoryTitle } from "../organization/directory-actions";
 import { RegisterAttachments } from "./register-attachments";
 import { RegisterModel } from "./register-model";
 import {
@@ -54,7 +55,7 @@ export function RegisterFields({
 }) {
   const saved = row.modelConfirmation;
   return (
-    <dl className="space-y-2 text-[0.8125rem]">
+    <dl className="space-y-2 text-sm">
       {[
         ["内部资产编号", row.assetCode],
         ["投运日期", row.commissionedAt],
@@ -86,7 +87,7 @@ export function RegisterFields({
                   {saved.model} · {saved.type}
                 </span>
                 <p>{saved.manufacturer}</p>
-                <p className="text-muted-foreground text-xs leading-5">
+                <p className="text-muted-foreground text-sm">
                   设置 V{saved.settingVersion} · 台账 V{saved.registerVersion} 确认
                   <br />
                   {timestamp(saved.at)} · {roles[saved.role].name}
@@ -127,11 +128,11 @@ function RevisionHistory({ id }: { id: string }) {
     <ol className="divide-y">
       {history.data.map((entry) => (
         <li key={entry.version} className="space-y-3 py-3 first:pt-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-semibold text-(--series-primary)">V{entry.version}</span>
             {timestamp(entry.at)} · {roles[entry.role].name} · {revisionSource(entry)}
           </div>
-          {entry.batchId && <p className="text-muted-foreground text-xs break-all">批次 {entry.batchId}</p>}
+          {entry.batchId && <p className="text-muted-foreground text-sm wrap-anywhere">批次 {entry.batchId}</p>}
           <RegisterFields row={entry} history />
         </li>
       ))}
@@ -234,11 +235,12 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
         if (!open) dismiss();
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>修订台账资料</DialogTitle>
           <DialogDescription className="wrap-anywhere">
-            {station.name} · {row.id} · V{row.version}。仅填虚构资料，勿填真实人员或现场地址。
+            {station.name} · {row.id} · V{row.version}
+            <span className="block">仅填虚构资料，勿填真实人员或现场地址。</span>
           </DialogDescription>
         </DialogHeader>
         <form
@@ -254,19 +256,20 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
         >
           <fieldset disabled={busy || needsReview} className="grid min-w-0 gap-4 sm:grid-cols-2">
             <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="asset-code" className="flex-wrap">
-                内部资产编号（必填）
-                <span className="text-muted-foreground font-normal">本站接入设备中唯一，不区分大小写</span>
-              </Label>
+              <Label htmlFor="asset-code">内部资产编号（必填）</Label>
               <Input
                 id="asset-code"
+                aria-describedby="asset-code-hint"
                 required
                 maxLength={64}
                 value={assetCode}
                 onChange={(event) => setCode(event.target.value)}
               />
+              <p id="asset-code-hint" className="text-muted-foreground text-sm">
+                本站接入设备中唯一，不区分大小写。
+              </p>
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <Label htmlFor="commissioned">投运日期</Label>
               <Input
                 id="commissioned"
@@ -276,7 +279,7 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
                 onChange={(event) => setCommissioned(event.target.value)}
               />
             </div>
-            <div className="space-y-2">
+            <div className="min-w-0 space-y-2">
               <Label htmlFor="registered">登记日期</Label>
               <Input
                 id="registered"
@@ -295,8 +298,8 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
                 onChange={(event) => setOrganization(event.target.value)}
               />
             </div>
-            <fieldset className="grid min-w-0 gap-3 rounded-lg border p-3 sm:col-span-2 sm:grid-cols-2">
-              <legend className="px-1 text-sm font-medium">运行资料登记</legend>
+            <fieldset className="grid min-w-0 gap-4 rounded-lg border p-3 sm:col-span-2 sm:grid-cols-2">
+              <legend className="px-1 text-sm font-medium">运行资料</legend>
               <div className="space-y-2">
                 <Label htmlFor="register-rated">额定容量（含单位）</Label>
                 <Input
@@ -319,8 +322,8 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
                   onChange={(event) => setQuantity(event.target.value)}
                 />
               </div>
-              <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor="register-run-state">运行状态（台账）</Label>
+              <div className={runState === "停运" ? "min-w-0 space-y-2" : "space-y-2 sm:col-span-2"}>
+                <Label htmlFor="register-run-state">运行状态</Label>
                 <Select
                   value={runState}
                   disabled={busy || needsReview}
@@ -342,7 +345,7 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
                 </Select>
               </div>
               {runState === "停运" && (
-                <div className="min-w-0 space-y-2 sm:col-span-2">
+                <div className="min-w-0 space-y-2">
                   <Label htmlFor="register-stopped-on">停运日期{stoppedOnRequired && "（必填）"}</Label>
                   <Input
                     id="register-stopped-on"
@@ -355,13 +358,16 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
                   />
                   {initial.runState === "停运" && !initial.stoppedOn && (
                     <p className="text-muted-foreground text-sm">
-                      原停运日期缺失。仅改基础资料可留空，修改运行资料后仍停运须补填。
+                      原日期未记录。仅改基础资料可留空，修改运行资料须补填。
                     </p>
                   )}
                 </div>
               )}
               <p className="text-muted-foreground text-sm leading-relaxed sm:col-span-2">
-                容量或数量留空会清除对应登记值。运行状态仅作登记，不改变设备或投运状态。
+                {operating &&
+                  ((initial.rated && !operating.rated) || (initial.quantity !== null && operating.quantity === null)) &&
+                  "保存将清除留空的容量或数量。"}
+                运行状态仅作登记，不改变设备或投运状态。
               </p>
             </fieldset>
             <div className="space-y-2 sm:col-span-2">
@@ -379,7 +385,7 @@ export function RegisterEdit({ row, close, reload }: { row: RegisterRow; close: 
         <Failure failure={failure} onRefresh={dismiss} />
         <DialogFooter>
           {needsReview && (
-            <Button type="button" variant="outline" onClick={() => setReview(true)}>
+            <Button type="button" variant="outline" aria-haspopup="dialog" onClick={() => setReview(true)}>
               核对修订记录
             </Button>
           )}
@@ -416,10 +422,10 @@ export function RegisterDetails({
   const matches =
     row.id === device.id && row.stationId === station.id && Number.isSafeInteger(row.version) && row.version > 0;
   return (
-    <section className="space-y-3 border-b p-4 @xl:p-5" aria-label="台账资料">
+    <section className="space-y-3 border-b p-4 in-data-[slot=dialog-content]:px-0 @xl:p-5" aria-label="台账资料">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-medium">台账资料</h3>
-        <span className="text-muted-foreground text-xs">V{row.version}</span>
+        <span className="text-muted-foreground text-sm">V{row.version}</span>
       </div>
       <RegisterFields row={row} showStoppedOn />
       <RegisterModel
@@ -433,6 +439,7 @@ export function RegisterDetails({
         {role === "operator" && (
           <Button
             size="sm"
+            aria-haspopup="dialog"
             onClick={() => {
               // 首行可能是自动选中的，固定编号后再打开，避免厂家资料返回时首行变化。
               select(row.id);
@@ -446,6 +453,7 @@ export function RegisterDetails({
         <Button
           size="sm"
           variant="outline"
+          aria-haspopup="dialog"
           onClick={() => {
             select(row.id);
             setHistory(true);
@@ -457,6 +465,7 @@ export function RegisterDetails({
         <Button
           size="sm"
           variant="outline"
+          aria-haspopup="dialog"
           disabled={!matches}
           onClick={() => {
             select(row.id);
@@ -489,14 +498,15 @@ function RegisterHistory({ row, close }: { row: RegisterRow; close: () => void }
         if (!open) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" onOpenAutoFocus={focusDirectoryTitle}>
         <DialogHeader>
-          <DialogTitle>台账修订记录</DialogTitle>
+          <DialogTitle tabIndex={-1}>台账修订记录</DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {station.name} · {row.id}
           </DialogDescription>
         </DialogHeader>
         <RevisionHistory id={row.id} />
+        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );

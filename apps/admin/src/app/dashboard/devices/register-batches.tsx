@@ -1,17 +1,24 @@
-import { useState } from "react";
-
 import { ArrowLeft, ChevronRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { type Role, roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { focusDirectoryTitle } from "../organization/directory-actions";
 import { RegisterFields, type RegisterRow } from "./register-details";
 import { matchesPreview, type Preview } from "./register-import-file";
+import { useRegisterDetail } from "./register-navigation";
 
 type BatchSummary = {
   id: string;
@@ -34,12 +41,12 @@ function BatchInfo({ batch }: { batch: BatchSummary }) {
       <p>
         共 {batch.total} 行 · 已导入 {batch.imported} 行 · 跳过未变更 {batch.unchanged} 行
       </p>
-      <p className="text-muted-foreground text-xs break-all">批次 {batch.id}</p>
+      <p className="text-muted-foreground text-sm wrap-anywhere">批次 {batch.id}</p>
     </div>
   );
 }
 
-function BatchList({ select }: { select: (id: string) => void }) {
+function BatchList({ select, restoreRow }: Pick<ReturnType<typeof useRegisterDetail>, "select" | "restoreRow">) {
   const { role, station } = useStation();
   const batches = useResource<BatchSummary[]>(role, stationPath(station.id, "assets/register/imports"));
   if (!batches.data) return <Pending {...batches} />;
@@ -52,6 +59,8 @@ function BatchList({ select }: { select: (id: string) => void }) {
       {batches.data.map((batch) => (
         <li key={batch.id}>
           <button
+            ref={restoreRow}
+            value={batch.id}
             type="button"
             className="hover:bg-muted flex w-full items-center justify-between gap-2 rounded-md p-3"
             onClick={() => select(batch.id)}
@@ -88,7 +97,7 @@ function BatchDetail({ id, report }: { id: string; report?: Preview }) {
       <ol className="divide-y border-t">
         {batch.rows.map((row) => (
           <li key={row.line} className="space-y-2 py-3">
-            <h3 className="font-medium text-(--series-primary)">
+            <h3 className="font-medium wrap-anywhere text-(--series-primary)">
               第 {row.line} 行 · {row.id} · V{row.version}
             </h3>
             <RegisterFields row={row} />
@@ -111,7 +120,7 @@ export function RegisterBatches({
   onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { station } = useStation();
-  const [id, setId] = useState(initialId);
+  const { id, select, back, restoreRow, backRef } = useRegisterDetail(initialId);
   return (
     <Dialog
       open
@@ -120,26 +129,28 @@ export function RegisterBatches({
       }}
     >
       <DialogContent
-        className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg"
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        onOpenAutoFocus={focusDirectoryTitle}
         onCloseAutoFocus={onCloseAutoFocus}
       >
         <DialogHeader>
-          <DialogTitle>{id ? "导入明细" : "导入记录"}</DialogTitle>
+          <DialogTitle tabIndex={-1}>{id ? "导入明细" : "导入记录"}</DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {station.name} · {id ? "批次写入时的资料" : "已接入设备"}
           </DialogDescription>
         </DialogHeader>
         {id ? (
           <>
-            <Button size="sm" variant="outline" className="justify-self-start" onClick={() => setId(undefined)}>
+            <Button ref={backRef} size="sm" variant="outline" className="justify-self-start" onClick={back}>
               <ArrowLeft />
               全部批次
             </Button>
             <BatchDetail id={id} report={id === initialId ? report : undefined} />
           </>
         ) : (
-          <BatchList select={setId} />
+          <BatchList select={select} restoreRow={restoreRow} />
         )}
+        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );

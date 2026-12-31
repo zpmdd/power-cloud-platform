@@ -28,6 +28,7 @@ import { timestamp } from "@/lib/power";
 import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Empty, Failure } from "../_components/state";
+import { focusDirectoryTitle } from "../organization/directory-actions";
 import {
   type Attachment,
   checkedManifest,
@@ -131,17 +132,17 @@ function AttachmentList({
 }) {
   if (!items.length) return <Empty>该设备暂无补充资料</Empty>;
   return (
-    <ol className="max-h-[40dvh] divide-y overflow-y-auto pr-1" aria-label="补充资料清单">
+    <ol className="divide-y" aria-label="补充资料清单">
       {items.map((item) => (
         <li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0 last:pb-0">
           <div className="min-w-0 flex-1 basis-60 space-y-1">
             <p className="font-medium whitespace-pre-wrap">
               第 {item.version} 份 · <bdi>{item.name}</bdi>
             </p>
-            <p className="text-xs">
+            <p className="text-sm">
               文件号 <span className="font-mono">{item.id}</span>
             </p>
-            <p className="text-muted-foreground text-xs">
+            <p className="text-muted-foreground text-sm">
               台账 V{item.registerVersion} · {timestamp(item.uploadedAt)} · {item.mime} · {item.size} 字节
             </p>
           </div>
@@ -300,32 +301,38 @@ export function RegisterAttachments({
   return (
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
       <DialogContent
-        className="max-h-[90dvh] grid-cols-1 overflow-y-auto [overflow-wrap:anywhere] sm:max-w-xl"
+        className="max-h-[90dvh] overflow-y-auto wrap-anywhere sm:max-w-2xl"
+        onOpenAutoFocus={focusDirectoryTitle}
         showCloseButton={!locked}
       >
-        <DialogHeader className="pr-6">
-          <DialogTitle>补充资料</DialogTitle>
+        <DialogHeader>
+          <DialogTitle tabIndex={-1}>补充资料</DialogTitle>
           <DialogDescription>
             {station.name} · {deviceId} · 台账 V{registerVersion}
+            {role !== "operator" && " · 只读，可下载原件"}
           </DialogDescription>
         </DialogHeader>
-        <p className="text-sm">
-          {role === "operator"
-            ? "仅限虚构文件，每次一份，同名文件分别保留。禁止上传真实现场文件。"
-            : "只读，可下载原件。"}
-        </p>
         {role === "operator" && (file || (list && !needsCheck && !changed)) && (
-          <div className="min-w-0 space-y-2 rounded-lg border p-3">
+          <div className="min-w-0 space-y-3 rounded-lg border p-3">
+            <p id="register-file-scope" className="font-medium">
+              仅限虚构文件，禁止上传现场资料。每次一份，同名分别保留。
+            </p>
             {file ? (
               <>
                 <p className="font-medium whitespace-pre-wrap">
                   已选 <bdi>{file.name}</bdi>
                 </p>
-                <p className="text-muted-foreground text-xs">
+                <p className="text-muted-foreground text-sm">
                   {file.size} 字节 · 台账 V{file.registerVersion} · 选择时已有 {file.version} 份
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  <Button type="button" disabled={!writable} size="sm" onClick={save}>
+                  <Button
+                    type="button"
+                    aria-describedby="register-file-scope"
+                    disabled={!writable}
+                    size="sm"
+                    onClick={save}
+                  >
                     确认追加
                   </Button>
                   <Button
@@ -352,7 +359,7 @@ export function RegisterAttachments({
                   id="register-file"
                   disabled={!writable}
                   accept=".png,.jpg,.jpeg,.txt"
-                  aria-describedby="register-file-help"
+                  aria-describedby="register-file-scope register-file-help"
                   onChange={(event) => {
                     const selected = event.target.files?.[0];
                     event.target.value = "";

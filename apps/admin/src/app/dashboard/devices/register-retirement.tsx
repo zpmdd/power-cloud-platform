@@ -21,6 +21,7 @@ import { useDiscardChanges } from "../_components/discard-changes";
 import { useScopeChangeNotice, useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { RowAction } from "../assets/row-actions";
+import { focusDirectoryTitle } from "../organization/directory-actions";
 import {
   type ManualRow,
   retirementReceived,
@@ -131,9 +132,13 @@ export function RetireManual({
 
   return (
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        showCloseButton={!busy}
+        onOpenAutoFocus={focusDirectoryTitle}
+      >
         <DialogHeader>
-          <DialogTitle>手工台账退役留档</DialogTitle>
+          <DialogTitle tabIndex={-1}>手工台账退役留档</DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {station.name} · {station.id} · 登记 ID {row.id} · V{row.version}
           </DialogDescription>
@@ -146,30 +151,48 @@ export function RetireManual({
         )}
         {current && (
           <>
-            <ManualValues row={row} />
-            <div className="bg-muted space-y-1 rounded-md p-3 text-sm">
-              <p>
-                确认后新增退役版 V{row.version + 1}
-                ，退出在册清单，不能再修订。原编号继续占用，原值和各版可在“已退役手工档案”查询。
+            <div className="space-y-2 wrap-anywhere">
+              <p className="font-medium">
+                {row.name} · {row.type} · {row.assetCode} · {row.runState}
               </p>
-              <p>停运仅是运行状态。退役不操作设备，不改已保存的线路资料。重新读取后，新线路草稿不再提供此档案。</p>
-              {row.type === "组件" && <p>整站组件汇总重读后不再计入此手工档案及其登记数量，接入设备计数不变。</p>}
+              <details>
+                <summary className="w-fit cursor-pointer text-(--series-primary)">查看在册资料</summary>
+                <div className="pt-3">
+                  <ManualValues row={row} nameInTitle />
+                </div>
+              </details>
             </div>
-            <Label htmlFor="retire-reason">退役原因（必填，单行 1 至 200 字）</Label>
-            <Input
-              id="retire-reason"
-              value={input}
-              required
-              aria-invalid={invalidReason}
-              autoComplete="off"
-              disabled={busy || !!failure}
-              onChange={(event) => setInput(event.target.value)}
-            />
-            {invalidReason && (
-              <p role="alert" className="text-destructive text-sm">
-                退役原因最多 200 字，不能以 =、+、-、@ 开头。
+            <div id="retire-effects" className="bg-muted space-y-2 rounded-lg p-3">
+              <p className="font-medium">
+                确认后新增退役版 V{row.version + 1}
+                ，退出在册清单且不能再修订。原编号仍占用，历版可在“已退役手工档案”查阅。
               </p>
-            )}
+              <p>退役不操作设备，不改变已存线路。重读后新线路不能再选此档案。</p>
+              {row.type === "组件" && (
+                <p>
+                  重读后整站组件汇总不再计入此档案{row.quantity != null && `及登记的 ${row.quantity} 台`}
+                  ，接入设备计数不变。
+                </p>
+              )}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="retire-reason">退役原因（必填，1 至 200 字）</Label>
+              <Input
+                id="retire-reason"
+                value={input}
+                required
+                aria-invalid={invalidReason}
+                aria-describedby={invalidReason ? "retire-reason-error" : undefined}
+                autoComplete="off"
+                disabled={busy || !!failure}
+                onChange={(event) => setInput(event.target.value)}
+              />
+              {invalidReason && (
+                <p id="retire-reason-error" role="alert" className="text-destructive text-sm">
+                  退役原因最多 200 字，不能以 =、+、-、@ 开头。
+                </p>
+              )}
+            </div>
           </>
         )}
         {failure && (
@@ -185,6 +208,7 @@ export function RetireManual({
           <Button
             type="button"
             variant="destructive"
+            aria-describedby={current ? "retire-effects" : undefined}
             disabled={!canSubmit}
             onClick={() => {
               if (canSubmit) void execute(retire, ({ receipt, active }) => saved(receipt, active));

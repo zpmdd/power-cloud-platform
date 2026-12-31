@@ -7,6 +7,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -18,15 +19,17 @@ import { roles, timestamp } from "@/lib/power";
 
 import { useStation } from "../_components/scope";
 import { Empty, Pending } from "../_components/state";
+import { focusDirectoryTitle } from "../organization/directory-actions";
 import { useTableRows } from "../organization/list-tools";
 import { type ManualRow, manualTextFields, validManualHistory, validManualList } from "./register-manual";
+import { useRegisterDetail } from "./register-navigation";
 import { defaults, filterDevices } from "./register-rows";
 
-export function ManualValues({ row }: { row: ManualRow }) {
+export function ManualValues({ row, nameInTitle = false }: { row: ManualRow; nameInTitle?: boolean }) {
   return (
-    <dl className="space-y-2 text-[0.8125rem]">
+    <dl className="space-y-2 text-sm">
       {[
-        ...manualTextFields.map(([key, label]) => [label, row[key]]),
+        ...manualTextFields.filter(([key]) => !nameInTitle || key !== "name").map(([key, label]) => [label, row[key]]),
         ["数量", row.quantity ? `${row.quantity} 台` : ""],
         ["运行状态", row.runState],
         ...(row.runState === "停运" ? [["停运日期", row.stoppedOn ?? "未记录"]] : []),
@@ -51,7 +54,17 @@ function revisionLabel(row: ManualRow) {
   return row.version === 1 ? "新增" : "修订";
 }
 
-export function ManualDetails({ row, edit, reload }: { row: ManualRow; edit?: () => void; reload: () => void }) {
+export function ManualDetails({
+  row,
+  edit,
+  reload,
+  inDialog = false,
+}: {
+  row: ManualRow;
+  edit?: () => void;
+  reload: () => void;
+  inDialog?: boolean;
+}) {
   const { station, role } = useStation();
   const [open, setOpen] = useState(!!row.retirement);
   const history = useResource<ManualRow[]>(
@@ -61,25 +74,28 @@ export function ManualDetails({ row, edit, reload }: { row: ManualRow; edit?: ()
   const entries = history.data;
   const stale = entries !== undefined && !validManualHistory(entries, row);
   return (
-    <section className="panel space-y-4 p-4 text-sm" aria-label="手工档案详情">
+    <section
+      className={inDialog || row.retirement ? "space-y-4" : "panel space-y-4 p-4 text-sm"}
+      aria-label="手工档案详情"
+    >
       <div className="space-y-1 wrap-anywhere">
-        <h2 className="panel-title">
+        <h3 className="font-medium">
           手工台账 · {row.retirement && "已退役 · "}V{row.version}
-        </h2>
-        <p>{row.id}</p>
-        <p className="text-muted-foreground text-xs">
+        </h3>
+        {!inDialog && <p>{row.id}</p>}
+        <p className="text-muted-foreground text-sm">
           {timestamp(row.at)} · {roles[row.role].name}
         </p>
         {row.retirement && <p className="text-muted-foreground">原编号保留，运行状态为退役前登记值。</p>}
       </div>
-      <ManualValues row={row} />
+      <ManualValues row={row} nameInTitle={inDialog} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
           <History />
           {open ? "收起修订记录" : "修订记录"}
         </Button>
         {edit && !row.retirement && role === "operator" && (
-          <Button size="sm" variant="outline" disabled={!!stale} onClick={edit}>
+          <Button size="sm" variant="outline" aria-haspopup="dialog" disabled={!!stale} onClick={edit}>
             <PencilLine />
             修改
           </Button>
@@ -91,10 +107,11 @@ export function ManualDetails({ row, edit, reload }: { row: ManualRow; edit?: ()
         <ol className="divide-y">
           {entries.map((entry) => (
             <li key={entry.version} className="space-y-2 py-3">
-              <p className="text-xs font-medium">
+              <p className="text-sm font-medium">
                 V{entry.version} · {timestamp(entry.at)} · {roles[entry.role].name} · {revisionLabel(entry)}
+                {entry.version === row.version && " · 当前版"}
               </p>
-              <ManualValues row={entry} />
+              {entry.version !== row.version && <ManualValues row={entry} />}
             </li>
           ))}
         </ol>
@@ -107,7 +124,7 @@ function RetiredList() {
   const { role, station } = useStation();
   const list = useResource<ManualRow[]>(role, stationPath(station.id, "assets/register/manual/retired"));
   const [query, setQuery] = useState("");
-  const [id, setId] = useState("");
+  const { id, select, back, restoreRow, backRef } = useRegisterDetail();
   const rows = validManualList(list.data, station.id, true) ? list.data : undefined;
   const matches = filterDevices(rows ?? [], { ...defaults, query });
   const { visible, pager, first } = useTableRows(matches, {});
@@ -117,7 +134,7 @@ function RetiredList() {
   if (selected) {
     return (
       <>
-        <Button size="sm" variant="outline" className="justify-self-start" onClick={() => setId("")}>
+        <Button ref={backRef} size="sm" variant="outline" className="justify-self-start" onClick={back}>
           <ArrowLeft /> 返回退役清单
         </Button>
         <ManualDetails row={selected} reload={list.reload} />
@@ -143,11 +160,18 @@ function RetiredList() {
             <p>
               {row.name} · {row.assetCode} · V{row.version}
             </p>
-            <p className="text-muted-foreground text-xs">
+            <p className="text-muted-foreground text-sm">
               {row.id} · {timestamp(row.at)}
             </p>
           </div>
-          <Button size="sm" variant="outline" aria-label={`查看退役档案及各版 ${row.id}`} onClick={() => setId(row.id)}>
+          <Button
+            ref={restoreRow}
+            value={row.id}
+            size="sm"
+            variant="outline"
+            aria-label={`查看退役档案及各版 ${row.id}`}
+            onClick={() => select(row.id)}
+          >
             查看档案及各版
           </Button>
         </div>
@@ -167,12 +191,13 @@ export function RetiredManuals() {
           已退役手工档案
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" onOpenAutoFocus={focusDirectoryTitle}>
         <DialogHeader>
-          <DialogTitle>已退役手工档案</DialogTitle>
+          <DialogTitle tabIndex={-1}>已退役手工档案</DialogTitle>
           <DialogDescription className="wrap-anywhere">{station.name} · 只读 · 东八区时间</DialogDescription>
         </DialogHeader>
         <RetiredList />
+        <DialogFooter showCloseButton />
       </DialogContent>
     </Dialog>
   );

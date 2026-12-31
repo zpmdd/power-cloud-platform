@@ -5,6 +5,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -15,6 +16,7 @@ import { stationPath } from "@/lib/api";
 import { useStation } from "../_components/scope";
 import { Pending } from "../_components/state";
 import { targetNames } from "../assets/plant-nodes";
+import { focusDirectoryTitle } from "../organization/directory-actions";
 import type { ManualRow } from "./register-manual";
 import type { DeviceRow } from "./register-rows";
 import type { RegisterRow } from "./registration";
@@ -146,7 +148,7 @@ export function ImpactSummary({ target, data }: { target: Target; data: Impact }
   return (
     <div className="space-y-3 wrap-anywhere">
       <h3 className="font-medium">已接入设备 · {data.deviceName}</h3>
-      <dl className="grid gap-x-5 gap-y-2 text-[0.8125rem] sm:grid-cols-2">
+      <dl className="grid gap-x-5 gap-y-2 text-sm sm:grid-cols-2">
         {facts.map(([label, value]) => (
           <div className="flex justify-between gap-3" key={label}>
             <dt className="text-muted-foreground shrink-0">{label}</dt>
@@ -157,15 +159,15 @@ export function ImpactSummary({ target, data }: { target: Target; data: Impact }
       <div className="space-y-1 border-t pt-3">
         <h3 className="font-medium">在用与历史引用</h3>
         {data.scopeLimited === true && <p>仅显示当前可查来源</p>}
-        <p className="text-muted-foreground text-xs">仅计本站设备原号的直接引用。各组独立统计，其中项不重复计入。</p>
+        <p className="text-muted-foreground text-sm">仅计本站原号的直接引用。各组独立统计，其中项不重复计入。</p>
       </div>
-      <dl className="space-y-2 text-[0.8125rem]">
+      <dl className="space-y-2 text-sm">
         {groups.map(([key, name, fields]) => {
           const group = data[key];
           if (!group) return null;
           return (
             <div key={key} className="flex gap-4">
-              <dt className="text-muted-foreground w-14 shrink-0">{name}</dt>
+              <dt className="text-muted-foreground w-[4em] shrink-0">{name}</dt>
               <dd className="flex flex-wrap gap-x-4 gap-y-1">
                 {group.coverage === "direct" || group.coverage === "partial"
                   ? Object.entries(fields).map(([label, field]) => (
@@ -222,14 +224,15 @@ export function ImpactButton({ target, inline = false }: { target?: Target; inli
         </Button>
       </DialogTrigger>
       {target && (
-        <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-2xl">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" onOpenAutoFocus={focusDirectoryTitle}>
           <DialogHeader>
-            <DialogTitle>退役影响（只读）</DialogTitle>
+            <DialogTitle tabIndex={-1}>退役影响（只读）</DialogTitle>
             <DialogDescription className="wrap-anywhere">
-              设备原号由接入目录管理，台账不提供退役。停运、位置锁定或未查到引用均不代表设备已退出接入。
+              设备原号由接入目录管理，不能在台账退役。停运、位置锁定或未查到引用均不代表已退出接入。
             </DialogDescription>
           </DialogHeader>
           <ImpactRead target={target} />
+          <DialogFooter showCloseButton />
         </DialogContent>
       )}
     </Dialog>

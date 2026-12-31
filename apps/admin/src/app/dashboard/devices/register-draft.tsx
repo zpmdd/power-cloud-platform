@@ -37,12 +37,14 @@ export function RegisterDraft({
   saved,
   reload,
   available,
+  loading,
 }: {
   draft: Draft;
   close: () => void;
   saved: (row: ManualRow) => void;
   reload: () => void;
   available: boolean;
+  loading: boolean;
 }) {
   const { station, role } = useStation();
   const { edit, copy } = draft;
@@ -125,21 +127,25 @@ export function RegisterDraft({
         if (!open) dismiss();
       }}
     >
-      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl" showCloseButton={!busy}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>{edit ? "修改手工台账" : createTitle}</DialogTitle>
           <DialogDescription className="wrap-anywhere">
             {station.name}
             {edit && ` · ${edit.id} · V${edit.version}`}
-            {copy && ` · 复制自 ${copy.name}（${copy.id}）。请重填编号并核对运行状态`}。
-            仅填虚构资料，手工台账不接入采集或告警。
+            {copy && ` · 复制自 ${copy.name}（${copy.id}）`}
+            <span className="block">仅填虚构资料，手工台账不接入采集或告警。</span>
           </DialogDescription>
         </DialogHeader>
         <Failure failure={failure} />
-        {!available && (
-          <p role="status" className="text-sm">
-            手工台账服务暂不可用，仅供填写，关闭后不保留内容。
-          </p>
+        {loading ? (
+          <p role="status">正在读取本站手工台账…</p>
+        ) : (
+          !available && (
+            <p role="status" className="text-sm">
+              手工台账服务暂不可用，仅供填写，关闭后不保留内容。
+            </p>
+          )
         )}
         <form
           id="register-manual"
@@ -148,9 +154,9 @@ export function RegisterDraft({
             if (canSave) void execute(save, saved);
           }}
         >
-          <fieldset disabled={busy || conflict} className="grid min-w-0 gap-3 sm:grid-cols-2">
+          <fieldset disabled={busy || conflict} className="grid min-w-0 gap-4 sm:grid-cols-2">
             {manualTextFields.map(([key, label, limit, required]) => (
-              <div key={key} className="min-w-0 space-y-1.5">
+              <div key={key} className="min-w-0 space-y-2">
                 <Label htmlFor={`manual-${key}`}>
                   {label}
                   {required && "（必填）"}
@@ -160,13 +166,19 @@ export function RegisterDraft({
                   value={values[key]}
                   maxLength={limit}
                   required={required}
+                  aria-describedby={key === "assetCode" ? "manual-code-hint" : undefined}
                   placeholder={key === "rated" ? "如 20 MVA 或 50 kW" : undefined}
                   onChange={(event) => setValues({ ...values, [key]: event.target.value })}
                   autoComplete="off"
                 />
+                {key === "assetCode" && (
+                  <p id="manual-code-hint" className="text-muted-foreground text-sm">
+                    {copy && "请填写新编号。"}本站手工台账内唯一，不区分大小写。
+                  </p>
+                )}
               </div>
             ))}
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-2">
               <Label htmlFor="manual-quantity">数量（台）</Label>
               <Input
                 id="manual-quantity"
@@ -178,8 +190,8 @@ export function RegisterDraft({
                 onChange={(event) => setQuantity(event.target.value)}
               />
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="manual-state">运行状态（手工登记）</Label>
+            <div className="min-w-0 space-y-2">
+              <Label htmlFor="manual-state">运行状态</Label>
               <Select
                 value={values.runState}
                 disabled={busy || conflict}
@@ -198,7 +210,7 @@ export function RegisterDraft({
               </Select>
             </div>
             {values.runState === "停运" && (
-              <div className="min-w-0 space-y-1.5">
+              <div className="min-w-0 space-y-2 sm:col-span-2">
                 <Label htmlFor="manual-stopped-on">停运日期（必填）</Label>
                 <Input
                   id="manual-stopped-on"
@@ -213,7 +225,6 @@ export function RegisterDraft({
               </div>
             )}
           </fieldset>
-          <p className="text-muted-foreground mt-3 text-sm">内部资产编号在本站手工台账中唯一，不区分大小写。</p>
         </form>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={dismiss}>

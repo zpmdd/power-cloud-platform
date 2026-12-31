@@ -9,7 +9,15 @@ import { ChevronDown, Copy, Cpu, Factory, FileText, Info, PencilLine, Plus } fro
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  restoreDialogFocus,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -27,6 +35,7 @@ import { WorkspaceLink } from "../_components/workspace/workspace";
 import { ComponentImport } from "../assets/component-import";
 import { FilterField } from "../assets/filter-field";
 import { RowAction, RowMore } from "../assets/row-actions";
+import { focusDirectoryTitle } from "../organization/directory-actions";
 import { RowInfo } from "../organization/list-tools";
 import { RegisterBatches } from "./register-batches";
 import { RegisterDetails, RegisterEdit, type RegisterRow } from "./register-details";
@@ -83,6 +92,7 @@ function DeviceStatus({ status }: Pick<Device, "status">) {
 
 function DevicePanel({ selected, children }: { selected: DeviceRow; children: (detail: DeviceDetail) => ReactNode }) {
   const { role, station, month } = useStation();
+  const inDialog = useBusinessView() === "devices";
   const { id, model, manufacturer } = selected;
   const details = useResource<DeviceDetail>(role, stationPath(station.id, `devices/${encodeURIComponent(id)}`));
   const device = details.data;
@@ -96,25 +106,38 @@ function DevicePanel({ selected, children }: { selected: DeviceRow; children: (d
     return <Pending error="设备与当前站点不匹配" reload={details.reload} />;
   }
   return (
-    <section className="panel" aria-label="设备详情">
-      <div className="space-y-4 border-b p-4 @xl:p-5">
+    <section className={inDialog ? "min-w-0" : "panel"} aria-label="设备详情">
+      <div className={cn("space-y-4 border-b", inDialog ? "pb-4" : "p-4 @xl:p-5")}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="panel-title">设备详情</h2>
+          {inDialog ? (
+            <span className="flex items-center gap-2">
+              告警状态 <DeviceStatus status={device.status} />
+            </span>
+          ) : (
+            <h2 className="panel-title">设备详情</h2>
+          )}
           <ScreenLink role={role} site={station} month={month} device={device} />
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="grid size-11 place-items-center rounded-xl bg-blue-500/10 text-(--series-primary)">
-            <Cpu className="size-6" />
-          </span>
-          <div>
-            <h3 className="text-sm font-semibold wrap-anywhere">{device.name}</h3>
-            <DeviceStatus status={device.status} />
+        {!inDialog && (
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="grid size-11 place-items-center rounded-xl bg-blue-500/10 text-(--series-primary)">
+              <Cpu className="size-6" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold wrap-anywhere">{device.name}</h3>
+              <DeviceStatus status={device.status} />
+            </div>
           </div>
-        </div>
-        <dl className="space-y-3 text-[0.8125rem]">
+        )}
+        <dl className="space-y-2 text-sm">
           {[
-            ["设备编号", device.id],
-            ["所属站点", station.name],
+            ...(inDialog
+              ? []
+              : [
+                  ["设备编号", device.id],
+                  ["所属站点", station.name],
+                ]),
+            ...(inDialog && device.name !== selected.name ? [["设备名称", device.name]] : []),
             ["设备间隔编码", selected.bayCode || "未提供"],
             ["设备类型", device.type],
             ["额定容量/数量", capacityText(selected) || "未提供"],
@@ -130,7 +153,7 @@ function DevicePanel({ selected, children }: { selected: DeviceRow; children: (d
         </dl>
       </div>
       {children(device)}
-      <div className="space-y-3 p-4 @xl:p-5">
+      <div className={cn("space-y-3", inDialog ? "pt-4" : "p-4 @xl:p-5")}>
         <h3 className="text-sm font-medium">设备附件</h3>
         {device.attachmentId ? (
           <>
@@ -212,9 +235,8 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const writable = role === "operator";
   const [id, setId] = useState("");
   const [linkedId, setLinkedId] = useState<string | undefined>(undefined);
-  const [more, setMore] = useState<"actions" | "batches">();
+  const [more, setMore] = useState<"actions" | "batches" | "detail">();
   const moreTrigger = useRef<HTMLButtonElement>(null);
-  const detailFromMore = useRef<string | null>(null);
   const [draft, setDraft] = useState<Draft>();
   const [editing, setEditing] = useState<RegisterRow>();
   const [retiring, setRetiring] = useState<ManualRow>();
@@ -267,12 +289,8 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
   const retirementBlocked = !manualReady || impactBlocked;
   function focusMore(event: Event) {
     const trigger = moreTrigger.current;
-    if (!trigger?.isConnected) return;
-    const doc = trigger.ownerDocument;
-    // 详情可能切到另一个对话框，不能抢走新窗口的焦点。
-    if (doc.activeElement !== doc.body || doc.querySelector('[role="dialog"][data-state="open"]')) return;
-    event.preventDefault();
-    trigger.focus({ preventScroll: true });
+    if (trigger?.ownerDocument.querySelector('[role="dialog"][data-state="open"]')) return;
+    restoreDialogFocus(trigger, event);
   }
   function locate(target: string) {
     if (draft || editing || retiring || changeNotice) {
@@ -333,7 +351,11 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
       <ManualDetails
         key={`${current.id}-${current.version}`}
         row={current}
-        edit={() => edit(current)}
+        edit={() => {
+          selectDevice(current.id);
+          setDraft({ edit: current });
+        }}
+        inDialog={work}
         reload={manual.reload}
       />
     ) : (
@@ -459,20 +481,27 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 <>
                   {writable && (
                     <fieldset aria-label="台账维护" className="flex min-w-0 flex-wrap items-center gap-[6px]">
-                      <Button size="sm" onClick={() => setDraft({})}>
+                      <Button size="sm" aria-haspopup="dialog" onClick={() => setDraft({})}>
                         <Plus />
                         新增
                       </Button>
                       <Button
                         size="sm"
                         variant="outline"
+                        aria-haspopup="dialog"
                         disabled={!checked || pending}
                         onClick={() => checked && edit(checked)}
                       >
                         <PencilLine />
                         修改
                       </Button>
-                      <Button size="sm" variant="outline" disabled={!one || pending} onClick={() => one && copy(one)}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-haspopup="dialog"
+                        disabled={!one || pending}
+                        onClick={() => one && copy(one)}
+                      >
                         <Copy />
                         复制
                       </Button>
@@ -504,12 +533,12 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                       }}
                     >
                       <RegisterMoreActions
+                        dialog={work}
                         one={one}
                         count={table.selected.length}
                         pending={pending}
                         view={(id) => {
-                          detailFromMore.current = work ? id : null;
-                          setMore(undefined);
+                          setMore(work ? "detail" : undefined);
                           selectDevice(id);
                         }}
                         history={registerActionsDisabled ? undefined : () => setMore("batches")}
@@ -654,6 +683,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                             type="button"
                             className="max-w-full text-left font-medium wrap-anywhere hover:underline aria-pressed:text-(--series-primary)"
                             aria-pressed={current?.id === row.id}
+                            aria-haspopup={work ? "dialog" : undefined}
                             onClick={() => selectDevice(row.id)}
                           >
                             {row.name}
@@ -679,7 +709,12 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                         <td className="text-muted-foreground">{row.runState}</td>
                         <td>{row.source === "manual" ? "不适用" : <DeviceStatus status={row.status} />}</td>
                         <td className="text-right">
-                          <RowAction label={`查看详情 ${row.name}`} title="查看" choose={() => selectDevice(row.id)}>
+                          <RowAction
+                            dialog={work}
+                            label={`查看详情 ${row.name} · ${row.id}`}
+                            title="查看"
+                            choose={() => selectDevice(row.id)}
+                          >
                             查看
                           </RowAction>
                           {row.source === "connected" && (
@@ -692,7 +727,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                             <RowMore label={`${row.name} · ${row.id}`}>
                               <RowAction
                                 dialog
-                                label={`修改 ${row.name}`}
+                                label={`修改 ${row.name} · ${row.id}`}
                                 title={registered ? "修改台账资料" : "台账登记资料暂不可用"}
                                 disabled={!registered}
                                 choose={() => registered && edit(registered)}
@@ -731,13 +766,12 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
           </section>
           {waiting && <Pending {...register} />}
           {work
-            ? current &&
-              !editing &&
-              !draft && (
+            ? current && (
                 <Dialog
                   open
                   onOpenChange={(open) => {
                     if (!open) {
+                      setMore(undefined);
                       setId("");
                       setLinkedId(undefined);
                     }
@@ -745,18 +779,20 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
                 >
                   <DialogContent
                     className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
-                    onCloseAutoFocus={(event) => {
-                      if (detailFromMore.current !== current.id) return;
-                      if (event.target instanceof HTMLElement && event.target.isConnected) return;
-                      detailFromMore.current = null;
-                      focusMore(event);
-                    }}
+                    onOpenAutoFocus={focusDirectoryTitle}
+                    onCloseAutoFocus={more === "detail" ? focusMore : undefined}
                   >
                     <DialogHeader>
-                      <DialogTitle className="wrap-anywhere">{locating ? "设备台账详情" : current.name}</DialogTitle>
-                      <DialogDescription className="wrap-anywhere">{current.id}</DialogDescription>
+                      <DialogTitle tabIndex={-1}>
+                        {locating && "设备台账详情 · "}
+                        {current.name}
+                      </DialogTitle>
+                      <DialogDescription>
+                        {station.name} · {current.source === "manual" ? "登记 ID" : "设备编号"} {current.id}
+                      </DialogDescription>
                     </DialogHeader>
                     {panel}
+                    <DialogFooter showCloseButton />
                   </DialogContent>
                 </Dialog>
               )
@@ -794,6 +830,7 @@ export function DeviceRegister({ onChoose }: { onChoose?: () => void }) {
           saved={saved}
           reload={manual.reload}
           available={manualReady}
+          loading={loadingManual}
         />
       )}
     </div>

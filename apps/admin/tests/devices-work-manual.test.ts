@@ -104,13 +104,15 @@ test("虚构手工档案逐版展示停运日期，旧版缺日保留未记录�
   const current = { ...dated, ...revised, version: 3, at: "2024-03-04T10:00:00+08:00" };
   assert.ok(matchesManual(current, revised));
   assert.ok(validManualHistory([current, dated, legacy], current));
+  const fields = renderToStaticMarkup(createElement(ManualValues, { row: current, nameInTitle: true }));
+  assert.ok(!fields.includes(current.name) && fields.includes(current.assetCode) && fields.includes("2024-03-01"));
   for (const [row, day] of [
     [current, "2024-03-01"],
     [dated, "2024-02-29"],
     [legacy, "未记录"],
   ] as const) {
     const html = renderToStaticMarkup(createElement(ManualValues, { row }));
-    assert.ok(html.includes("停运日期") && html.includes(day));
+    assert.ok(html.includes(row.name) && html.includes("停运日期") && html.includes(day));
   }
 });
 

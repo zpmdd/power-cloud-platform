@@ -67,17 +67,14 @@ function ConfirmModel({ row, setting, reload, close, review }: Actions & { setti
   }
   return (
     <Dialog open onOpenChange={(open) => !open && dismiss()}>
-      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-md">
+      <DialogContent showCloseButton={!busy} className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>确认台账登记型号</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
             {station.name} · {row.id} · 台账 V{row.version}
           </DialogDescription>
         </DialogHeader>
-        <p className="text-sm leading-relaxed">
-          请核对设备与厂家。仅可登记本站已启用的现役型号，确认会新增一条台账修订记录。
-        </p>
-        <label className="has-checked:border-primary flex min-w-0 items-start gap-3 rounded-md border p-3 text-sm">
+        <label className="has-checked:border-primary flex min-w-0 cursor-pointer items-start gap-3 rounded-lg border p-3">
           <input
             type="checkbox"
             className="mt-0.5 size-4 shrink-0 accent-(--series-primary)"
@@ -85,23 +82,23 @@ function ConfirmModel({ row, setting, reload, close, review }: Actions & { setti
             checked={checked}
             onChange={(event) => setChecked(event.target.checked)}
             aria-label={`选择登记型号 ${setting.model}`}
+            aria-describedby="model-confirmation"
           />
           <span className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
             <span className="block font-medium">
               {setting.model} · {setting.type}
             </span>
-            <span className="text-muted-foreground block text-xs">
+            <span className="text-muted-foreground block">
               {setting.manufacturer} · 设置 V{setting.version}
             </span>
-            {setting.note && (
-              <span className="block text-xs leading-5 whitespace-pre-wrap">型号备注　{setting.note}</span>
-            )}
+            {setting.note && <span className="block whitespace-pre-wrap">型号备注　{setting.note}</span>}
           </span>
         </label>
+        <p id="model-confirmation">仅限本站已启用的现役型号。确认后新增一版台账修订记录。</p>
         <Failure failure={failure} />
-        <DialogFooter className="flex-wrap">
+        <DialogFooter>
           {uncertain && (
-            <Button variant="outline" onClick={review}>
+            <Button variant="outline" aria-haspopup="dialog" onClick={review}>
               核对修订记录
             </Button>
           )}
@@ -141,13 +138,10 @@ export function RegisterModel({
   const unavailable = settings.error !== undefined || settings.data !== undefined;
   const block = setting ? registrationBlock(row, device, setting) : undefined;
   const eligible = setting && role === "operator" && block === null;
-  const waiting = unavailable ? "暂时无法核对本站型号。仍可查看台账资料。" : "正在核对型号…";
-  const notice = row.modelConfirmation ? "设置已更新，可核对后重新确认。" : "该设备尚未确认登记型号。";
+  const waiting = unavailable ? "暂时无法核对本站型号。" : "正在核对型号…";
+  const notice = row.modelConfirmation ? "型号设置已更新。" : "尚未登记型号。";
   return (
-    <section
-      aria-label="本站型号登记"
-      className="bg-muted/50 space-y-1.5 rounded-md px-3 py-2.5 text-xs leading-5 [overflow-wrap:anywhere]"
-    >
+    <section aria-label="本站型号登记" className="bg-muted/50 space-y-2 rounded-lg p-3 text-sm wrap-anywhere">
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium">
           本站型号登记
@@ -164,11 +158,14 @@ export function RegisterModel({
           <RefreshCw />
         </Button>
       </div>
-      <p className="text-muted-foreground">{setting ? (block ?? notice) : waiting}</p>
+      {(!eligible || row.modelConfirmation) && (
+        <p className="text-muted-foreground">{setting ? (block ?? notice) : waiting}</p>
+      )}
       {eligible && (
         <Button
           size="sm"
           variant="outline"
+          aria-haspopup="dialog"
           onClick={() => {
             select();
             setOpen(true);

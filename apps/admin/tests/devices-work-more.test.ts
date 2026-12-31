@@ -16,6 +16,9 @@ test("虚构同名档案单选时展示所选行的来源和完整编号", () =>
     assert.ok(html.includes(`${label} · ${one.name} · ${one.id}`));
     assert.match(html, /查看所选详情/);
     assert.match(html, /查看本站导入记录/);
+    assert.equal(html.match(/aria-haspopup="dialog"/g)?.length, 1);
+    const work = renderToStaticMarkup(createElement(RegisterMoreActions, { ...actions, count: 1, one, dialog: true }));
+    assert.equal(work.match(/aria-haspopup="dialog"/g)?.length, 2);
     assert.doesNotMatch(html, / disabled=/);
   }
 });
