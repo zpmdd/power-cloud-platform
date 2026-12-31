@@ -79,6 +79,8 @@ function DialogContent({
           "fixed top-1/2 left-1/2 z-50 grid w-[calc(100%-32px)] min-w-0 grid-cols-1 -translate-x-1/2 -translate-y-1/2 gap-[16px] rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm motion-safe:data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 motion-safe:data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           // 操作栏也可能在表单内。底部留白由它自身提供，避免吸底时露出下方内容。
           "[&:has([data-slot=dialog-footer])]:pb-0",
+          // 让下拉框附带的原生 select 随表单滚动，避免其绝对定位撑高外窗。
+          "[&>form.overflow-y-auto:has([data-slot=select-trigger])]:relative",
           showCloseButton && "[&>[data-slot=dialog-header]]:pe-[36px]",
           // 矮窗改由整窗滚动，避免固定头尾挤掉中间的表单。
           "[@media(max-height:30rem)]:[&:has(>[data-slot=dialog-header])]:grid-rows-none [@media(max-height:30rem)]:[&:has(>[data-slot=dialog-header])]:auto-rows-max [@media(max-height:30rem)]:[&:has(>[data-slot=dialog-header])]:overflow-y-auto",
