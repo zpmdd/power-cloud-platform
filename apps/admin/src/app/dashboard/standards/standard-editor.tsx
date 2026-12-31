@@ -284,7 +284,6 @@ export function StandardEditor({
       path={current ? `standards/${current.id}` : "standards"}
       detail={
         <>
-          {edit.mode === "new" && "可保存空框架。"}
           {edit.mode === "copy" && `复制自 V${edit.source.version}，另存为新标准，原标准和引用不变。`}
           {edit.mode === "edit" && `当前 V${edit.source.version}，保存后方案仍引用原版本。`}
           {target?.remove && " 移除项目在保存后生效。"}
@@ -375,6 +374,7 @@ export function StandardEditor({
         <h3 className="font-medium">
           巡视项目 · {rows.length} / 30{" "}
           <RowInfo label="项目归属和填报格式" icon={<Info aria-hidden />}>
+            {edit.mode === "new" && <p>可先保存空框架，添加巡视项目后才能供方案引用。</p>}
             <p>归属不改变派单范围。项目默认用填报项名称，清空后直接归入巡视对象。</p>
             <p>
               选项不可重复，单项不超过 32 字且不含顿号。数值可带负号，整数部分 1 至 12 位，小数部分可选 1 至 6

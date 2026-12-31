@@ -414,12 +414,14 @@ export function SaveDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {station.name} · {detail}
+            <span className="me-2">{station.name}</span>
+            {detail}
           </DialogDescription>
         </DialogHeader>
+        {/* 让下拉框的隐藏原生控件随表单滚动，避免撑高外层弹窗。 */}
         <form
           id="save-configuration"
-          className="min-w-0 overflow-y-auto px-1 py-1"
+          className="relative min-w-0 overflow-y-auto px-1 py-1"
           onSubmit={(event) => {
             event.preventDefault();
             if (!allowed) return;
