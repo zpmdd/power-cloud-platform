@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 import { Camera } from "lucide-react";
 import { toast } from "sonner";
@@ -154,14 +154,13 @@ export function adjacentOrderButton(form: HTMLFormElement, index: number) {
   return buttons[index + 1] ?? buttons[index - 1] ?? form.querySelector<HTMLButtonElement>("[data-add-project]");
 }
 
-function followOrderButton(button: HTMLButtonElement) {
-  requestAnimationFrame(() => {
-    // 移到首尾后原方向会禁用，仍在同一行续接。
-    const target = button.disabled ? button.parentElement?.querySelector<HTMLButtonElement>("button:enabled") : button;
-    if (!target) return;
-    resumeTaskFocus(target);
-    if (target.ownerDocument.activeElement === target) target.scrollIntoView({ block: "nearest", inline: "nearest" });
-  });
+export function followOrderButton(button: HTMLButtonElement) {
+  const target = button.disabled ? button.parentElement?.querySelector<HTMLButtonElement>("button:enabled") : button;
+  if (!target) return;
+  // 首尾行的原方向已禁用时，浏览器可能还没把焦点退回正文。
+  if (button.disabled && button.ownerDocument.activeElement === button) target.focus({ preventScroll: true });
+  else resumeTaskFocus(target);
+  if (target.ownerDocument.activeElement === target) target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 export function OrderButtons<T>({
@@ -179,19 +178,27 @@ export function OrderButtons<T>({
   index: number;
   update: (rows: T[]) => void;
 }) {
+  const moving = useRef<{ index: number; button: HTMLButtonElement } | null>(null);
+  useLayoutEffect(() => {
+    const moved = moving.current;
+    if (moved?.index !== index) return;
+    moving.current = null;
+    followOrderButton(moved.button);
+  }, [index]);
+
   function move(offset: number, button: HTMLButtonElement) {
     const next = [...rows];
     const [entry] = next.splice(index, 1);
     next.splice(index + offset, 0, entry);
+    moving.current = { index: index + offset, button };
     update(next);
-    followOrderButton(button);
   }
   function remove(trigger: HTMLButtonElement) {
     // 先把焦点交给仍保留的邻行。最后一条引用移除后由方案编辑器接焦。
     const target = trigger.form && adjacentOrderButton(trigger.form, index);
     target?.focus({ preventScroll: true });
     update(rows.filter((_, i) => i !== index));
-    if (target) followOrderButton(target);
+    if (target) requestAnimationFrame(() => followOrderButton(target));
   }
   return (
     <fieldset
