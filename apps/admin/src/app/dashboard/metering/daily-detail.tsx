@@ -3,14 +3,7 @@ import { useRef } from "react";
 import { ChevronDown } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useResource } from "@/hooks/use-resource";
 import { stationPath } from "@/lib/api";
 import { stationOptions } from "@/lib/station-options";
@@ -72,7 +65,10 @@ function DayValues({ detail, unit }: { detail: Detail; unit: Unit }) {
   return (
     <>
       <details className="overflow-x-auto rounded-lg border">
-        <summary className="cursor-pointer px-3 py-2 text-sm">当日电量及来源（{unit}）</summary>
+        <summary className="cursor-pointer px-3 py-2 text-sm">
+          当日电量及来源<span className="inline-block whitespace-nowrap">（{unit}）</span>
+        </summary>
+        <p className="px-3 pb-2 text-sm">调度限负荷与设备故障损失单列，不计入原读数。</p>
         <table className="data-table" aria-label="当日电量及来源">
           <thead>
             <tr>
@@ -134,6 +130,7 @@ export function DailyDetail({
       }}
     >
       <DialogContent
+        aria-describedby={undefined}
         className="grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-4xl"
         onOpenAutoFocus={(event) => {
           if (!heading.current) return;
@@ -145,7 +142,6 @@ export function DailyDetail({
           <DialogTitle ref={heading} tabIndex={-1}>
             生产日报详情
           </DialogTitle>
-          <DialogDescription>调度限负荷与设备故障损失单列，不计入原读数。</DialogDescription>
         </DialogHeader>
         <div className="-mx-1 min-h-0 space-y-3 overflow-y-auto overscroll-contain px-1">
           {changed && (

@@ -1,6 +1,6 @@
 "use client";
 
-import { type Ref, useRef, useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 import { PencilLine, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -92,7 +92,7 @@ function AddReport({
   open,
   trigger,
 }: {
-  trigger: Ref<HTMLButtonElement>;
+  trigger: RefObject<HTMLButtonElement | null>;
   filters: Filters;
   days: Reading[];
   automatic: boolean;
@@ -101,6 +101,17 @@ function AddReport({
   const { station, role } = useStation();
   const { busy, execute, failure } = useOperation({ readOnly: true });
   const [choices, setChoices] = useState<string[]>([]);
+  const dateSelect = useRef<HTMLSelectElement>(null);
+  const cancelled = useRef<boolean>(false);
+  useLayoutEffect(() => {
+    if (choices.length) restoreButtonFocus(dateSelect.current);
+    else if (cancelled.current) {
+      // 选日后由填报窗接焦，仅在取消选日时返回新增。
+      cancelled.current = false;
+      restoreButtonFocus(trigger.current);
+    }
+  }, [choices.length, trigger]);
+
   function start(period: string, availableDates: string[]) {
     setChoices([]);
     open({ kind: "daily", period, availableDates, version: null, values: {}, history: false });
@@ -134,6 +145,7 @@ function AddReport({
     return (
       <>
         <select
+          ref={dateSelect}
           aria-label="新增日报的填报日期"
           className="bg-background h-9 rounded-md border px-2 text-sm"
           value=""
@@ -148,7 +160,14 @@ function AddReport({
             </option>
           ))}
         </select>
-        <Button size="sm" variant="outline" onClick={() => setChoices([])}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            cancelled.current = true;
+            setChoices([]);
+          }}
+        >
           取消新增
         </Button>
       </>

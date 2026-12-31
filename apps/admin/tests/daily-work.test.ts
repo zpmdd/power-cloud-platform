@@ -52,6 +52,9 @@ test("跨月新增日期包含仅填发电量的日期和空白日期", () => {
 
 test("查看虚构日报时各口径带单位，保留零值、缺报和简报换行", () => {
   const html = renderToStaticMarkup(createElement(DailyValues, { stationName: "虚构示例站", day, unit: "万 kWh" }));
+  for (const label of ["日调度限负荷损失电量", "日设备故障损失电量", "日外部原因及计划检修损失电量"]) {
+    assert.ok(html.includes(`${label}</span><span class="whitespace-nowrap">（万 kWh）</span>`), label);
+  }
   const text = html.replace(/<[^>]+>/g, "");
   for (const [name, value] of [
     ["电站名称", "虚构示例站"],

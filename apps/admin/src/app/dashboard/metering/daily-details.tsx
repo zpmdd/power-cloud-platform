@@ -139,6 +139,17 @@ export function limitedLabel(value: boolean | null) {
   return value ? "是" : "否";
 }
 
+function labelWithUnit(label: string) {
+  const unit = label.indexOf("（");
+  if (unit < 0) return label;
+  return (
+    <>
+      <span className="text-balance">{label.slice(0, unit)}</span>
+      <span className="whitespace-nowrap">{label.slice(unit)}</span>
+    </>
+  );
+}
+
 export function DailyValues({
   day,
   stationName,
@@ -206,9 +217,9 @@ export function DailyValues({
         {[...rows, ...wide].map(([label, value], index) => (
           <div
             key={label}
-            className={`bg-card grid min-w-0 grid-cols-[min(48%,11rem)_minmax(0,1fr)] gap-3 px-3 py-1.5 ${index >= rows.length ? "col-span-full" : ""}`}
+            className={`bg-card grid min-w-0 grid-cols-1 gap-x-3 gap-y-0.5 px-3 py-1.5 @[360px]:grid-cols-[min(60%,16.5em)_minmax(0,1fr)] ${index >= rows.length ? "col-span-full" : ""}`}
           >
-            <dt className="text-muted-foreground">{label}</dt>
+            <dt className="text-muted-foreground flex flex-wrap content-start">{labelWithUnit(label)}</dt>
             <dd className="min-w-0 [overflow-wrap:anywhere] whitespace-pre-wrap tabular-nums">{value}</dd>
           </div>
         ))}
